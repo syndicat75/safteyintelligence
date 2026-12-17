@@ -556,7 +556,10 @@ async function deployRules() {
 app.post('/api/admin/deploy-rules', requireAdmin, wrap(async (req, res) => { res.json(await deployRules()); }));
 app.get('/api/admin/diagnostics', requireAdmin, wrap(async (req, res) => {
   const c = adminCredentials();
-  res.json({ firebase: firebaseStatus(), envNames: envReport(), serviceAccount: c.clientEmail ? c.clientEmail.replace(/^(.{3}).*(@.*)$/, '$1…$2') : null, ai: aiStatus(), stamp: stateStamp() });
+  const known = new Set(Object.values(envReport()).flat());
+  // 인식하지 못한 관련 환경변수 "이름"(값 제외): 다른 이름으로 등록된 키를 찾기 위함
+  const otherEnvNames = Object.keys(process.env).filter((n) => !known.has(n) && !/^VERCEL|^AWS_|^NX_|^TURBO/.test(n) && /OPENAI|GPT|CHATGPT|CRON|FIREBASE|GOOGLE|LLM|(^|_)AI(_|$)|API_KEY|SECRET/i.test(n)).sort();
+  res.json({ firebase: firebaseStatus(), envNames: envReport(), otherEnvNames, serviceAccount: c.clientEmail ? c.clientEmail.replace(/^(.{3}).*(@.*)$/, '$1…$2') : null, ai: aiStatus(), stamp: stateStamp() });
 }));
 
 // ───────── 월간 보고서 ─────────
