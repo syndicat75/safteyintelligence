@@ -11,7 +11,7 @@ function Logo() {
   );
 }
 
-export default function AuthPage({ needsSetup, onDone, blocked }) {
+export default function AuthPage({ needsSetup, onDone, blocked, signInError }) {
   const [f, setF] = useState({ username: '', name: '', password: '', confirm: '', withDemo: true });
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -45,6 +45,7 @@ export default function AuthPage({ needsSetup, onDone, blocked }) {
           <label className="check mb-16"><input type="checkbox" checked={f.withDemo} onChange={set('withDemo')} /> 사용법 확인용 예시(DEMO) 데이터 함께 만들기</label>
           <div className="help mb-16">예시 데이터는 모두 [DEMO]로 표시되는 가상 자료이며 실제 법령·재해사례가 아닙니다. 환경설정에서 한 번에 삭제할 수 있습니다.</div>
         </>}
+        {signInError && <div className="notice warn mb-16" role="status">Firebase 로그인 설정 확인 필요: {signInError} — Firebase 콘솔 → Authentication → 로그인 방법에서 '이메일/비밀번호'를 사용 설정하세요.</div>}
         {blocked && !err && <div className="notice danger mb-16" role="alert">{blocked}</div>}
         {err && <div className="notice danger mb-16" role="alert">{err}</div>}
         <button className="btn primary" style={{ width: '100%', height: 42 }} disabled={busy}>{busy ? '처리 중…' : needsSetup ? '관리자 계정 만들고 시작하기' : '로그인'}</button>

@@ -1,7 +1,7 @@
 // 사용자 인증·권한 (Firebase Authentication + Firestore users/{uid})
 // 브라우저는 Firebase Auth로 로그인한 뒤 ID 토큰을 Authorization: Bearer 헤더로 보낸다.
 // 권한(role)은 Firestore users 문서와 커스텀 클레임에 함께 저장해 서버와 보안 규칙 양쪽에서 확인한다.
-import { fauth, fdb } from './firebase.js';
+import { fauth, fdb, fbApp } from './firebase.js';
 import { cachedUsers, publicUser, now, bumpState } from './store.js';
 
 export const ROLES = ['admin', 'user', 'viewer'];
@@ -114,4 +114,30 @@ export async function updateUser(uid, { name, role, active, password }, actor) {
 
 export async function touchLogin(uid) {
   await fdb().doc(`users/${uid}`).set({ lastLogin: now() }, { merge: true }).catch(() => {});
+}
+
+// Firebase Authentication의 '이메일/비밀번호' 로그인 방법이 꺼져 있으면 서버(서비스 계정)가 켠다.
+// 이 시스템의 유일한 로그인 방식이므로 필요 시 자동 설정하며, 인스턴스당 한 번만 확인한다.
+let emailSignIn = null;
+export function ensureEmailSignIn() {
+  if (process.env.FIREBASE_AUTH_EMULATOR_HOST) return Promise.resolve({ ok: true, emulator: true });
+  if (emailSignIn) return emailSignIn;
+  emailSignIn = (async () => {
+    const app = fbApp();
+    const projectId = app.options.projectId;
+    const { access_token: token } = await app.options.credential.getAccessToken();
+    const url = `https://identitytoolkit.googleapis.com/admin/v2/projects/${projectId}/config`;
+    const cur = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    const cj = await cur.json().catch(() => ({}));
+    if (!cur.ok) throw new Error(`인증 설정 조회 실패 (HTTP ${cur.status}) ${cj.error?.message || ''}`);
+    if (cj.signIn?.email?.enabled && cj.signIn.email.passwordRequired !== false) return { ok: true, changed: false };
+    const up = await fetch(`${url}?updateMask=signIn.email.enabled,signIn.email.passwordRequired`, {
+      method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ signIn: { email: { enabled: true, passwordRequired: true } } }),
+    });
+    const uj = await up.json().catch(() => ({}));
+    if (!up.ok) throw new Error(`이메일/비밀번호 로그인 사용 설정 실패 (HTTP ${up.status}) ${uj.error?.message || ''}`);
+    return { ok: true, changed: true };
+  })().catch((e) => { emailSignIn = null; return { ok: false, error: e.message }; });
+  return emailSignIn;
 }

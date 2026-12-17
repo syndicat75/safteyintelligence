@@ -10,7 +10,7 @@ import {
   sync, withUow, commit, allocId, stateStamp, changesSince, cachedUsers, publicUser, bumpState, newEpoch,
 } from './store.js';
 import { fdb, fbucket, frules, firebaseStatus } from './firebase.js';
-import { authenticate, requireAuth, requireEditor, requireAdmin, setupFirstAdmin, isSetupDone, createUser, updateUser, touchLogin } from './users.js';
+import { authenticate, requireAuth, requireEditor, requireAdmin, setupFirstAdmin, isSetupDone, createUser, updateUser, touchLogin, ensureEmailSignIn } from './users.js';
 import { ENTITIES, RECORD_TYPES, titleOf, DEFAULT_TAXONOMY } from '../shared/schema.js';
 import { exportRecords, parseImport, templateFor } from './xlsx.js';
 import { collectSource, collectStatusAll, collectLogs, runNotifier, runCollector } from './jobs.js';
@@ -95,11 +95,12 @@ app.get('/api/cron/daily', wrap(async (req, res) => {
 // ───────── 인증 ─────────
 app.get('/api/auth/state', wrap(async (req, res) => {
   const done = await isSetupDone();
+  const signIn = await ensureEmailSignIn();
   if (req.user) {
     const me = cachedUsers().find((x) => x.uid === req.user.uid);
     if (!me?.lastLogin || Date.now() - new Date(me.lastLogin).getTime() > 10 * 60 * 1000) touchLogin(req.user.uid);
   }
-  res.json({ needsSetup: !done, user: req.user || null, blocked: req.blocked ? '사용이 중지되었거나 등록되지 않은 계정입니다. 관리자에게 문의하세요.' : null });
+  res.json({ needsSetup: !done, signInError: signIn.ok ? null : signIn.error, user: req.user || null, blocked: req.blocked ? '사용이 중지되었거나 등록되지 않은 계정입니다. 관리자에게 문의하세요.' : null });
 }));
 app.post('/api/auth/setup', wrap(async (req, res) => {
   const { email, name, password, withDemo } = req.body || {};
@@ -109,7 +110,8 @@ app.post('/api/auth/setup', wrap(async (req, res) => {
   if (withDemo) await seedDemo(uid);
   await commit();
   const rules = await deployRules().catch((e) => ({ error: e.message }));
-  res.json({ ok: true, rules });
+  const signIn = await ensureEmailSignIn();
+  res.json({ ok: true, rules, signIn });
 }));
 
 app.use('/api', (req, res, next) => (req.path.startsWith('/auth/') ? next() : requireAuth(req, res, next)));
@@ -555,11 +557,12 @@ async function deployRules() {
 }
 app.post('/api/admin/deploy-rules', requireAdmin, wrap(async (req, res) => { res.json(await deployRules()); }));
 app.get('/api/admin/diagnostics', requireAdmin, wrap(async (req, res) => {
+  const signIn = await ensureEmailSignIn();
   const c = adminCredentials();
   const known = new Set(Object.values(envReport()).flat());
   // 인식하지 못한 관련 환경변수 "이름"(값 제외): 다른 이름으로 등록된 키를 찾기 위함
   const otherEnvNames = Object.keys(process.env).filter((n) => !known.has(n) && !/^VERCEL|^AWS_|^NX_|^TURBO/.test(n) && /OPENAI|GPT|CHATGPT|CRON|FIREBASE|GOOGLE|LLM|(^|_)AI(_|$)|API_KEY|SECRET/i.test(n)).sort();
-  res.json({ firebase: firebaseStatus(), envNames: envReport(), otherEnvNames, serviceAccount: c.clientEmail ? c.clientEmail.replace(/^(.{3}).*(@.*)$/, '$1…$2') : null, ai: aiStatus(), stamp: stateStamp() });
+  res.json({ firebase: firebaseStatus(), signIn, envNames: envReport(), otherEnvNames, serviceAccount: c.clientEmail ? c.clientEmail.replace(/^(.{3}).*(@.*)$/, '$1…$2') : null, ai: aiStatus(), stamp: stateStamp() });
 }));
 
 // ───────── 월간 보고서 ─────────
