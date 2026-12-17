@@ -433,7 +433,8 @@ export function sanitize(type, data = {}) {
         v = [...new Set(v)];
         break;
       case 'bool': v = v === true || v === 'true' || v === 1 || v === '1' || v === 'Y' || v === '예'; break;
-      case 'number': case 'ref': case 'user': v = v === '' || v === null ? null : Number(v); if (Number.isNaN(v)) v = null; break;
+      case 'number': case 'ref': v = v === '' || v === null ? null : Number(v); if (Number.isNaN(v)) v = null; break;
+      case 'user': v = v === '' || v === null || v === undefined ? null : String(v).slice(0, 128); break;
       case 'date': v = v ? String(v).slice(0, 10) : ''; if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) v = ''; break;
       case 'subtasks': v = Array.isArray(v) ? v.map((s) => ({ text: String(s.text || '').slice(0, 500), done: !!s.done })).filter((s) => s.text) : []; break;
       case 'checkitems': v = Array.isArray(v) ? v.map(cleanCheckItem) : []; break;

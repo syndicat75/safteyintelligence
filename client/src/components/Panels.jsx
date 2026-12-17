@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ENTITIES, titleOf, fmtDate, fmtDateTime, bytes, recordText, matchQuery, diffTexts, entityPath } from '../util.js';
 import { useStore, navigate } from '../store.jsx';
 import { api } from '../api.js';
+import { uploadTo, storageUrl } from '../firebase.js';
 import { Badge, DemoBadge, Empty, Modal, Spinner } from './ui.jsx';
 
 // ───────── 첨부파일 ─────────
@@ -12,20 +13,37 @@ export function Attachments({ rec }) {
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(null);
   const [drag, setDrag] = useState(false);
+  const [progress, setProgress] = useState('');
+  // 1) 서버가 저장 경로 발급 → 2) 브라우저가 Firebase Storage에 직접 업로드 → 3) 서버가 업로드 확인 후 등록
   async function upload(list) {
     if (!list?.length) return;
     setBusy(true);
+    const arr = [...list];
     try {
-      const fd = new FormData(); fd.append('recordId', rec.id);
-      for (const f of list) fd.append('files', f);
-      const r = await api.post('/api/files', fd);
-      store.toast(`${r.ids.length}개 파일이 업로드되었습니다.${r.rejected ? ` (허용되지 않은 형식 ${r.rejected}개 제외)` : ''}`, r.rejected ? 'warn' : 'ok');
-      await store.sync([rec.id]);
-    } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
+      const prep = await api.post('/api/files/prepare', { recordId: rec.id, files: arr.map((f) => ({ name: f.name, size: f.size, mime: f.type })) });
+      const ok = []; const rejected = [];
+      for (let i = 0; i < prep.files.length; i++) {
+        const p = prep.files[i]; const file = arr[i];
+        if (p.rejected) { rejected.push(`${p.name}(${p.rejected})`); continue; }
+        await uploadTo(p.path, file, (x) => setProgress(`${i + 1}/${arr.length} 업로드 중 ${Math.round(x * 100)}%`));
+        ok.push({ id: p.id, path: p.path, name: file.name, mime: file.type });
+      }
+      const r = ok.length ? await api.post('/api/files/commit', { recordId: rec.id, files: ok }) : { ids: [] };
+      store.toast(`${r.ids.length}개 파일이 업로드되었습니다.${rejected.length ? ` (제외: ${rejected.join(', ')})` : ''}`, rejected.length ? 'warn' : 'ok');
+      await store.sync();
+    } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); setProgress(''); }
   }
+  async function open(f, inline) {
+    try {
+      const r = await api.get(`/api/files/${f.id}/url${inline ? '?inline=1' : ''}`);
+      return r.url || (await storageUrl(r.path));
+    } catch (e) { store.toast(e.message, 'error'); return null; }
+  }
+  async function download(f) { const u = await open(f, false); if (u) { const a = document.createElement('a'); a.href = u; a.target = '_blank'; a.rel = 'noopener'; a.download = f.original_name; document.body.appendChild(a); a.click(); a.remove(); } }
+  async function showPreview(f) { const u = await open(f, true); if (u) setPreview({ ...f, url: u }); }
   async function remove(f) {
     if (!(await store.confirm(`'${f.original_name}' 파일을 삭제하시겠습니까?`, { danger: true, ok: '삭제' }))) return;
-    try { await api.del(`/api/files/${f.id}`); await store.sync([rec.id]); } catch (e) { store.toast(e.message, 'error'); }
+    try { await api.del(`/api/files/${f.id}`); await store.sync(); } catch (e) { store.toast(e.message, 'error'); }
   }
   return (
     <div>
@@ -33,7 +51,7 @@ export function Attachments({ rec }) {
         <label className="card" style={{ display: 'block', padding: 18, textAlign: 'center', borderStyle: 'dashed', cursor: 'pointer', background: drag ? 'var(--primary-soft)' : undefined }}
           onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={(e) => { e.preventDefault(); setDrag(false); upload(e.dataTransfer.files); }}>
           <input type="file" multiple hidden onChange={(e) => upload(e.target.files)} accept=".pdf,.ppt,.pptx,.doc,.docx,.xls,.xlsx,.csv,.hwp,.hwpx,.png,.jpg,.jpeg,.gif,.webp,.bmp,.txt,.zip" />
-          {busy ? <Spinner /> : <><b>파일을 끌어다 놓거나 클릭하여 업로드</b><div className="small muted">PDF, PPTX, DOCX, XLSX, HWP, 이미지 등 (파일당 최대 50MB)</div></>}
+          {busy ? <><Spinner /><div className="small muted">{progress}</div></> : <><b>파일을 끌어다 놓거나 클릭하여 업로드</b><div className="small muted">PDF, PPTX, DOCX, XLSX, HWP, 이미지 등 (파일당 최대 50MB)</div></>}
         </label>
       )}
       {files.length === 0 ? <Empty icon="📎">첨부파일이 없습니다.</Empty> : (
@@ -42,16 +60,16 @@ export function Attachments({ rec }) {
             <tr key={f.id}>
               <td>{f.original_name}</td><td className="hide-sm nowrap">{bytes(f.size)}</td><td className="hide-sm nowrap">{fmtDateTime(f.uploaded_at)}</td>
               <td className="nowrap" style={{ textAlign: 'right' }}>
-                {PREVIEW.test(f.mime || '') ? <button className="btn xs" onClick={() => setPreview(f)}>미리보기</button> : <span className="small muted" title="이 형식은 브라우저 미리보기를 지원하지 않습니다">미리보기 미지원</span>}{' '}
-                <a className="btn xs" href={`/api/files/${f.id}`}>다운로드</a>{' '}
+                {PREVIEW.test(f.mime || '') ? <button className="btn xs" onClick={() => showPreview(f)}>미리보기</button> : <span className="small muted" title="이 형식은 브라우저 미리보기를 지원하지 않습니다">미리보기 미지원</span>}{' '}
+                <button className="btn xs" onClick={() => download(f)}>다운로드</button>{' '}
                 {store.canEdit && <button className="btn xs danger" onClick={() => remove(f)}>삭제</button>}
               </td>
             </tr>))}</tbody></table>
       )}
       {preview && (
-        <Modal title={preview.original_name} onClose={() => setPreview(null)} size="lg" footer={<a className="btn" href={`/api/files/${preview.id}`}>다운로드</a>}>
-          {/^image\//.test(preview.mime) ? <img src={`/api/files/${preview.id}?inline=1`} alt={preview.original_name} style={{ maxWidth: '100%' }} />
-            : <iframe title="미리보기" src={`/api/files/${preview.id}?inline=1`} style={{ width: '100%', height: '70vh', border: 0 }} />}
+        <Modal title={preview.original_name} onClose={() => setPreview(null)} size="lg" footer={<button className="btn" onClick={() => download(preview)}>다운로드</button>}>
+          {/^image\//.test(preview.mime) ? <img src={preview.url} alt={preview.original_name} style={{ maxWidth: '100%' }} />
+            : <iframe title="미리보기" src={preview.url} style={{ width: '100%', height: '70vh', border: 0 }} />}
         </Modal>
       )}
     </div>
@@ -167,7 +185,7 @@ export function AiPanel({ rec, tasks }) {
   return (
     <div className="col gap-16">
       {!ai.enabled ? (
-        <div className="notice warn"><div><b>AI 분석 기능이 연동되지 않았습니다.</b><br />서버 관리자가 환경변수 <span className="mono">ANTHROPIC_API_KEY</span>를 설정하면 요약·법적 의무 추출·적용성 분석 등 AI 보조 분석을 사용할 수 있습니다. 현재 화면의 어떤 내용도 AI가 생성한 것이 아닙니다.</div></div>
+        <div className="notice warn"><div><b>AI 분석 기능이 연동되지 않았습니다.</b><br />관리자가 Vercel 환경변수 <span className="mono">OPENAI_API_KEY</span>를 설정하면 요약·법적 의무 추출·적용성 분석 등 AI 보조 분석을 사용할 수 있습니다. 현재 화면의 어떤 내용도 AI가 생성한 것이 아닙니다.</div></div>
       ) : (
         <div className="ai-box">
           <div className="row"><span className="badge ai">AI 보조 분석</span><span className="small muted">모델: {ai.model} · 결과는 초안이며 담당자 검토 후 확정해야 합니다. 등록된 자료 내용만 근거로 사용합니다.</span></div>

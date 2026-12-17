@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StoreProvider, useStore, useRoute, navigate } from './store.jsx';
 import { api } from './api.js';
+import { initFirebase, onAuth, logout as fbLogout } from './firebase.js';
 import { MENU } from '@shared/schema.js';
 import { ENTITIES, fmtDateTime } from './util.js';
 import { Icon, ConfirmHost, Toasts, Spinner, Badge } from './components/ui.jsx';
@@ -245,12 +246,29 @@ function Shell({ onLogout }) {
 }
 
 export default function App() {
-  const [auth, setAuth] = useState(null); // { needsSetup, user }
-  const check = useCallback(() => api.get('/api/auth/state').then(setAuth).catch((e) => setAuth({ error: e.message })), []);
-  useEffect(() => { applyTheme(); check(); }, [check]);
-  const logout = async () => { try { await api.post('/api/auth/logout'); } catch { /* ignore */ } setAuth({ needsSetup: false, user: null }); };
+  const [auth, setAuth] = useState(null); // { needsSetup, user, blocked }
+  const blockedMsg = useRef(null);
+  const check = useCallback(async () => {
+    try {
+      const st = await api.get('/api/auth/state');
+      if (st.blocked) { blockedMsg.current = st.blocked; await fbLogout().catch(() => {}); }
+      else if (st.user) blockedMsg.current = null;
+      setAuth({ ...st, blocked: st.blocked || blockedMsg.current });
+    } catch (e) { setAuth({ error: e.message }); }
+  }, []);
+  useEffect(() => {
+    applyTheme();
+    let unsub = () => {};
+    initFirebase().then(() => {
+      // 로그인 상태가 바뀔 때마다 서버에 사용자 상태 확인 (권한 변경 반영을 위해 첫 확인 시 토큰 갱신)
+      let first = true;
+      unsub = onAuth(async (u) => { if (u && first) { first = false; await u.getIdToken(true).catch(() => {}); } check(); });
+    }).catch((e) => setAuth({ error: e.message }));
+    return () => unsub();
+  }, [check]);
+  const logout = async () => { await fbLogout().catch(() => {}); setAuth((a) => ({ ...a, user: null })); };
   if (!auth) return <div className="auth-wrap"><Spinner /></div>;
-  if (auth.error) return <div className="auth-wrap"><div className="auth-card"><b>서버에 연결할 수 없습니다.</b><p className="small">{auth.error}</p><button className="btn primary" onClick={check}>다시 시도</button></div></div>;
-  if (auth.needsSetup || !auth.user) return <AuthPage needsSetup={auth.needsSetup} onDone={check} />;
+  if (auth.error) return <div className="auth-wrap"><div className="auth-card"><b>서버에 연결할 수 없습니다.</b><p className="small">{auth.error}</p><button className="btn primary" onClick={() => location.reload()}>다시 시도</button></div></div>;
+  if (auth.needsSetup || !auth.user) return <AuthPage needsSetup={auth.needsSetup} blocked={auth.blocked} onDone={check} />;
   return <StoreProvider key={auth.user.id} onUnauthorized={() => setAuth({ needsSetup: false, user: null })}><Shell onLogout={logout} /></StoreProvider>;
 }

@@ -1,7 +1,7 @@
 // 엑셀/CSV 가져오기·내보내기
 import ExcelJS from 'exceljs';
 import { ENTITIES, titleOf } from '../shared/schema.js';
-import { getRecord, db } from './db.js';
+import { getRecord, cachedUsers } from './store.js';
 
 const EXCLUDE = new Set(['subtasks', 'checkitems']);
 
@@ -11,7 +11,7 @@ function cellValue(rec, f) {
   if (f.type === 'bool') return v ? 'Y' : 'N';
   if (Array.isArray(v)) return v.join(', ');
   if (f.type === 'ref') { const r = getRecord(v); return r ? `${r.code} ${titleOf(r)}` : ''; }
-  if (f.type === 'user') { const u = db.prepare('SELECT name FROM users WHERE id = ?').get(v); return u?.name || ''; }
+  if (f.type === 'user') { const u = cachedUsers().find((x) => x.uid === v); return u?.name || ''; }
   return v;
 }
 

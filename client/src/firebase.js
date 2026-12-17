@@ -1,0 +1,75 @@
+// Firebase 웹 SDK (브라우저): 로그인(Authentication)과 첨부파일 업로드(Storage)만 사용한다.
+// 업무 데이터는 서버 API를 통해서만 읽고 쓴다. 웹 설정값은 서버(/api/config)가 Vercel 환경변수에서 읽어 전달한다.
+import { initializeApp } from 'firebase/app';
+import {
+  getAuth, connectAuthEmulator, onAuthStateChanged, signInWithEmailAndPassword, signOut,
+  EmailAuthProvider, reauthenticateWithCredential, updatePassword, browserLocalPersistence, setPersistence,
+} from 'firebase/auth';
+import { getStorage, connectStorageEmulator, ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
+
+let fb = null;
+export async function initFirebase() {
+  if (fb) return fb;
+  const res = await fetch('/api/config');
+  if (!res.ok) throw new Error(`설정 정보를 불러오지 못했습니다. (HTTP ${res.status})`);
+  const cfg = await res.json();
+  if (!cfg.firebase?.apiKey || !cfg.firebase?.projectId) {
+    throw new Error('Firebase 웹 설정(apiKey, projectId 등)이 서버 환경변수에 없습니다. Vercel 환경변수를 확인하세요.');
+  }
+  const app = initializeApp(cfg.firebase);
+  const auth = getAuth(app);
+  const storage = getStorage(app);
+  if (cfg.emulator?.auth) connectAuthEmulator(auth, `http://${cfg.emulator.auth}`, { disableWarnings: true });
+  if (cfg.emulator?.storage) { const [h, p] = cfg.emulator.storage.split(':'); connectStorageEmulator(storage, h, Number(p)); }
+  await setPersistence(auth, browserLocalPersistence);
+  fb = { app, auth, storage, emulator: !!cfg.emulator };
+  return fb;
+}
+export const fbAuth = () => fb?.auth;
+
+export function onAuth(cb) { return onAuthStateChanged(fb.auth, cb); }
+
+export async function idToken(force = false) {
+  const u = fb?.auth.currentUser;
+  return u ? u.getIdToken(force) : null;
+}
+
+const AUTH_ERR = {
+  'auth/invalid-credential': '이메일 또는 비밀번호가 올바르지 않습니다.',
+  'auth/invalid-login-credentials': '이메일 또는 비밀번호가 올바르지 않습니다.',
+  'auth/wrong-password': '이메일 또는 비밀번호가 올바르지 않습니다.',
+  'auth/user-not-found': '이메일 또는 비밀번호가 올바르지 않습니다.',
+  'auth/invalid-email': '이메일 형식이 올바르지 않습니다.',
+  'auth/user-disabled': '사용이 중지된 계정입니다. 관리자에게 문의하세요.',
+  'auth/too-many-requests': '로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요.',
+  'auth/network-request-failed': '네트워크 오류로 로그인 서버에 연결하지 못했습니다.',
+  'auth/operation-not-allowed': 'Firebase 콘솔에서 이메일/비밀번호 로그인이 사용 설정되지 않았습니다.',
+  'auth/configuration-not-found': 'Firebase 콘솔에서 Authentication(이메일/비밀번호)이 아직 설정되지 않았습니다.',
+  'auth/weak-password': '비밀번호가 너무 약합니다.',
+  'auth/requires-recent-login': '보안을 위해 다시 로그인한 뒤 시도하세요.',
+};
+export const authMessage = (e) => AUTH_ERR[e?.code] || e?.message || '로그인 처리 중 오류가 발생했습니다.';
+
+export async function login(email, password) {
+  try { await signInWithEmailAndPassword(fb.auth, email, password); } catch (e) { throw new Error(authMessage(e)); }
+}
+export const logout = () => signOut(fb.auth);
+
+export async function changePassword(current, next) {
+  const u = fb.auth.currentUser;
+  try {
+    await reauthenticateWithCredential(u, EmailAuthProvider.credential(u.email, current));
+    await updatePassword(u, next);
+  } catch (e) { throw new Error(authMessage(e)); }
+}
+
+// Storage 직접 업로드 (경로는 서버가 발급). onProgress(0~1)
+export function uploadTo(path, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const task = uploadBytesResumable(ref(fb.storage, path), file, { contentType: file.type || 'application/octet-stream' });
+    task.on('state_changed', (s) => onProgress?.(s.totalBytes ? s.bytesTransferred / s.totalBytes : 0), (e) => {
+      reject(new Error(e.code === 'storage/unauthorized' ? '첨부파일 업로드 권한이 없습니다. (Storage 보안 규칙·사용자 권한 확인)' : e.code === 'storage/unknown' || e.code === 'storage/bucket-not-found' || e.code === 'storage/project-not-found' ? `Firebase Storage에 연결할 수 없습니다. (${e.code}) Storage 버킷 생성 여부를 확인하세요.` : e.message));
+    }, () => resolve());
+  });
+}
+export const storageUrl = (path) => getDownloadURL(ref(fb.storage, path));

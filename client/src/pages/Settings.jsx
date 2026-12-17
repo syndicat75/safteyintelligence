@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useStore, useRoute, setQuery } from '../store.jsx';
 import { api } from '../api.js';
+import { changePassword, uploadTo, storageUrl } from '../firebase.js';
 import { ENTITIES, titleOf, fmtDateTime, download, kstToday, OPT } from '../util.js';
 import { PageHead, Tabs, Badge, Empty, DemoBadge, Modal } from '../components/ui.jsx';
 import RecordList from '../components/RecordList.jsx';
@@ -85,8 +86,8 @@ function Users() {
   return (
     <div>
       <div className="notice info mb-16">관리자: 전체 기능 + 환경설정·사용자·백업·예시 데이터 관리 / 일반 사용자: 자료 등록·수정·삭제 / 조회 전용: 열람만 가능</div>
-      <button className="btn primary mb-16" onClick={() => setForm({ username: '', name: '', password: '', role: 'user' })}>+ 사용자 추가</button>
-      <table className="tbl"><thead><tr><th>아이디</th><th>이름</th><th>권한</th><th>상태</th><th className="hide-sm">최근 로그인</th><th /></tr></thead>
+      <button className="btn primary mb-16" onClick={() => setForm({ email: '', name: '', password: '', role: 'user' })}>+ 사용자 추가</button>
+      <table className="tbl"><thead><tr><th>이메일(로그인 ID)</th><th>이름</th><th>권한</th><th>상태</th><th className="hide-sm">최근 로그인</th><th /></tr></thead>
         <tbody>{users.map((u) => (
           <tr key={u.id}><td>{u.username}</td><td>{u.name}</td>
             <td><select className="input sm" style={{ width: 'auto' }} value={u.role} disabled={u.id === store.user.id} onChange={(e) => patch(u.id, { role: e.target.value })}>{Object.entries(ROLE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
@@ -94,7 +95,7 @@ function Users() {
             <td className="nowrap">{u.id !== store.user.id && <button className="btn xs" onClick={() => patch(u.id, { active: !u.active })}>{u.active ? '사용 중지' : '사용 재개'}</button>} <button className="btn xs" onClick={() => { const p = window.prompt(`${u.name}의 새 비밀번호 (영문+숫자 8자 이상)`); if (p) patch(u.id, { password: p }); }}>비밀번호 초기화</button></td></tr>))}</tbody></table>
       {form && (
         <Modal title="사용자 추가" size="sm" onClose={() => setForm(null)} footer={<><button className="btn" onClick={() => setForm(null)}>취소</button><button className="btn primary" onClick={create}>추가</button></>}>
-          {[['username', '아이디 (영문·숫자)'], ['name', '이름'], ['password', '초기 비밀번호 (영문+숫자 8자 이상)']].map(([k, l]) => <div key={k} className="mb-16"><label className="label">{l}</label><input className="input" type={k === 'password' ? 'password' : 'text'} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} autoComplete="new-password" /></div>)}
+          {[['email', '이메일 (로그인 ID)'], ['name', '이름'], ['password', '초기 비밀번호 (영문+숫자 8자 이상)']].map(([k, l]) => <div key={k} className="mb-16"><label className="label">{l}</label><input className="input" type={k === 'password' ? 'password' : k === 'email' ? 'email' : 'text'} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} autoComplete="new-password" /></div>)}
           <label className="label">권한</label><select className="input" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>{Object.entries(ROLE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
         </Modal>
       )}
@@ -111,11 +112,26 @@ function DataMgmt() {
     try { const r = await api.del('/api/admin/demo'); await store.reload(); store.toast(`예시 데이터 ${r.deleted}건을 삭제했습니다.`); } catch (e) { store.toast(e.message, 'error'); }
   }
   async function addDemo() { try { const r = await api.post('/api/admin/demo'); await store.reload(); store.toast(`예시 데이터를 다시 생성했습니다. (현재 ${r.created}건)`); } catch (e) { store.toast(e.message, 'error'); } }
-  async function backup(files) { setBusy(true); try { download(await api.blob('GET', `/api/admin/backup${files ? '?files=1' : ''}`), `safety-intelligence-backup-${kstToday()}.json`); } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); } }
+  // 백업: 서버가 Firebase Storage(backups/)에 백업 파일을 만들고, 관리자 브라우저가 내려받는다.
+  async function backup(files) {
+    setBusy(true);
+    try {
+      const r = await api.post('/api/admin/backup', { withFiles: !!files });
+      const url = r.url || (await storageUrl(r.path));
+      const a = document.createElement('a'); a.href = url; a.download = r.path.split('/').pop(); document.body.appendChild(a); a.click(); a.remove();
+      store.toast('백업 파일을 만들었습니다. (Firebase Storage backups/ 폴더에도 보관됩니다)');
+    } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
+  }
   async function restore(file) {
     if (!file) return;
-    if (!(await store.confirm('백업 파일로 복원하면 현재의 모든 데이터·사용자·설정이 백업 시점으로 교체됩니다. 복원 후 다시 로그인해야 합니다. 계속할까요?', { danger: true, ok: '복원' }))) return;
-    try { const fd = new FormData(); fd.append('file', file); const r = await api.post('/api/admin/restore', fd); await store.confirm(r.message); location.href = '/'; } catch (e) { store.toast(e.message, 'error'); }
+    if (!(await store.confirm('백업 파일로 복원하면 현재의 모든 업무 데이터·설정이 백업 시점으로 교체됩니다. (로그인 계정은 그대로 유지) 계속할까요?', { danger: true, ok: '복원' }))) return;
+    setBusy(true);
+    try {
+      const path = `backups/restore-${Date.now()}.json`;
+      await uploadTo(path, new File([file], 'restore.json', { type: 'application/json' }));
+      const r = await api.post('/api/admin/restore', { path });
+      await store.confirm(r.message); location.href = '/';
+    } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
   }
   async function exportAll() {
     setBusy(true);
@@ -125,7 +141,7 @@ function DataMgmt() {
     <div className="col gap-16" style={{ maxWidth: 820 }}>
       <div className="card card-b"><h3>예시(DEMO) 데이터</h3><p className="small muted">사용법 안내용 가상 자료 {demoCount}건이 있습니다. 실제 데이터와 별도로 표시·집계되며 일괄 삭제할 수 있습니다.</p>
         <div className="row"><button className="btn danger" disabled={!demoCount} onClick={delDemo}>예시 데이터만 일괄 삭제</button>{!demoCount && <button className="btn" onClick={addDemo}>예시 데이터 다시 만들기</button>}</div></div>
-      <div className="card card-b"><h3>백업 및 복원</h3><p className="small muted">전체 데이터(자료·연결·이력·보고서·알림·설정·사용자 계정 정보)를 JSON 파일로 백업합니다. '첨부파일 포함'은 파일 본문까지 포함하므로 용량이 커질 수 있습니다.</p>
+      <div className="card card-b"><h3>백업 및 복원</h3><p className="small muted">전체 업무 데이터(자료·연결·이력·보고서·수집 기록·설정·사용자 목록)를 JSON 파일로 백업합니다. 백업 파일은 Firebase Storage에도 보관됩니다. '첨부파일 포함'은 파일 본문까지 포함하므로 용량이 커질 수 있습니다.</p>
         <div className="row"><button className="btn" disabled={busy} onClick={() => backup(false)}>백업 다운로드</button><button className="btn" disabled={busy} onClick={() => backup(true)}>백업 다운로드(첨부파일 포함)</button>
           <label className="btn danger">백업 파일로 복원<input type="file" accept=".json" hidden onChange={(e) => restore(e.target.files[0])} /></label></div></div>
       <div className="card card-b"><h3>전체 데이터 내보내기</h3><p className="small muted">자료 유형별 엑셀 파일로 모두 내보냅니다.</p><button className="btn" disabled={busy} onClick={exportAll}>전체 엑셀 내보내기</button></div>
@@ -158,15 +174,42 @@ function Integrations() {
   const store = useStore();
   const ai = store.boot.ai;
   const feeds = store.list('source').filter((s) => s.data.method === 'RSS/Atom 자동' && s.data.feedUrl);
+  const [health, setHealth] = useState(null);
+  const [rules, setRules] = useState(null);
+  useEffect(() => { api.get('/api/health').then(setHealth).catch((e) => setHealth({ error: e.message })); }, []);
+  async function deployRules() {
+    try { setRules({ busy: true }); setRules(await api.post('/api/admin/deploy-rules')); } catch (e) { setRules({ error: e.message }); }
+  }
+  const ok = (v) => (v === 'ok' ? <Badge cls="green">정상</Badge> : v ? <Badge cls="red">{v}</Badge> : <Badge cls="gray">확인 안 됨</Badge>);
+  const env = health?.envNames || {};
+  const ENV_LABEL = { serviceAccountJson: '서비스 계정(JSON)', adminProjectId: '서버 프로젝트 ID', adminClientEmail: '서버 서비스 계정 이메일', adminPrivateKey: '서버 비공개 키', webConfigJson: '웹 설정(JSON)', apiKey: '웹 API 키', authDomain: '인증 도메인', projectId: '프로젝트 ID', storageBucket: 'Storage 버킷', messagingSenderId: '메시징 발신자 ID', appId: '앱 ID', measurementId: '측정 ID', openaiKey: 'OpenAI API 키', openaiModel: 'OpenAI 모델', openaiBaseUrl: 'OpenAI 주소', cronSecret: '정기 작업 비밀값' };
   return (
     <div className="col gap-16" style={{ maxWidth: 820 }}>
       <div className="card card-b">
-        <div className="row between"><h3>AI 분석 (Anthropic Claude)</h3>{ai.enabled ? <Badge cls="green">연동됨 · {ai.model}</Badge> : <Badge cls="gray">미연동</Badge>}</div>
-        <p className="small">{ai.enabled ? 'AI 분석 결과는 공식 정보와 구분된 "AI 생성" 표시와 근거 자료 목록이 함께 저장되며, 담당자가 검토·확정해야 본문에 반영됩니다.' : 'AI 기능은 서버 관리자가 서버 환경변수 ANTHROPIC_API_KEY(필요 시 AI_MODEL)를 설정하고 서버를 재시작하면 활성화됩니다. API 키는 서버에서만 사용되며 브라우저로 전달되지 않습니다. 미연동 상태에서는 어떤 AI 결과도 생성·표시하지 않습니다.'}</p>
+        <div className="row between"><h3>Firebase (데이터·로그인·첨부파일)</h3>{health ? (health.ok ? <Badge cls="green">연결됨</Badge> : <Badge cls="red">점검 필요</Badge>) : <Badge cls="gray">확인 중</Badge>}</div>
+        {health?.error && <div className="notice danger">{health.error}</div>}
+        {health && !health.error && <table className="tbl mt-8"><tbody>
+          <tr><td>프로젝트</td><td>{health.firebase.projectId || '-'}{health.firebase.emulator ? ' (로컬 에뮬레이터)' : ''}</td></tr>
+          <tr><td>Cloud Firestore (업무 데이터)</td><td>{ok(health.checks.firestore)}</td></tr>
+          <tr><td>Storage (첨부파일·백업)</td><td>{ok(health.checks.storage)} <span className="small muted">{health.firebase.bucket}</span></td></tr>
+          <tr><td>Authentication (로그인)</td><td>{health.firebase.webConfigComplete ? <Badge cls="green">웹 설정 확인</Badge> : <Badge cls="red">웹 설정 누락</Badge>}</td></tr>
+          <tr><td>정기 작업 (Vercel Cron)</td><td>{health.cron.secretConfigured ? <Badge cls="green">CRON_SECRET 설정됨 · 매일 06:10(KST)</Badge> : <Badge cls="orange">CRON_SECRET 미설정 — 정기 작업 비활성</Badge>}</td></tr>
+        </tbody></table>}
+        {store.isAdmin && <div className="mt-8"><button className="btn sm" onClick={deployRules} disabled={rules?.busy}>보안 규칙 다시 배포</button> {rules && !rules.busy && <span className="small">{rules.error || `Firestore: ${rules.firestore || rules.skipped || '-'} / Storage: ${rules.storage || rules.skipped || '-'}`}</span>}
+          <div className="help">사용자별 접근 권한(Firestore·Storage 보안 규칙)을 서버의 서비스 계정으로 배포합니다. 최초 설정 시 자동으로 한 번 실행됩니다.</div></div>}
+      </div>
+      {store.isAdmin && health?.envNames && <div className="card card-b">
+        <h3>서버가 사용 중인 환경변수 이름</h3>
+        <p className="small muted">값은 표시하지 않으며 서버에서만 사용됩니다.</p>
+        <table className="tbl"><tbody>{Object.entries(ENV_LABEL).map(([k, l]) => <tr key={k}><td>{l}</td><td>{env[k]?.length ? env[k].map((n) => <code key={n} style={{ marginRight: 6 }}>{n}</code>) : <span className="muted small">미설정</span>}</td></tr>)}</tbody></table>
+      </div>}
+      <div className="card card-b">
+        <div className="row between"><h3>AI 분석 (OpenAI)</h3>{ai.enabled ? <Badge cls="green">연동됨 · {ai.model}</Badge> : <Badge cls="gray">미연동</Badge>}</div>
+        <p className="small">{ai.enabled ? 'AI 분석 결과는 공식 정보와 구분된 "AI 생성" 표시와 근거 자료 목록이 함께 저장되며, 담당자가 검토·확정해야 본문에 반영됩니다.' : 'AI 기능은 Vercel 환경변수 OPENAI_API_KEY(필요 시 OPENAI_MODEL)가 설정되면 활성화됩니다. API 키는 서버에서만 사용되며 브라우저로 전달되지 않습니다. 미연동 상태에서는 어떤 AI 결과도 생성·표시하지 않습니다.'}</p>
       </div>
       <div className="card card-b">
-        <div className="row between"><h3>외부 정보 자동 수집 (RSS/Atom)</h3>{store.settings.collectorEnabled ? <Badge cls={feeds.length ? 'green' : 'orange'}>{feeds.length ? `${feeds.length}개 수집처 자동 수집 중` : '설정된 피드 없음'}</Badge> : <Badge cls="gray">사용 안 함</Badge>}</div>
-        <p className="small">서버가 공개 RSS/Atom 피드를 주기적으로 조회해 신규·변경 게시물을 임시보관함에 저장합니다. 피드를 제공하지 않는 기관 사이트를 임의로 수집(스크래핑)하지 않습니다. 정보 수집처 관리 화면에서 기관별 피드 URL을 입력하세요.</p>
+        <div className="row between"><h3>외부 정보 자동 수집 (RSS/Atom)</h3>{store.settings.collectorEnabled ? <Badge cls={feeds.length ? 'green' : 'orange'}>{feeds.length ? `${feeds.length}개 수집처 자동 수집 설정` : '설정된 피드 없음'}</Badge> : <Badge cls="gray">사용 안 함</Badge>}</div>
+        <p className="small">Vercel Cron이 매일 1회(06:10 KST) 공개 RSS/Atom 피드를 조회해 신규·변경 게시물을 임시보관함에 저장합니다. (Vercel Hobby 요금제는 하루 1회만 실행 가능) 수집처 화면에서 '지금 수집'으로 언제든 수동 실행할 수 있습니다. 피드를 제공하지 않는 기관 사이트를 임의로 수집(스크래핑)하지 않습니다.</p>
       </div>
       <div className="card card-b"><h3>외부 발송·게시</h3><p className="small">이 시스템은 이메일·문자 발송, 외부 홈페이지 게시, 외부 시스템 데이터 변경을 수행하지 않습니다. 콘텐츠의 '게시 URL'은 사용자가 직접 게시한 결과를 기록하는 용도입니다.</p></div>
     </div>
@@ -178,7 +221,8 @@ function Account() {
   const [f, setF] = useState({ current: '', next: '', confirm: '' });
   async function save() {
     if (f.next !== f.confirm) return store.toast('새 비밀번호 확인이 일치하지 않습니다.', 'error');
-    try { await api.post('/api/auth/password', { current: f.current, next: f.next }); setF({ current: '', next: '', confirm: '' }); store.toast('비밀번호가 변경되었습니다.'); } catch (e) { store.toast(e.message, 'error'); }
+    if (!/[A-Za-z]/.test(f.next) || !/[0-9]/.test(f.next) || f.next.length < 8) return store.toast('비밀번호는 영문과 숫자를 포함해 8자 이상이어야 합니다.', 'error');
+    try { await changePassword(f.current, f.next); setF({ current: '', next: '', confirm: '' }); store.toast('비밀번호가 변경되었습니다.'); } catch (e) { store.toast(e.message, 'error'); }
   }
   return (
     <div style={{ maxWidth: 420 }}>

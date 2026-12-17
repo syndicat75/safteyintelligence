@@ -1,0 +1,28 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function active() { return request.auth != null && request.auth.token.active == true; }
+    function editor() { return active() && request.auth.token.role in ['admin', 'user']; }
+    function isAdmin() { return active() && request.auth.token.role == 'admin'; }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // 첨부파일: 서버가 발급한 경로(files/{recordId}/{fileId})에만 새로 업로드 가능
+    match /files/{recordId}/{fileId} {
+      allow read: if active();
+      allow create: if editor()
+        && resource == null
+        && request.resource.size < 50 * 1024 * 1024;
+      allow update, delete: if false;
+    }
+
+    // 백업 파일: 관리자 전용
+    match /backups/{name} {
+      allow read: if isAdmin();
+      allow create: if isAdmin() && request.resource.size < 500 * 1024 * 1024;
+      allow update, delete: if false;
+    }
+  }
+}

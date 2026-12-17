@@ -1,0 +1,666 @@
+// Safety Intelligence API (Express) — Vercel 서버리스 함수와 로컬 개발 서버에서 공통으로 사용
+// 저장소: Firebase Cloud Firestore / 인증: Firebase Authentication / 첨부파일: Firebase Storage
+import express from 'express';
+import multer from 'multer';
+import crypto from 'node:crypto';
+import ExcelJS from 'exceljs';
+import {
+  now, getSettings, setSettings, allRecords, getRecord, createRecord, updateRecord, softDelete, restore, purgeMany,
+  link, unlink, allLinks, allFilesMeta, putFile, getFile, markFileDeleted, addHistory, historyOf, DEFAULT_SETTINGS,
+  sync, withUow, commit, allocId, stateStamp, changesSince, cachedUsers, publicUser, bumpState, newEpoch,
+} from './store.js';
+import { fdb, fbucket, frules, firebaseStatus } from './firebase.js';
+import { authenticate, requireAuth, requireEditor, requireAdmin, setupFirstAdmin, isSetupDone, createUser, updateUser, touchLogin } from './users.js';
+import { ENTITIES, RECORD_TYPES, titleOf, DEFAULT_TAXONOMY } from '../shared/schema.js';
+import { exportRecords, parseImport, templateFor } from './xlsx.js';
+import { collectSource, collectStatusAll, collectLogs, runNotifier, runCollector } from './jobs.js';
+import { aiStatus, runAi, AI_TASKS } from './ai.js';
+import { safeFetch, extractMeta } from './netguard.js';
+import { seedDemo, deleteDemo, seedBase } from './seed.js';
+import { webConfig, envReport, env, adminCredentials } from './env.js';
+import { FIRESTORE_RULES, STORAGE_RULES } from './rules.js';
+
+const app = express();
+app.disable('x-powered-by');
+app.set('trust proxy', true);
+
+// Vercel rewrite(/api/:path* → /api?__p=:path*)로 들어온 경우 원래 경로를 복원
+app.use((req, _res, next) => {
+  const u = new URL(req.url, 'http://x');
+  if (u.searchParams.has('__p')) {
+    const p = u.searchParams.get('__p');
+    u.searchParams.delete('__p');
+    const qs = u.searchParams.toString();
+    req.url = `/api/${p}${qs ? `?${qs}` : ''}`;
+  }
+  next();
+});
+app.use(express.json({ limit: '4mb' }));
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'same-origin');
+  res.setHeader('Cache-Control', 'no-store');
+  next();
+});
+
+const memUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 4 * 1024 * 1024 } });
+const ALLOWED_EXT = /\.(pdf|pptx?|docx?|xlsx?|csv|hwpx?|png|jpe?g|gif|webp|bmp|txt|zip)$/i;
+const MAX_FILE = 50 * 1024 * 1024;
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+
+// ───────── 공개 엔드포인트 (Firestore 동기화 불필요) ─────────
+app.get('/api/health', wrap(async (req, res) => {
+  const fb = firebaseStatus();
+  const checks = {};
+  if (fb.configured) {
+    try { await fdb().doc('meta/state').get(); checks.firestore = 'ok'; } catch (e) { checks.firestore = `오류: ${e.message}`; }
+    try { const [exists] = await fbucket().exists(); checks.storage = exists ? 'ok' : `버킷 없음: ${fb.bucket}`; } catch (e) { checks.storage = `오류: ${e.message}`; }
+  }
+  const wc = webConfig();
+  res.json({
+    ok: fb.configured && checks.firestore === 'ok',
+    time: now(),
+    firebase: { ...fb, webConfigComplete: !!(wc.apiKey && wc.projectId && wc.appId) },
+    checks,
+    ai: aiStatus(),
+    cron: { secretConfigured: !!env('cronSecret') },
+    envNames: envReport(), // 설정된 환경변수 "이름"만 표시 (값은 표시하지 않음)
+  });
+}));
+app.get('/api/config', (req, res) => {
+  const wc = webConfig();
+  res.setHeader('Cache-Control', 'public, max-age=300');
+  res.json({ firebase: wc, emulator: process.env.FIREBASE_AUTH_EMULATOR_HOST ? { auth: process.env.FIREBASE_AUTH_EMULATOR_HOST, storage: process.env.FIREBASE_STORAGE_EMULATOR_HOST } : null });
+});
+
+// ───────── 요청 단위: 쓰기 묶음 + 캐시 동기화 + 인증 ─────────
+app.use('/api', (req, res, next) => withUow(() => next()));
+app.use('/api', wrap(async (req, res, next) => {
+  await sync();
+  const u = await authenticate(req);
+  if (u?.blocked) { req.blocked = u; } else if (u) req.user = u;
+  next();
+}));
+
+// ───────── 정기 작업 (Vercel Cron) ─────────
+app.get('/api/cron/daily', wrap(async (req, res) => {
+  const secret = env('cronSecret');
+  if (!secret || req.headers.authorization !== `Bearer ${secret}`) return res.status(401).json({ error: 'unauthorized' });
+  const collect = await runCollector();
+  await commit();
+  const notified = await runNotifier({ force: true });
+  res.json({ ok: true, at: now(), collect, notified });
+}));
+
+// ───────── 인증 ─────────
+app.get('/api/auth/state', wrap(async (req, res) => {
+  const done = await isSetupDone();
+  if (req.user) {
+    const me = cachedUsers().find((x) => x.uid === req.user.uid);
+    if (!me?.lastLogin || Date.now() - new Date(me.lastLogin).getTime() > 10 * 60 * 1000) touchLogin(req.user.uid);
+  }
+  res.json({ needsSetup: !done, user: req.user || null, blocked: req.blocked ? '사용이 중지되었거나 등록되지 않은 계정입니다. 관리자에게 문의하세요.' : null });
+}));
+app.post('/api/auth/setup', wrap(async (req, res) => {
+  const { email, name, password, withDemo } = req.body || {};
+  const uid = await setupFirstAdmin({ email: String(email || '').trim(), name: String(name || '').trim(), password });
+  await sync();
+  await seedBase(uid);
+  if (withDemo) await seedDemo(uid);
+  await commit();
+  const rules = await deployRules().catch((e) => ({ error: e.message }));
+  res.json({ ok: true, rules });
+}));
+
+app.use('/api', (req, res, next) => (req.path.startsWith('/auth/') ? next() : requireAuth(req, res, next)));
+
+// ───────── 초기 데이터 로딩 / 동기화 ─────────
+const usersForClient = () => cachedUsers().map(publicUser).map((u) => ({ id: u.id, name: u.name, username: u.username, role: u.role, active: u.active }));
+app.get('/api/bootstrap', wrap(async (req, res) => {
+  runNotifier().catch((e) => console.error('notifier', e)); // 10분 간격 제한 내에서 알림 점검
+  const s = getSettings();
+  const [collect, saved, reports] = await Promise.all([collectStatusAll(), savedSearches(req.user.uid), reportList()]);
+  res.json({
+    user: req.user,
+    users: usersForClient(),
+    settings: { ...s, taxonomy: s.taxonomy || DEFAULT_TAXONOMY },
+    records: allRecords(),
+    links: allLinks(),
+    files: allFilesMeta(),
+    collect,
+    savedSearches: saved,
+    reports,
+    ai: aiStatus(),
+    aiTasks: Object.fromEntries(Object.entries(AI_TASKS).map(([k, v]) => [k, v.label])),
+    stamp: stateStamp(),
+    serverTime: now(),
+  });
+}));
+
+// 증분 동기화: since(rev) 이후 바뀐 레코드만 전달. epoch가 바뀌었으면(영구 삭제·복원) 전체 전달.
+app.get('/api/records/sync', wrap(async (req, res) => {
+  const stamp = stateStamp();
+  const since = Number(req.query.since);
+  const full = req.query.epoch !== stamp.epoch || !Number.isFinite(since);
+  const ch = full ? { records: allRecords({ includeDeleted: true }) } : changesSince(since);
+  const unread = await fdb().collection(`users/${req.user.uid}/notifications`).where('read_at', '==', null).count().get().then((s) => s.data().count).catch(() => null);
+  res.json({ full, stamp, records: ch.records, links: allLinks(), files: allFilesMeta(), collect: await collectStatusAll(), unread });
+}));
+
+// ───────── 중복 감지 ─────────
+const norm = (s) => String(s || '').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
+function bigrams(s) { const out = new Set(); for (let i = 0; i < s.length - 1; i++) out.add(s.slice(i, i + 2)); return out; }
+function similarity(a, b) {
+  const A = bigrams(a); const B = bigrams(b);
+  if (!A.size || !B.size) return 0;
+  let inter = 0; for (const x of A) if (B.has(x)) inter++;
+  return inter / (A.size + B.size - inter);
+}
+export function findDuplicates(type, data, excludeId) {
+  const tk = ENTITIES[type].titleKey;
+  const t = norm(data[tk]);
+  const url = String(data.url || '').trim().replace(/\/$/, '');
+  const out = [];
+  for (const r of allRecords({ type })) {
+    if (r.id === excludeId) continue;
+    const rt = norm(r.data[tk]);
+    const ru = String(r.data.url || '').trim().replace(/\/$/, '');
+    if ((url && ru && url === ru) || (t && rt === t) || (t.length > 8 && similarity(t, rt) >= 0.8)) out.push({ id: r.id, code: r.code, title: titleOf(r), reason: url && ru === url ? '동일 원문 URL' : rt === t ? '동일 제목' : '유사 제목' });
+  }
+  return out.slice(0, 10);
+}
+app.post('/api/records/check-duplicates', (req, res) => {
+  const { type, data, excludeId } = req.body || {};
+  if (!ENTITIES[type]) return res.status(400).json({ error: '유형 오류' });
+  res.json({ duplicates: findDuplicates(type, data || {}, excludeId) });
+});
+
+// ───────── 레코드 CRUD ─────────
+const DUP_TYPES = new Set(['info', 'incident', 'law_change', 'doc']);
+app.post('/api/records', requireEditor, wrap(async (req, res) => {
+  const { type, data, links = [], force } = req.body || {};
+  if (!RECORD_TYPES.includes(type)) return res.status(400).json({ error: '알 수 없는 데이터 유형입니다.' });
+  if (DUP_TYPES.has(type) && !force) {
+    const dups = findDuplicates(type, data || {});
+    if (dups.length) return res.status(409).json({ error: '중복 가능성이 있는 자료가 있습니다.', duplicates: dups });
+  }
+  const rec = await createRecord(type, data || {}, { userId: req.user.uid });
+  for (const id of links) if (getRecord(id)) link(rec.id, id);
+  await commit();
+  res.json({ record: rec });
+}));
+
+app.post('/api/records/bulk-create', requireEditor, wrap(async (req, res) => {
+  const { type, rows = [], skipDuplicates = true } = req.body || {};
+  if (!RECORD_TYPES.includes(type)) return res.status(400).json({ error: '알 수 없는 데이터 유형입니다.' });
+  const created = []; const skipped = []; const errors = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (skipDuplicates && DUP_TYPES.has(type) && findDuplicates(type, row).length) { skipped.push(i + 1); continue; }
+    try { created.push((await createRecord(type, row, { userId: req.user.uid })).id); } catch (e) { errors.push(`${i + 1}행: ${e.message}`); }
+  }
+  await commit();
+  res.json({ created: created.length, skipped, errors });
+}));
+
+app.patch('/api/records/:id', requireEditor, wrap(async (req, res) => {
+  const rec = updateRecord(req.params.id, req.body?.data || {}, { userId: req.user.uid });
+  await commit();
+  res.json({ record: getRecord(rec.id) });
+}));
+
+app.post('/api/records/bulk-update', requireEditor, wrap(async (req, res) => {
+  const { ids = [], patch = {}, mode = 'set' } = req.body || {};
+  let n = 0;
+  for (const id of ids) {
+    const rec = getRecord(id);
+    if (!rec || rec.deletedAt) continue;
+    let p = patch;
+    if (mode === 'add') { // 다중값 필드에 값 추가
+      p = {};
+      for (const [k, v] of Object.entries(patch)) p[k] = [...new Set([...(rec.data[k] || []), ...(Array.isArray(v) ? v : [v])])];
+    }
+    updateRecord(id, p, { userId: req.user.uid, action: 'bulk-update' }); n++;
+  }
+  await commit();
+  res.json({ updated: n });
+}));
+
+app.post('/api/records/:id/duplicate', requireEditor, wrap(async (req, res) => {
+  const src = getRecord(req.params.id);
+  if (!src || src.deletedAt) return res.status(404).json({ error: '원본을 찾을 수 없습니다.' });
+  const data = structuredClone(src.data);
+  const tk = ENTITIES[src.type].titleKey;
+  if (src.type === 'checklist' && req.body?.fromTemplate) {
+    data.isTemplate = false;
+    data.title = req.body.title || data.title.replace(/\s*\(템플릿\)$/, '');
+    data.items = (data.items || []).map((i) => ({ ...i, id: undefined, result: '미확인', done: false, checkedAt: '', evidence: '', fix: '', memo: '' }));
+  } else {
+    data[tk] = `${data[tk]} (복제)`;
+    if (data.favorite) data.favorite = false;
+  }
+  const rec = await createRecord(src.type, data, { userId: req.user.uid });
+  link(rec.id, src.id);
+  await commit();
+  res.json({ record: rec });
+}));
+
+app.delete('/api/records/:id', requireEditor, wrap(async (req, res) => {
+  const rec = softDelete(req.params.id, req.user.uid);
+  if (!rec) return res.status(404).json({ error: '대상을 찾을 수 없습니다.' });
+  await commit();
+  res.json({ ok: true });
+}));
+app.post('/api/records/bulk-delete', requireEditor, wrap(async (req, res) => {
+  const ids = (req.body?.ids || []).map(Number);
+  for (const id of ids) softDelete(id, req.user.uid);
+  await commit();
+  res.json({ deleted: ids.length });
+}));
+
+app.get('/api/records/:id/history', wrap(async (req, res) => {
+  const names = new Map(cachedUsers().map((u) => [u.uid, u.name]));
+  const rows = await historyOf(req.params.id);
+  res.json({ history: rows.map((r) => ({ ...r, user_name: names.get(r.user_id) || '' })) });
+}));
+
+// ───────── 관계 연결 ─────────
+app.post('/api/links', requireEditor, wrap(async (req, res) => {
+  const { a, b } = req.body || {};
+  if (!getRecord(a) || !getRecord(b)) return res.status(404).json({ error: '연결 대상을 찾을 수 없습니다.' });
+  link(a, b);
+  addHistory(Number(a), req.user.uid, 'link', [{ field: '_link', from: '', to: `${getRecord(b).code} ${titleOf(getRecord(b))}` }]);
+  addHistory(Number(b), req.user.uid, 'link', [{ field: '_link', from: '', to: `${getRecord(a).code} ${titleOf(getRecord(a))}` }]);
+  await commit();
+  res.json({ ok: true });
+}));
+app.delete('/api/links', requireEditor, wrap(async (req, res) => {
+  const { a, b } = req.body || {};
+  unlink(a, b);
+  await commit();
+  res.json({ ok: true });
+}));
+
+// ───────── 휴지통 ─────────
+const deleteObject = (p) => fbucket().file(p).delete({ ignoreNotFound: true });
+app.get('/api/trash', (req, res) => {
+  res.json({ records: allRecords({ includeDeleted: true }).filter((r) => r.deletedAt).sort((a, b) => b.deletedAt.localeCompare(a.deletedAt)) });
+});
+app.post('/api/trash/:id/restore', requireEditor, wrap(async (req, res) => {
+  const rec = restore(req.params.id, req.user.uid);
+  if (!rec) return res.status(404).json({ error: '복구할 자료가 없습니다.' });
+  await commit();
+  res.json({ record: rec });
+}));
+app.delete('/api/trash/:id', requireAdmin, wrap(async (req, res) => {
+  const rec = getRecord(req.params.id);
+  if (!rec?.deletedAt) return res.status(400).json({ error: '휴지통에 있는 자료만 영구 삭제할 수 있습니다.' });
+  await purgeMany([rec.id], { deleteObject });
+  res.json({ ok: true });
+}));
+app.delete('/api/trash', requireAdmin, wrap(async (req, res) => {
+  const ids = allRecords({ includeDeleted: true }).filter((r) => r.deletedAt).map((r) => r.id);
+  await purgeMany(ids, { deleteObject });
+  res.json({ purged: ids.length });
+}));
+
+// ───────── 첨부파일 (Firebase Storage) ─────────
+// 1) prepare: 서버가 파일 ID와 저장 경로를 발급 → 2) 브라우저가 Storage에 직접 업로드(보안 규칙 적용)
+// → 3) commit: 서버가 Storage에 실제로 올라간 것을 확인한 뒤 메타데이터 등록
+app.post('/api/files/prepare', requireEditor, wrap(async (req, res) => {
+  const { recordId, files = [] } = req.body || {};
+  if (recordId && !getRecord(recordId)) return res.status(404).json({ error: '대상 자료가 없습니다.' });
+  const out = [];
+  for (const f of files.slice(0, 20)) {
+    const name = String(f.name || '').slice(0, 200);
+    if (!ALLOWED_EXT.test(name)) { out.push({ name, rejected: '허용되지 않는 파일 형식' }); continue; }
+    if (Number(f.size) > MAX_FILE) { out.push({ name, rejected: '50MB 초과' }); continue; }
+    const id = await allocId();
+    out.push({ name, id, path: `files/${Number(recordId) || 0}/${id}-${crypto.randomBytes(6).toString('hex')}` });
+  }
+  res.json({ files: out });
+}));
+app.post('/api/files/commit', requireEditor, wrap(async (req, res) => {
+  const { recordId, files = [] } = req.body || {};
+  const rid = Number(recordId) || null;
+  const saved = [];
+  for (const f of files) {
+    const p = String(f.path || '');
+    if (!p.startsWith(`files/${rid || 0}/${Number(f.id)}-`)) continue;
+    const [meta] = await fbucket().file(p).getMetadata().catch(() => [null]);
+    if (!meta) continue;
+    const name = String(f.name || '').slice(0, 200);
+    putFile({ id: Number(f.id), record_id: rid, original_name: name, storage_path: p, mime: meta.contentType || f.mime || 'application/octet-stream', size: Number(meta.size) || 0, uploaded_by: req.user.uid, uploaded_at: now() });
+    if (rid) addHistory(rid, req.user.uid, 'file', [{ field: '_file', from: '', to: name }]);
+    saved.push(Number(f.id));
+  }
+  await commit();
+  res.json({ ids: saved, files: allFilesMeta() });
+}));
+// 다운로드·미리보기 주소: 15분간 유효한 서명 URL (에뮬레이터에서는 브라우저 SDK 주소 사용)
+async function signedUrl(path, { filename, inline } = {}) {
+  if (process.env.FIREBASE_STORAGE_EMULATOR_HOST) return null;
+  const [url] = await fbucket().file(path).getSignedUrl({
+    version: 'v4', action: 'read', expires: Date.now() + 15 * 60 * 1000,
+    responseDisposition: filename ? `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(filename)}` : undefined,
+  });
+  return url;
+}
+app.get('/api/files/:id/url', wrap(async (req, res) => {
+  const f = getFile(req.params.id);
+  if (!f) return res.status(404).json({ error: '파일이 없습니다.' });
+  res.json({ url: await signedUrl(f.storage_path, { filename: f.original_name, inline: !!req.query.inline }), path: f.storage_path });
+}));
+app.delete('/api/files/:id', requireEditor, wrap(async (req, res) => {
+  const f = getFile(req.params.id);
+  if (!f) return res.status(404).json({ error: '파일이 없습니다.' });
+  if (f.storage_path) await deleteObject(f.storage_path).catch(() => {});
+  markFileDeleted(f.id);
+  if (f.record_id) addHistory(f.record_id, req.user.uid, 'file-delete', [{ field: '_file', from: f.original_name, to: '' }]);
+  await commit();
+  res.json({ ok: true });
+}));
+
+// ───────── 내보내기 / 가져오기 ─────────
+app.post('/api/export', wrap(async (req, res) => {
+  const { type, ids, format = 'xlsx' } = req.body || {};
+  if (!ENTITIES[type]) return res.status(400).json({ error: '유형 오류' });
+  const recs = (ids?.length ? ids.map(getRecord) : allRecords({ type })).filter((r) => r && r.type === type && !r.deletedAt);
+  const buf = await exportRecords(type, recs, format === 'csv' ? 'csv' : 'xlsx');
+  const fname = `${ENTITIES[type].label}_${new Date().toISOString().slice(0, 10)}.${format === 'csv' ? 'csv' : 'xlsx'}`;
+  res.setHeader('Content-Type', format === 'csv' ? 'text/csv; charset=utf-8' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(fname)}`);
+  res.send(buf);
+}));
+app.get('/api/import/template', wrap(async (req, res) => {
+  const type = String(req.query.type || 'info');
+  if (!ENTITIES[type]) return res.status(400).json({ error: '유형 오류' });
+  const buf = await templateFor(type);
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(ENTITIES[type].label + '_등록양식.xlsx')}`);
+  res.send(buf);
+}));
+app.post('/api/import/parse', requireEditor, memUpload.single('file'), wrap(async (req, res) => {
+  const type = String(req.body.type || 'info');
+  if (!ENTITIES[type] || !req.file) return res.status(400).json({ error: '파일과 유형을 확인하세요.' });
+  const name = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+  if (!/\.(xlsx|csv)$/i.test(name)) return res.status(400).json({ error: 'xlsx 또는 csv 파일만 가져올 수 있습니다.' });
+  const { rows, unknown } = await parseImport(type, req.file.buffer, name);
+  res.json({ rows: rows.map((r) => ({ data: r, duplicates: DUP_TYPES.has(type) ? findDuplicates(type, r) : [] })), unknown });
+}));
+
+// ───────── URL 정보 가져오기 ─────────
+app.post('/api/fetch-url', requireEditor, wrap(async (req, res) => {
+  try {
+    const r = await safeFetch(String(req.body?.url || ''), { timeoutMs: 10000, maxBytes: 3 * 1024 * 1024 });
+    if (!r.ok) return res.json({ ok: false, error: `원문 서버 응답 오류 (HTTP ${r.status})` });
+    res.json({ ok: true, ...extractMeta(r.text), finalUrl: r.url });
+  } catch (e) {
+    res.json({ ok: false, error: e.name === 'AbortError' || e.name === 'TimeoutError' ? '응답 시간이 초과되었습니다.' : e.message });
+  }
+}));
+
+// ───────── 수집 임시보관함 → 정식 등록 ─────────
+app.post('/api/inbox/:id/accept', requireEditor, wrap(async (req, res) => {
+  const inb = getRecord(req.params.id);
+  if (!inb || inb.type !== 'inbox') return res.status(404).json({ error: '수집 자료가 없습니다.' });
+  const src = inb.data.sourceId ? getRecord(inb.data.sourceId) : null;
+  const data = {
+    title: inb.data.title, url: inb.data.url, postedAt: inb.data.publishedAt, content: inb.data.summary,
+    sourceOrg: src?.data.name || '', reviewStatus: '검토 예정', priority: inb.data.important ? '중요' : '일반', ...(req.body?.data || {}),
+  };
+  const rec = await createRecord('info', data, { userId: req.user.uid });
+  if (src) link(rec.id, src.id);
+  updateRecord(inb.id, { status: '정식 등록' }, { userId: req.user.uid, extra: { infoId: rec.id } });
+  await commit();
+  res.json({ record: rec });
+}));
+
+// ───────── 수집처: 수동 실행 / 로그 ─────────
+app.post('/api/sources/:id/collect', requireEditor, wrap(async (req, res) => {
+  try { res.json({ ok: true, ...(await collectSource(Number(req.params.id))) }); } catch (e) { res.json({ ok: false, error: e.message }); }
+}));
+app.get('/api/collect/logs', wrap(async (req, res) => {
+  res.json({ logs: await collectLogs(req.query.sourceId ? Number(req.query.sourceId) : null) });
+}));
+
+// ───────── 알림 ─────────
+const notifCol = (uid) => fdb().collection(`users/${uid}/notifications`);
+app.get('/api/notifications', wrap(async (req, res) => {
+  const snap = await notifCol(req.user.uid).orderBy('created_at', 'desc').limit(300).get();
+  const rows = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+  res.json({ notifications: rows, unread: rows.filter((r) => !r.read_at).length });
+}));
+app.post('/api/notifications/read-all', wrap(async (req, res) => {
+  const snap = await notifCol(req.user.uid).where('read_at', '==', null).get();
+  const w = fdb().bulkWriter(); const t = now();
+  for (const d of snap.docs) w.update(d.ref, { read_at: t });
+  await w.close();
+  res.json({ ok: true });
+}));
+app.post('/api/notifications/refresh', wrap(async (req, res) => { res.json({ created: await runNotifier({ force: true }) }); }));
+app.post('/api/notifications/:id/read', wrap(async (req, res) => {
+  await notifCol(req.user.uid).doc(String(req.params.id)).update({ read_at: now() }).catch(() => {});
+  res.json({ ok: true });
+}));
+app.post('/api/notifications/:id/unread', wrap(async (req, res) => {
+  await notifCol(req.user.uid).doc(String(req.params.id)).update({ read_at: null }).catch(() => {});
+  res.json({ ok: true });
+}));
+
+// ───────── 저장된 검색 ─────────
+async function savedSearches(uid) {
+  const snap = await fdb().collection(`users/${uid}/saved_searches`).get();
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => a.created_at.localeCompare(b.created_at));
+}
+app.post('/api/saved-searches', wrap(async (req, res) => {
+  const { name, query } = req.body || {};
+  if (!name) return res.status(400).json({ error: '이름을 입력하세요.' });
+  const ref = await fdb().collection(`users/${req.user.uid}/saved_searches`).add({ name: String(name).slice(0, 60), query: query || {}, created_at: now() });
+  res.json({ id: ref.id });
+}));
+app.delete('/api/saved-searches/:id', wrap(async (req, res) => {
+  await fdb().doc(`users/${req.user.uid}/saved_searches/${String(req.params.id)}`).delete();
+  res.json({ ok: true });
+}));
+
+// ───────── 환경설정 ─────────
+app.put('/api/settings', requireAdmin, wrap(async (req, res) => {
+  const patch = {};
+  for (const [k, v] of Object.entries(req.body || {})) if (k in DEFAULT_SETTINGS) patch[k] = v;
+  await setSettings(patch);
+  res.json({ settings: getSettings() });
+}));
+
+// ───────── 사용자 관리 (Firebase Authentication) ─────────
+app.get('/api/users', requireAdmin, (req, res) => res.json({ users: cachedUsers().map(publicUser) }));
+app.post('/api/users', requireAdmin, wrap(async (req, res) => {
+  const { email, username, name, password, role = 'user' } = req.body || {};
+  await createUser({ email: String(email || username || '').trim(), name, password, role });
+  await sync();
+  res.json({ users: cachedUsers().map(publicUser) });
+}));
+app.patch('/api/users/:id', requireAdmin, wrap(async (req, res) => {
+  await updateUser(String(req.params.id), req.body || {}, req.user);
+  await sync();
+  res.json({ users: cachedUsers().map(publicUser) });
+}));
+
+// ───────── 예시 데이터 / 백업 / 복원 / 보안 규칙 ─────────
+app.delete('/api/admin/demo', requireAdmin, wrap(async (req, res) => {
+  const n = await deleteDemo({ deleteObject });
+  res.json({ deleted: n });
+}));
+app.post('/api/admin/demo', requireAdmin, wrap(async (req, res) => {
+  const n = await seedDemo(req.user.uid);
+  res.json({ created: n });
+}));
+
+const BACKUP_COLLECTIONS = ['records', 'links', 'files', 'history', 'reports', 'collect_logs', 'collect_status'];
+// 백업: 전체 데이터를 JSON으로 만들어 Storage backups/ 에 저장 → 브라우저가 관리자 권한으로 내려받는다.
+app.post('/api/admin/backup', requireAdmin, wrap(async (req, res) => {
+  const out = { app: 'safety-intelligence', version: 2, exportedAt: now(), collections: {} };
+  for (const c of BACKUP_COLLECTIONS) out.collections[c] = (await fdb().collection(c).get()).docs.map((d) => ({ _id: d.id, ...d.data() }));
+  out.settings = (await fdb().doc('settings/app').get()).data() || {};
+  out.users = cachedUsers();
+  if (req.body?.withFiles) {
+    out.fileContents = {};
+    for (const f of allFilesMeta()) {
+      try { const [buf] = await fbucket().file(f.storage_path).download(); out.fileContents[f.storage_path] = buf.toString('base64'); } catch { /* 누락 파일 무시 */ }
+    }
+  }
+  const path = `backups/safety-intelligence-backup-${now().replace(/[:.]/g, '-')}${req.body?.withFiles ? '-with-files' : ''}.json`;
+  await fbucket().file(path).save(JSON.stringify(out), { contentType: 'application/json' });
+  res.json({ path, url: await signedUrl(path, { filename: path.split('/')[1] }) });
+}));
+// 복원: 브라우저가 backups/ 에 올린 백업 파일을 읽어 업무 데이터를 교체한다(로그인 계정은 유지).
+app.post('/api/admin/restore', requireAdmin, wrap(async (req, res) => {
+  const path = String(req.body?.path || '');
+  if (!/^backups\/[\w.-]+\.json$/.test(path)) return res.status(400).json({ error: '백업 파일 경로 오류' });
+  let data;
+  try { const [buf] = await fbucket().file(path).download(); data = JSON.parse(buf.toString('utf8')); } catch { return res.status(400).json({ error: '백업 파일을 읽을 수 없습니다.' }); }
+  if (data.app !== 'safety-intelligence' || data.version !== 2 || !data.collections) return res.status(400).json({ error: '이 시스템(Firebase 버전)에서 만든 백업 파일이 아닙니다.' });
+  const db = fdb();
+  const w = db.bulkWriter();
+  for (const c of BACKUP_COLLECTIONS) {
+    for (const d of (await db.collection(c).get()).docs) w.delete(d.ref);
+  }
+  await w.flush();
+  for (const c of BACKUP_COLLECTIONS) {
+    for (const row of data.collections[c] || []) { const { _id, ...rest } = row; w.set(db.collection(c).doc(String(_id)), rest); }
+  }
+  if (data.settings) w.set(db.doc('settings/app'), data.settings);
+  const uids = new Set(cachedUsers().map((u) => u.uid));
+  for (const u of data.users || []) if (uids.has(u.uid)) { const { uid, ...rest } = u; w.set(db.doc(`users/${uid}`), { name: rest.name }, { merge: true }); }
+  await w.close();
+  for (const [p, b64] of Object.entries(data.fileContents || {})) {
+    if (/^files\/\d+\/[\w-]+$/.test(p)) await fbucket().file(p).save(Buffer.from(b64, 'base64'));
+  }
+  // ID 발급 번호가 복원 데이터보다 커지도록 조정
+  const maxId = Math.max(0, ...(data.collections.records || []).map((r) => Number(r._id) || 0), ...(data.collections.files || []).map((r) => Number(r._id) || 0), ...(data.collections.reports || []).map((r) => Number(r._id) || 0));
+  await db.doc('meta/state').set({ nextId: maxId + 1000, codes: {} }, { merge: true });
+  await bumpState('settingsRev'); await bumpState('reportsRev');
+  await newEpoch();
+  await fbucket().file(path).delete().catch(() => {});
+  res.json({ ok: true, message: '복원이 완료되었습니다. 화면을 새로 불러옵니다.' });
+}));
+
+// 보안 규칙 배포 + 이메일/비밀번호 로그인 사용 설정 (서비스 계정 권한 필요)
+async function deployRules() {
+  if (process.env.FIRESTORE_EMULATOR_HOST) return { skipped: 'emulator' };
+  const out = {};
+  try { await frules().releaseFirestoreRulesetFromSource(FIRESTORE_RULES); out.firestore = 'ok'; } catch (e) { out.firestore = `실패: ${e.message}`; }
+  try { await frules().releaseStorageRulesetFromSource(STORAGE_RULES, firebaseStatus().bucket); out.storage = 'ok'; } catch (e) { out.storage = `실패: ${e.message}`; }
+  return out;
+}
+app.post('/api/admin/deploy-rules', requireAdmin, wrap(async (req, res) => { res.json(await deployRules()); }));
+app.get('/api/admin/diagnostics', requireAdmin, wrap(async (req, res) => {
+  const c = adminCredentials();
+  res.json({ firebase: firebaseStatus(), envNames: envReport(), serviceAccount: c.clientEmail ? c.clientEmail.replace(/^(.{3}).*(@.*)$/, '$1…$2') : null, ai: aiStatus(), stamp: stateStamp() });
+}));
+
+// ───────── 월간 보고서 ─────────
+async function reportList() {
+  const names = new Map(cachedUsers().map((u) => [u.uid, u.name]));
+  const snap = await fdb().collection('reports').get();
+  return snap.docs.map((d) => {
+    const r = d.data();
+    return { id: Number(d.id), ym: r.ym, status: r.status, title: r.title, created_at: r.created_at, updated_at: r.updated_at, finalized_at: r.finalized_at || null, reported_ids: r.reported_ids || {}, finalized_by_name: names.get(r.finalized_by) || null };
+  }).sort((a, b) => b.ym.localeCompare(a.ym) || b.id - a.id);
+}
+const reportRef = (id) => fdb().collection('reports').doc(String(Number(id)));
+app.get('/api/reports', wrap(async (req, res) => res.json({ reports: await reportList() })));
+app.get('/api/reports/:id', wrap(async (req, res) => {
+  const s = await reportRef(req.params.id).get();
+  if (!s.exists) return res.status(404).json({ error: '보고서가 없습니다.' });
+  res.json({ report: { id: Number(s.id), ...s.data() } });
+}));
+app.post('/api/reports', requireEditor, wrap(async (req, res) => {
+  const { ym, title, sections, reportedIds } = req.body || {};
+  if (!/^\d{4}-\d{2}$/.test(ym || '')) return res.status(400).json({ error: '보고 연월 형식 오류' });
+  const id = await allocId(); const t = now();
+  await reportRef(id).set({ ym, status: 'draft', title: title || `${ym} 월간 안전보건 업무 보고서`, sections: sections || [], reported_ids: reportedIds || {}, snapshot: null, created_at: t, updated_at: t, created_by: req.user.uid, finalized_at: null, finalized_by: null });
+  await bumpState('reportsRev');
+  res.json({ id });
+}));
+app.put('/api/reports/:id', requireEditor, wrap(async (req, res) => {
+  const ref = reportRef(req.params.id);
+  const s = await ref.get();
+  if (!s.exists) return res.status(404).json({ error: '보고서가 없습니다.' });
+  const r = s.data();
+  if (r.status === 'final') return res.status(400).json({ error: '확정된 보고서는 수정할 수 없습니다. 새 버전을 작성하세요.' });
+  const { title, sections, reportedIds } = req.body || {};
+  await ref.set({ title: title || r.title, sections: sections || r.sections, reported_ids: reportedIds || r.reported_ids || {}, updated_at: now() }, { merge: true });
+  await bumpState('reportsRev');
+  res.json({ ok: true });
+}));
+app.post('/api/reports/:id/finalize', requireEditor, wrap(async (req, res) => {
+  const ref = reportRef(req.params.id);
+  // 확정은 트랜잭션으로 처리해 동시에 확정·수정되는 것을 막는다
+  const result = await fdb().runTransaction(async (tx) => {
+    const s = await tx.get(ref);
+    if (!s.exists) return { status: 404, error: '보고서가 없습니다.' };
+    const r = s.data();
+    if (r.status === 'final') return { status: 400, error: '이미 확정된 보고서입니다.' };
+    const t = now();
+    const snapshot = { sections: r.sections, title: r.title, ym: r.ym, finalizedAt: t, finalizedBy: req.user.name };
+    tx.set(ref, { status: 'final', snapshot, finalized_at: t, finalized_by: req.user.uid, updated_at: t }, { merge: true });
+    return { ok: true };
+  });
+  if (result.error) return res.status(result.status).json({ error: result.error });
+  await bumpState('reportsRev');
+  res.json({ ok: true });
+}));
+app.delete('/api/reports/:id', requireEditor, wrap(async (req, res) => {
+  const ref = reportRef(req.params.id);
+  const s = await ref.get();
+  if (!s.exists) return res.status(404).json({ error: '보고서가 없습니다.' });
+  if (s.data().status === 'final' && req.user.role !== 'admin') return res.status(403).json({ error: '확정 보고서는 관리자만 삭제할 수 있습니다.' });
+  await ref.delete();
+  await bumpState('reportsRev');
+  res.json({ ok: true });
+}));
+app.get('/api/reports/:id/xlsx', wrap(async (req, res) => {
+  const s = await reportRef(req.params.id).get();
+  if (!s.exists) return res.status(404).json({ error: '보고서가 없습니다.' });
+  const r = s.data();
+  const sections = r.status === 'final' ? r.snapshot.sections : r.sections;
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet('월간보고서');
+  ws.columns = [{ width: 8 }, { width: 40 }, { width: 18 }, { width: 18 }, { width: 18 }, { width: 18 }, { width: 18 }];
+  ws.addRow([r.title]).font = { bold: true, size: 14 };
+  ws.addRow([`상태: ${r.status === 'final' ? '확정' : '작성 중'}  ${r.finalized_at ? '확정일시: ' + new Date(r.finalized_at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' }) : ''}`]);
+  for (const sec of sections) {
+    ws.addRow([]);
+    const h = ws.addRow([sec.no, sec.title]); h.font = { bold: true, color: { argb: 'FF1E3A5F' } };
+    if (sec.text) for (const line of String(sec.text).split('\n')) ws.addRow(['', line]);
+    for (const t of sec.tables || []) {
+      const hr = ws.addRow(['', ...t.columns]); hr.font = { bold: true }; hr.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE8EEF6' } };
+      for (const row of t.rows) ws.addRow(['', ...row]);
+    }
+  }
+  ws.eachRow((row) => { row.alignment = { vertical: 'top', wrapText: true }; });
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(r.title + '.xlsx')}`);
+  res.send(Buffer.from(await wb.xlsx.writeBuffer()));
+}));
+
+// ───────── AI (OpenAI) ─────────
+app.post('/api/ai/run', requireEditor, wrap(async (req, res) => {
+  const { task, recordId, question, extraText } = req.body || {};
+  const out = await runAi({ task, recordId, question, extraText });
+  const rec = await createRecord('ai', { title: out.title, task: out.task, targetId: recordId || null, output: out.output, status: '검토 대기', model: out.model, basis: out.basis }, { userId: req.user.uid });
+  if (recordId && getRecord(recordId)) link(rec.id, recordId);
+  await commit();
+  res.json({ record: rec, truncated: out.truncated });
+}));
+
+app.use('/api', (_req, res) => res.status(404).json({ error: '요청한 기능을 찾을 수 없습니다.' }));
+// eslint-disable-next-line no-unused-vars
+app.use((err, _req, res, _next) => {
+  const status = err.status || (err.code === 'LIMIT_FILE_SIZE' ? 413 : 500);
+  if (status >= 500 && status !== 503) console.error(err);
+  res.status(status).json({ error: status === 413 ? '파일 크기가 허용 범위를 초과했습니다.' : status >= 500 && !err.expose ? `서버 오류가 발생했습니다: ${err.message}` : err.message });
+});
+
+export default app;

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { api } from '../api.js';
+import { login } from '../firebase.js';
 
 function Logo() {
   return (
@@ -10,7 +11,7 @@ function Logo() {
   );
 }
 
-export default function AuthPage({ needsSetup, onDone }) {
+export default function AuthPage({ needsSetup, onDone, blocked }) {
   const [f, setF] = useState({ username: '', name: '', password: '', confirm: '', withDemo: true });
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -20,8 +21,9 @@ export default function AuthPage({ needsSetup, onDone }) {
     if (needsSetup && f.password !== f.confirm) return setErr('비밀번호 확인이 일치하지 않습니다.');
     setBusy(true);
     try {
-      if (needsSetup) await api.post('/api/auth/setup', { username: f.username.trim(), name: f.name.trim(), password: f.password, withDemo: f.withDemo });
-      else await api.post('/api/auth/login', { username: f.username.trim(), password: f.password });
+      const email = f.username.trim();
+      if (needsSetup) await api.post('/api/auth/setup', { email, name: f.name.trim(), password: f.password, withDemo: f.withDemo });
+      await login(email, f.password);
       onDone();
     } catch (ex) { setErr(ex.message); } finally { setBusy(false); }
   }
@@ -35,7 +37,7 @@ export default function AuthPage({ needsSetup, onDone }) {
             <p className="small muted" style={{ marginTop: 0 }}>처음 실행되었습니다. 관리자 계정을 만들면 기본 정보 수집처·법령 목록·체크리스트 템플릿이 준비됩니다.</p>
           </>
         ) : <h2 style={{ fontSize: 16 }}>로그인</h2>}
-        <div className="mb-16"><label className="label">아이디</label><input className="input" value={f.username} onChange={set('username')} autoComplete="username" autoFocus required /></div>
+        <div className="mb-16"><label className="label">이메일</label><input type="email" className="input" value={f.username} onChange={set('username')} autoComplete="username" autoFocus required /></div>
         {needsSetup && <div className="mb-16"><label className="label">이름</label><input className="input" value={f.name} onChange={set('name')} autoComplete="name" /></div>}
         <div className="mb-16"><label className="label">비밀번호{needsSetup && ' (영문+숫자 8자 이상)'}</label><input type="password" className="input" value={f.password} onChange={set('password')} autoComplete={needsSetup ? 'new-password' : 'current-password'} required /></div>
         {needsSetup && <>
@@ -43,6 +45,7 @@ export default function AuthPage({ needsSetup, onDone }) {
           <label className="check mb-16"><input type="checkbox" checked={f.withDemo} onChange={set('withDemo')} /> 사용법 확인용 예시(DEMO) 데이터 함께 만들기</label>
           <div className="help mb-16">예시 데이터는 모두 [DEMO]로 표시되는 가상 자료이며 실제 법령·재해사례가 아닙니다. 환경설정에서 한 번에 삭제할 수 있습니다.</div>
         </>}
+        {blocked && !err && <div className="notice danger mb-16" role="alert">{blocked}</div>}
         {err && <div className="notice danger mb-16" role="alert">{err}</div>}
         <button className="btn primary" style={{ width: '100%', height: 42 }} disabled={busy}>{busy ? '처리 중…' : needsSetup ? '관리자 계정 만들고 시작하기' : '로그인'}</button>
       </form>

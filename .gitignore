@@ -3,3 +3,6 @@ dist/
 data/
 *.log
 .env
+.firebase/
+firebase-debug.log
+firestore-debug.log

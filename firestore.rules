@@ -1,0 +1,30 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function active() { return signedIn() && request.auth.token.active == true; }
+    function isAdmin() { return active() && request.auth.token.role == 'admin'; }
+
+    // 기본: 모든 직접 접근 차단 (업무 데이터는 서버 API를 통해서만 처리)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow read: if isAdmin();
+      allow write: if false;
+
+      match /notifications/{nid} {
+        allow read: if active() && request.auth.uid == uid;
+        allow update: if active() && request.auth.uid == uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read_at']);
+        allow create, delete: if false;
+      }
+      match /saved_searches/{sid} {
+        allow read: if active() && request.auth.uid == uid;
+        allow write: if false;
+      }
+    }
+  }
+}

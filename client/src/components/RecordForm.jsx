@@ -41,10 +41,10 @@ export function FieldInput({ f, value, onChange, data, store }) {
     case 'number': return <input type="number" className="input" value={value ?? ''} min={f.min} max={f.max} onChange={(e) => onChange(e.target.value === '' ? '' : Number(e.target.value))} />;
     case 'url': return <input type="url" className="input" placeholder="https://" value={value || ''} onChange={(e) => onChange(e.target.value)} />;
     case 'bool': return <label className="check" style={{ minHeight: 36 }}><input type="checkbox" checked={!!value} onChange={(e) => onChange(e.target.checked)} /> 예</label>;
-    case 'user': return <select className="input" value={value || ''} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : '')}><option value="">선택</option>{store.users.filter((u) => u.active).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>;
+    case 'user': return <select className="input" value={value || ''} onChange={(e) => onChange(e.target.value || '')}><option value="">선택</option>{store.users.filter((u) => u.active).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>;
     case 'site': return <select className="input" value={value || ''} onChange={(e) => onChange(e.target.value)}><option value="">선택 안 함</option>{store.sites.map((s) => <option key={s.id} value={s.id}>{s.data.name}</option>)}</select>;
     case 'source': return <><input className="input" list="dl-sources" value={value || ''} onChange={(e) => onChange(e.target.value)} /><datalist id="dl-sources">{store.list('source').map((s) => <option key={s.id} value={s.data.name} />)}</datalist></>;
-    case 'ref': return <select className="input" value={value || ''} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : '')}><option value="">선택 안 함</option>{store.list(f.refType).filter((r) => !(r.type === 'checklist' && r.data.isTemplate)).map((r) => <option key={r.id} value={r.id}>{r.demo ? '[DEMO] ' : ''}{titleOf(r)}</option>)}</select>;
+    case 'ref': return <select className="input" value={value || ''} onChange={(e) => onChange(e.target.value || '')}><option value="">선택 안 함</option>{store.list(f.refType).filter((r) => !(r.type === 'checklist' && r.data.isTemplate)).map((r) => <option key={r.id} value={r.id}>{r.demo ? '[DEMO] ' : ''}{titleOf(r)}</option>)}</select>;
     case 'subtasks': return <SubtaskEditor value={value || []} onChange={onChange} />;
     default: return <input className="input" value={value || ''} onChange={(e) => onChange(e.target.value)} />;
   }

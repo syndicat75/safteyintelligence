@@ -1,87 +1,178 @@
-// 서버 API 통합 테스트: 임시 데이터 폴더로 서버를 띄워 핵심 흐름을 확인한다.
+// 서버 API 통합 테스트 — Firebase 에뮬레이터(Auth 9099, Firestore 8080, Storage 9199)에 연결해 실행한다.
+//   에뮬레이터 실행: npx firebase emulators:start --only auth,firestore,storage --project demo-safety
+//   테스트 실행:   npm test
+// 에뮬레이터 데이터는 테스트 시작 시 초기화된다.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import path from 'node:path';
 
+const PROJECT = 'demo-safety';
+const BUCKET = 'demo-safety.appspot.com';
+const AUTH = '127.0.0.1:9099'; const FS = '127.0.0.1:8080'; const ST = '127.0.0.1:9199';
 const PORT = 3900 + Math.floor(Math.random() * 90);
 const BASE = `http://127.0.0.1:${PORT}`;
-const dir = mkdtempSync(path.join(tmpdir(), 'si-test-'));
-let proc; let cookie = '';
+let proc; let token = '';
 
-async function call(method, url, body, { raw = false } = {}) {
-  const res = await fetch(BASE + url, { method, headers: { 'Content-Type': 'application/json', Cookie: cookie, Origin: BASE }, body: body ? JSON.stringify(body) : undefined });
-  const sc = res.headers.get('set-cookie'); if (sc) cookie = sc.split(';')[0];
+const ENV = {
+  FIREBASE_AUTH_EMULATOR_HOST: AUTH, FIRESTORE_EMULATOR_HOST: FS, FIREBASE_STORAGE_EMULATOR_HOST: ST,
+  GCLOUD_PROJECT: PROJECT, VITE_FIREBASE_API_KEY: 'fake-api-key', VITE_FIREBASE_PROJECT_ID: PROJECT,
+  VITE_FIREBASE_APP_ID: '1:1:web:1', VITE_FIREBASE_STORAGE_BUCKET: BUCKET, CRON_SECRET: 'test-cron-secret', OPENAI_API_KEY: '',
+};
+
+async function signIn(email, password) {
+  const r = await fetch(`http://${AUTH}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }) });
+  const j = await r.json();
+  if (!j.idToken) throw new Error(JSON.stringify(j));
+  return j.idToken;
+}
+async function call(method, url, body, { raw = false, as } = {}) {
+  const t = as === undefined ? token : as;
+  const res = await fetch(BASE + url, { method, headers: { 'Content-Type': 'application/json', ...(t ? { Authorization: `Bearer ${t}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
   if (raw) return res;
   return { status: res.status, body: await res.json().catch(() => ({})) };
 }
+async function storageUpload(path, bytes, t) {
+  return fetch(`http://${ST}/v0/b/${BUCKET}/o?name=${encodeURIComponent(path)}`, { method: 'POST', headers: { 'Content-Type': 'text/plain', ...(t ? { Authorization: `Firebase ${t}` } : {}) }, body: bytes });
+}
 
 before(async () => {
-  proc = spawn(process.execPath, ['server/index.js'], { env: { ...process.env, PORT: String(PORT), DATA_DIR: dir, ANTHROPIC_API_KEY: '' }, stdio: 'ignore' });
-  for (let i = 0; i < 50; i++) { try { await fetch(`${BASE}/api/auth/state`); return; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  await fetch(`http://${FS}/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: 'DELETE' });
+  await fetch(`http://${AUTH}/emulator/v1/projects/${PROJECT}/accounts`, { method: 'DELETE' });
+  proc = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(PORT) }, stdio: ['ignore', 'ignore', 'inherit'] });
+  for (let i = 0; i < 80; i++) { try { await fetch(`${BASE}/api/config`); return; } catch { await new Promise((r) => setTimeout(r, 100)); } }
   throw new Error('server did not start');
 });
-after(() => { proc?.kill(); rmSync(dir, { recursive: true, force: true }); });
+after(() => { proc?.kill(); });
 
-test('최초 설정 → 로그인 상태', async () => {
+test('상태 확인과 공개 설정에는 비밀값이 없다', async () => {
+  const h = await call('GET', '/api/health');
+  assert.equal(h.body.checks.firestore, 'ok');
+  assert.ok(!JSON.stringify(h.body).includes('test-cron-secret'));
+  const c = await call('GET', '/api/config');
+  assert.equal(c.body.firebase.projectId, PROJECT);
+  assert.ok(!('privateKey' in c.body.firebase));
+});
+
+test('최초 설정 → Firebase 로그인 → 사용자 상태', async () => {
   assert.equal((await call('GET', '/api/auth/state')).body.needsSetup, true);
-  const r = await call('POST', '/api/auth/setup', { username: 'admin', name: '관리자', password: 'admin1234', withDemo: true });
-  assert.equal(r.status, 200);
+  const r = await call('POST', '/api/auth/setup', { email: 'admin@example.com', name: '관리자', password: 'admin1234', withDemo: true });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal((await call('POST', '/api/auth/setup', { email: 'x@example.com', name: 'x', password: 'admin1234' })).status, 400);
+  token = await signIn('admin@example.com', 'admin1234');
   const s = await call('GET', '/api/auth/state');
-  assert.equal(s.body.user.username, 'admin');
+  assert.equal(s.body.needsSetup, false);
+  assert.equal(s.body.user.role, 'admin');
 });
 
 test('약한 비밀번호와 비로그인 접근 거부', async () => {
-  const saved = cookie; cookie = '';
-  assert.equal((await call('GET', '/api/bootstrap')).status, 401);
-  cookie = saved;
-  assert.equal((await call('POST', '/api/users', { username: 'u1', name: 'u', password: 'short' })).status, 400);
+  assert.equal((await call('GET', '/api/bootstrap', null, { as: '' })).status, 401);
+  assert.equal((await call('GET', '/api/bootstrap', null, { as: 'not-a-token' })).status, 401);
+  assert.equal((await call('POST', '/api/users', { email: 'u1@example.com', name: 'u', password: 'short' })).status, 400);
 });
 
-test('예시 데이터는 DEMO로 표시되고 일괄 삭제 가능', async () => {
+test('예시 데이터는 DEMO로 표시된다', async () => {
   const b = (await call('GET', '/api/bootstrap')).body;
   const demo = b.records.filter((r) => r.demo);
   assert.ok(demo.length > 10);
   for (const r of demo.filter((x) => ['info', 'incident', 'law_change'].includes(x.type))) assert.match(r.data.title, /DEMO/);
+  for (const r of demo) assert.match(r.code, /^DEMO-/);
   assert.equal(b.ai.enabled, false);
 });
 
-test('정보 등록·중복 감지·수정 이력·연결', async () => {
+let infoId;
+test('정보 등록·중복 감지·수정 이력·연결·증분 동기화', async () => {
+  const st0 = (await call('GET', '/api/bootstrap')).body.stamp;
   const data = { title: '테스트 정보 컨베이어 방호장치', priority: '중요', infoTypes: ['기관 공지사항'], url: 'https://example.com/a' };
   const c = await call('POST', '/api/records', { type: 'info', data });
-  assert.equal(c.status, 200);
-  const id = c.body.record.id;
+  assert.equal(c.status, 200, JSON.stringify(c.body));
+  infoId = c.body.record.id;
   assert.match(c.body.record.code, /^INF-\d{4}-\d{4}$/);
-  const dup = await call('POST', '/api/records', { type: 'info', data });
-  assert.equal(dup.status, 409);
-  const u = await call('PATCH', `/api/records/${id}`, { data: { reviewStatus: '검토 완료' } });
+  assert.equal((await call('POST', '/api/records', { type: 'info', data })).status, 409);
+  const u = await call('PATCH', `/api/records/${infoId}`, { data: { reviewStatus: '검토 완료' } });
   assert.equal(u.status, 200);
-  const h = await call('GET', `/api/records/${id}/history`);
+  const h = await call('GET', `/api/records/${infoId}/history`);
   assert.ok(h.body.history.some((x) => x.action === 'update'));
-  const t = await call('POST', '/api/records', { type: 'task', data: { title: '후속조치', status: '미착수' }, links: [id] });
+  assert.ok(h.body.history.some((x) => x.user_name === '관리자'));
+  const t = await call('POST', '/api/records', { type: 'task', data: { title: '후속조치', status: '미착수' }, links: [infoId] });
   assert.equal(t.status, 200);
-  const b = (await call('GET', '/api/bootstrap')).body;
-  assert.ok(b.links.some(([a, z]) => [a, z].includes(id) && [a, z].includes(t.body.record.id)));
+  const sy = (await call('GET', `/api/records/sync?since=${st0.rev}&epoch=${st0.epoch}`)).body;
+  assert.equal(sy.full, false);
+  const ids = sy.records.map((r) => r.id);
+  assert.ok(ids.includes(infoId) && ids.includes(t.body.record.id));
+  assert.ok(sy.links.some(([a, z]) => [a, z].includes(infoId) && [a, z].includes(t.body.record.id)));
 });
 
-test('삭제 → 휴지통 → 복구', async () => {
+test('관리번호는 동시 등록에서도 중복되지 않는다', async () => {
+  const rs = await Promise.all(Array.from({ length: 8 }, (_, i) => call('POST', '/api/records', { type: 'doc', data: { title: `동시 등록 문서 ${i}` } })));
+  const codes = rs.map((r) => r.body.record.code);
+  assert.equal(new Set(codes).size, codes.length);
+});
+
+test('삭제 → 휴지통 → 복구 → 영구 삭제', async () => {
   const c = await call('POST', '/api/records', { type: 'doc', data: { title: '휴지통 테스트 문서' } });
   const id = c.body.record.id;
   await call('DELETE', `/api/records/${id}`);
   assert.ok((await call('GET', '/api/trash')).body.records.some((r) => r.id === id));
   await call('POST', `/api/trash/${id}/restore`);
   assert.ok(!(await call('GET', '/api/trash')).body.records.some((r) => r.id === id));
+  await call('DELETE', `/api/records/${id}`);
+  assert.equal((await call('DELETE', `/api/trash/${id}`)).status, 200);
+  const b = (await call('GET', '/api/bootstrap')).body;
+  assert.ok(!b.records.some((r) => r.id === id));
 });
 
-test('엑셀 내보내기와 가져오기 양식', async () => {
+test('첨부파일: 경로 발급 → Storage 업로드(보안 규칙) → 등록 → 삭제', async () => {
+  const p = (await call('POST', '/api/files/prepare', { recordId: infoId, files: [{ name: 'memo.txt', size: 5 }, { name: 'bad.exe', size: 5 }] })).body.files;
+  assert.ok(p[1].rejected);
+  // 로그인하지 않은 업로드는 보안 규칙으로 거부
+  assert.equal((await storageUpload(p[0].path, 'hello')).status, 403);
+  // 발급되지 않은 경로 형식은 거부
+  assert.equal((await storageUpload('other/x.txt', 'hello', token)).status, 403);
+  const up = await storageUpload(p[0].path, 'hello', token);
+  assert.equal(up.status, 200, await up.text());
+  const cm = await call('POST', '/api/files/commit', { recordId: infoId, files: [{ id: p[0].id, path: p[0].path, name: 'memo.txt' }] });
+  assert.equal(cm.status, 200, JSON.stringify(cm.body));
+  assert.deepEqual(cm.body.ids, [p[0].id]);
+  const f = cm.body.files.find((x) => x.id === p[0].id);
+  assert.equal(f.size, 5);
+  // 덮어쓰기 금지
+  assert.equal((await storageUpload(p[0].path, 'again', token)).status, 403);
+  const url = await call('GET', `/api/files/${f.id}/url`);
+  assert.equal(url.body.path, p[0].path);
+  assert.equal((await call('DELETE', `/api/files/${f.id}`)).status, 200);
+  assert.ok(!(await call('GET', '/api/bootstrap')).body.files.some((x) => x.id === f.id));
+});
+
+test('Firestore 보안 규칙: 브라우저에서 업무 데이터 직접 접근 차단', async () => {
+  const r = await fetch(`http://${FS}/v1/projects/${PROJECT}/databases/(default)/documents/records/${infoId}`, { headers: { Authorization: `Bearer ${token}` } });
+  assert.equal(r.status, 403);
+  const w = await fetch(`http://${FS}/v1/projects/${PROJECT}/databases/(default)/documents/settings/app`, { method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: { orgName: { stringValue: 'x' } } }) });
+  assert.equal(w.status, 403);
+});
+
+test('권한: 조회 전용 사용자는 변경 불가, 사용 중지 사용자는 차단', async () => {
+  const r = await call('POST', '/api/users', { email: 'viewer@example.com', name: '조회자', password: 'viewer1234', role: 'viewer' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const vt = await signIn('viewer@example.com', 'viewer1234');
+  assert.equal((await call('GET', '/api/bootstrap', null, { as: vt })).status, 200);
+  assert.equal((await call('POST', '/api/records', { type: 'doc', data: { title: '조회자 등록 시도' } }, { as: vt })).status, 403);
+  assert.equal((await call('GET', '/api/users', null, { as: vt })).status, 403);
+  const p = (await call('POST', '/api/files/prepare', { recordId: infoId, files: [{ name: 'v.txt', size: 1 }] })).body.files[0];
+  assert.equal((await storageUpload(p.path, 'v', vt)).status, 403);
+  const uid = r.body.users.find((u) => u.email === 'viewer@example.com').id;
+  assert.equal((await call('PATCH', `/api/users/${uid}`, { active: false })).status, 200);
+  const st = await call('GET', '/api/auth/state', null, { as: vt });
+  assert.ok(st.body.blocked || !st.body.user);
+  assert.equal((await call('GET', '/api/bootstrap', null, { as: vt })).status, 401);
+});
+
+test('엑셀 내보내기와 가져오기', async () => {
   const x = await call('POST', '/api/export', { type: 'info', format: 'xlsx' }, { raw: true });
   assert.equal(x.status, 200);
   const buf = Buffer.from(await x.arrayBuffer());
   assert.equal(buf.subarray(0, 2).toString(), 'PK');
   const fd = new FormData(); fd.append('type', 'info'); fd.append('file', new Blob([buf]), 'info.xlsx');
-  const p = await fetch(`${BASE}/api/import/parse`, { method: 'POST', body: fd, headers: { Cookie: cookie, Origin: BASE } });
+  const p = await fetch(`${BASE}/api/import/parse`, { method: 'POST', body: fd, headers: { Authorization: `Bearer ${token}` } });
   const pj = await p.json();
   assert.equal(p.status, 200, JSON.stringify(pj));
   assert.ok(pj.rows.length >= 1);
@@ -95,6 +186,25 @@ test('월간 보고서 확정 후 수정 불가', async () => {
   const r = (await call('GET', `/api/reports/${id}`)).body.report;
   assert.equal(r.status, 'final');
   assert.ok(r.snapshot);
+  assert.ok((await call('GET', '/api/reports')).body.reports.some((x) => x.id === id && x.finalized_by_name === '관리자'));
+});
+
+test('알림·저장 검색·설정', async () => {
+  const n = await call('POST', '/api/notifications/refresh');
+  assert.equal(n.status, 200);
+  const list = (await call('GET', '/api/notifications')).body;
+  assert.ok(Array.isArray(list.notifications));
+  const s = await call('POST', '/api/saved-searches', { name: '컨베이어', query: { q: '컨베이어' } });
+  assert.equal(s.status, 200);
+  assert.ok((await call('GET', '/api/bootstrap')).body.savedSearches.some((x) => x.name === '컨베이어'));
+  assert.equal((await call('PUT', '/api/settings', { orgName: '테스트 레미콘' })).status, 200);
+  assert.equal((await call('GET', '/api/bootstrap')).body.settings.orgName, '테스트 레미콘');
+});
+
+test('정기 작업(Cron)은 비밀값 없이는 거부', async () => {
+  assert.equal((await call('GET', '/api/cron/daily', null, { as: '' })).status, 401);
+  const r = await call('GET', '/api/cron/daily', null, { as: 'test-cron-secret' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
 });
 
 test('SSRF 방지: 내부 주소 가져오기 거부', async () => {
@@ -102,16 +212,34 @@ test('SSRF 방지: 내부 주소 가져오기 거부', async () => {
   assert.equal(r.body.ok, false);
 });
 
-test('AI 미연동 시 실행 거부', async () => {
-  const r = await call('POST', '/api/ai/run', { task: 'summarize', recordId: 1 });
+test('AI 미연동 시 실행 거부(가짜 결과 생성 안 함)', async () => {
+  const before = (await call('GET', '/api/bootstrap')).body.records.filter((r) => r.type === 'ai').length;
+  const r = await call('POST', '/api/ai/run', { task: 'summarize', recordId: infoId });
   assert.notEqual(r.status, 200);
+  assert.equal((await call('GET', '/api/bootstrap')).body.records.filter((x) => x.type === 'ai').length, before);
 });
 
-test('예시 데이터 일괄 삭제는 실제 데이터를 남긴다', async () => {
-  const before = (await call('GET', '/api/bootstrap')).body.records.filter((r) => !r.demo).length;
+test('백업 → 예시 데이터 일괄 삭제(실제 데이터 유지) → 복원', async () => {
+  const bk = await call('POST', '/api/admin/backup', {});
+  assert.equal(bk.status, 200, JSON.stringify(bk.body));
+  const recs0 = (await call('GET', '/api/bootstrap')).body.records;
+  const real0 = recs0.filter((r) => !r.demo).length;
   const d = await call('DELETE', '/api/admin/demo');
   assert.ok(d.body.deleted > 0);
   const recs = (await call('GET', '/api/bootstrap')).body.records;
   assert.equal(recs.filter((r) => r.demo).length, 0);
-  assert.equal(recs.filter((r) => !r.demo).length, before);
+  assert.equal(recs.filter((r) => !r.demo).length, real0);
+  // 브라우저처럼 관리자 토큰으로 backups/ 에 업로드 후 복원
+  const dl = await fetch(`http://${ST}/v0/b/${BUCKET}/o/${encodeURIComponent(bk.body.path)}?alt=media`, { headers: { Authorization: `Firebase ${token}` } });
+  assert.equal(dl.status, 200);
+  const json = await dl.text();
+  const rp = `backups/restore-${Date.now()}.json`;
+  assert.equal((await storageUpload(rp, json, token)).status, 200);
+  const rs = await call('POST', '/api/admin/restore', { path: rp });
+  assert.equal(rs.status, 200, JSON.stringify(rs.body));
+  const after = (await call('GET', '/api/bootstrap')).body.records;
+  assert.equal(after.length, recs0.length);
+  // 복원 후 새 등록의 ID·관리번호가 기존과 겹치지 않음
+  const c = await call('POST', '/api/records', { type: 'doc', data: { title: '복원 후 문서' } });
+  assert.ok(!after.some((r) => r.id === c.body.record.id || r.code === c.body.record.code));
 });

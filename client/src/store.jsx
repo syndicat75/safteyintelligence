@@ -50,12 +50,14 @@ export function StoreProvider({ children, onUnauthorized }) {
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 6000 : 3200);
   }, []);
 
+  const stampRef = useRef(null);
   const load = useCallback(async () => {
     try {
       const b = await api.get('/api/bootstrap');
       setBoot(b);
       setRecMap(new Map(b.records.map((r) => [r.id, r])));
       setLinks(b.links); setFiles(b.files); setCollect(b.collect);
+      stampRef.current = b.stamp;
       setLoadError('');
     } catch (e) { setLoadError(e.message); }
   }, []);
@@ -64,38 +66,37 @@ export function StoreProvider({ children, onUnauthorized }) {
     try { const n = await api.get('/api/notifications'); setUnread(n.unread); return n; } catch { return null; }
   }, []);
 
-  const sync = useCallback(async (ids) => {
-    const r = await api.get(`/api/records/sync${ids?.length ? `?ids=${ids.join(',')}` : ''}`);
-    setRecMap((prev) => {
-      const m = ids?.length ? new Map(prev) : new Map();
-      for (const rec of r.records) { if (rec.deletedAt) m.delete(rec.id); else m.set(rec.id, rec); }
-      if (ids?.length) for (const id of ids) if (!r.records.find((x) => x.id === id)) m.delete(id);
-      return m;
-    });
-    setLinks(r.links); setFiles(r.files); setCollect(r.collect);
-  }, []);
+  // 증분 동기화: 마지막으로 받은 변경 번호(rev) 이후의 변경만 받는다. (다른 사용자·기기의 변경 포함)
+  const syncing = useRef(null);
+  const sync = useCallback(async () => {
+    if (syncing.current) return syncing.current;
+    syncing.current = (async () => {
+      const st = stampRef.current;
+      const r = await api.get(`/api/records/sync${st ? `?since=${st.rev}&epoch=${encodeURIComponent(st.epoch)}` : ''}`);
+      setRecMap((prev) => {
+        const m = r.full ? new Map() : new Map(prev);
+        for (const rec of r.records) { if (rec.deletedAt) m.delete(rec.id); else m.set(rec.id, rec); }
+        return m;
+      });
+      setLinks(r.links); setFiles(r.files); setCollect(r.collect);
+      if (r.unread !== null && r.unread !== undefined) setUnread(r.unread);
+      const prev = stampRef.current; stampRef.current = r.stamp;
+      if (prev && (prev.settingsRev !== r.stamp.settingsRev || prev.usersRev !== r.stamp.usersRev)) load();
+      else if (prev && prev.reportsRev !== r.stamp.reportsRev) { try { const x = await api.get('/api/reports'); setBoot((b) => b && { ...b, reports: x.reports }); } catch { /* ignore */ } }
+    })().finally(() => { syncing.current = null; });
+    return syncing.current;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { load(); loadNotifications(); }, [load, loadNotifications]);
 
-  // 서버 변경사항 실시간 반영 (다른 탭·사용자의 변경 포함)
-  const pending = useRef(new Set()); const timer = useRef(null); const full = useRef(false);
+  // 주기적 동기화 (화면이 보일 때 10초 간격, 탭으로 돌아오면 즉시)
   useEffect(() => {
-    const es = new EventSource('/api/events');
-    const flush = () => {
-      const ids = [...pending.current]; pending.current.clear();
-      if (full.current) { full.current = false; sync(); } else if (ids.length) sync(ids); else sync([]);
-    };
-    es.addEventListener('changed', (e) => {
-      const d = JSON.parse(e.data || '{}');
-      if (d.all || d.type) full.current = true;
-      for (const id of d.ids || []) pending.current.add(id);
-      clearTimeout(timer.current); timer.current = setTimeout(flush, 250);
-    });
-    es.addEventListener('notifications', () => loadNotifications());
-    es.addEventListener('settings', () => load());
-    es.addEventListener('reports', async () => { try { const r = await api.get('/api/reports'); setBoot((b) => b && { ...b, reports: r.reports }); } catch { /* ignore */ } });
-    return () => es.close();
-  }, [sync, load, loadNotifications]);
+    const tick = () => { if (document.visibilityState === 'visible' && stampRef.current) sync().catch(() => {}); };
+    const t = setInterval(tick, 10000);
+    document.addEventListener('visibilitychange', tick);
+    window.addEventListener('focus', tick);
+    return () => { clearInterval(t); document.removeEventListener('visibilitychange', tick); window.removeEventListener('focus', tick); };
+  }, [sync]);
 
   useEffect(() => {
     const h = () => onUnauthorized?.();

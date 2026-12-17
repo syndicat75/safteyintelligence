@@ -1,18 +1,42 @@
-// AI 분석 (Anthropic Claude API). API 키는 서버 환경변수로만 관리하며 브라우저로 전달하지 않는다.
-// ANTHROPIC_API_KEY 가 없으면 AI 기능은 '미연동' 상태로 표시되고 어떤 결과도 생성하지 않는다.
-import Anthropic from '@anthropic-ai/sdk';
+// AI 분석 (OpenAI API). API 키는 서버 환경변수로만 관리하며 브라우저로 전달하지 않는다.
+// OPENAI_API_KEY 가 없으면 AI 기능은 '미연동' 상태로 표시되고 어떤 결과도 생성하지 않는다.
 import { ENTITIES, titleOf } from '../shared/schema.js';
-import { allRecords, getRecord } from './db.js';
+import { allRecords, getRecord } from './store.js';
+import { env } from './env.js';
 
-const MODEL = process.env.AI_MODEL || 'claude-opus-5-5';
-let client = null;
+const BASE = () => (env('openaiBaseUrl') || 'https://api.openai.com/v1').replace(/\/$/, '');
+// 모델을 지정하지 않으면 계정에서 사용 가능한 모델 중 아래 순서로 선택한다.
+const PREFERRED = ['gpt-5.2', 'gpt-5.1', 'gpt-5', 'gpt-5-mini', 'gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini'];
+let resolvedModel = null;
+
 export function aiStatus() {
-  const enabled = !!(process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN);
-  return { enabled, model: enabled ? MODEL : null };
+  const enabled = !!env('openaiKey');
+  return { enabled, provider: 'OpenAI', model: enabled ? (env('openaiModel') || resolvedModel || '자동 선택') : null };
 }
-function getClient() {
-  if (!client) client = new Anthropic();
-  return client;
+
+async function openai(path, body) {
+  const res = await fetch(`${BASE()}${path}`, {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: `Bearer ${env('openaiKey')}`, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(120000),
+  });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const e = new Error(`OpenAI API 오류 (HTTP ${res.status}): ${j.error?.message || '응답 없음'}`);
+    e.status = res.status === 401 ? 502 : res.status === 429 ? 429 : 502; e.expose = true; throw e;
+  }
+  return j;
+}
+
+async function chooseModel() {
+  if (env('openaiModel')) return env('openaiModel');
+  if (resolvedModel) return resolvedModel;
+  const list = await openai('/models');
+  const ids = new Set((list.data || []).map((m) => m.id));
+  resolvedModel = PREFERRED.find((m) => ids.has(m)) || [...ids].filter((id) => /^gpt-/.test(id) && !/(audio|realtime|transcribe|tts|image|search)/.test(id)).sort().pop();
+  if (!resolvedModel) { const e = new Error('사용 가능한 OpenAI 모델을 찾지 못했습니다. OPENAI_MODEL 환경변수를 지정하세요.'); e.status = 503; throw e; }
+  return resolvedModel;
 }
 
 export const AI_TASKS = {
@@ -74,7 +98,7 @@ export function retrieve(query, { type, exclude, limit = 15 } = {}) {
 
 export async function runAi({ task, recordId, question, extraText }) {
   const st = aiStatus();
-  if (!st.enabled) { const e = new Error('AI가 연동되지 않았습니다. 서버 환경변수 ANTHROPIC_API_KEY 설정이 필요합니다.'); e.status = 503; throw e; }
+  if (!st.enabled) { const e = new Error('AI가 연동되지 않았습니다. 서버 환경변수 OPENAI_API_KEY 설정이 필요합니다.'); e.status = 503; throw e; }
   const def = AI_TASKS[task];
   if (!def) { const e = new Error('알 수 없는 분석 유형'); e.status = 400; throw e; }
   const basis = [];
@@ -94,19 +118,16 @@ export async function runAi({ task, recordId, question, extraText }) {
   if (extraText) material += `## 추가 자료\n${String(extraText).slice(0, 60000)}\n\n`;
   const userText = `${def.prompt}\n${question && task !== 'qa' ? `\n추가 요청: ${question}\n` : ''}${task === 'qa' ? `\n질문: ${question}\n` : ''}\n<자료>\n${material}</자료>`;
 
-  const response = await getClient().beta.messages.create({
-    model: MODEL,
-    max_tokens: 16000,
-    thinking: { type: 'adaptive' },
-    output_config: { effort: 'medium' },
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
-    system: SYSTEM,
-    messages: [{ role: 'user', content: userText }],
+  const model = await chooseModel();
+  const response = await openai('/chat/completions', {
+    model,
+    messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: userText }],
   });
-  if (response.stop_reason === 'refusal') {
+  const choice = response.choices?.[0] || {};
+  if (choice.message?.refusal) {
     const e = new Error('AI가 이 요청에 대한 분석을 거절했습니다. 자료 내용을 확인해 주세요.'); e.status = 422; throw e;
   }
-  const output = response.content.filter((b) => b.type === 'text').map((b) => b.text).join('\n').trim();
-  return { title: `${def.label}${target ? ` — ${titleOf(target)}` : ''}`.slice(0, 200), task, output, model: response.model || MODEL, basis: [...new Set(basis)].join(', '), truncated: response.stop_reason === 'max_tokens' };
+  const output = String(choice.message?.content || '').trim();
+  if (!output) { const e = new Error('AI 응답이 비어 있습니다. 잠시 후 다시 시도하세요.'); e.status = 502; throw e; }
+  return { title: `${def.label}${target ? ` — ${titleOf(target)}` : ''}`.slice(0, 200), task, output, model: response.model || model, basis: [...new Set(basis)].join(', '), truncated: choice.finish_reason === 'length' };
 }

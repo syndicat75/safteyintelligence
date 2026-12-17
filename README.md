@@ -4,50 +4,80 @@
 정보 수집 → 중요도 분류 → 분석 → 법적 적용 검토 → 후속조치 → 콘텐츠 제작 → 월간 보고까지
 한 곳에서 관리하는 웹앱입니다. PC·태블릿·모바일에서 사용할 수 있습니다.
 
-## 실행
+운영 주소: https://safteyintelligence.vercel.app
 
-Node.js 22.13 이상이 필요합니다 (내장 SQLite `node:sqlite` 사용, 별도 DB 설치 불필요).
+## 기술 구성
+
+| 영역 | 구성 |
+|---|---|
+| 화면 | React 19 + Vite (정적 파일, `dist/`) |
+| 서버 API | Express 5 → Vercel 서버리스 함수 `api/index.js` (`/api/*`) |
+| 데이터 | Firebase **Cloud Firestore** (서버에서 Admin SDK로만 접근) |
+| 로그인 | Firebase **Authentication** (이메일/비밀번호, ID 토큰을 `Authorization: Bearer` 로 전달) |
+| 첨부파일·백업 | Firebase **Storage** (브라우저가 서버 발급 경로로 직접 업로드, 다운로드는 15분 유효 서명 URL) |
+| 정기 작업 | **Vercel Cron** — 매일 06:10(KST) `/api/cron/daily` (RSS 수집 + 알림 점검) |
+| AI 분석 | **OpenAI API** (서버에서만 호출) |
+
+서버 디스크에는 아무것도 저장하지 않습니다. 각 서버리스 인스턴스는 Firestore `meta/state` 의 변경 번호(rev)를
+확인해 변경분만 다시 읽고, 화면은 10초 간격(탭이 보일 때)으로 변경분을 동기화합니다.
+
+## Vercel 환경변수 (모두 서버 측에서 읽음)
+
+서버는 아래 이름 중 **이미 등록된 이름을 그대로** 사용합니다(왼쪽부터 우선). 어떤 이름이 인식되었는지는
+환경설정 → 외부 연동 상태(관리자) 또는 `/api/health` 에서 확인할 수 있습니다(값은 표시하지 않음).
+
+| 용도 | 인식하는 이름 |
+|---|---|
+| 서비스 계정 JSON(통째로) | `FIREBASE_SERVICE_ACCOUNT`, `FIREBASE_SERVICE_ACCOUNT_KEY`, `FIREBASE_SERVICE_ACCOUNT_JSON`, `FIREBASE_ADMIN_SDK`, `FIREBASE_ADMIN_CREDENTIALS`, `GOOGLE_APPLICATION_CREDENTIALS_JSON`, `GOOGLE_SERVICE_ACCOUNT_KEY` (JSON 또는 base64) |
+| 또는 서비스 계정 개별 값 | `FIREBASE_ADMIN_PROJECT_ID`/`FIREBASE_PROJECT_ID`, `FIREBASE_ADMIN_CLIENT_EMAIL`/`FIREBASE_CLIENT_EMAIL`, `FIREBASE_ADMIN_PRIVATE_KEY`/`FIREBASE_PRIVATE_KEY` |
+| 웹 설정(로그인·업로드용 공개값) | `VITE_FIREBASE_*` / `NEXT_PUBLIC_FIREBASE_*` / `FIREBASE_*` 의 `API_KEY`, `AUTH_DOMAIN`, `PROJECT_ID`, `STORAGE_BUCKET`, `MESSAGING_SENDER_ID`, `APP_ID`, `MEASUREMENT_ID` 또는 `FIREBASE_CONFIG`(JSON) |
+| OpenAI | `OPENAI_API_KEY` (필수), `OPENAI_MODEL` (선택 — 없으면 계정에서 사용 가능한 최신 GPT 모델 자동 선택) |
+| 정기 작업 | `CRON_SECRET` (Vercel Cron 요청 인증) |
+
+웹 설정값은 빌드 시점이 아니라 실행 시점에 `/api/config` 로 전달되므로 접두사(`VITE_` 등)와 관계없이 동작합니다.
+
+## Firebase 프로젝트 준비 (콘솔에서 1회)
+
+1. Authentication → 로그인 방법 → **이메일/비밀번호** 사용 설정
+2. Firestore Database 생성 (네이티브 모드)
+3. Storage 버킷 생성 (요금제에 따라 Blaze 필요할 수 있음)
+4. 보안 규칙: 최초 관리자 설정 시 서버가 자동 배포합니다. 실패하면 환경설정 → 외부 연동 상태 → '보안 규칙 다시 배포'
+   또는 `npm run rules:write` 후 Firebase CLI로 `firestore.rules`, `storage.rules` 를 배포하세요.
+
+배포 후 사이트에 처음 접속하면 관리자 계정(이메일) 생성 화면이 나타납니다.
+
+## 로컬 개발·테스트 (Firebase 에뮬레이터)
 
 ```bash
 npm install
 ```
 
 ```bash
-npm run build
+npx firebase-tools emulators:start --only auth,firestore,storage --project demo-safety
 ```
 
 ```bash
-npm start
+npm test
 ```
 
-브라우저에서 `http://localhost:3000` 접속 → 최초 화면에서 관리자 계정을 만듭니다.
-개발 모드(화면 자동 갱신)는 `npm run dev`, API 테스트는 `npm test` 입니다.
+`npm test` 는 에뮬레이터에 연결해 로그인·권한·CRUD·첨부파일·보안 규칙·백업/복원·Cron 인증 등 17개 시나리오를 검증합니다.
+화면까지 로컬에서 실행하려면 에뮬레이터 환경변수(`FIRESTORE_EMULATOR_HOST` 등, `test/api.test.js` 참고)를 지정하고
+`npm run build && npm start` 후 `http://localhost:3000` 에 접속합니다.
 
-## 환경변수 (서버 측에서만 사용)
+## 보안·권한
 
-| 변수 | 설명 | 기본값 |
-|---|---|---|
-| `PORT` | 서버 포트 | `3000` |
-| `DATA_DIR` | DB·첨부파일 저장 폴더 (영구 디스크에 두어야 함) | `./data` |
-| `DB_FILE` | DB 파일 경로 | `DATA_DIR/safety.db` |
-| `ANTHROPIC_API_KEY` | 설정 시 AI 보조 분석 활성화 (브라우저에 전달되지 않음) | 없음 → AI 미연동 |
-| `AI_MODEL` | AI 모델 ID | `claude-opus-5-5` |
-| `COOKIE_SECURE` | HTTPS 운영 시 `1` | 미설정 |
-| `TRUST_PROXY` | 리버스 프록시 뒤에서 운영 시 `1` | 미설정 |
-| `ALLOWED_ORIGINS` | 추가 허용 Origin (쉼표 구분) | 없음 |
-| `MAX_UPLOAD_MB` | 첨부파일 최대 크기 | `50` |
-
-## 데이터와 보안
-
-- 모든 자료는 서버의 SQLite DB와 `DATA_DIR/files`에 영구 저장됩니다. 서버리스 환경이 아닌, 디스크가 유지되는 서버(VM, 컨테이너+볼륨 등)에 배포하세요.
-- 로그인(세션 쿠키, scrypt 비밀번호 해시), 권한(관리자/일반/조회 전용), 변경이력, 휴지통, 백업·복원(환경설정 → 데이터·백업)을 제공합니다.
-- 삭제는 휴지통으로 이동하며, 확정된 월간 보고서는 스냅샷으로 고정되어 수정할 수 없습니다.
+- 업무 데이터(Firestore)는 브라우저에서 직접 읽고 쓸 수 없고(보안 규칙으로 차단), 서버 API가 로그인·권한을 확인한 뒤 처리합니다.
+- 권한: 관리자(전체+환경설정·사용자·백업) / 일반 사용자(등록·수정·삭제) / 조회 전용(열람만). 권한은 Firestore `users` 문서와 Auth 커스텀 클레임에 함께 저장됩니다.
+- Storage: `files/{자료ID}/{파일ID}` 경로에만 일반 사용자 이상이 새로 업로드(50MB 이하, 덮어쓰기·삭제 불가). `backups/` 는 관리자 전용.
+- 사용 중지된 사용자는 Auth 계정 비활성 + 토큰 폐기 + 서버 차단.
+- API 키·서비스 계정 키는 서버에서만 사용하며 브라우저로 전달되지 않습니다.
 
 ## 제한사항 (실제 동작 범위)
 
-- **자동 수집**: 정보 수집처에 RSS/Atom 피드 URL을 입력한 경우에만 서버가 주기적으로 수집합니다 (신규·변경 감지, 중복 제거, 임시보관함 → 담당자 검토 후 정식 등록). 피드가 없는 기관 사이트는 수집하지 않으며 기본 수집처는 '수동'으로 등록되어 있습니다.
-- **AI 분석**: `ANTHROPIC_API_KEY` 가 설정된 경우에만 동작합니다. 결과는 'AI 생성'으로 구분 표시되며 담당자가 확정해야 본문에 반영됩니다. 거절 응답 시 서버 측 대체 모델(fallback)로 재시도하도록 설정되어 있습니다.
-- **알림**: 시스템 내 알림센터에만 표시합니다. 이메일·문자 발송, 외부 게시 기능은 없습니다.
+- **자동 수집**: 정보 수집처에 RSS/Atom 피드 URL을 입력한 경우에만 수집합니다. Vercel Hobby 요금제의 Cron은 하루 1회만 실행되므로 매일 06:10(KST)에 수집하며, 수집처 화면의 '지금 수집'으로 언제든 수동 실행할 수 있습니다. 피드가 없는 기관 사이트는 수집하지 않습니다.
+- **AI 분석**: `OPENAI_API_KEY` 가 설정된 경우에만 동작합니다. 결과는 'AI 생성'으로 구분 표시되며 담당자가 확정해야 본문에 반영됩니다. 미연동 상태에서는 어떤 AI 결과도 만들지 않습니다.
+- **알림**: 시스템 내 알림센터에만 표시합니다(화면 접속 시 10분 간격 + 매일 Cron 점검). 이메일·문자 발송, 외부 게시 기능은 없습니다.
 - **PDF**: 월간 보고서는 브라우저 인쇄 기능(A4)으로 PDF 저장합니다.
+- **엑셀 가져오기**: 서버리스 요청 크기 제한으로 4MB 이하 파일만 가능합니다.
 - **예시 데이터**: 최초 설정 시 선택한 경우 생성되며 모두 `[DEMO]` 로 표시되는 가상 자료입니다. 실제 데이터가 등록되면 집계에서 자동 제외되고, 환경설정에서 일괄 삭제할 수 있습니다.
 - 법령 조문·시행일·심사기준은 시스템이 생성하지 않습니다. 반드시 공식 출처(국가법령정보센터, 고용노동부, 안전보건공단 등)에서 확인해 등록하세요.
