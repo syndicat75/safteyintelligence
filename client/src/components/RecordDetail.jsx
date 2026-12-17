@@ -1,0 +1,302 @@
+import React, { useEffect, useState } from 'react';
+import { ENTITIES, OPT, titleOf, fmtDate, fmtDateTime, isOverdue, taskProgress, checklistRate, kstToday, dday, entityPath } from '../util.js';
+import { useStore, navigate, useRoute, setQuery } from '../store.jsx';
+import { api } from '../api.js';
+import { Badge, DemoBadge, Empty, Modal, Progress, Star, Tabs, Link } from './ui.jsx';
+import { CellValue } from './RecordList.jsx';
+import { Attachments, HistoryPanel, LinkPicker, LinkedList, DiffView, AiPanel, AiResult } from './Panels.jsx';
+import ChecklistRunner from './ChecklistRunner.jsx';
+import { SubtaskEditor } from './RecordForm.jsx';
+
+const AI_TASKS_BY_TYPE = {
+  info: ['summarize', 'legal', 'applicability', 'tasks', 'ra', 'edu', 'creative', 'similar'],
+  law_change: ['diff', 'legal', 'applicability', 'tasks', 'ra', 'edu'],
+  incident: ['prevention', 'similar', 'ra', 'edu', 'creative', 'tasks'],
+  ra: ['summarize', 'ra', 'tasks'],
+  cert: ['tasks', 'summarize'],
+  content: ['creative', 'edu'],
+  task: ['tasks', 'summarize'],
+  doc: ['summarize', 'legal'],
+  law: ['summarize'],
+};
+const QUICK_STATUS = { info: ['reviewStatus', 'applicability', 'followupStatus', 'contentStatus'], law_change: ['reviewStatus', 'applicability'], task: ['status'], content: ['status'], cert: ['status'], incident: ['causeStatus'], inbox: ['status'], ai: ['status'] };
+const FOLLOWUP_FROM = ['info', 'law_change', 'incident', 'ra', 'cert', 'law', 'content', 'checklist'];
+const CONTENT_FROM = ['info', 'law_change', 'incident', 'ra'];
+
+function QuickMemo({ rec, onClose }) {
+  const store = useStore();
+  const [t, setT] = useState('');
+  const field = ENTITIES[rec.type].fields.find((f) => f.key === 'memo') ? 'memo' : null;
+  async function save() {
+    if (!t.trim() || !field) return;
+    const stamp = `[${fmtDateTime(new Date().toISOString())} ${store.user.name}]`;
+    const cur = rec.data[field] || '';
+    try { const r = await api.patch(`/api/records/${rec.id}`, { data: { [field]: `${cur}${cur ? '\n' : ''}${stamp} ${t.trim()}` } }); store.patchRecord(r.record); store.toast('메모가 추가되었습니다.'); onClose(); } catch (e) { store.toast(e.message, 'error'); }
+  }
+  return (
+    <Modal title="메모 추가" onClose={onClose} size="sm" footer={<><button className="btn" onClick={onClose}>취소</button><button className="btn primary" onClick={save}>추가</button></>}>
+      <textarea className="input" rows={5} autoFocus value={t} onChange={(e) => setT(e.target.value)} placeholder="작성 일시와 작성자가 자동 기록됩니다." />
+    </Modal>
+  );
+}
+
+function FlagChecklistModal({ rec, onClose }) {
+  const store = useStore();
+  const linked = new Set(store.linkedIds(rec.id));
+  const lists = store.list('checklist').filter((c) => !c.data.isTemplate).sort((a, b) => (linked.has(b.id) ? 1 : 0) - (linked.has(a.id) ? 1 : 0));
+  const [sel, setSel] = useState({});
+  async function apply() {
+    const byList = {};
+    for (const k of Object.keys(sel)) if (sel[k]) { const [cid, iid] = k.split(':'); (byList[cid] ||= new Set()).add(iid); }
+    try {
+      for (const [cid, iids] of Object.entries(byList)) {
+        const c = store.get(Number(cid));
+        const items = c.data.items.map((i) => (iids.has(i.id) ? { ...i, reviewFlag: true, memo: `${i.memo ? i.memo + '\n' : ''}[검토 필요] ${rec.code} ${titleOf(rec)} 변경 반영 검토` } : i));
+        const r = await api.patch(`/api/records/${cid}`, { data: { items } }); store.patchRecord(r.record);
+        if (!linked.has(Number(cid))) await api.post('/api/links', { a: rec.id, b: Number(cid) });
+      }
+      await store.sync([rec.id]);
+      store.toast('선택한 체크리스트 항목에 검토 필요 표시를 했습니다.'); onClose();
+    } catch (e) { store.toast(e.message, 'error'); }
+  }
+  return (
+    <Modal title="관련 체크리스트에 '검토 필요' 표시" onClose={onClose} size="lg" footer={<><button className="btn" onClick={onClose}>취소</button><button className="btn primary" onClick={apply}>표시</button></>}>
+      <p className="small muted" style={{ marginTop: 0 }}>법령·심사기준 변경으로 다시 확인해야 할 항목을 선택하세요. 선택한 체크리스트는 이 자료와 자동 연결됩니다.</p>
+      {!lists.length && <Empty>체크리스트가 없습니다.</Empty>}
+      {lists.map((c) => (
+        <div key={c.id} className="card card-b mb-8">
+          <div className="row between"><b><DemoBadge rec={c} /> {c.data.title}</b>{linked.has(c.id) && <Badge cls="blue">연결됨</Badge>}</div>
+          {(c.data.items || []).map((i) => <label key={i.id} className="check small" style={{ display: 'flex', margin: '4px 0' }}><input type="checkbox" checked={!!sel[`${c.id}:${i.id}`]} onChange={(e) => setSel((s) => ({ ...s, [`${c.id}:${i.id}`]: e.target.checked }))} />{i.name} {i.reviewFlag && <Badge cls="orange">이미 표시</Badge>}</label>)}
+        </div>
+      ))}
+    </Modal>
+  );
+}
+
+function SourcePanel({ rec }) {
+  const store = useStore();
+  const [logs, setLogs] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const st = store.collect.find((c) => c.id === rec.id) || {};
+  const load = () => api.get(`/api/collect/logs?sourceId=${rec.id}`).then((r) => setLogs(r.logs)).catch(() => {});
+  useEffect(() => { load(); }, [rec.id]); // eslint-disable-line
+  async function run() {
+    setBusy(true);
+    const r = await api.post(`/api/sources/${rec.id}/collect`).catch((e) => ({ ok: false, error: e.message }));
+    setBusy(false); load(); store.sync();
+    store.toast(r.ok ? `수집 완료: ${r.total}건 확인, 신규 ${r.added}건, 변경 ${r.changed}건 → 임시보관함` : `수집 실패: ${r.error}`, r.ok ? 'ok' : 'error');
+  }
+  const auto = rec.data.method === 'RSS/Atom 자동' && rec.data.feedUrl;
+  return (
+    <div className="card mb-16">
+      <div className="card-h"><h2>수집 상태</h2>{store.canEdit && <button className="btn sm primary" disabled={busy || !rec.data.feedUrl} onClick={run}>{busy ? '수집 중…' : '지금 수집'}</button>}</div>
+      <div className="card-b">
+        {!auto && <div className="notice warn mb-8">이 수집처는 {rec.data.feedUrl ? '수동 수집으로 설정되어 있어 자동 수집이 실행되지 않습니다.' : 'RSS/Atom 피드 URL이 없어 자동 수집이 동작하지 않습니다. 기관 홈페이지에서 직접 확인한 후 [정보 등록]으로 수동 등록하세요.'}</div>}
+        <div className="stat-strip"><span>마지막 수집 성공<b>{st.lastSuccessAt ? fmtDateTime(st.lastSuccessAt) : '없음'}</b></span><span>마지막 시도<b>{st.lastAttemptAt ? fmtDateTime(st.lastAttemptAt) : '없음'}</b></span><span>결과<b>{st.lastOk == null ? '-' : st.lastOk ? '성공' : '실패'}</b></span></div>
+        {logs.length > 0 && <table className="tbl compact mt-16"><thead><tr><th>일시</th><th>결과</th><th>신규</th><th>변경</th><th>메시지</th></tr></thead><tbody>{logs.slice(0, 20).map((l) => <tr key={l.id}><td className="nowrap small">{fmtDateTime(l.at)}</td><td>{l.ok ? <Badge cls="green">성공</Badge> : <Badge cls="red">실패</Badge>}</td><td>{l.new_count}</td><td>{l.changed_count}</td><td className="small">{l.message}</td></tr>)}</tbody></table>}
+      </div>
+    </div>
+  );
+}
+
+function CertPanel({ rec }) {
+  const store = useStore();
+  const chk = rec.data.checklistId ? store.get(rec.data.checklistId) : null;
+  const rate = chk ? checklistRate(chk.data.items) : null;
+  const today = kstToday();
+  return (
+    <div className="grid g3 mb-16">
+      <div className="card card-b"><div className="small muted">내부 준비율 (체크리스트 완료 기준)</div><div style={{ fontSize: 26, fontWeight: 800 }}>{rate === null ? '-' : `${rate}%`}</div>{chk ? <Link to={`/checklists/${chk.id}`}>{chk.data.title} 점검하기 →</Link> : <span className="small muted">대비 체크리스트를 연결하세요(수정 화면).</span>}<div className="help">공식 심사점수와 무관한 내부 준비 지표입니다.</div></div>
+      <div className="card card-b"><div className="small muted">공식 심사점수 (기관 통보)</div><div style={{ fontSize: 26, fontWeight: 800 }}>{rec.data.officialScore || '미통보'}</div><div className="help">심사기관의 공식 통보 결과만 입력합니다.</div></div>
+      <div className="card card-b"><div className="small muted">주요 일정</div>
+        <div>심사 예정일: <b>{fmtDate(rec.data.auditAt) || '-'}</b> {rec.data.auditAt && rec.data.auditAt >= today && <Badge cls="orange">{dday(rec.data.auditAt)}</Badge>}</div>
+        <div>유효기간 만료: <b>{fmtDate(rec.data.validUntil) || '-'}</b> {rec.data.validUntil && <Badge cls={rec.data.validUntil < today ? 'red' : 'orange'}>{dday(rec.data.validUntil)}</Badge>}</div></div>
+    </div>
+  );
+}
+
+function LawVersions({ rec }) {
+  const store = useStore();
+  const lawId = rec.type === 'law' ? rec.id : rec.data.lawId;
+  const versions = store.list('law_change').filter((c) => lawId && c.data.lawId === lawId).sort((a, b) => (b.data.promulgatedAt || b.createdAt).localeCompare(a.data.promulgatedAt || a.createdAt));
+  if (!lawId) return <Empty>대상 법령·지침이 지정되지 않아 버전 이력을 표시할 수 없습니다.</Empty>;
+  return (
+    <table className="tbl"><thead><tr><th>개정사항</th><th>개정 유형</th><th>공포일</th><th>시행일</th><th>사내 적용일</th><th /></tr></thead>
+      <tbody>{versions.map((v) => (
+        <tr key={v.id} className={v.id === rec.id ? 'sel' : ''}><td><Link to={`/changes/${v.id}`}><DemoBadge rec={v} /> {v.data.title}</Link><div className="small muted">{v.data.promulgationNo} {v.data.articles}</div></td><td><Badge v={v.data.changeType} cls="outline" /></td><td>{fmtDate(v.data.promulgatedAt)}</td><td>{fmtDate(v.data.effectiveAt)}</td><td>{fmtDate(v.data.companyApplyAt)}</td>
+          <td><Link className="btn xs" to={`/changes/compare?a=${v.id}`}>비교</Link></td></tr>))}</tbody></table>
+  );
+}
+
+function TaskSubtasks({ rec }) {
+  const store = useStore();
+  const [v, setV] = useState(rec.data.subtasks || []);
+  const [state, setState] = useState('');
+  const first = React.useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    setState('저장 대기…');
+    const t = setTimeout(async () => {
+      try { const r = await api.patch(`/api/records/${rec.id}`, { data: { subtasks: v } }); store.patchRecord(r.record); setState('자동 저장됨'); } catch (e) { setState('저장 실패: ' + e.message); }
+    }, 700);
+    return () => clearTimeout(t);
+  }, [v]); // eslint-disable-line
+  return <><SubtaskEditor value={v} onChange={setV} /><div className="small muted mt-8">{state}</div></>;
+}
+
+function InfoBlock({ rec, fields }) {
+  const short = fields.filter((f) => f.type !== 'textarea' && f.type !== 'subtasks' && f.type !== 'checkitems');
+  const long = fields.filter((f) => f.type === 'textarea');
+  return (
+    <div>
+      {short.length > 0 && (
+        <div className="kv mb-16">
+          {short.map((f) => <React.Fragment key={f.key}><div className="k">{f.label}</div><div>{f.type === 'url' && rec.data[f.key] ? <a href={rec.data[f.key]} target="_blank" rel="noopener noreferrer">{rec.data[f.key]} ↗</a> : <CellValue rec={rec} f={f} />}</div></React.Fragment>)}
+        </div>
+      )}
+      {long.map((f) => <div key={f.key} className="field-block"><div className="k">{f.label}</div><div className="v">{rec.data[f.key] || <span className="muted">입력되지 않음</span>}</div></div>)}
+    </div>
+  );
+}
+
+export default function RecordDetail({ id }) {
+  const store = useStore();
+  const { query } = useRoute();
+  const rec = store.get(id);
+  const [modal, setModal] = useState(null);
+  const tab = query.tab || 'basic';
+  const setTab = (t) => setQuery({ tab: t === 'basic' ? '' : t });
+
+  if (!rec) return <div className="card"><Empty icon="🔍">자료를 찾을 수 없습니다. 삭제되었거나 권한이 없을 수 있습니다. <div className="mt-8"><button className="btn" onClick={() => history.back()}>뒤로</button></div></Empty></div>;
+  const ent = ENTITIES[rec.type];
+  const fields = ent.fields.filter((f) => !f.hidden && (!f.showIf || Object.entries(f.showIf).every(([k, v]) => rec.data[k] === v)));
+  const basicFields = fields.filter((f) => f.tab !== 'analysis');
+  const analysisFields = fields.filter((f) => f.tab === 'analysis');
+  const tasks = store.linked(rec.id, 'task');
+  const contents = store.linked(rec.id, 'content');
+  const all = store.linked(rec.id).filter((r) => r.type !== 'ai');
+  const files = store.filesOf(rec.id);
+  const aiTasks = AI_TASKS_BY_TYPE[rec.type];
+  const hasAnalysis = analysisFields.length > 0 || rec.type === 'law_change';
+
+  const tabs = [
+    { key: 'basic', label: rec.type === 'checklist' ? '점검 항목' : '기본정보' },
+    ...(rec.type === 'checklist' ? [{ key: 'info', label: '기본정보' }] : []),
+    ...(hasAnalysis ? [{ key: 'analysis', label: rec.type === 'law_change' ? '개정 비교·분석' : '분석내용' }] : []),
+    ...(['law_change', 'law'].includes(rec.type) ? [{ key: 'versions', label: '버전 이력' }] : []),
+    ...(rec.type !== 'task' ? [{ key: 'tasks', label: '관련 업무', count: tasks.length }] : []),
+    ...(rec.type !== 'content' ? [{ key: 'contents', label: '콘텐츠', count: contents.length }] : []),
+    { key: 'links', label: '연결 자료', count: all.length },
+    { key: 'files', label: '첨부자료', count: files.length },
+    { key: 'history', label: '변경이력' },
+    ...(aiTasks ? [{ key: 'ai', label: 'AI 분석', count: store.linked(rec.id, 'ai').length || undefined }] : []),
+  ];
+
+  async function patch(data, msg = '변경되었습니다.') {
+    try { const r = await api.patch(`/api/records/${rec.id}`, { data }); store.patchRecord(r.record); store.toast(msg); } catch (e) { store.toast(e.message, 'error'); }
+  }
+  async function remove() {
+    if (!(await store.confirm(`'${titleOf(rec)}'을(를) 삭제하시겠습니까?\n삭제된 자료는 환경설정 > 휴지통에서 복구할 수 있습니다.`, { danger: true, ok: '삭제' }))) return;
+    try { await api.del(`/api/records/${rec.id}`); store.toast('삭제되었습니다.'); await store.sync([rec.id]); navigate(`/${ent.path}`); } catch (e) { store.toast(e.message, 'error'); }
+  }
+  async function duplicate() {
+    try { const r = await api.post(`/api/records/${rec.id}/duplicate`, {}); store.patchRecord(r.record); await store.sync([r.record.id, rec.id]); store.toast('복제되었습니다.'); navigate(`/${ent.path}/${r.record.id}`); } catch (e) { store.toast(e.message, 'error'); }
+  }
+  async function fromTemplate() {
+    try { const r = await api.post(`/api/records/${rec.id}/duplicate`, { fromTemplate: true }); await store.sync(); store.toast('템플릿으로 새 체크리스트를 만들었습니다.'); navigate(`/checklists/${r.record.id}`); } catch (e) { store.toast(e.message, 'error'); }
+  }
+  async function acceptInbox() {
+    try { const r = await api.post(`/api/inbox/${rec.id}/accept`, {}); await store.sync(); store.toast('정식 정보로 등록되었습니다. 내용을 검토·보완하세요.'); navigate(`/info/${r.record.id}`); } catch (e) { store.toast(e.message, 'error'); }
+  }
+  const newTask = () => store.openForm({ type: 'task', links: [rec.id], defaults: { title: `[후속조치] ${titleOf(rec)}`.slice(0, 200), priority: rec.data.priority || '일반', industries: rec.data.industries || [], relatedLaw: rec.type === 'law_change' ? `${store.get(rec.data.lawId)?.data.name || ''} ${rec.data.articles || ''}`.trim() : rec.type === 'law' ? rec.data.name : '', taskType: rec.type === 'law_change' ? '법령 적용 검토' : rec.type === 'cert' ? '재인정심사 준비' : rec.type === 'incident' ? '현장 적용 검토' : '추가 정보 조사', status: '미착수', startAt: kstToday(), memo: `근거: ${rec.code} ${titleOf(rec)}` } });
+  const newContent = () => store.openForm({ type: 'content', links: [rec.id], defaults: { title: titleOf(rec).replace(/^\[DEMO\]\s*/, ''), industries: rec.data.industries || [], status: '주제 발굴', priority: rec.data.priority || '일반', laws: rec.type === 'law_change' ? rec.data.articles || '' : rec.data.laws || '', purpose: rec.type === 'incident' ? `유사 재해 예방: ${rec.data.accidentType || ''}` : rec.type === 'law_change' ? '법령 변경사항 안내·교육' : '' } });
+
+  const overdue = isOverdue(rec);
+  return (
+    <div>
+      <div className="page-head">
+        <div className="grow">
+          <div className="crumb"><Link to={`/${ent.path}`}>{ent.label}</Link> › {rec.code}</div>
+          <h1 className="row" style={{ gap: 8 }}><DemoBadge rec={rec} />{titleOf(rec)}</h1>
+          <div className="row mt-8" style={{ gap: 6 }}>
+            {rec.data.priority && <Badge v={rec.data.priority} />}
+            {(rec.data.infoTypes || []).map((t) => <span key={t} className="badge outline">{t}</span>)}
+            {rec.data.contentType && <span className="badge outline">{rec.data.contentType}</span>}
+            {rec.data.taskType && <span className="badge outline">{rec.data.taskType}</span>}
+            {overdue && <Badge cls="red">기한 초과</Badge>}
+            {rec.data.isTemplate && <Badge cls="indigo">템플릿</Badge>}
+            {rec.data.changed && <Badge cls="orange">원문 변경 감지</Badge>}
+            <span className="small muted">등록 {fmtDateTime(rec.createdAt)} {store.userName(rec.createdBy)} · 수정 {fmtDateTime(rec.updatedAt)} {store.userName(rec.updatedBy)}</span>
+          </div>
+        </div>
+        <div className="row">
+          {ent.fields.some((f) => f.key === 'favorite') && <Star on={rec.data.favorite} onClick={() => patch({ favorite: !rec.data.favorite }, rec.data.favorite ? '즐겨찾기 해제' : '즐겨찾기에 추가했습니다.')} />}
+          {rec.data.url && <a className="btn" href={rec.data.url} target="_blank" rel="noopener noreferrer">원문 바로가기 ↗</a>}
+          {store.canEdit && <>
+            {rec.type === 'inbox' && rec.data.status !== '정식 등록' && <><button className="btn primary" onClick={acceptInbox}>검토 후 정식 등록</button><button className="btn" onClick={() => patch({ status: '제외' }, '제외 처리했습니다.')}>제외</button></>}
+            {rec.type === 'checklist' && rec.data.isTemplate && <button className="btn primary" onClick={fromTemplate}>이 템플릿으로 새 체크리스트</button>}
+            {ent.fields.some((f) => f.key === 'memo') && <button className="btn" onClick={() => setModal('memo')}>메모 추가</button>}
+            {rec.type !== 'ai' && <button className="btn" onClick={() => store.openForm({ type: rec.type, record: rec })}>수정</button>}
+            {rec.type !== 'ai' && rec.type !== 'inbox' && <button className="btn" onClick={duplicate}>복제</button>}
+            <button className="btn danger" onClick={remove}>삭제</button>
+          </>}
+        </div>
+      </div>
+
+      {rec.demo && <div className="notice demo mb-16">이 자료는 시스템 사용법 안내용 <b>예시(DEMO) 데이터</b>로, 실제 법령·재해사례·정책 정보가 아닙니다. 환경설정에서 일괄 삭제할 수 있습니다.</div>}
+      {rec.type === 'incident' && rec.data.causeStatus && rec.data.causeStatus !== '확정' && <div className="notice warn mb-16">사고 원인이 공식적으로 확정되지 않았습니다 (<b>{rec.data.causeStatus}</b>). 원인·대책 내용은 추정 또는 조사 중 정보입니다.</div>}
+
+      {store.canEdit && (QUICK_STATUS[rec.type] || FOLLOWUP_FROM.includes(rec.type)) && (
+        <div className="card card-b mb-16 row" style={{ gap: 12 }}>
+          {(QUICK_STATUS[rec.type] || []).map((k) => {
+            const f = ent.fields.find((x) => x.key === k);
+            return <label key={k} className="row small" style={{ gap: 6 }}><b>{f.label}</b><select className="input sm" style={{ width: 'auto' }} value={rec.data[k] || ''} onChange={(e) => patch({ [k]: e.target.value, ...(k === 'reviewStatus' && e.target.value === '검토 완료' && !rec.data.reviewedAt ? { reviewedAt: kstToday() } : {}), ...(rec.type === 'task' && e.target.value === '완료' && !rec.data.doneAt ? { doneAt: kstToday() } : {}) })}><option value="">-</option>{OPT[f.options].map((o) => <option key={o}>{o}</option>)}</select></label>;
+          })}
+          <div className="grow" />
+          {FOLLOWUP_FROM.includes(rec.type) && <button className="btn sm" onClick={newTask}>+ 후속조치 업무 등록</button>}
+          {CONTENT_FROM.includes(rec.type) && <button className="btn sm" onClick={newContent}>+ 콘텐츠 제작 과제 등록</button>}
+          {['law_change', 'ra', 'info'].includes(rec.type) && <button className="btn sm" onClick={() => setModal('flag')}>체크리스트 검토 필요 표시</button>}
+          <button className="btn sm" onClick={() => setModal('link')}>관련 자료 연결</button>
+        </div>
+      )}
+
+      {rec.type === 'cert' && <CertPanel rec={rec} />}
+      {rec.type === 'source' && <SourcePanel rec={rec} />}
+      {rec.type === 'task' && (
+        <div className="card card-b mb-16">
+          <div className="row between"><b>진행률</b>{rec.data.dueAt && <span className="small">완료 예정 {fmtDate(rec.data.dueAt)} <Badge cls={overdue ? 'red' : 'gray'}>{dday(rec.data.dueAt)}</Badge></span>}</div>
+          <div className="mt-8"><Progress value={taskProgress(rec.data)} cls={rec.data.status === '완료' ? 'green' : overdue ? 'orange' : ''} /></div>
+          <div className="mt-16"><div className="label">세부 업무 체크리스트 {rec.data.subtasks?.length ? '(완료 비율로 진행률 자동 계산)' : ''}</div>
+            {store.canEdit ? <TaskSubtasks rec={rec} /> : (rec.data.subtasks || []).map((s, i) => <div key={i}>{s.done ? '☑' : '☐'} {s.text}</div>)}</div>
+        </div>
+      )}
+      {rec.type === 'ai' && <AiResult rec={rec} target={store.get(rec.data.targetId)} />}
+
+      <div className="card">
+        <Tabs tabs={tabs} value={tab} onChange={setTab} />
+        <div className="card-b">
+          {tab === 'basic' && (rec.type === 'checklist' ? <ChecklistRunner rec={rec} /> : <InfoBlock rec={rec} fields={rec.type === 'task' ? basicFields.filter((f) => f.type !== 'subtasks') : basicFields} />)}
+          {tab === 'info' && <InfoBlock rec={rec} fields={basicFields} />}
+          {tab === 'analysis' && <>
+            {rec.type === 'law_change' && <div className="mb-16"><DiffView before={rec.data.before} after={rec.data.after} /></div>}
+            <InfoBlock rec={rec} fields={analysisFields} />
+          </>}
+          {tab === 'versions' && <LawVersions rec={rec} />}
+          {tab === 'tasks' && <>{store.canEdit && <div className="row mb-8"><button className="btn sm primary" onClick={newTask}>+ 후속조치 업무 등록</button><button className="btn sm" onClick={() => setModal('link-task')}>기존 업무 연결</button></div>}<LinkedList rec={rec} type="task" emptyText="연결된 업무·후속조치가 없습니다." /></>}
+          {tab === 'contents' && <>{store.canEdit && <div className="row mb-8"><button className="btn sm primary" onClick={newContent}>+ 콘텐츠 제작 과제 등록</button><button className="btn sm" onClick={() => setModal('link-content')}>기존 콘텐츠 연결</button></div>}<LinkedList rec={rec} type="content" emptyText="연결된 콘텐츠 제작 과제가 없습니다. 하나의 정보로 교육자료·포스터·웹툰·TBM 등 여러 콘텐츠를 만들 수 있습니다." /></>}
+          {tab === 'links' && <>{store.canEdit && <div className="row mb-8"><button className="btn sm" onClick={() => setModal('link')}>+ 관련 자료 연결</button></div>}<LinkedList rec={rec} /></>}
+          {tab === 'files' && <Attachments rec={rec} />}
+          {tab === 'history' && <HistoryPanel rec={rec} />}
+          {tab === 'ai' && <AiPanel rec={rec} tasks={aiTasks} />}
+        </div>
+      </div>
+      {modal === 'memo' && <QuickMemo rec={rec} onClose={() => setModal(null)} />}
+      {modal === 'flag' && <FlagChecklistModal rec={rec} onClose={() => setModal(null)} />}
+      {modal === 'link' && <LinkPicker rec={rec} onClose={() => setModal(null)} />}
+      {modal === 'link-task' && <LinkPicker rec={rec} types={['task']} onClose={() => setModal(null)} />}
+      {modal === 'link-content' && <LinkPicker rec={rec} types={['content']} onClose={() => setModal(null)} />}
+    </div>
+  );
+}
+
+export { entityPath };

@@ -1,0 +1,220 @@
+import React, { useEffect, useState } from 'react';
+import { useStore, useRoute, setQuery } from '../store.jsx';
+import { api } from '../api.js';
+import { ENTITIES, titleOf, fmtDateTime, download, kstToday, OPT } from '../util.js';
+import { PageHead, Tabs, Badge, Empty, DemoBadge, Modal } from '../components/ui.jsx';
+import RecordList from '../components/RecordList.jsx';
+
+function General() {
+  const store = useStore();
+  const [s, setS] = useState(store.settings);
+  const save = async (patch) => { try { await api.put('/api/settings', patch); await store.reload(); store.toast('저장되었습니다.'); } catch (e) { store.toast(e.message, 'error'); } };
+  return (
+    <div className="col gap-16" style={{ maxWidth: 720 }}>
+      <div><label className="label">조직(회사)명</label><div className="row"><input className="input grow" value={s.orgName || ''} disabled={!store.isAdmin} onChange={(e) => setS({ ...s, orgName: e.target.value })} />{store.isAdmin && <button className="btn" onClick={() => save({ orgName: s.orgName })}>저장</button>}</div></div>
+      <div><label className="label">대시보드·보고서 집계 범위 (기본값)</label>
+        <select className="input" value={s.statsScope} disabled={!store.isAdmin} onChange={(e) => { setS({ ...s, statsScope: e.target.value }); save({ statsScope: e.target.value }); }}>
+          <option value="auto">자동 — 실제 데이터가 등록되면 예시(DEMO) 데이터 제외</option><option value="real">항상 실제 데이터만</option><option value="all">예시 포함 전체</option>
+        </select>
+        <div className="help">현재 적용: {store.scope === 'real' ? '실제 데이터만' : store.scope === 'all' ? '예시 포함 전체' : '예시 데이터만'} (대시보드에서 개인별로 임시 변경 가능)</div></div>
+      <div><label className="label">화면 테마</label><ThemeSwitch /></div>
+    </div>
+  );
+}
+export function ThemeSwitch() {
+  const [t, setT] = useState(localStorage.getItem('si:theme') || 'system');
+  const apply = (v) => { setT(v); localStorage.setItem('si:theme', v); window.dispatchEvent(new Event('si:theme')); };
+  return <div className="btn-group">{[['system', '시스템 설정'], ['light', '라이트'], ['dark', '다크']].map(([k, l]) => <button key={k} className={`btn sm ${t === k ? 'on' : ''}`} onClick={() => apply(k)}>{l}</button>)}</div>;
+}
+
+function Alerts() {
+  const store = useStore();
+  const [days, setDays] = useState((store.settings.alertDays || []).join(', '));
+  const [un, setUn] = useState(store.settings.unreviewedDays);
+  const [rd, setRd] = useState(store.settings.reportDay);
+  const [col, setCol] = useState(store.settings.collectorEnabled);
+  async function save() {
+    const arr = days.split(/[,\s]+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0 && n <= 365);
+    try { await api.put('/api/settings', { alertDays: [...new Set(arr)].sort((a, b) => b - a), unreviewedDays: Number(un) || 3, reportDay: Math.min(28, Math.max(1, Number(rd) || 5)), collectorEnabled: !!col }); await store.reload(); store.toast('알림 기준이 저장되었습니다.'); } catch (e) { store.toast(e.message, 'error'); }
+  }
+  return (
+    <div className="col gap-16" style={{ maxWidth: 720 }}>
+      <div><label className="label">일정 임박 알림 기준 (며칠 전, 쉼표로 구분)</label><input className="input" value={days} onChange={(e) => setDays(e.target.value)} disabled={!store.isAdmin} /><div className="help">예: 30, 14, 7, 1 → 법령 시행일·심사 예정일·유효기간 만료·콘텐츠 완료 예정일 기준으로 각 시점에 1회씩 알림</div></div>
+      <div><label className="label">검토 미완료 알림 (등록 후 경과 일수)</label><input type="number" className="input" value={un} onChange={(e) => setUn(e.target.value)} disabled={!store.isAdmin} /></div>
+      <div><label className="label">월간 보고서 작성 기준일 (매월)</label><input type="number" min="1" max="28" className="input" value={rd} onChange={(e) => setRd(e.target.value)} disabled={!store.isAdmin} /></div>
+      <label className="check"><input type="checkbox" checked={!!col} onChange={(e) => setCol(e.target.checked)} disabled={!store.isAdmin} /> RSS/Atom 자동 수집 사용</label>
+      <div className="notice info">알림은 시스템 내 알림센터에만 표시됩니다. 이메일·문자 등 외부 발송 기능은 사용하지 않습니다.</div>
+      {store.isAdmin && <div><button className="btn primary" onClick={save}>저장</button> <button className="btn" onClick={async () => { const r = await api.post('/api/notifications/refresh'); store.loadNotifications(); store.toast(`알림 점검 완료 (신규 ${r.created}건)`); }}>지금 알림 점검</button></div>}
+    </div>
+  );
+}
+
+function Taxonomy() {
+  const store = useStore();
+  const [tax, setTax] = useState(store.taxonomy);
+  const [inputs, setInputs] = useState({});
+  const save = async (next) => { try { await api.put('/api/settings', { taxonomy: next }); setTax(next); await store.reload(); store.toast('분류가 저장되었습니다.'); } catch (e) { store.toast(e.message, 'error'); } };
+  return (
+    <div>
+      <p className="muted small" style={{ marginTop: 0 }}>업종별 세부 공정·설비 분류는 정보 등록의 '세부 분류', 재해사례의 '관련 설비' 선택지로 사용됩니다. 이미 등록된 자료의 값은 분류를 삭제해도 유지됩니다.</p>
+      <div className="grid g2">
+        {OPT.industries.map((ind) => (
+          <div key={ind} className="card">
+            <div className="card-h"><h3>{ind}</h3></div>
+            <div className="card-b">
+              <div className="row" style={{ gap: 6 }}>{(tax[ind] || []).map((t) => <span key={t} className="chip">{t}{store.isAdmin && <button onClick={() => save({ ...tax, [ind]: tax[ind].filter((x) => x !== t) })} aria-label="삭제">×</button>}</span>)}</div>
+              {store.isAdmin && <div className="row mt-8"><input className="input sm grow" placeholder="공정·설비명" value={inputs[ind] || ''} onChange={(e) => setInputs({ ...inputs, [ind]: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter' && inputs[ind]?.trim()) { save({ ...tax, [ind]: [...new Set([...(tax[ind] || []), inputs[ind].trim()])] }); setInputs({ ...inputs, [ind]: '' }); } }} />
+                <button className="btn sm" onClick={() => { if (inputs[ind]?.trim()) { save({ ...tax, [ind]: [...new Set([...(tax[ind] || []), inputs[ind].trim()])] }); setInputs({ ...inputs, [ind]: '' }); } }}>추가</button></div>}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Users() {
+  const store = useStore();
+  const [users, setUsers] = useState([]);
+  const [form, setForm] = useState(null);
+  const load = () => api.get('/api/users').then((r) => setUsers(r.users)).catch((e) => store.toast(e.message, 'error'));
+  useEffect(() => { load(); }, []); // eslint-disable-line
+  const ROLE = { admin: '관리자', user: '일반 사용자', viewer: '조회 전용' };
+  async function patch(id, data) { try { const r = await api.patch(`/api/users/${id}`, data); setUsers(r.users); store.reload(); store.toast('변경되었습니다.'); } catch (e) { store.toast(e.message, 'error'); } }
+  async function create() { try { const r = await api.post('/api/users', form); setUsers(r.users); setForm(null); store.reload(); store.toast('사용자가 추가되었습니다.'); } catch (e) { store.toast(e.message, 'error'); } }
+  return (
+    <div>
+      <div className="notice info mb-16">관리자: 전체 기능 + 환경설정·사용자·백업·예시 데이터 관리 / 일반 사용자: 자료 등록·수정·삭제 / 조회 전용: 열람만 가능</div>
+      <button className="btn primary mb-16" onClick={() => setForm({ username: '', name: '', password: '', role: 'user' })}>+ 사용자 추가</button>
+      <table className="tbl"><thead><tr><th>아이디</th><th>이름</th><th>권한</th><th>상태</th><th className="hide-sm">최근 로그인</th><th /></tr></thead>
+        <tbody>{users.map((u) => (
+          <tr key={u.id}><td>{u.username}</td><td>{u.name}</td>
+            <td><select className="input sm" style={{ width: 'auto' }} value={u.role} disabled={u.id === store.user.id} onChange={(e) => patch(u.id, { role: e.target.value })}>{Object.entries(ROLE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
+            <td>{u.active ? <Badge cls="green">사용</Badge> : <Badge cls="gray">중지</Badge>}</td><td className="hide-sm small">{fmtDateTime(u.lastLogin)}</td>
+            <td className="nowrap">{u.id !== store.user.id && <button className="btn xs" onClick={() => patch(u.id, { active: !u.active })}>{u.active ? '사용 중지' : '사용 재개'}</button>} <button className="btn xs" onClick={() => { const p = window.prompt(`${u.name}의 새 비밀번호 (영문+숫자 8자 이상)`); if (p) patch(u.id, { password: p }); }}>비밀번호 초기화</button></td></tr>))}</tbody></table>
+      {form && (
+        <Modal title="사용자 추가" size="sm" onClose={() => setForm(null)} footer={<><button className="btn" onClick={() => setForm(null)}>취소</button><button className="btn primary" onClick={create}>추가</button></>}>
+          {[['username', '아이디 (영문·숫자)'], ['name', '이름'], ['password', '초기 비밀번호 (영문+숫자 8자 이상)']].map(([k, l]) => <div key={k} className="mb-16"><label className="label">{l}</label><input className="input" type={k === 'password' ? 'password' : 'text'} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} autoComplete="new-password" /></div>)}
+          <label className="label">권한</label><select className="input" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>{Object.entries(ROLE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function DataMgmt() {
+  const store = useStore();
+  const demoCount = store.records.filter((r) => r.demo).length;
+  const [busy, setBusy] = useState(false);
+  async function delDemo() {
+    if (!(await store.confirm(`예시(DEMO) 데이터 ${demoCount}건을 영구 삭제합니다. 실제 데이터는 삭제되지 않습니다. 계속할까요?`, { danger: true, ok: '예시 데이터 삭제' }))) return;
+    try { const r = await api.del('/api/admin/demo'); await store.reload(); store.toast(`예시 데이터 ${r.deleted}건을 삭제했습니다.`); } catch (e) { store.toast(e.message, 'error'); }
+  }
+  async function addDemo() { try { const r = await api.post('/api/admin/demo'); await store.reload(); store.toast(`예시 데이터를 다시 생성했습니다. (현재 ${r.created}건)`); } catch (e) { store.toast(e.message, 'error'); } }
+  async function backup(files) { setBusy(true); try { download(await api.blob('GET', `/api/admin/backup${files ? '?files=1' : ''}`), `safety-intelligence-backup-${kstToday()}.json`); } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); } }
+  async function restore(file) {
+    if (!file) return;
+    if (!(await store.confirm('백업 파일로 복원하면 현재의 모든 데이터·사용자·설정이 백업 시점으로 교체됩니다. 복원 후 다시 로그인해야 합니다. 계속할까요?', { danger: true, ok: '복원' }))) return;
+    try { const fd = new FormData(); fd.append('file', file); const r = await api.post('/api/admin/restore', fd); await store.confirm(r.message); location.href = '/'; } catch (e) { store.toast(e.message, 'error'); }
+  }
+  async function exportAll() {
+    setBusy(true);
+    try { for (const t of ['info', 'law_change', 'law', 'incident', 'task', 'content', 'ra', 'cert', 'checklist', 'doc', 'source', 'event', 'site']) { if (store.list(t).length) download(await api.blob('POST', '/api/export', { type: t, format: 'xlsx' }), `${ENTITIES[t].label}_${kstToday()}.xlsx`); } } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
+  }
+  return (
+    <div className="col gap-16" style={{ maxWidth: 820 }}>
+      <div className="card card-b"><h3>예시(DEMO) 데이터</h3><p className="small muted">사용법 안내용 가상 자료 {demoCount}건이 있습니다. 실제 데이터와 별도로 표시·집계되며 일괄 삭제할 수 있습니다.</p>
+        <div className="row"><button className="btn danger" disabled={!demoCount} onClick={delDemo}>예시 데이터만 일괄 삭제</button>{!demoCount && <button className="btn" onClick={addDemo}>예시 데이터 다시 만들기</button>}</div></div>
+      <div className="card card-b"><h3>백업 및 복원</h3><p className="small muted">전체 데이터(자료·연결·이력·보고서·알림·설정·사용자 계정 정보)를 JSON 파일로 백업합니다. '첨부파일 포함'은 파일 본문까지 포함하므로 용량이 커질 수 있습니다.</p>
+        <div className="row"><button className="btn" disabled={busy} onClick={() => backup(false)}>백업 다운로드</button><button className="btn" disabled={busy} onClick={() => backup(true)}>백업 다운로드(첨부파일 포함)</button>
+          <label className="btn danger">백업 파일로 복원<input type="file" accept=".json" hidden onChange={(e) => restore(e.target.files[0])} /></label></div></div>
+      <div className="card card-b"><h3>전체 데이터 내보내기</h3><p className="small muted">자료 유형별 엑셀 파일로 모두 내보냅니다.</p><button className="btn" disabled={busy} onClick={exportAll}>전체 엑셀 내보내기</button></div>
+    </div>
+  );
+}
+
+function Trash() {
+  const store = useStore();
+  const [rows, setRows] = useState(null);
+  const load = () => api.get('/api/trash').then((r) => setRows(r.records));
+  useEffect(() => { load(); }, [store.records.length]); // eslint-disable-line
+  async function restore(r) { try { await api.post(`/api/trash/${r.id}/restore`); await store.sync([r.id]); load(); store.toast('복구되었습니다.'); } catch (e) { store.toast(e.message, 'error'); } }
+  async function purge(r) { if (!(await store.confirm(`'${titleOf(r)}'을(를) 영구 삭제합니다. 첨부파일·이력도 함께 삭제되며 되돌릴 수 없습니다.`, { danger: true, ok: '영구 삭제' }))) return; try { await api.del(`/api/trash/${r.id}`); load(); } catch (e) { store.toast(e.message, 'error'); } }
+  async function purgeAll() { if (!(await store.confirm('휴지통을 비웁니다. 되돌릴 수 없습니다.', { danger: true, ok: '휴지통 비우기' }))) return; try { await api.del('/api/trash'); load(); } catch (e) { store.toast(e.message, 'error'); } }
+  if (!rows) return null;
+  return (
+    <div>
+      {store.isAdmin && rows.length > 0 && <button className="btn danger mb-16" onClick={purgeAll}>휴지통 비우기</button>}
+      {!rows.length ? <Empty icon="🗑️">휴지통이 비어 있습니다.</Empty> : (
+        <table className="tbl"><thead><tr><th>구분</th><th>제목</th><th>삭제일시</th><th>삭제자</th><th /></tr></thead>
+          <tbody>{rows.map((r) => <tr key={r.id}><td><span className="badge outline">{ENTITIES[r.type]?.label}</span></td><td><DemoBadge rec={r} /> {titleOf(r)}<div className="small muted">{r.code}</div></td><td className="small nowrap">{fmtDateTime(r.deletedAt)}</td><td>{store.userName(r.deletedBy)}</td>
+            <td className="nowrap">{store.canEdit && <button className="btn xs primary" onClick={() => restore(r)}>복구</button>} {store.isAdmin && <button className="btn xs danger" onClick={() => purge(r)}>영구 삭제</button>}</td></tr>)}</tbody></table>
+      )}
+    </div>
+  );
+}
+
+function Integrations() {
+  const store = useStore();
+  const ai = store.boot.ai;
+  const feeds = store.list('source').filter((s) => s.data.method === 'RSS/Atom 자동' && s.data.feedUrl);
+  return (
+    <div className="col gap-16" style={{ maxWidth: 820 }}>
+      <div className="card card-b">
+        <div className="row between"><h3>AI 분석 (Anthropic Claude)</h3>{ai.enabled ? <Badge cls="green">연동됨 · {ai.model}</Badge> : <Badge cls="gray">미연동</Badge>}</div>
+        <p className="small">{ai.enabled ? 'AI 분석 결과는 공식 정보와 구분된 "AI 생성" 표시와 근거 자료 목록이 함께 저장되며, 담당자가 검토·확정해야 본문에 반영됩니다.' : 'AI 기능은 서버 관리자가 서버 환경변수 ANTHROPIC_API_KEY(필요 시 AI_MODEL)를 설정하고 서버를 재시작하면 활성화됩니다. API 키는 서버에서만 사용되며 브라우저로 전달되지 않습니다. 미연동 상태에서는 어떤 AI 결과도 생성·표시하지 않습니다.'}</p>
+      </div>
+      <div className="card card-b">
+        <div className="row between"><h3>외부 정보 자동 수집 (RSS/Atom)</h3>{store.settings.collectorEnabled ? <Badge cls={feeds.length ? 'green' : 'orange'}>{feeds.length ? `${feeds.length}개 수집처 자동 수집 중` : '설정된 피드 없음'}</Badge> : <Badge cls="gray">사용 안 함</Badge>}</div>
+        <p className="small">서버가 공개 RSS/Atom 피드를 주기적으로 조회해 신규·변경 게시물을 임시보관함에 저장합니다. 피드를 제공하지 않는 기관 사이트를 임의로 수집(스크래핑)하지 않습니다. 정보 수집처 관리 화면에서 기관별 피드 URL을 입력하세요.</p>
+      </div>
+      <div className="card card-b"><h3>외부 발송·게시</h3><p className="small">이 시스템은 이메일·문자 발송, 외부 홈페이지 게시, 외부 시스템 데이터 변경을 수행하지 않습니다. 콘텐츠의 '게시 URL'은 사용자가 직접 게시한 결과를 기록하는 용도입니다.</p></div>
+    </div>
+  );
+}
+
+function Account() {
+  const store = useStore();
+  const [f, setF] = useState({ current: '', next: '', confirm: '' });
+  async function save() {
+    if (f.next !== f.confirm) return store.toast('새 비밀번호 확인이 일치하지 않습니다.', 'error');
+    try { await api.post('/api/auth/password', { current: f.current, next: f.next }); setF({ current: '', next: '', confirm: '' }); store.toast('비밀번호가 변경되었습니다.'); } catch (e) { store.toast(e.message, 'error'); }
+  }
+  return (
+    <div style={{ maxWidth: 420 }}>
+      <p>{store.user.name} ({store.user.username}) · {store.user.role === 'admin' ? '관리자' : store.user.role === 'viewer' ? '조회 전용' : '일반 사용자'}</p>
+      {[['current', '현재 비밀번호'], ['next', '새 비밀번호 (영문+숫자 8자 이상)'], ['confirm', '새 비밀번호 확인']].map(([k, l]) => <div key={k} className="mb-16"><label className="label">{l}</label><input type="password" className="input" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} autoComplete={k === 'current' ? 'current-password' : 'new-password'} /></div>)}
+      <button className="btn primary" onClick={save}>비밀번호 변경</button>
+    </div>
+  );
+}
+
+export default function SettingsPage() {
+  const store = useStore();
+  const { query } = useRoute();
+  const tab = query.tab || 'general';
+  const tabs = [
+    { key: 'general', label: '일반' }, { key: 'alerts', label: '알림·자동화' }, { key: 'taxonomy', label: '업종 공정·설비 분류' }, { key: 'sites', label: '사업장' },
+    ...(store.isAdmin ? [{ key: 'users', label: '사용자·권한' }, { key: 'data', label: '데이터·백업' }] : []),
+    { key: 'trash', label: '휴지통' }, { key: 'integrations', label: '외부 연동 상태' }, { key: 'account', label: '내 계정' },
+  ];
+  return (
+    <div>
+      <PageHead crumb="13" title="환경설정" />
+      <div className="card">
+        <Tabs tabs={tabs} value={tab} onChange={(t) => setQuery({ tab: t })} />
+        <div className="card-b">
+          {tab === 'general' && <General />}
+          {tab === 'alerts' && <Alerts />}
+          {tab === 'taxonomy' && <Taxonomy />}
+          {tab === 'sites' && <RecordList type="site" allowImport={false} columns={['name', 'industry', 'address']} />}
+          {tab === 'users' && store.isAdmin && <Users />}
+          {tab === 'data' && store.isAdmin && <DataMgmt />}
+          {tab === 'trash' && <Trash />}
+          {tab === 'integrations' && <Integrations />}
+          {tab === 'account' && <Account />}
+        </div>
+      </div>
+    </div>
+  );
+}

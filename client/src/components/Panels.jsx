@@ -1,0 +1,226 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { ENTITIES, titleOf, fmtDate, fmtDateTime, bytes, recordText, matchQuery, diffTexts, entityPath } from '../util.js';
+import { useStore, navigate } from '../store.jsx';
+import { api } from '../api.js';
+import { Badge, DemoBadge, Empty, Modal, Spinner } from './ui.jsx';
+
+// ───────── 첨부파일 ─────────
+const PREVIEW = /^(application\/pdf|image\/(png|jpeg|gif|webp|bmp)|text\/plain)$/;
+export function Attachments({ rec }) {
+  const store = useStore();
+  const files = store.filesOf(rec.id);
+  const [busy, setBusy] = useState(false);
+  const [preview, setPreview] = useState(null);
+  const [drag, setDrag] = useState(false);
+  async function upload(list) {
+    if (!list?.length) return;
+    setBusy(true);
+    try {
+      const fd = new FormData(); fd.append('recordId', rec.id);
+      for (const f of list) fd.append('files', f);
+      const r = await api.post('/api/files', fd);
+      store.toast(`${r.ids.length}개 파일이 업로드되었습니다.${r.rejected ? ` (허용되지 않은 형식 ${r.rejected}개 제외)` : ''}`, r.rejected ? 'warn' : 'ok');
+      await store.sync([rec.id]);
+    } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
+  }
+  async function remove(f) {
+    if (!(await store.confirm(`'${f.original_name}' 파일을 삭제하시겠습니까?`, { danger: true, ok: '삭제' }))) return;
+    try { await api.del(`/api/files/${f.id}`); await store.sync([rec.id]); } catch (e) { store.toast(e.message, 'error'); }
+  }
+  return (
+    <div>
+      {store.canEdit && (
+        <label className="card" style={{ display: 'block', padding: 18, textAlign: 'center', borderStyle: 'dashed', cursor: 'pointer', background: drag ? 'var(--primary-soft)' : undefined }}
+          onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={(e) => { e.preventDefault(); setDrag(false); upload(e.dataTransfer.files); }}>
+          <input type="file" multiple hidden onChange={(e) => upload(e.target.files)} accept=".pdf,.ppt,.pptx,.doc,.docx,.xls,.xlsx,.csv,.hwp,.hwpx,.png,.jpg,.jpeg,.gif,.webp,.bmp,.txt,.zip" />
+          {busy ? <Spinner /> : <><b>파일을 끌어다 놓거나 클릭하여 업로드</b><div className="small muted">PDF, PPTX, DOCX, XLSX, HWP, 이미지 등 (파일당 최대 50MB)</div></>}
+        </label>
+      )}
+      {files.length === 0 ? <Empty icon="📎">첨부파일이 없습니다.</Empty> : (
+        <table className="tbl mt-16"><thead><tr><th>파일명</th><th className="hide-sm">크기</th><th className="hide-sm">등록일</th><th /></tr></thead>
+          <tbody>{files.map((f) => (
+            <tr key={f.id}>
+              <td>{f.original_name}</td><td className="hide-sm nowrap">{bytes(f.size)}</td><td className="hide-sm nowrap">{fmtDateTime(f.uploaded_at)}</td>
+              <td className="nowrap" style={{ textAlign: 'right' }}>
+                {PREVIEW.test(f.mime || '') ? <button className="btn xs" onClick={() => setPreview(f)}>미리보기</button> : <span className="small muted" title="이 형식은 브라우저 미리보기를 지원하지 않습니다">미리보기 미지원</span>}{' '}
+                <a className="btn xs" href={`/api/files/${f.id}`}>다운로드</a>{' '}
+                {store.canEdit && <button className="btn xs danger" onClick={() => remove(f)}>삭제</button>}
+              </td>
+            </tr>))}</tbody></table>
+      )}
+      {preview && (
+        <Modal title={preview.original_name} onClose={() => setPreview(null)} size="lg" footer={<a className="btn" href={`/api/files/${preview.id}`}>다운로드</a>}>
+          {/^image\//.test(preview.mime) ? <img src={`/api/files/${preview.id}?inline=1`} alt={preview.original_name} style={{ maxWidth: '100%' }} />
+            : <iframe title="미리보기" src={`/api/files/${preview.id}?inline=1`} style={{ width: '100%', height: '70vh', border: 0 }} />}
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+// ───────── 변경 이력 ─────────
+const ACTION = { create: '등록', update: '수정', delete: '삭제', restore: '복구', 'bulk-update': '일괄 변경', link: '자료 연결', file: '파일 첨부', 'file-delete': '파일 삭제' };
+export function HistoryPanel({ rec }) {
+  const [rows, setRows] = useState(null);
+  useEffect(() => { api.get(`/api/records/${rec.id}/history`).then((r) => setRows(r.history)).catch(() => setRows([])); }, [rec.id, rec.updatedAt]);
+  if (!rows) return <Spinner />;
+  if (!rows.length) return <Empty>변경 이력이 없습니다.</Empty>;
+  const label = (k) => (k === '_link' ? '연결 자료' : k === '_file' ? '첨부파일' : ENTITIES[rec.type].fields.find((f) => f.key === k)?.label || k);
+  return (
+    <table className="tbl"><thead><tr><th>일시</th><th>작업</th><th>사용자</th><th>변경 내용</th></tr></thead>
+      <tbody>{rows.map((h) => (
+        <tr key={h.id}><td className="nowrap small">{fmtDateTime(h.at)}</td><td><Badge cls={h.action === 'delete' ? 'red' : h.action === 'create' ? 'green' : 'blue'}>{ACTION[h.action] || h.action}</Badge></td><td className="nowrap">{h.user_name || '시스템'}</td>
+          <td>{h.changes?.map((c, i) => <div key={i} className="small"><b>{label(c.field)}</b>: <span className="muted" style={{ textDecoration: c.from ? 'line-through' : 'none' }}>{String(c.from).slice(0, 120)}</span>{c.from ? ' → ' : ''}{String(c.to).slice(0, 200)}</div>)}</td></tr>))}</tbody></table>
+  );
+}
+
+// ───────── 연결 자료 ─────────
+export function LinkPicker({ rec, onClose, types }) {
+  const store = useStore();
+  const [q, setQ] = useState('');
+  const [type, setType] = useState('');
+  const linked = new Set(store.linkedIds(rec.id));
+  const cand = useMemo(() => store.records.filter((r) => r.id !== rec.id && !['site', 'inbox', 'ai', 'industry'].includes(r.type) && (!type || r.type === type) && (!types || types.includes(r.type)) && matchQuery(recordText(r), q)).slice(0, 60), [store.records, q, type, rec.id, types]);
+  async function toggle(r) {
+    try {
+      if (linked.has(r.id)) await api.del('/api/links', { a: rec.id, b: r.id }); else await api.post('/api/links', { a: rec.id, b: r.id });
+      await store.sync([rec.id, r.id]);
+    } catch (e) { store.toast(e.message, 'error'); }
+  }
+  return (
+    <Modal title="관련 자료 연결" onClose={onClose} size="lg" footer={<button className="btn primary" onClick={onClose}>완료</button>}>
+      <div className="row mb-16"><input className="input grow" autoFocus placeholder="제목·내용으로 검색" value={q} onChange={(e) => setQ(e.target.value)} />
+        <select className="input" style={{ width: 200 }} value={type} onChange={(e) => setType(e.target.value)}><option value="">전체 유형</option>{Object.entries(ENTITIES).filter(([k, v]) => !v.hiddenType && k !== 'site' && (!types || types.includes(k))).map(([k, v]) => <option key={k} value={k}>{v.label}</option>)}</select></div>
+      <table className="tbl compact"><tbody>{cand.map((r) => (
+        <tr key={r.id}><td style={{ width: 120 }}><span className="badge outline">{ENTITIES[r.type].label}</span></td><td><DemoBadge rec={r} /> {titleOf(r)} <span className="small muted">{r.code}</span></td>
+          <td style={{ width: 90 }}><button className={`btn xs ${linked.has(r.id) ? 'danger' : 'primary'}`} onClick={() => toggle(r)}>{linked.has(r.id) ? '연결 해제' : '연결'}</button></td></tr>))}</tbody></table>
+      {!cand.length && <Empty>검색 결과가 없습니다.</Empty>}
+    </Modal>
+  );
+}
+
+export function LinkedList({ rec, type, emptyText, compact }) {
+  const store = useStore();
+  const items = store.linked(rec.id, type).filter((r) => r.type !== 'ai');
+  async function unlinkOne(r) {
+    if (!(await store.confirm(`'${titleOf(r)}'과(와)의 연결을 해제하시겠습니까? (자료 자체는 삭제되지 않습니다)`))) return;
+    try { await api.del('/api/links', { a: rec.id, b: r.id }); await store.sync([rec.id, r.id]); } catch (e) { store.toast(e.message, 'error'); }
+  }
+  if (!items.length) return <Empty icon="🔗">{emptyText || '연결된 자료가 없습니다.'}</Empty>;
+  return (
+    <table className="tbl"><tbody>{items.sort((a, b) => a.type.localeCompare(b.type)).map((r) => (
+      <tr key={r.id}>
+        {!type && <td style={{ width: 130 }}><span className="badge outline">{ENTITIES[r.type].label}</span></td>}
+        <td><a href={entityPath(r)} onClick={(e) => { e.preventDefault(); navigate(entityPath(r)); }}><DemoBadge rec={r} /> {titleOf(r)}</a><div className="small muted">{r.code}</div></td>
+        <td className="nowrap">{(r.data.status || r.data.reviewStatus) && <Badge v={r.data.status || r.data.reviewStatus} />} {r.data.dueAt && <span className="small muted">~{fmtDate(r.data.dueAt)}</span>}</td>
+        {!compact && store.canEdit && <td style={{ width: 80 }}><button className="btn xs ghost" onClick={() => unlinkOne(r)}>연결 해제</button></td>}
+      </tr>))}</tbody></table>
+  );
+}
+
+// ───────── 개정 전후 비교 ─────────
+export function DiffView({ before, after, labels = ['개정 전', '개정 후'] }) {
+  const [onlyChanged, setOnlyChanged] = useState(false);
+  const { rows, stats } = useMemo(() => diffTexts(before, after), [before, after]);
+  const Parts = ({ parts, side }) => parts.map((p, i) => (p.kind === 'same' ? <span key={i}>{p.text}</span> : side === 'l' ? <del key={i}>{p.text}</del> : <ins key={i}>{p.text}</ins>));
+  const shown = [];
+  let skipped = 0;
+  rows.forEach((r, i) => {
+    if (onlyChanged && r.kind === 'same') { skipped++; return; }
+    if (skipped) { shown.push(<div key={`s${i}`} className="diff-skip">… 동일 내용 {skipped}줄 생략 …</div>); skipped = 0; }
+    const L = r.kind === 'add' ? 'empty' : r.kind === 'same' ? '' : r.kind;
+    const R = r.kind === 'del' ? 'empty' : r.kind === 'same' ? '' : r.kind;
+    shown.push(<div key={`l${i}`} className={`diff-c ${L}`}>{r.kind === 'mod' ? <Parts parts={r.leftParts} side="l" /> : r.left}</div>);
+    shown.push(<div key={`r${i}`} className={`diff-c r ${R}`}>{r.kind === 'mod' ? <Parts parts={r.rightParts} side="r" /> : r.right}</div>);
+  });
+  if (skipped) shown.push(<div key="send" className="diff-skip">… 동일 내용 {skipped}줄 생략 …</div>);
+  return (
+    <div>
+      <div className="row between mb-8">
+        <div className="diff-legend"><span><i style={{ background: 'var(--red-soft)' }} />삭제</span><span><i style={{ background: 'var(--green-soft)' }} />추가</span><span><i style={{ background: 'var(--yellow-soft)' }} />변경</span><span><i />동일</span></div>
+        <div className="row"><span className="small muted">변경 {stats.mod} · 삭제 {stats.del} · 추가 {stats.add} · 동일 {stats.same}</span>
+          <div className="btn-group"><button className={`btn xs ${!onlyChanged ? 'on' : ''}`} onClick={() => setOnlyChanged(false)}>전체 내용</button><button className={`btn xs ${onlyChanged ? 'on' : ''}`} onClick={() => setOnlyChanged(true)}>변경 부분만</button></div></div>
+      </div>
+      {!before && !after ? <Empty>개정 전·후 내용이 입력되지 않았습니다.</Empty> : (
+        <div className="diff"><div className="diff-h">{labels[0]}</div><div className="diff-h">{labels[1]}</div>{shown}</div>
+      )}
+    </div>
+  );
+}
+
+// ───────── AI 분석 ─────────
+export function AiPanel({ rec, tasks }) {
+  const store = useStore();
+  const ai = store.boot.ai;
+  const [task, setTask] = useState(tasks[0]);
+  const [question, setQuestion] = useState('');
+  const [busy, setBusy] = useState(false);
+  const results = store.linked(rec.id, 'ai').sort((a, b) => b.id - a.id);
+  async function run() {
+    setBusy(true);
+    try {
+      const r = await api.post('/api/ai/run', { task, recordId: rec.id, question });
+      store.patchRecord(r.record); await store.sync([rec.id, r.record.id]);
+      store.toast(r.truncated ? 'AI 분석 초안이 생성되었습니다(길이 제한으로 일부 잘림).' : 'AI 분석 초안이 생성되었습니다. 검토 후 확정하세요.', r.truncated ? 'warn' : 'ok');
+    } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
+  }
+  return (
+    <div className="col gap-16">
+      {!ai.enabled ? (
+        <div className="notice warn"><div><b>AI 분석 기능이 연동되지 않았습니다.</b><br />서버 관리자가 환경변수 <span className="mono">ANTHROPIC_API_KEY</span>를 설정하면 요약·법적 의무 추출·적용성 분석 등 AI 보조 분석을 사용할 수 있습니다. 현재 화면의 어떤 내용도 AI가 생성한 것이 아닙니다.</div></div>
+      ) : (
+        <div className="ai-box">
+          <div className="row"><span className="badge ai">AI 보조 분석</span><span className="small muted">모델: {ai.model} · 결과는 초안이며 담당자 검토 후 확정해야 합니다. 등록된 자료 내용만 근거로 사용합니다.</span></div>
+          <div className="row mt-8">
+            <select className="input" style={{ maxWidth: 260 }} value={task} onChange={(e) => setTask(e.target.value)}>{tasks.map((t) => <option key={t} value={t}>{store.boot.aiTasks[t]}</option>)}</select>
+            <input className="input grow" placeholder="추가 요청사항(선택)" value={question} onChange={(e) => setQuestion(e.target.value)} />
+            <button className="btn primary" disabled={busy || !store.canEdit} onClick={run}>{busy ? 'AI 분석 중…' : '분석 실행'}</button>
+          </div>
+        </div>
+      )}
+      {results.map((r) => <AiResult key={r.id} rec={r} target={rec} />)}
+      {ai.enabled && !results.length && <Empty icon="🤖">아직 실행한 AI 분석이 없습니다.</Empty>}
+    </div>
+  );
+}
+
+export function AiResult({ rec, target }) {
+  const store = useStore();
+  const [edit, setEdit] = useState(false);
+  const [text, setText] = useState(rec.data.output);
+  const [applyField, setApplyField] = useState('');
+  const textFields = target ? ENTITIES[target.type].fields.filter((f) => f.type === 'textarea') : [];
+  async function save(status) {
+    try {
+      const r = await api.patch(`/api/records/${rec.id}`, { data: { output: text, status } });
+      store.patchRecord(r.record);
+      if (status === '확정' && applyField && target) {
+        const cur = target.data[applyField] || '';
+        const r2 = await api.patch(`/api/records/${target.id}`, { data: { [applyField]: (cur ? cur + '\n\n' : '') + `[AI 보조 분석 검토 반영 ${fmtDate(new Date().toISOString())}]\n` + text } });
+        store.patchRecord(r2.record);
+      }
+      store.toast(status === '확정' ? '검토 완료로 확정되었습니다.' : status === '폐기' ? '폐기 처리되었습니다.' : '저장되었습니다.');
+      setEdit(false);
+    } catch (e) { store.toast(e.message, 'error'); }
+  }
+  return (
+    <div className="ai-box" style={{ opacity: rec.data.status === '폐기' ? 0.6 : 1 }}>
+      <div className="row between">
+        <div className="row"><span className="badge ai">AI 생성</span><Badge v={rec.data.status} /><b>{rec.data.title}</b></div>
+        <span className="small muted">{fmtDateTime(rec.createdAt)} · {rec.data.model}</span>
+      </div>
+      {rec.data.basis && <div className="small muted mt-8">근거 자료: {rec.data.basis}</div>}
+      {edit ? <textarea className="input mt-8" rows={14} value={text} onChange={(e) => setText(e.target.value)} /> : <div className="out">{rec.data.output}</div>}
+      {store.canEdit && rec.data.status !== '폐기' && (
+        <div className="row mt-8">
+          {edit ? <button className="btn sm" onClick={() => save(rec.data.status)}>편집 저장</button> : <button className="btn sm" onClick={() => setEdit(true)}>편집</button>}
+          {rec.data.status === '검토 대기' && <>
+            {textFields.length > 0 && <select className="input sm" style={{ width: 200 }} value={applyField} onChange={(e) => setApplyField(e.target.value)}><option value="">확정 시 본문 반영 안 함</option>{textFields.map((f) => <option key={f.key} value={f.key}>'{f.label}'에 추가</option>)}</select>}
+            <button className="btn sm primary" onClick={() => save('확정')}>검토 완료·확정</button>
+            <button className="btn sm danger" onClick={() => save('폐기')}>폐기</button>
+          </>}
+        </div>
+      )}
+    </div>
+  );
+}

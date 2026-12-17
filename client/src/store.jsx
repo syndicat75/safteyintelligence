@@ -1,0 +1,152 @@
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { api } from './api.js';
+
+// ───────── 라우터 (History API) ─────────
+export function navigate(to, { replace = false } = {}) {
+  if (to === location.pathname + location.search) return;
+  history[replace ? 'replaceState' : 'pushState'](null, '', to);
+  window.dispatchEvent(new Event('si:navigate'));
+  window.scrollTo(0, 0);
+}
+export function useRoute() {
+  const [loc, setLoc] = useState({ path: location.pathname, search: location.search });
+  useEffect(() => {
+    const h = () => setLoc({ path: location.pathname, search: location.search });
+    window.addEventListener('popstate', h); window.addEventListener('si:navigate', h);
+    return () => { window.removeEventListener('popstate', h); window.removeEventListener('si:navigate', h); };
+  }, []);
+  const query = useMemo(() => Object.fromEntries(new URLSearchParams(loc.search)), [loc.search]);
+  return { path: decodeURIComponent(loc.path), search: loc.search, query };
+}
+export function setQuery(patch, { replace = true } = {}) {
+  const p = new URLSearchParams(location.search);
+  for (const [k, v] of Object.entries(patch)) { if (v === '' || v == null || v === false) p.delete(k); else p.set(k, v); }
+  const s = p.toString();
+  navigate(location.pathname + (s ? `?${s}` : ''), { replace });
+}
+
+// ───────── 전역 데이터 저장소 ─────────
+const Ctx = createContext(null);
+export const useStore = () => useContext(Ctx);
+
+const MAIN_TYPES = ['info', 'law_change', 'incident', 'task', 'content', 'ra', 'cert', 'checklist', 'doc'];
+
+export function StoreProvider({ children, onUnauthorized }) {
+  const [boot, setBoot] = useState(null);
+  const [recMap, setRecMap] = useState(new Map());
+  const [links, setLinks] = useState([]);
+  const [files, setFiles] = useState([]);
+  const [collect, setCollect] = useState([]);
+  const [toasts, setToasts] = useState([]);
+  const [form, setForm] = useState(null);
+  const [confirmState, setConfirmState] = useState(null);
+  const [unread, setUnread] = useState(0);
+  const [loadError, setLoadError] = useState('');
+  const [scopeOverride, setScopeOverride] = useState(() => localStorage.getItem('si:scope') || '');
+
+  const toast = useCallback((msg, kind = 'ok') => {
+    const id = Math.random();
+    setToasts((t) => [...t, { id, msg, kind }]);
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 6000 : 3200);
+  }, []);
+
+  const load = useCallback(async () => {
+    try {
+      const b = await api.get('/api/bootstrap');
+      setBoot(b);
+      setRecMap(new Map(b.records.map((r) => [r.id, r])));
+      setLinks(b.links); setFiles(b.files); setCollect(b.collect);
+      setLoadError('');
+    } catch (e) { setLoadError(e.message); }
+  }, []);
+
+  const loadNotifications = useCallback(async () => {
+    try { const n = await api.get('/api/notifications'); setUnread(n.unread); return n; } catch { return null; }
+  }, []);
+
+  const sync = useCallback(async (ids) => {
+    const r = await api.get(`/api/records/sync${ids?.length ? `?ids=${ids.join(',')}` : ''}`);
+    setRecMap((prev) => {
+      const m = ids?.length ? new Map(prev) : new Map();
+      for (const rec of r.records) { if (rec.deletedAt) m.delete(rec.id); else m.set(rec.id, rec); }
+      if (ids?.length) for (const id of ids) if (!r.records.find((x) => x.id === id)) m.delete(id);
+      return m;
+    });
+    setLinks(r.links); setFiles(r.files); setCollect(r.collect);
+  }, []);
+
+  useEffect(() => { load(); loadNotifications(); }, [load, loadNotifications]);
+
+  // 서버 변경사항 실시간 반영 (다른 탭·사용자의 변경 포함)
+  const pending = useRef(new Set()); const timer = useRef(null); const full = useRef(false);
+  useEffect(() => {
+    const es = new EventSource('/api/events');
+    const flush = () => {
+      const ids = [...pending.current]; pending.current.clear();
+      if (full.current) { full.current = false; sync(); } else if (ids.length) sync(ids); else sync([]);
+    };
+    es.addEventListener('changed', (e) => {
+      const d = JSON.parse(e.data || '{}');
+      if (d.all || d.type) full.current = true;
+      for (const id of d.ids || []) pending.current.add(id);
+      clearTimeout(timer.current); timer.current = setTimeout(flush, 250);
+    });
+    es.addEventListener('notifications', () => loadNotifications());
+    es.addEventListener('settings', () => load());
+    es.addEventListener('reports', async () => { try { const r = await api.get('/api/reports'); setBoot((b) => b && { ...b, reports: r.reports }); } catch { /* ignore */ } });
+    return () => es.close();
+  }, [sync, load, loadNotifications]);
+
+  useEffect(() => {
+    const h = () => onUnauthorized?.();
+    window.addEventListener('si:unauthorized', h);
+    return () => window.removeEventListener('si:unauthorized', h);
+  }, [onUnauthorized]);
+
+  const value = useMemo(() => {
+    if (!boot) return { boot: null, loadError, reload: load };
+    const records = [...recMap.values()];
+    const byType = {};
+    for (const r of records) (byType[r.type] ||= []).push(r);
+    const linkMap = new Map();
+    for (const [a, b] of links) {
+      if (!linkMap.has(a)) linkMap.set(a, new Set()); if (!linkMap.has(b)) linkMap.set(b, new Set());
+      linkMap.get(a).add(b); linkMap.get(b).add(a);
+    }
+    const filesBy = new Map();
+    for (const f of files) { if (!filesBy.has(f.record_id)) filesBy.set(f.record_id, []); filesBy.get(f.record_id).push(f); }
+    const userMap = new Map(boot.users.map((u) => [u.id, u]));
+    const settings = boot.settings;
+    // 집계 범위: 실제 데이터 등록이 시작되면 예시(DEMO) 데이터는 자동으로 제외
+    const hasReal = records.some((r) => !r.demo && MAIN_TYPES.includes(r.type) && !(r.type === 'checklist' && r.data.isTemplate));
+    const scopeSetting = scopeOverride || settings.statsScope || 'auto';
+    const scope = scopeSetting === 'auto' ? (hasReal ? 'real' : 'all') : scopeSetting;
+    const inScope = (r) => (scope === 'all' ? true : scope === 'real' ? !r.demo : r.demo);
+    const user = boot.user;
+    return {
+      boot, user, settings, records, byType, files, collect, unread, scope, scopeSetting, hasReal, toasts,
+      canEdit: user.role !== 'viewer', isAdmin: user.role === 'admin',
+      users: boot.users, userName: (id) => userMap.get(id)?.name || '',
+      get: (id) => recMap.get(Number(id)),
+      list: (type) => byType[type] || [],
+      scoped: (type) => (byType[type] || []).filter(inScope),
+      inScope,
+      linkedIds: (id) => [...(linkMap.get(Number(id)) || [])],
+      linked: (id, type) => [...(linkMap.get(Number(id)) || [])].map((x) => recMap.get(x)).filter((r) => r && (!type || r.type === type)),
+      filesOf: (id) => filesBy.get(Number(id)) || [],
+      taxonomy: settings.taxonomy,
+      sites: byType.site || [],
+      reload: load, sync, toast, loadNotifications,
+      setScopeOverride: (v) => { localStorage.setItem('si:scope', v); setScopeOverride(v); },
+      openForm: (opts) => setForm(opts),
+      closeForm: () => setForm(null),
+      form,
+      confirm: (message, opts = {}) => new Promise((resolve) => setConfirmState({ message, ...opts, resolve })),
+      confirmState, setConfirmState,
+      patchRecord: (rec) => setRecMap((m) => new Map(m).set(rec.id, rec)),
+      setBoot,
+    };
+  }, [boot, recMap, links, files, collect, unread, toasts, form, confirmState, scopeOverride, load, sync, toast, loadNotifications, loadError]);
+
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+}

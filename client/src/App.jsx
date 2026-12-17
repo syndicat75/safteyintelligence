@@ -1,0 +1,256 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { StoreProvider, useStore, useRoute, navigate } from './store.jsx';
+import { api } from './api.js';
+import { MENU } from '@shared/schema.js';
+import { ENTITIES, fmtDateTime } from './util.js';
+import { Icon, ConfirmHost, Toasts, Spinner, Badge } from './components/ui.jsx';
+import { FormHost } from './components/RecordForm.jsx';
+import RecordDetail from './components/RecordDetail.jsx';
+import Dashboard from './pages/Dashboard.jsx';
+import * as L from './pages/Lists.jsx';
+import ComparePage from './pages/Compare.jsx';
+import IndustryPage from './pages/Industry.jsx';
+import CalendarPage from './pages/Calendar.jsx';
+import ReportsPage from './pages/Reports.jsx';
+import SearchPage from './pages/Search.jsx';
+import SettingsPage from './pages/Settings.jsx';
+import NotificationsPage, { kindOf, openNotification } from './pages/Notifications.jsx';
+import AuthPage from './pages/Auth.jsx';
+
+// ───────── 테마 (라이트/다크/시스템) ─────────
+function applyTheme() {
+  const pref = localStorage.getItem('si:theme') || 'system';
+  const dark = pref === 'dark' || (pref === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  return dark;
+}
+function useTheme() {
+  const [dark, setDark] = useState(applyTheme);
+  useEffect(() => {
+    const h = () => setDark(applyTheme());
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    window.addEventListener('si:theme', h); mq.addEventListener('change', h);
+    return () => { window.removeEventListener('si:theme', h); mq.removeEventListener('change', h); };
+  }, []);
+  const toggle = () => { localStorage.setItem('si:theme', dark ? 'light' : 'dark'); window.dispatchEvent(new Event('si:theme')); };
+  return [dark, toggle];
+}
+
+// ───────── 라우팅 ─────────
+const LIST_ROUTES = {
+  '/': Dashboard, '/info': L.InfoPage, '/incidents': L.IncidentsPage, '/inbox': L.InboxPage, '/changes': L.ChangesPage, '/changes/compare': ComparePage,
+  '/laws': L.LawsPage, '/contents': L.ContentsPage, '/contents/plan': L.EduPlanPage, '/tasks': L.TasksPage, '/calendar': CalendarPage, '/events': L.EventsPage,
+  '/checklists': L.ChecklistsPage, '/reports': ReportsPage, '/library': L.LibraryPage, '/sources': L.SourcesPage, '/settings': SettingsPage,
+  '/search': SearchPage, '/notifications': NotificationsPage, '/ra': L.RaPage, '/certs': L.CertsPage, '/ai': L.AiListPage,
+};
+const PATHS = new Set(Object.values(ENTITIES).map((e) => e.path));
+
+function Router() {
+  const { path } = useRoute();
+  const store = useStore();
+  const p = path.length > 1 ? path.replace(/\/+$/, '') : path;
+  if (LIST_ROUTES[p]) { const C = LIST_ROUTES[p]; return <C key={p} />; }
+  let m = p.match(/^\/reports\/(\d+)$/);
+  if (m) return <ReportsPage key={p} id={Number(m[1])} />;
+  m = p.match(/^\/industry\/([^/]+)$/);
+  if (m && !/^\d+$/.test(m[1])) return <IndustryPage key={p} industry={m[1]} />;
+  m = p.match(/^\/([a-z_]+)\/(\d+)$/);
+  if (m && PATHS.has(m[1])) {
+    const rec = store.get(m[2]);
+    if (rec && ENTITIES[rec.type].path === m[1]) return <RecordDetail key={rec.id} id={rec.id} />;
+    return <NotFound msg="자료를 찾을 수 없습니다. 삭제되었거나(휴지통 확인) 주소가 올바르지 않습니다." />;
+  }
+  return <NotFound />;
+}
+function NotFound({ msg = '페이지를 찾을 수 없습니다.' }) {
+  return <div className="empty" style={{ padding: 60 }}><div className="big">🔎</div>{msg}<div className="mt-16"><button className="btn" onClick={() => navigate('/')}>대시보드로 이동</button></div></div>;
+}
+
+// ───────── 사이드바 ─────────
+function isActive(itemPath, path, search) {
+  const [ip, iq = ''] = itemPath.split('?');
+  if (iq) return ip === path && decodeURIComponent(search.replace(/^\?/, '')) === decodeURIComponent(iq);
+  if (ip === '/') return path === '/';
+  return path === ip && !search;
+}
+function sectionActive(sec, path) {
+  const base = (x) => x.split('?')[0];
+  if (path === '/' ) return sec.path === '/';
+  const paths = [sec.path, ...(sec.children || []).map((c) => c.path)].map(base);
+  return paths.some((x) => x !== '/' && (path === x || path.startsWith(`${x}/`)));
+}
+function Sidebar({ onNavigate }) {
+  const { path, search } = useRoute();
+  const store = useStore();
+  const [open, setOpen] = useState(() => { try { return JSON.parse(localStorage.getItem('si:navOpen') || '{}'); } catch { return {}; } });
+  useEffect(() => { localStorage.setItem('si:navOpen', JSON.stringify(open)); }, [open]);
+  const go = (to) => (e) => { e.preventDefault(); navigate(to); onNavigate(); };
+  const inboxNew = store.list('inbox').filter((r) => r.data.status === '신규').length;
+  return (
+    <aside className="sidebar" aria-label="주 메뉴">
+      <div className="brand">
+        <div className="brand-logo"><svg width="18" height="18" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 4l10 4v8c0 6-4.3 11-10 13C10.3 27 6 22 6 16V8z" fill="#fff" opacity=".95" /><path d="M11.5 16.5l3 3 6-7" stroke="#1f5fd1" strokeWidth="2.6" fill="none" strokeLinecap="round" strokeLinejoin="round" /></svg></div>
+        <div className="brand-text"><div className="brand-name">Safety Intelligence</div><div className="brand-sub">산업안전보건 정보·분석 통합관리</div></div>
+      </div>
+      <nav className="nav">
+        {MENU.map((sec) => {
+          const act = sectionActive(sec, path);
+          const isOpen = open[sec.no] ?? act;
+          const exact = isActive(sec.path, path, search);
+          return (
+            <div key={sec.no}>
+              <a href={sec.path} className={`nav-item ${act && (!sec.children || exact) ? 'active' : act ? 'active' : ''}`} title={sec.label}
+                onClick={(e) => { e.preventDefault(); if (sec.children) setOpen({ ...open, [sec.no]: true }); navigate(sec.path); onNavigate(); }}>
+                <span className="nav-no">{sec.no}</span><span className="nav-label grow">{sec.label}</span>
+                {sec.no === '02' && inboxNew > 0 && <span className="badge red nav-label" title="수집 임시보관함 신규">{inboxNew}</span>}
+                {sec.children && <span className={`nav-caret ${isOpen ? 'open' : ''}`} role="button" aria-label={isOpen ? '하위 메뉴 접기' : '하위 메뉴 펼치기'} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen({ ...open, [sec.no]: !isOpen }); }}>▶</span>}
+              </a>
+              {sec.children && isOpen && (
+                <div className="nav-sub">
+                  {sec.children.map((c) => <a key={c.path + c.label} href={c.path} className={`nav-item ${isActive(c.path, path, search) ? 'active' : ''}`} onClick={go(c.path)}>{c.label}</a>)}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </nav>
+      <div className="sidebar-foot">{store.settings.orgName || '산업안전보건 담당'} · 데이터는 서버에 영구 저장됩니다</div>
+    </aside>
+  );
+}
+
+// ───────── 상단바 ─────────
+function useOutside(ref, onClose) {
+  useEffect(() => {
+    const h = (e) => { if (ref.current && !ref.current.contains(e.target)) onClose(); };
+    const k = (e) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('mousedown', h); document.addEventListener('keydown', k);
+    return () => { document.removeEventListener('mousedown', h); document.removeEventListener('keydown', k); };
+  }, [ref, onClose]);
+}
+const NEW_TYPES = ['info', 'law_change', 'incident', 'task', 'content', 'ra', 'cert', 'checklist', 'doc', 'event', 'law', 'source'];
+
+function NewMenu() {
+  const store = useStore();
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useOutside(ref, useCallback(() => setOpen(false), []));
+  if (!store.canEdit) return null;
+  return (
+    <div ref={ref} style={{ position: 'relative' }}>
+      <button className="btn primary" onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open}><Icon name="plus" /><span className="hide-sm">신규 등록</span></button>
+      {open && (
+        <div className="menu-pop" role="menu">
+          {NEW_TYPES.map((t) => <button key={t} role="menuitem" onClick={() => { setOpen(false); store.openForm({ type: t }); }}>{ENTITIES[t].label}</button>)}
+          <button role="menuitem" onClick={() => { setOpen(false); navigate('/info?import=1'); }}>엑셀로 일괄 등록…</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function NotifBell() {
+  const store = useStore();
+  const [open, setOpen] = useState(false);
+  const [rows, setRows] = useState([]);
+  const ref = useRef(null);
+  useOutside(ref, useCallback(() => setOpen(false), []));
+  useEffect(() => { if (open) api.get('/api/notifications').then((r) => setRows(r.notifications.slice(0, 12))).catch(() => {}); }, [open, store.unread]);
+  return (
+    <div ref={ref} style={{ position: 'relative' }}>
+      <button className="icon-btn" onClick={() => setOpen(!open)} aria-label={`알림 ${store.unread}건 읽지 않음`}><Icon name="bell" size={18} />{store.unread > 0 && <span className="dot-count">{store.unread > 99 ? '99+' : store.unread}</span>}</button>
+      {open && (
+        <div className="dropdown">
+          <div className="card-h"><b>알림</b><div className="row"><button className="btn xs" onClick={async () => { await api.post('/api/notifications/read-all'); store.loadNotifications(); }}>모두 읽음</button><button className="btn xs" onClick={() => { setOpen(false); navigate('/notifications'); }}>전체 보기</button></div></div>
+          {!rows.length ? <div className="empty">새 알림이 없습니다.</div> : rows.map((n) => {
+            const [kl, kc] = kindOf(n.kind);
+            return (
+              <div key={n.id} className={`notif-item ${n.read_at ? '' : 'unread'}`} onClick={() => { setOpen(false); openNotification(n, store); }}>
+                <Badge cls={kc}>{kl}</Badge>
+                <div className="grow"><div className="ttl">{n.title}</div>{n.body && <div className="small muted" style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{n.body}</div>}<div className="small muted">{fmtDateTime(n.created_at)}</div></div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function UserMenu({ onLogout }) {
+  const store = useStore();
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useOutside(ref, useCallback(() => setOpen(false), []));
+  const ROLE = { admin: '관리자', user: '일반 사용자', viewer: '조회 전용' };
+  return (
+    <div ref={ref} style={{ position: 'relative' }}>
+      <button className="icon-btn" style={{ width: 'auto', padding: '0 10px', gap: 6, display: 'inline-flex', alignItems: 'center' }} onClick={() => setOpen(!open)} aria-label="사용자 메뉴"><Icon name="user" /><span className="hide-sm small">{store.user.name}</span></button>
+      {open && (
+        <div className="menu-pop">
+          <div style={{ padding: '6px 10px 8px' }}><b>{store.user.name}</b><div className="small muted">{store.user.username} · {ROLE[store.user.role]}</div></div>
+          <button onClick={() => { setOpen(false); navigate('/settings?tab=account'); }}>내 계정·비밀번호</button>
+          <button onClick={() => { setOpen(false); navigate('/notifications'); }}>알림센터</button>
+          <button onClick={() => { setOpen(false); navigate('/settings?tab=trash'); }}>휴지통</button>
+          <button onClick={onLogout}>로그아웃</button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Topbar({ onMenu, onCollapse, onLogout }) {
+  const { path, query } = useRoute();
+  const [q, setQ] = useState(path === '/search' ? query.q || '' : '');
+  useEffect(() => { if (path === '/search') setQ(query.q || ''); }, [path, query.q]);
+  const [dark, toggleTheme] = useTheme();
+  return (
+    <header className="topbar">
+      <button className="icon-btn mobile-only" onClick={onMenu} aria-label="메뉴 열기"><Icon name="menu" size={18} /></button>
+      <button className="icon-btn desktop-only" onClick={onCollapse} aria-label="사이드바 접기/펼치기"><Icon name="side" size={18} /></button>
+      <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); navigate(`/search?q=${encodeURIComponent(q.trim())}`); }}>
+        <Icon name="search" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="통합 검색 — 제목, 내용, 법령, 관리번호, 태그, 첨부파일명…" aria-label="통합 검색" />
+      </form>
+      <div className="grow hide-sm" />
+      <NewMenu />
+      <NotifBell />
+      <button className="icon-btn hide-sm" onClick={toggleTheme} aria-label={dark ? '라이트 모드' : '다크 모드'} title={dark ? '라이트 모드' : '다크 모드'}><Icon name={dark ? 'sun' : 'moon'} size={18} /></button>
+      <UserMenu onLogout={onLogout} />
+    </header>
+  );
+}
+
+function Shell({ onLogout }) {
+  const store = useStore();
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem('si:collapsed') === '1');
+  const [mobileOpen, setMobileOpen] = useState(false);
+  useEffect(() => { localStorage.setItem('si:collapsed', collapsed ? '1' : '0'); }, [collapsed]);
+  if (!store.boot) {
+    return <div className="auth-wrap" style={{ background: 'var(--bg)' }}>{store.loadError ? <div className="card card-b" style={{ maxWidth: 420 }}><b>데이터를 불러오지 못했습니다.</b><p className="small">{store.loadError}</p><button className="btn primary" onClick={store.reload}>다시 시도</button></div> : <Spinner />}</div>;
+  }
+  return (
+    <div className={`app ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
+      <Sidebar onNavigate={() => setMobileOpen(false)} />
+      {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
+      <div className="main">
+        <Topbar onMenu={() => setMobileOpen(true)} onCollapse={() => setCollapsed(!collapsed)} onLogout={onLogout} />
+        <main className="content"><Router /></main>
+      </div>
+      {store.canEdit && <button className="fab" aria-label="정보 신규 등록" onClick={() => store.openForm({ type: 'info' })}>+</button>}
+      <FormHost />
+      <ConfirmHost />
+      <Toasts />
+    </div>
+  );
+}
+
+export default function App() {
+  const [auth, setAuth] = useState(null); // { needsSetup, user }
+  const check = useCallback(() => api.get('/api/auth/state').then(setAuth).catch((e) => setAuth({ error: e.message })), []);
+  useEffect(() => { applyTheme(); check(); }, [check]);
+  const logout = async () => { try { await api.post('/api/auth/logout'); } catch { /* ignore */ } setAuth({ needsSetup: false, user: null }); };
+  if (!auth) return <div className="auth-wrap"><Spinner /></div>;
+  if (auth.error) return <div className="auth-wrap"><div className="auth-card"><b>서버에 연결할 수 없습니다.</b><p className="small">{auth.error}</p><button className="btn primary" onClick={check}>다시 시도</button></div></div>;
+  if (auth.needsSetup || !auth.user) return <AuthPage needsSetup={auth.needsSetup} onDone={check} />;
+  return <StoreProvider key={auth.user.id} onUnauthorized={() => setAuth({ needsSetup: false, user: null })}><Shell onLogout={logout} /></StoreProvider>;
+}
