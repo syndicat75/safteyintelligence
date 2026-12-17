@@ -193,7 +193,7 @@ function Integrations() {
           <tr><td>Cloud Firestore (업무 데이터)</td><td>{ok(health.checks.firestore)}</td></tr>
           <tr><td>Storage (첨부파일·백업)</td><td>{ok(health.checks.storage)} <span className="small muted">{health.firebase.bucket}</span></td></tr>
           <tr><td>Authentication (로그인)</td><td>{health.firebase.webConfigComplete ? <Badge cls="green">웹 설정 확인</Badge> : <Badge cls="red">웹 설정 누락</Badge>}</td></tr>
-          <tr><td>정기 작업 (Vercel Cron)</td><td>{health.cron.secretConfigured ? <Badge cls="green">CRON_SECRET 설정됨 · 매일 06:10(KST)</Badge> : <Badge cls="orange">CRON_SECRET 미설정 — 정기 작업 비활성</Badge>}</td></tr>
+          <tr><td>정기 작업 (Vercel Cron)</td><td>{health.cron.secretConfigured ? <Badge cls="green">CRON_SECRET 설정됨 · 매일 06:10(KST)</Badge> : <Badge cls="orange">CRON_SECRET 미설정 — Vercel Cron 요청만 하루 1회 허용</Badge>}</td></tr>
         </tbody></table>}
         {store.isAdmin && <div className="mt-8"><button className="btn sm" onClick={deployRules} disabled={rules?.busy}>보안 규칙 다시 배포</button> {rules && !rules.busy && <span className="small">{rules.error || `Firestore: ${rules.firestore || rules.skipped || '-'} / Storage: ${rules.storage || rules.skipped || '-'}`}</span>}
           <div className="help">사용자별 접근 권한(Firestore·Storage 보안 규칙)을 서버의 서비스 계정으로 배포합니다. 최초 설정 시 자동으로 한 번 실행됩니다.</div></div>}

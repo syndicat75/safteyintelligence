@@ -85,7 +85,21 @@ app.use('/api', wrap(async (req, res, next) => {
 // ───────── 정기 작업 (Vercel Cron) ─────────
 app.get('/api/cron/daily', wrap(async (req, res) => {
   const secret = env('cronSecret');
-  if (!secret || req.headers.authorization !== `Bearer ${secret}`) return res.status(401).json({ error: 'unauthorized' });
+  if (secret) {
+    if (req.headers.authorization !== `Bearer ${secret}`) return res.status(401).json({ error: 'unauthorized' });
+  } else {
+    // CRON_SECRET 미설정 시: Vercel Cron 요청(user-agent)만 받고, 위조 호출에 대비해 20시간에 1회로 제한한다.
+    if (!/^vercel-cron\//.test(req.headers['user-agent'] || '')) return res.status(401).json({ error: 'unauthorized' });
+    const ref = fdb().doc('meta/cron');
+    const allowed = await fdb().runTransaction(async (tx) => {
+      const s = await tx.get(ref);
+      const last = s.exists ? Date.parse(s.data().lastRunAt) : 0;
+      if (Date.now() - last < 20 * 3600 * 1000) return false;
+      tx.set(ref, { lastRunAt: now() }, { merge: true });
+      return true;
+    });
+    if (!allowed) return res.status(429).json({ error: 'already ran recently' });
+  }
   const collect = await runCollector();
   await commit();
   const notified = await runNotifier({ force: true });
@@ -666,7 +680,7 @@ app.use('/api', (_req, res) => res.status(404).json({ error: '요청한 기능�
 app.use((err, _req, res, _next) => {
   const status = err.status || (err.code === 'LIMIT_FILE_SIZE' ? 413 : 500);
   if (status >= 500 && status !== 503) console.error(err);
-  res.status(status).json({ error: status === 413 ? '파일 크기가 허용 범위를 초과했습니다.' : status >= 500 && !err.expose ? `서버 오류가 발생했습니다: ${err.message}` : err.message });
+  res.status(status).json({ error: status === 413 ? '파일 크기가 허용 범위를 초과했습니다.' : status >= 500 && status !== 503 && !err.expose ? `서버 오류가 발생했습니다: ${err.message}` : err.message });
 });
 
 export default app;

@@ -203,6 +203,7 @@ test('알림·저장 검색·설정', async () => {
 
 test('정기 작업(Cron)은 비밀값 없이는 거부', async () => {
   assert.equal((await call('GET', '/api/cron/daily', null, { as: '' })).status, 401);
+  assert.equal((await fetch(BASE + '/api/cron/daily', { headers: { 'User-Agent': 'vercel-cron/1.0' } })).status, 401);
   const r = await call('GET', '/api/cron/daily', null, { as: 'test-cron-secret' });
   assert.equal(r.status, 200, JSON.stringify(r.body));
 });
