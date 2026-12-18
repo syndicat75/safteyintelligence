@@ -22,6 +22,11 @@ const CANDIDATES = {
   openaiModel: ['OPENAI_MODEL', 'OPENAI_API_MODEL', 'AI_MODEL'],
   openaiBaseUrl: ['OPENAI_BASE_URL', 'OPENAI_API_BASE'],
   cronSecret: ['CRON_SECRET'],
+  // 자동 정보 수집용 공식 API 인증값 (서버에서만 사용, 값은 화면·로그에 노출하지 않음)
+  lawOc: ['LAW_API_OC', 'LAW_OC', 'LAW_GO_KR_OC'],
+  dataGoKrKey: ['DATA_GO_KR_SERVICE_KEY', 'DATA_GO_KR_API_KEY', 'PUBLIC_DATA_SERVICE_KEY'],
+  naverClientId: ['NAVER_CLIENT_ID', 'NAVER_SEARCH_CLIENT_ID'],
+  naverClientSecret: ['NAVER_CLIENT_SECRET', 'NAVER_SEARCH_CLIENT_SECRET'],
 };
 
 export function pick(kind) {

@@ -13,7 +13,8 @@ import { fdb, fbucket, frules, firebaseStatus } from './firebase.js';
 import { authenticate, requireAuth, requireEditor, requireAdmin, setupFirstAdmin, isSetupDone, createUser, updateUser, touchLogin, ensureAuthConfig, recordSignupRequest, listSignupRequests, approveSignupRequest, rejectSignupRequest } from './users.js';
 import { ENTITIES, RECORD_TYPES, titleOf, DEFAULT_TAXONOMY } from '../shared/schema.js';
 import { exportRecords, parseImport, templateFor } from './xlsx.js';
-import { collectSource, collectStatusAll, collectLogs, runNotifier, runCollector } from './jobs.js';
+import { collectStatusAll, collectLogs, runNotifier } from './jobs.js';
+import { registerCollectRoutes, dailyJob } from './collect/routes.js';
 import { aiStatus, runAi, AI_TASKS } from './ai.js';
 import { safeFetch, extractMeta } from './netguard.js';
 import { seedDemo, deleteDemo, seedBase } from './seed.js';
@@ -100,10 +101,8 @@ app.get('/api/cron/daily', wrap(async (req, res) => {
     });
     if (!allowed) return res.status(429).json({ error: 'already ran recently' });
   }
-  const collect = await runCollector();
-  await commit();
-  const notified = await runNotifier({ force: true });
-  res.json({ ok: true, at: now(), collect, notified });
+  const r = await dailyJob({ totalMs: 280000 });
+  res.json({ ok: true, at: now(), ...r });
 }));
 
 // ───────── 인증 ─────────
@@ -426,26 +425,8 @@ app.post('/api/fetch-url', requireEditor, wrap(async (req, res) => {
   }
 }));
 
-// ───────── 수집 임시보관함 → 정식 등록 ─────────
-app.post('/api/inbox/:id/accept', requireEditor, wrap(async (req, res) => {
-  const inb = getRecord(req.params.id);
-  if (!inb || inb.type !== 'inbox') return res.status(404).json({ error: '수집 자료가 없습니다.' });
-  const src = inb.data.sourceId ? getRecord(inb.data.sourceId) : null;
-  const data = {
-    title: inb.data.title, url: inb.data.url, postedAt: inb.data.publishedAt, content: inb.data.summary,
-    sourceOrg: src?.data.name || '', reviewStatus: '검토 예정', priority: inb.data.important ? '중요' : '일반', ...(req.body?.data || {}),
-  };
-  const rec = await createRecord('info', data, { userId: req.user.uid });
-  if (src) link(rec.id, src.id);
-  updateRecord(inb.id, { status: '정식 등록' }, { userId: req.user.uid, extra: { infoId: rec.id } });
-  await commit();
-  res.json({ record: rec });
-}));
-
-// ───────── 수집처: 수동 실행 / 로그 ─────────
-app.post('/api/sources/:id/collect', requireEditor, wrap(async (req, res) => {
-  try { res.json({ ok: true, ...(await collectSource(Number(req.params.id))) }); } catch (e) { res.json({ ok: false, error: e.message }); }
-}));
+// ───────── 자동 정보 모니터링(수집·AI 분석·수집함) ─────────
+registerCollectRoutes(app, { wrap, requireEditor, requireAdmin });
 app.get('/api/collect/logs', wrap(async (req, res) => {
   res.json({ logs: await collectLogs(req.query.sourceId ? Number(req.query.sourceId) : null) });
 }));

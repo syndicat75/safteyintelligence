@@ -16,7 +16,7 @@ const updated = (r) => kstDate(r.updatedAt);
 const pct = (a, b) => (b === 0 ? (a ? '신규' : '-') : `${a - b >= 0 ? '+' : ''}${a - b} (${Math.round(((a - b) / b) * 100)}%)`);
 
 // 등록 데이터 기반 월간 보고서 자동 생성
-export function generateReport(store, ym, { excludeReported = true } = {}) {
+export function generateReport(store, ym, { excludeReported = true, logs = [] } = {}) {
   const pm = prevYm(ym); const nm = nextYm(ym);
   const inScope = (t) => store.scoped(t);
   const info = inScope('info'); const changes = inScope('law_change'); const inc = inScope('incident'); const tasks = inScope('task'); const contents = inScope('content'); const ra = inScope('ra'); const certs = inScope('cert');
@@ -51,6 +51,7 @@ export function generateReport(store, ym, { excludeReported = true } = {}) {
     ...certs.filter((c) => inMonth(c.data.auditAt, nm)).map((c) => ['인정·재인정심사', titleOf(c), fmtDate(c.data.auditAt), c.data.status]),
   ];
   const D = (r) => (r.demo ? '[DEMO] ' : '');
+  const reportedIdsAuto = [];
   const sections = SECTION_TITLES.map((title, i) => ({ no: i + 1, title, text: '', tables: [] }));
   const S = (n) => sections[n - 1];
   S(1).text = `• 신규 수집 정보 ${newInfo.length}건 (전월 대비 ${pct(newInfo.length, prevInfo.length)})\n• 법령·제도 변경사항 ${monthChanges.length}건, 산업재해 사례 ${monthInc.length}건\n• 후속조치 완료 ${doneTasks.length}건 (전월 대비 ${pct(doneTasks.length, prevDone.length)}), 미완료 ${openTasks.length}건(지연 ${delayed.length}건)\n• 콘텐츠 제작 완료 ${doneContents.length}건 (전월 대비 ${pct(doneContents.length, prevContents.length)})`;
@@ -70,14 +71,45 @@ export function generateReport(store, ym, { excludeReported = true } = {}) {
   S(11).tables = [{ columns: ['업무명', '담당자', '완료 예정일', '상태', '진행률', '지연'], rows: openTasks.map((t) => [D(t) + titleOf(t), store.userName(t.data.assignee), fmtDate(t.data.dueAt), t.data.status, `${taskProgress(t.data)}%`, isOverdue(t) ? '기한 초과' : '']) }];
   S(12).tables = [{ columns: ['업무명', '상태', '사유(메모)'], rows: held.map((t) => [D(t) + titleOf(t), t.data.status, t.data.memo || '사유 입력 필요']) }];
   S(12).text = held.length ? '' : '보류 처리된 업무 없음. 미수행 사유가 있으면 직접 기재하세요.';
-  S(13).text = '';
+  // ───── 자동 정보 모니터링(자동 수집함) 집계: 정식 등록 전 자료 포함, 이미 보고된 자료는 변경이 없으면 제외 ─────
+  const inbox = store.list('inbox').filter((r) => inMonth(r.data.collectedAt || created(r), ym) || (r.data.changed && inMonth(updated(r), ym)));
+  const inboxActive = inbox.filter((r) => r.data.status !== '제외' && !isStale(r));
+  const orgCount = {}; for (const r of inbox) { const k = r.data.sourceOrg || store.get(r.data.sourceId)?.data.name || '미확인'; orgCount[k] = (orgCount[k] || 0) + 1; }
+  const aiDone = inboxActive.filter((r) => r.data.aiStatus === '완료');
+  const lawAuto = inboxActive.filter((r) => ['법령 변경', '입법·행정예고', '고시·지침'].includes(r.data.category));
+  const incAuto = inboxActive.filter((r) => r.data.category === '재해사례');
+  const raAuto = inboxActive.filter((r) => (r.data.workAreas || []).includes('위험성평가') || ['필요', '검토 필요'].includes(r.data.ai?.riskAssessment?.need));
+  const certAuto = inboxActive.filter((r) => (r.data.workAreas || []).includes('인정·재인정심사') || ['있음', '검토 필요'].includes(r.data.ai?.certImpact?.impact));
+  const topics = inboxActive.flatMap((r) => (r.data.ai?.contentTopics || []).map((c) => [c.type, c.topic, r.data.title]));
+  const createdContents = contents.filter((c) => inMonth(created(c), ym) && store.linked(c.id, 'inbox').length);
+  const monthLogs = logs.filter((l) => inMonth(kstDate(l.at), ym));
+  const fails = monthLogs.filter((l) => !l.ok);
+  S(3).tables.push(
+    { columns: ['자동 수집 구분', '건수'], rows: [['자동 수집 합계', inbox.length], ['중요 후보', inbox.filter((r) => r.data.important).length], ['검토 완료·정식 등록', inbox.filter((r) => ['검토 완료', '정식 등록'].includes(r.data.status)).length], ['정식 등록', inbox.filter((r) => r.data.status === '정식 등록').length], ['검토 대기', inbox.filter((r) => ['검토 대기', '신규'].includes(r.data.status)).length], ['제외', inbox.filter((r) => r.data.status === '제외').length], ['AI 분석 완료(검토 전 초안 포함)', inbox.filter((r) => r.data.aiStatus === '완료').length], ['원문 변경 감지', inbox.filter((r) => r.data.changed).length]] },
+    { columns: ['기관(자동 수집)', '건수'], rows: Object.entries(orgCount).sort((a, b) => b[1] - a[1]) },
+    { columns: ['중요 정보 분석(AI 초안)', '중요도', '검토', '요약'], rows: aiDone.filter((r) => ['긴급', '중요'].includes(r.data.ai?.importance)).map((r) => [r.data.title, r.data.ai.importance, r.data.ai.reviewed ? '검토 확인' : '검토 전', (r.data.ai.summary || '').slice(0, 120)]) },
+  );
+  S(4).tables.push({ columns: ['자동 수집 법령·고시 정보', '유형', '공포일', '시행일', 'AI 분석'], rows: lawAuto.map((r) => [r.data.title, r.data.category, fmtDate(r.data.promulgatedAt), fmtDate(r.data.effectiveAt), r.data.ai ? (r.data.ai.reviewed ? '검토 확인' : '초안(검토 전)') : '-']) });
+  S(5).tables.push({ columns: ['자동 수집 재해사례', '발생일', '게시일', '출처', '분석'], rows: incAuto.map((r) => [r.data.title, fmtDate(r.data.occurredAt) || '미확인', fmtDate(r.data.publishedAt) || '미확인', r.data.sourceOrg || '', r.data.ai?.incident ? `원인 ${r.data.ai.incident.causeStatus || '확인 필요'}` : r.data.imageOnly ? '원문 이미지 확인 필요' : '-']) });
+  S(7).tables.push({ columns: ['위험성평가 관련 수집 정보', 'AI 판단(검토 전)', '근거'], rows: raAuto.map((r) => [r.data.title, r.data.ai?.riskAssessment?.need ? `${r.data.ai.riskAssessment.need} · ${r.data.ai.riskAssessment.type || ''}` : '키워드 분류', (r.data.ai?.riskAssessment?.reason || '').slice(0, 100)]) });
+  S(8).tables.push({ columns: ['인정·재인정 관련 수집 정보', '영향(AI 초안)', '근거'], rows: certAuto.map((r) => [r.data.title, r.data.ai?.certImpact?.impact || '키워드 분류', (r.data.ai?.certImpact?.reason || '').slice(0, 100)]) });
+  S(10).tables.push({ columns: ['AI 추천 콘텐츠 주제(검토 전)', '주제', '근거 자료'], rows: topics }, { columns: ['수집 자료에서 생성한 콘텐츠', '유형', '상태'], rows: createdContents.map((c) => [titleOf(c), c.data.contentType || '', c.data.status]) });
+  S(13).tables = [{ columns: ['자동 수집 실패 일시', '수집처', '원인'], rows: fails.map((l) => [fmtDateTime(l.at), store.get(l.source_id)?.data.name || '-', l.message || '']) }];
+  S(13).text = monthLogs.length ? `자동 수집 실행 ${monthLogs.length}회 중 실패 ${fails.length}회. 반복 실패 수집처는 수집 주소·인증값(환경변수) 확인이 필요합니다.` : '';
+  for (const r of inboxActive) reportedIdsAuto.push(r);
   S(14).tables = [{ columns: ['구분', '항목', '예정일', '상태'], rows: nextItems }];
   S(15).text = '';
   const reportedIds = {};
   const at = new Date().toISOString();
-  for (const r of [...activeInfo, ...monthChanges, ...monthInc]) reportedIds[r.id] = at;
+  for (const r of [...activeInfo, ...monthChanges, ...monthInc, ...reportedIdsAuto]) reportedIds[r.id] = at;
   const demoIncluded = [...activeInfo, ...monthChanges, ...monthInc, ...tasks, ...contents].some((r) => r.demo);
   return { sections, reportedIds, demoIncluded, excludedCount: info.filter((r) => (inMonth(created(r), ym) || inMonth(updated(r), ym)) && isStale(r)).length };
+}
+
+function useCollectLogs() {
+  const [logs, setLogs] = useState([]);
+  useEffect(() => { api.get('/api/collect/logs').then((r) => setLogs(r.logs || [])).catch(() => {}); }, []);
+  return logs;
 }
 
 function ReportDoc({ title, ym, sections, meta }) {
@@ -116,7 +148,8 @@ function ReportEditor({ id }) {
   }
   async function regenerate() {
     if (!(await store.confirm('현재 등록 데이터로 표(집계)를 다시 생성합니다. 직접 작성한 서술 내용은 유지됩니다. 계속할까요?'))) return;
-    const g = generateReport(store, rep.ym);
+    const logs = await api.get('/api/collect/logs').then((r) => r.logs).catch(() => []);
+    const g = generateReport(store, rep.ym, { logs });
     setRep({ ...rep, reported_ids: g.reportedIds, sections: g.sections.map((s) => { const old = rep.sections.find((o) => o.no === s.no); const manual = [13, 15].includes(s.no) || (old?.text && old.text !== s.text && old.edited); return { ...s, text: manual ? old?.text || '' : s.text, edited: old?.edited }; }) });
   }
   async function aiDraft() {
@@ -169,7 +202,8 @@ export default function ReportsPage({ id }) {
   const [ym, setYm] = useState(query.ym || prevYm(today.slice(0, 7)));
   const [exclude, setExclude] = useState(true);
   const reports = store.boot.reports || [];
-  const preview = useMemo(() => generateReport(store, ym, { excludeReported: exclude }), [store, ym, exclude]);
+  const logs = useCollectLogs();
+  const preview = useMemo(() => generateReport(store, ym, { excludeReported: exclude, logs }), [store, ym, exclude, logs]);
   if (id) return <ReportEditor id={id} />;
   async function create() {
     try {

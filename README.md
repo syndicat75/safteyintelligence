@@ -34,6 +34,9 @@
 | AI (Gemini) | `GEMINI_API_KEY` (또는 `GOOGLE_GENERATIVE_AI_API_KEY`, `GOOGLE_AI_API_KEY`, `GOOGLE_API_KEY`), `GEMINI_MODEL` (선택 — 없으면 사용 가능한 최신 정식 Gemini Flash 모델 자동 선택) |
 | AI (대체: OpenAI) | `OPENAI_API_KEY`, `OPENAI_MODEL` — Gemini 키가 없을 때만 사용 |
 | 정기 작업 | `CRON_SECRET` (Vercel Cron 요청 인증) |
+| 국가법령정보센터 Open API | `LAW_API_OC` (또는 `LAW_OC`, `LAW_GO_KR_OC`) — open.law.go.kr 공동활용 OPEN API 신청 시 등록한 OC 값 |
+| 공공데이터포털 Open API | `DATA_GO_KR_SERVICE_KEY` (또는 `DATA_GO_KR_API_KEY`, `PUBLIC_DATA_SERVICE_KEY`) — 활용신청 후 일반 인증키(Decoding) |
+| 네이버 뉴스 검색 API(선택) | `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET` — developers.naver.com 애플리케이션 등록(검색 API) |
 
 웹 설정값은 빌드 시점이 아니라 실행 시점에 `/api/config` 로 전달되므로 접두사(`VITE_` 등)와 관계없이 동작합니다.
 
@@ -83,7 +86,12 @@ npm test
 
 ## 제한사항 (실제 동작 범위)
 
-- **자동 수집**: 정보 수집처에 RSS/Atom 피드 URL을 입력한 경우에만 수집합니다. Vercel Hobby 요금제의 Cron은 하루 1회만 실행되므로 매일 06:10(KST)에 수집하며, 수집처 화면의 '지금 수집'으로 언제든 수동 실행할 수 있습니다. 피드가 없는 기관 사이트는 수집하지 않습니다.
+- **자동 정보 모니터링**: 매일 06:10(KST 목표, Vercel Hobby Cron은 하루 1회이며 해당 시간대 안에서 지연될 수 있음) 수집 → 남은 시간에 AI 분석 대기열 처리 → 알림 순서로 실행합니다. 함수 실행 시간(300초) 안에서 수집처별로 독립 실행하고, 다 못한 작업은 커서를 저장해 다음 실행에서 이어서 처리합니다. 수집처 화면·자동 정보 수집함에서 '지금 전체 수집'/'지금 수집'/'연결 테스트'로 언제든 수동 실행할 수 있습니다.
+  - 수집 방식: 공식 RSS/Atom, 국가법령정보센터 Open API, 공공데이터포털 Open API, 공개 데이터 파일(CSV/XLSX/JSON), 공개 게시판(HTML, robots.txt 허용 시), KOSHA 중대재해 사이렌(포털 공개 목록 조회), 네이버 뉴스 검색 API, 수동 URL 등록.
+  - 중복 방지: 수집처+외부 ID(또는 URL) 해시, 원문 URL, 정식 등록된 정보의 URL. 같은 자료의 본문·첨부가 바뀌면 새로 등록하지 않고 '원문 변경' 이력을 남깁니다.
+  - 국내 공공기관 사이트는 해외 IP 접속을 차단하는 경우가 있어 Vercel 함수 리전을 서울(`icn1`)로 지정했습니다(vercel.json `regions`).
+  - 로그인·CAPTCHA·접근제한이 있는 페이지는 수집하지 않습니다. 같은 호스트에는 1.2초 이상 간격을 두고, 응답 크기·시간을 제한하며, 내부망 주소(SSRF)는 차단합니다.
+- **AI 자동 분석(무료 등급)**: 키워드 1차 분류로 관련성이 있는 자료만 대기열에 넣고 중요도 순으로 하루 최대 N건(기본 15건, 환경설정 → 자동 모니터링)만 분석합니다. Flash·Flash-Lite 계열만 허용하고 Pro·실험·유료 모델로 자동 전환하지 않습니다. 사용량 초과(429) 시 3시간 동안 분석을 멈추고 대기열을 보관해 다음 실행에서 우선 처리합니다. 같은 본문 분석 결과는 재사용합니다. 결과는 '검토 전 AI 초안'으로만 표시되며 근거 문장이 원문에 있는지 자동 대조합니다.
 - **AI 분석**: `GEMINI_API_KEY` 가 설정된 경우에만 동작합니다. 결과는 'AI 생성'으로 구분 표시되며 담당자가 확정해야 본문에 반영됩니다. 미연동 상태에서는 어떤 AI 결과도 만들지 않습니다.
   Gemini 무료 등급은 모델별 일일 요청 수(예: 20회)가 제한됩니다. 한도 초과·과부하 시 서버가 다른 Gemini 모델로 자동 전환하며, 모두 소진되면 한도 초과 안내를 표시합니다. 안정적으로 쓰려면 Google AI Studio에서 유료 등급을 설정하세요. 응답 시간 단축을 위해 사고(thinking) 수준을 낮게 요청하며(`GEMINI_THINKING=default` 로 해제), API 함수 최대 실행 시간은 300초입니다.
 - **알림**: 시스템 내 알림센터에만 표시합니다(화면 접속 시 10분 간격 + 매일 Cron 점검). 이메일·문자 발송, 외부 게시 기능은 없습니다.

@@ -17,6 +17,7 @@ import SearchPage from './pages/Search.jsx';
 import SettingsPage from './pages/Settings.jsx';
 import NotificationsPage, { kindOf, openNotification } from './pages/Notifications.jsx';
 import AuthPage from './pages/Auth.jsx';
+import { InboxPage, InboxDetail, BriefingPage } from './pages/Monitor.jsx';
 
 // ───────── 테마 (라이트/다크/시스템) ─────────
 function applyTheme() {
@@ -39,7 +40,7 @@ function useTheme() {
 
 // ───────── 라우팅 ─────────
 const LIST_ROUTES = {
-  '/': Dashboard, '/info': L.InfoPage, '/incidents': L.IncidentsPage, '/inbox': L.InboxPage, '/changes': L.ChangesPage, '/changes/compare': ComparePage,
+  '/': Dashboard, '/info': L.InfoPage, '/incidents': L.IncidentsPage, '/inbox': InboxPage, '/briefing': BriefingPage, '/changes': L.ChangesPage, '/changes/compare': ComparePage,
   '/laws': L.LawsPage, '/contents': L.ContentsPage, '/contents/plan': L.EduPlanPage, '/tasks': L.TasksPage, '/calendar': CalendarPage, '/events': L.EventsPage,
   '/checklists': L.ChecklistsPage, '/reports': ReportsPage, '/library': L.LibraryPage, '/sources': L.SourcesPage, '/settings': SettingsPage,
   '/search': SearchPage, '/notifications': NotificationsPage, '/ra': L.RaPage, '/certs': L.CertsPage, '/ai': L.AiListPage,
@@ -55,6 +56,8 @@ function Router() {
   if (m) return <ReportsPage key={p} id={Number(m[1])} />;
   m = p.match(/^\/industry\/([^/]+)$/);
   if (m && !/^\d+$/.test(m[1])) return <IndustryPage key={p} industry={m[1]} />;
+  m = p.match(/^\/inbox\/(\d+)$/);
+  if (m) return <InboxDetail key={p} id={Number(m[1])} />;
   m = p.match(/^\/([a-z_]+)\/(\d+)$/);
   if (m && PATHS.has(m[1])) {
     const rec = store.get(m[2]);
@@ -86,7 +89,7 @@ function Sidebar({ onNavigate }) {
   const [open, setOpen] = useState(() => { try { return JSON.parse(localStorage.getItem('si:navOpen') || '{}'); } catch { return {}; } });
   useEffect(() => { localStorage.setItem('si:navOpen', JSON.stringify(open)); }, [open]);
   const go = (to) => (e) => { e.preventDefault(); navigate(to); onNavigate(); };
-  const inboxNew = store.list('inbox').filter((r) => r.data.status === '신규').length;
+  const inboxNew = store.list('inbox').filter((r) => ['검토 대기', '신규'].includes(r.data.status) && r.data.important).length;
   return (
     <aside className="sidebar" aria-label="주 메뉴">
       <div className="brand">
@@ -103,7 +106,7 @@ function Sidebar({ onNavigate }) {
               <a href={sec.path} className={`nav-item ${act && (!sec.children || exact) ? 'active' : act ? 'active' : ''}`} title={sec.label}
                 onClick={(e) => { e.preventDefault(); if (sec.children) setOpen({ ...open, [sec.no]: true }); navigate(sec.path); onNavigate(); }}>
                 <span className="nav-no">{sec.no}</span><span className="nav-label grow">{sec.label}</span>
-                {sec.no === '02' && inboxNew > 0 && <span className="badge red nav-label" title="수집 임시보관함 신규">{inboxNew}</span>}
+                {sec.no === '02' && inboxNew > 0 && <span className="badge red nav-label" title="자동 정보 수집함 — 검토 대기 중요 후보">{inboxNew}</span>}
                 {sec.children && <span className={`nav-caret ${isOpen ? 'open' : ''}`} role="button" aria-label={isOpen ? '하위 메뉴 접기' : '하위 메뉴 펼치기'} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen({ ...open, [sec.no]: !isOpen }); }}>▶</span>}
               </a>
               {sec.children && isOpen && (

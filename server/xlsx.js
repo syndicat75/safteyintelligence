@@ -84,11 +84,17 @@ function parseCsv(text) {
   return rows.filter((r) => r.some((x) => String(x).trim()));
 }
 
-// 업로드 파일을 해석하여 스키마 필드 키로 매핑된 행 배열을 반환
-export async function parseImport(type, buffer, filename) {
+function decodeText(buffer) {
+  // 공공데이터 CSV는 EUC-KR(CP949)인 경우가 많다: UTF-8로 읽어 깨진 문자가 많으면 EUC-KR로 다시 읽는다
+  const u = buffer.toString('utf8').replace(/^\uFEFF/, '');
+  const bad = (u.slice(0, 5000).match(/\uFFFD/g) || []).length;
+  if (bad > 3) { try { return new TextDecoder('euc-kr').decode(buffer); } catch { /* ignore */ } }
+  return u;
+}
+async function readTable(buffer, filename) {
   let table;
-  if (/\.csv$/i.test(filename)) {
-    table = parseCsv(buffer.toString('utf8').replace(/^\uFEFF/, ''));
+  if (/\.csv$/i.test(filename) || !(buffer[0] === 0x50 && buffer[1] === 0x4b)) {
+    table = parseCsv(decodeText(buffer));
   } else {
     const wb = new ExcelJS.Workbook();
     await wb.xlsx.load(buffer);
@@ -108,6 +114,19 @@ export async function parseImport(type, buffer, filename) {
       table.push(vals);
     });
   }
+  return table;
+}
+// 공개 데이터 파일(CSV/XLSX) → [{열이름: 값}] (자동 수집용)
+export async function parseTable(buffer, filename = '') {
+  const table = await readTable(buffer, filename);
+  if (!table.length) return [];
+  const header = table[0].map((h, i) => String(h || `열${i + 1}`).trim());
+  return table.slice(1).filter((l) => l.some((v) => v !== '' && v != null)).map((l) => Object.fromEntries(header.map((h, i) => [h, l[i] ?? ''])));
+}
+
+// 업로드 파일을 해석하여 스키마 필드 키로 매핑된 행 배열을 반환
+export async function parseImport(type, buffer, filename) {
+  const table = await readTable(buffer, filename);
   if (!table.length) return { rows: [], unknown: [] };
   const header = table[0].map((h) => String(h).replace(/\s*\*$/, '').trim());
   const byLabel = new Map(ENTITIES[type].fields.map((f) => [f.label, f]));

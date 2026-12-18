@@ -1,0 +1,288 @@
+// 자동 정보 모니터링 API: 수집 실행·상태, AI 분석 대기열, 자동 정보 수집함 일괄 처리·후속 업무 생성
+import { fdb } from '../firebase.js';
+import { now, getSettings, allRecords, getRecord, createRecord, updateRecord, link, commit } from '../store.js';
+import { kstToday } from '../../shared/schema.js';
+import { env } from '../env.js';
+import { aiStatus, recordAiUsage } from '../ai.js';
+import { safeFetch, extractMeta } from '../netguard.js';
+import { runCollection, collectStatusAll, collectMeta, requestRecollect, getBody, saveItems, isAutoMethod, adapterFor, CRON_DESC } from './runner.js';
+import { processAiQueue, analyzeInbox, aiUsage, DEFAULT_AI_LIMIT } from './analyze.js';
+import { defaultKeywords, DEFAULT_KEYWORD_GROUPS } from './keywords.js';
+import { htmlToText } from './net.js';
+import { toKstDate } from './adapters.js';
+import { notifyBatch, runNotifier } from '../jobs.js';
+import { ensureCollectSetup } from './setup.js';
+
+export const MANUAL_URL_METHOD = '수동 URL 등록';
+const PROBE_DOMAINS = ['moel.go.kr', 'law.go.kr', 'kosha.or.kr', 'data.go.kr', 'odcloud.kr', 'korea.kr'];
+
+async function testSource(src) {
+  const adapter = adapterFor(src.data.method);
+  if (!adapter) return { ok: false, error: '자동 수집 방식이 아닙니다.' };
+  const started = Date.now();
+  try {
+    const r = await adapter(src, { since: '', cursor: null, timeLeft: () => 120000 - (Date.now() - started), isNew: () => false });
+    return { ok: true, count: (r.items || []).length, note: r.note, done: r.done !== false, ms: Date.now() - started, samples: (r.items || []).slice(0, 5).map((i) => ({ title: i.title, postedAt: i.postedAt, url: i.url })) };
+  } catch (e) {
+    return { ok: false, error: e.name === 'TimeoutError' || e.name === 'AbortError' ? '응답 시간 초과' : `${e.message}${e.cause ? ` (${e.cause.code || e.cause.message})` : ''}`, needsSetup: !!e.needsSetup, ms: Date.now() - started };
+  }
+}
+
+// 연결 상태(값은 절대 노출하지 않고 설정 여부만)
+export function collectEnv() {
+  return {
+    LAW_API_OC: !!env('lawOc'),
+    DATA_GO_KR_SERVICE_KEY: !!env('dataGoKrKey'),
+    NAVER_CLIENT_ID: !!env('naverClientId'),
+    NAVER_CLIENT_SECRET: !!env('naverClientSecret'),
+    GEMINI_API_KEY: aiStatus().enabled,
+    CRON_SECRET: !!env('cronSecret'),
+  };
+}
+
+// 정기 작업: 수집(시간 예산) → 남은 시간으로 AI 분석 대기열 → 알림
+export async function dailyJob({ totalMs = 270000 } = {}) {
+  const started = Date.now();
+  await ensureCollectSetup().catch((e) => console.error('collect setup', e));
+  const nb = await notifyBatch();
+  const collect = await runCollection({ trigger: 'cron', budgetMs: Math.min(190000, totalMs - 60000), notify: nb.notify });
+  await commit();
+  const left = totalMs - (Date.now() - started);
+  const ai = left > 70000 ? await processAiQueue({ budgetMs: left - 15000 }).catch((e) => ({ error: e.message })) : { stoppedBy: '시간 부족 — 다음 실행에서 분석' };
+  await nb.flush();
+  const notified = await runNotifier({ force: true });
+  return { collect, ai, notified };
+}
+
+function acceptInbox(inb, userId, override = {}) {
+  const src = inb.data.sourceId ? getRecord(inb.data.sourceId) : null;
+  const ai = inb.data.ai || null;
+  const summary = ai?.summary ? `${ai.summary}\n\n(AI 요약 — 담당자 검토 전 초안)` : '';
+  const data = {
+    title: inb.data.title, url: inb.data.url, postedAt: inb.data.publishedAt, collectedAt: inb.data.collectedAt, effectiveAt: inb.data.effectiveAt,
+    content: inb.data.summary, summary, sourceOrg: inb.data.sourceOrg || src?.data.name || '',
+    industries: inb.data.industries || [], workAreas: inb.data.workAreas || [], tags: inb.data.tags || [],
+    reviewStatus: '검토 예정', priority: inb.data.priority || (inb.data.important ? '중요' : '일반'),
+    infoTypes: [{ '법령 변경': '법령 제·개정', '입법·행정예고': '법령 제·개정', '고시·지침': '고시·지침·행정해석', 재해사례: '중대재해 및 산업재해 사례', '정책·감독 동향': '정책 및 감독 동향', '기관 공지': '기관 공지사항', 기술자료: '안전보건 기술지침', 위험성평가: '위험성평가' }[inb.data.category]].filter(Boolean),
+    ...override,
+  };
+  return data;
+}
+
+async function formalRegister(inb, userId, override) {
+  if (inb.data.infoId && getRecord(inb.data.infoId) && !getRecord(inb.data.infoId).deletedAt) return getRecord(inb.data.infoId);
+  const rec = await createRecord('info', acceptInbox(inb, userId, override), { userId });
+  const src = inb.data.sourceId ? getRecord(inb.data.sourceId) : null;
+  if (src) link(rec.id, src.id);
+  if (inb.data.lawChangeId && getRecord(inb.data.lawChangeId)) link(rec.id, inb.data.lawChangeId);
+  updateRecord(inb.id, { status: '정식 등록' }, { userId, extra: { infoId: rec.id } });
+  return rec;
+}
+
+const PRI_OK = ['긴급', '중요', '일반', '참고'];
+async function createFromInbox(inb, kind, userId, body = {}) {
+  const ai = inb.data.ai || {};
+  const ref = `\n\n[출처] ${inb.data.sourceOrg || ''} ${inb.data.url || ''}`.trimEnd();
+  const pri = PRI_OK.includes(body.priority) ? body.priority : inb.data.priority || '일반';
+  let rec;
+  if (kind === 'task') {
+    rec = await createRecord('task', {
+      title: body.title || `[검토] ${inb.data.title}`.slice(0, 200), taskType: body.taskType || (inb.data.category === '법령 변경' ? '법령 적용 검토' : '추가 정보 조사'),
+      priority: pri, industries: inb.data.industries || [], status: '미착수', startAt: kstToday(),
+      memo: `자동 수집 자료에서 생성${ref}${ai.companyActions?.length ? `\n\nAI 제안(검토 전): ${ai.companyActions.join(' / ')}` : ''}`,
+    }, { userId });
+  } else if (kind === 'ra') {
+    const rt = ai.riskAssessment?.type;
+    rec = await createRecord('ra', {
+      title: body.title || `[위험성평가 검토] ${inb.data.title}`.slice(0, 200), section: rt === '정기' ? '정기위험성평가' : rt === '수시' ? '수시위험성평가' : '위험성평가 제도 및 지침',
+      priority: pri, year: Number(kstToday().slice(0, 4)), industries: inb.data.industries || [], reviewFlag: true, url: inb.data.url,
+      content: `${inb.data.summary || ''}${ai.riskAssessment?.reason ? `\n\nAI 판단(검토 전): ${ai.riskAssessment.need || ''} · ${ai.riskAssessment.reason}` : ''}${ref}`,
+    }, { userId });
+  } else if (kind === 'content') {
+    const topic = body.topic || ai.contentTopics?.[0]?.topic || inb.data.title;
+    const ctype = { 웹툰: '안전보건 웹툰', 포스터: '안전보건 포스터', TBM: 'TBM 자료', 카드뉴스: '카드뉴스' }[body.type || ai.contentTopics?.[0]?.type] || 'TBM 자료';
+    rec = await createRecord('content', {
+      title: String(topic).slice(0, 200), contentType: ctype, status: '주제 발굴', priority: pri, industries: inb.data.industries || [],
+      purpose: `자동 수집 자료 기반 콘텐츠 제작${ref}`, message: ai.summary ? `${ai.summary}\n(AI 요약 — 검토 전)` : inb.data.summary,
+    }, { userId });
+  } else if (kind === 'incident') {
+    const x = ai.incident || {};
+    rec = await createRecord('incident', {
+      title: inb.data.title.slice(0, 200), occurredAt: x.occurredAt && /^\d{4}-\d{2}-\d{2}$/.test(x.occurredAt) ? x.occurredAt : inb.data.occurredAt || '',
+      disclosedAt: inb.data.publishedAt, priority: pri, industries: inb.data.industries || [], work: x.work || '',
+      overview: x.overview || inb.data.summary, causeStatus: ['확정', '추정', '조사 중'].includes(x.causeStatus) ? x.causeStatus : '조사 중',
+      directCause: x.causes || '', prevention: x.prevention || '', similarRisk: x.similarWork || '',
+      raNeeded: !!x.raNeeded, eduNeeded: !!x.eduNeeded, contentNeeded: !!x.contentNeeded,
+      sourceOrg: inb.data.sourceOrg || '', url: inb.data.url, tags: inb.data.tags || [],
+      memo: x.overview ? 'AI 추출 항목은 검토 전 초안입니다. 원문과 대조 후 확정하세요.' : '',
+    }, { userId });
+  } else {
+    const e = new Error('지원하지 않는 생성 유형입니다.'); e.status = 400; throw e;
+  }
+  link(rec.id, inb.id);
+  if (inb.data.infoId && getRecord(inb.data.infoId)) link(rec.id, inb.data.infoId);
+  const created = { ...(inb.data.created || {}), [kind]: [...((inb.data.created || {})[kind] || []), rec.id] };
+  updateRecord(inb.id, inb.data.status === '검토 대기' ? { status: '검토 완료' } : {}, { userId, action: 'inbox-create', extra: { created } });
+  return rec;
+}
+
+export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }) {
+  app.get('/api/collect/status', wrap(async (req, res) => {
+    await ensureCollectSetup().catch(() => {});
+    const s = getSettings();
+    const [statuses, meta, usage, queueSnap] = await Promise.all([collectStatusAll(), collectMeta(), aiUsage().catch(() => null), fdb().doc('meta/ai_queue').get()]);
+    const inbox = allRecords({ type: 'inbox' });
+    res.json({
+      statuses, meta, schedule: CRON_DESC, env: collectEnv(),
+      ai: { enabled: aiStatus().enabled, model: aiStatus().model, autoEnabled: s.aiAutoEnabled !== false, dailyLimit: Number(s.aiDailyLimit ?? DEFAULT_AI_LIMIT), allowed: s.aiAllowedModels || ['flash', 'flash-lite'], usage, queue: queueSnap.exists ? queueSnap.data() : null, waiting: inbox.filter((r) => r.data.aiStatus === '대기').length },
+      keywords: { defaults: DEFAULT_KEYWORD_GROUPS, current: s.keywords || defaultKeywords(), exclude: s.excludeKeywords || [] },
+    });
+  }));
+
+  app.post('/api/collect/run', requireEditor, wrap(async (req, res) => {
+    await ensureCollectSetup().catch(() => {});
+    const ids = Array.isArray(req.body?.sourceIds) ? req.body.sourceIds.map(Number).filter(Boolean) : null;
+    const nb = await notifyBatch();
+    const r = await runCollection({ sourceIds: ids, budgetMs: 200000, trigger: 'manual', notify: nb.notify, manualAll: !ids });
+    await nb.flush();
+    res.json({ ok: !r.busy, ...r });
+  }));
+  app.post('/api/sources/:id/collect', requireEditor, wrap(async (req, res) => {
+    const id = Number(req.params.id);
+    const src = getRecord(id);
+    if (!src || src.type !== 'source') return res.status(404).json({ ok: false, error: '수집처가 없습니다.' });
+    if (!isAutoMethod(src.data.method)) return res.json({ ok: false, error: `'${src.data.method || '수동'}' 방식은 자동 수집 대상이 아닙니다. 수집 방식과 수집 주소를 설정하세요.` });
+    const nb = await notifyBatch();
+    const r = await runCollection({ sourceIds: [id], budgetMs: 200000, trigger: 'manual', recollect: !!req.body?.recollect, notify: nb.notify });
+    await nb.flush();
+    if (r.busy) return res.json({ ok: false, error: r.message });
+    const one = r.results?.[0] || {};
+    res.json({ ok: !one.error, ...one, error: one.error, added: one.added || 0, changed: one.changed || 0 });
+  }));
+  app.post('/api/sources/:id/recollect', requireEditor, wrap(async (req, res) => {
+    await requestRecollect(Number(req.params.id));
+    res.json({ ok: true, message: '다음 수집 때 최초 수집 기간 전체를 다시 확인합니다(이미 등록된 자료는 제외).' });
+  }));
+
+  // AI 분석 대기열
+  app.post('/api/ai/queue/run', requireEditor, wrap(async (req, res) => {
+    const max = req.body?.max != null ? Math.max(1, Math.min(Number(req.body.max) || 5, 20)) : null;
+    res.json(await processAiQueue({ budgetMs: 200000, max }));
+  }));
+  app.post('/api/inbox/:id/analyze', requireEditor, wrap(async (req, res) => {
+    const inb = getRecord(req.params.id);
+    if (!inb || inb.type !== 'inbox') return res.status(404).json({ error: '수집 자료가 없습니다.' });
+    if (!aiStatus().enabled) return res.status(503).json({ error: 'AI가 연동되지 않았습니다(GEMINI_API_KEY 미설정).' });
+    const usage = await aiUsage();
+    if (usage.blockedUntil && usage.blockedUntil > now()) return res.status(429).json({ error: `무료 사용량 초과로 ${usage.blockedUntil.slice(0, 16).replace('T', ' ')}(UTC)까지 분석을 쉬고 있습니다.` });
+    try {
+      const result = await analyzeInbox(inb);
+      await recordAiUsage({ ok: true, kind: 'manual', model: result.model });
+      const rec = updateRecord(inb.id, { aiStatus: '완료' }, { userId: req.user.uid, action: 'ai-manual', extra: { ai: result, aiError: null } });
+      await commit();
+      res.json({ record: rec });
+    } catch (e) {
+      await recordAiUsage({ ok: false, kind: 'manual', quota: !!e.quota });
+      res.status(e.quota ? 429 : e.status && e.status < 600 ? e.status : 502).json({ error: e.quota ? 'Gemini 무료 사용량을 초과했습니다. 잠시 후(또는 내일) 다시 시도하세요. 유료 모델로 자동 전환하지 않습니다.' : e.message });
+    }
+  }));
+  app.post('/api/inbox/:id/ai-review', requireEditor, wrap(async (req, res) => {
+    const inb = getRecord(req.params.id);
+    if (!inb?.data.ai) return res.status(404).json({ error: 'AI 분석 결과가 없습니다.' });
+    const rec = updateRecord(inb.id, {}, { userId: req.user.uid, action: 'ai-reviewed', extra: { ai: { ...inb.data.ai, reviewed: !!req.body?.reviewed, reviewedBy: req.user.name || req.user.email || '', reviewedAt: now() } } });
+    await commit();
+    res.json({ record: rec });
+  }));
+
+  app.get('/api/inbox/:id/body', wrap(async (req, res) => { res.json({ body: await getBody(Number(req.params.id)) }); }));
+
+  // 일괄 처리
+  app.post('/api/inbox/bulk', requireEditor, wrap(async (req, res) => {
+    const ids = (req.body?.ids || []).map(Number).filter(Boolean).slice(0, 500);
+    const { action, value } = req.body || {};
+    const out = { updated: 0, created: [] };
+    for (const id of ids) {
+      const inb = getRecord(id);
+      if (!inb || inb.type !== 'inbox' || inb.deletedAt) continue;
+      const u = req.user.uid;
+      if (action === 'review') updateRecord(id, { status: '검토 완료', changed: false }, { userId: u, extra: { reviewedAt: now(), reviewedSig: inb.data.contentHash || null } });
+      else if (action === 'pending') updateRecord(id, { status: '검토 대기' }, { userId: u });
+      else if (action === 'exclude') updateRecord(id, { status: '제외', changed: false }, { userId: u });
+      else if (action === 'favorite') updateRecord(id, { favorite: value !== false }, { userId: u });
+      else if (action === 'important') updateRecord(id, { important: value !== false }, { userId: u });
+      else if (action === 'relevance') updateRecord(id, { relevance: value }, { userId: u });
+      else if (action === 'category') updateRecord(id, { category: value }, { userId: u });
+      else if (action === 'priority') updateRecord(id, { priority: value }, { userId: u });
+      else if (action === 'queue') updateRecord(id, { aiStatus: '대기' }, { userId: u, extra: { aiTries: 0 } });
+      else if (action === 'accept') { const r = await formalRegister(inb, u); out.created.push(r.id); }
+      else return res.status(400).json({ error: '지원하지 않는 작업입니다.' });
+      out.updated++;
+    }
+    await commit();
+    res.json(out);
+  }));
+  app.post('/api/inbox/:id/accept', requireEditor, wrap(async (req, res) => {
+    const inb = getRecord(req.params.id);
+    if (!inb || inb.type !== 'inbox') return res.status(404).json({ error: '수집 자료가 없습니다.' });
+    const rec = await formalRegister(inb, req.user.uid, req.body?.data || {});
+    await commit();
+    res.json({ record: rec });
+  }));
+  app.post('/api/inbox/:id/create', requireEditor, wrap(async (req, res) => {
+    const inb = getRecord(req.params.id);
+    if (!inb || inb.type !== 'inbox') return res.status(404).json({ error: '수집 자료가 없습니다.' });
+    const rec = await createFromInbox(inb, String(req.body?.kind || ''), req.user.uid, req.body || {});
+    await commit();
+    res.json({ record: rec });
+  }));
+
+  // 수동 URL 등록: 공개 URL 1건을 가져와 수집함에 추가(중복이면 기존 자료 안내)
+  app.post('/api/inbox/url', requireEditor, wrap(async (req, res) => {
+    await ensureCollectSetup().catch(() => {});
+    const url = String(req.body?.url || '').trim();
+    if (!/^https?:\/\//i.test(url)) return res.status(400).json({ error: 'http(s)로 시작하는 URL을 입력하세요.' });
+    const src = allRecords({ type: 'source' }).find((s) => s.data.method === MANUAL_URL_METHOD);
+    if (!src) return res.status(500).json({ error: '수동 URL 등록 수집처가 없습니다.' });
+    let meta = { title: '', description: '' }; let finalUrl = url; let fetchError = null;
+    try {
+      const r = await safeFetch(url, { timeoutMs: 12000, maxBytes: 3 * 1024 * 1024 });
+      if (!r.ok) fetchError = `원문 서버 응답 오류 (HTTP ${r.status})`; else {
+        const pub = /<meta[^>]+(?:property|name)=["'](?:article:published_time|date|dcterms\.date)["'][^>]+content=["']([^"']+)/i.exec(r.text);
+        meta = { ...extractMeta(r.text), text: htmlToText(r.text).replace(/\s+/g, ' ').slice(0, 8000), date: pub ? toKstDate(pub[1]) : '' };
+        finalUrl = r.url || url;
+      }
+    } catch (e) { fetchError = e.name === 'TimeoutError' || e.name === 'AbortError' ? '응답 시간 초과' : e.message; }
+    const title = String(req.body?.title || meta.title || '').trim();
+    if (!title) return res.status(400).json({ error: `제목을 확인하지 못했습니다${fetchError ? ` (${fetchError})` : ''}. 제목을 직접 입력하세요.` });
+    const saved = await saveItems(src, [{ externalId: finalUrl, url: finalUrl, title, postedAt: meta.date || '', body: [meta.description, meta.text].filter(Boolean).join('\n').slice(0, 8000), attachments: [], category: req.body?.category || undefined }]);
+    await commit();
+    const rec = allRecords({ type: 'inbox' }).find((r) => r.data.url === finalUrl && r.data.sourceId === src.id);
+    res.json({ ok: true, added: saved.added, duplicate: !saved.added && !saved.changed, record: rec || null, fetchError });
+  }));
+
+  // 수집처 연결 테스트(저장하지 않음): 수집기를 실행해 응답 건수·제목 예시만 돌려준다
+  app.post('/api/sources/:id/test', requireEditor, wrap(async (req, res) => {
+    const src = getRecord(req.params.id);
+    if (!src || src.type !== 'source') return res.status(404).json({ ok: false, error: '수집처가 없습니다.' });
+    const r = await testSource(src);
+    res.json(r);
+  }));
+  // 관리자 진단: 공식 기관 도메인만 GET 조회해 상태·형식을 확인(수집 주소 검증용)
+  app.post('/api/collect/probe', requireAdmin, wrap(async (req, res) => {
+    const url = String(req.body?.url || '');
+    let host = '';
+    try { host = new URL(url).hostname; } catch { return res.status(400).json({ error: 'URL 오류' }); }
+    if (!PROBE_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`))) return res.status(400).json({ error: `허용된 공식 기관 도메인만 확인할 수 있습니다: ${PROBE_DOMAINS.join(', ')}` });
+    const started = Date.now();
+    try {
+      const r = await safeFetch(url, { timeoutMs: 25000, maxBytes: 4 * 1024 * 1024 });
+      res.json({ ok: r.ok, status: r.status, finalUrl: r.url, contentType: r.contentType, size: r.text.length, ms: Date.now() - started, text: r.text.slice(0, Math.min(Number(req.body?.max) || 6000, 60000)) });
+    } catch (e) {
+      res.json({ ok: false, error: `${e.name}: ${e.message}${e.cause ? ` (${e.cause.code || e.cause.message})` : ''}`, ms: Date.now() - started });
+    }
+  }));
+
+  // 키워드·AI 설정 기본값 복원용
+  app.get('/api/collect/keywords/defaults', (req, res) => res.json({ groups: DEFAULT_KEYWORD_GROUPS, keywords: defaultKeywords() }));
+  app.post('/api/collect/setup', requireAdmin, wrap(async (req, res) => { res.json(await ensureCollectSetup({ force: true })); }));
+}

@@ -5,6 +5,7 @@ import { changePassword, uploadTo, storageUrl, linkGoogle, signInProviders } fro
 import { ENTITIES, titleOf, fmtDateTime, download, kstToday, OPT } from '../util.js';
 import { PageHead, Tabs, Badge, Empty, DemoBadge, Modal } from '../components/ui.jsx';
 import RecordList from '../components/RecordList.jsx';
+import { MonitorSettings, EnvStatus, useCollectStatus } from './Monitor.jsx';
 
 function General() {
   const store = useStore();
@@ -207,7 +208,7 @@ function Integrations() {
   }
   const ok = (v) => (v === 'ok' ? <Badge cls="green">정상</Badge> : v ? <Badge cls="red">{v}</Badge> : <Badge cls="gray">확인 안 됨</Badge>);
   const env = health?.envNames || {};
-  const ENV_LABEL = { serviceAccountJson: '서비스 계정(JSON)', adminProjectId: '서버 프로젝트 ID', adminClientEmail: '서버 서비스 계정 이메일', adminPrivateKey: '서버 비공개 키', webConfigJson: '웹 설정(JSON)', apiKey: '웹 API 키', authDomain: '인증 도메인', projectId: '프로젝트 ID', storageBucket: 'Storage 버킷', messagingSenderId: '메시징 발신자 ID', appId: '앱 ID', measurementId: '측정 ID', geminiKey: 'Gemini API 키', geminiModel: 'Gemini 모델', openaiKey: 'OpenAI API 키(대체)', openaiModel: 'OpenAI 모델', openaiBaseUrl: 'OpenAI 주소', cronSecret: '정기 작업 비밀값' };
+  const ENV_LABEL = { serviceAccountJson: '서비스 계정(JSON)', adminProjectId: '서버 프로젝트 ID', adminClientEmail: '서버 서비스 계정 이메일', adminPrivateKey: '서버 비공개 키', webConfigJson: '웹 설정(JSON)', apiKey: '웹 API 키', authDomain: '인증 도메인', projectId: '프로젝트 ID', storageBucket: 'Storage 버킷', messagingSenderId: '메시징 발신자 ID', appId: '앱 ID', measurementId: '측정 ID', geminiKey: 'Gemini API 키', lawOc: '국가법령정보센터 OC', dataGoKrKey: '공공데이터포털 인증키', naverClientId: '네이버 검색 Client ID', naverClientSecret: '네이버 검색 Client Secret', geminiModel: 'Gemini 모델', openaiKey: 'OpenAI API 키(대체)', openaiModel: 'OpenAI 모델', openaiBaseUrl: 'OpenAI 주소', cronSecret: '정기 작업 비밀값' };
   return (
     <div className="col gap-16" style={{ maxWidth: 820 }}>
       <div className="card card-b">
@@ -234,12 +235,18 @@ function Integrations() {
         <p className="small">{ai.enabled ? 'AI 분석 결과는 공식 정보와 구분된 "AI 생성" 표시와 근거 자료 목록이 함께 저장되며, 담당자가 검토·확정해야 본문에 반영됩니다.' : 'AI 기능은 Vercel 환경변수 GEMINI_API_KEY(필요 시 GEMINI_MODEL)가 설정되면 활성화됩니다. API 키는 서버에서만 사용되며 브라우저로 전달되지 않습니다. 미연동 상태에서는 어떤 AI 결과도 생성·표시하지 않습니다.'}</p>
       </div>
       <div className="card card-b">
-        <div className="row between"><h3>외부 정보 자동 수집 (RSS/Atom)</h3>{store.settings.collectorEnabled ? <Badge cls={feeds.length ? 'green' : 'orange'}>{feeds.length ? `${feeds.length}개 수집처 자동 수집 설정` : '설정된 피드 없음'}</Badge> : <Badge cls="gray">사용 안 함</Badge>}</div>
-        <p className="small">Vercel Cron이 매일 1회(06:10 KST) 공개 RSS/Atom 피드를 조회해 신규·변경 게시물을 임시보관함에 저장합니다. (Vercel Hobby 요금제는 하루 1회만 실행 가능) 수집처 화면에서 '지금 수집'으로 언제든 수동 실행할 수 있습니다. 피드를 제공하지 않는 기관 사이트를 임의로 수집(스크래핑)하지 않습니다.</p>
+        <div className="row between"><h3>자동 정보 모니터링 (수집 API 인증값)</h3>{store.settings.collectorEnabled ? <Badge cls="green">정기 수집 사용</Badge> : <Badge cls="gray">정기 수집 사용 안 함</Badge>}</div>
+        <p className="small">Vercel Cron이 매일 1회(06:10 KST 목표) 공식 RSS·Open API·공개 조회로 정보를 수집해 자동 정보 수집함에 저장하고, 남은 시간에 무료 AI 분석 대기열을 처리합니다(Vercel Hobby 요금제는 하루 1회). 기관 사이트를 로그인·접근제한 우회 방식으로 수집하지 않습니다.</p>
+        <CollectEnv />
       </div>
       <div className="card card-b"><h3>외부 발송·게시</h3><p className="small">이 시스템은 이메일·문자 발송, 외부 홈페이지 게시, 외부 시스템 데이터 변경을 수행하지 않습니다. 콘텐츠의 '게시 URL'은 사용자가 직접 게시한 결과를 기록하는 용도입니다.</p></div>
     </div>
   );
+}
+
+function CollectEnv() {
+  const [st] = useCollectStatus();
+  return <EnvStatus st={st} />;
 }
 
 function Account() {
@@ -281,7 +288,7 @@ export default function SettingsPage() {
   const { query } = useRoute();
   const tab = query.tab || 'general';
   const tabs = [
-    { key: 'general', label: '일반' }, { key: 'alerts', label: '알림·자동화' }, { key: 'taxonomy', label: '업종 공정·설비 분류' }, { key: 'sites', label: '사업장' },
+    { key: 'general', label: '일반' }, { key: 'alerts', label: '알림·자동화' }, { key: 'monitor', label: '자동 모니터링(키워드·AI)' }, { key: 'taxonomy', label: '업종 공정·설비 분류' }, { key: 'sites', label: '사업장' },
     ...(store.isAdmin ? [{ key: 'users', label: '사용자·권한' }, { key: 'data', label: '데이터·백업' }] : []),
     { key: 'trash', label: '휴지통' }, { key: 'integrations', label: '외부 연동 상태' }, { key: 'account', label: '내 계정' },
   ];
@@ -293,6 +300,7 @@ export default function SettingsPage() {
         <div className="card-b">
           {tab === 'general' && <General />}
           {tab === 'alerts' && <Alerts />}
+          {tab === 'monitor' && <MonitorSettings />}
           {tab === 'taxonomy' && <Taxonomy />}
           {tab === 'sites' && <RecordList type="site" allowImport={false} columns={['name', 'industry', 'address']} />}
           {tab === 'users' && store.isAdmin && <Users />}

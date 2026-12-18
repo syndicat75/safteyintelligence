@@ -1,0 +1,242 @@
+// 자동 수집 실행기: 수집처별 독립 실행(오류 격리), 시간 예산 안에서 분할 처리 → 남은 작업은 다음 실행에서 이어서,
+// 중복 실행 방지(잠금), 제한적 재시도, 수집 이력 기록, 중복 등록 방지와 기존 자료 변경 감지.
+import crypto from 'node:crypto';
+import { fdb } from '../firebase.js';
+import { now, getSettings, allRecords, createRecord, updateRecord, getRecord, commit } from '../store.js';
+import { kstToday } from '../../shared/schema.js';
+import { ADAPTERS } from './adapters.js';
+import { lawAdapter } from './laws.js';
+import { classify, guessCategory } from './keywords.js';
+import { parseConfig } from './net.js';
+import { aiStatus } from '../ai.js';
+
+export const LAW_METHOD = '공식 Open API(국가법령정보센터)';
+export const adapterFor = (method) => (method === LAW_METHOD ? lawAdapter : ADAPTERS[method]);
+export const isAutoMethod = (m) => !!adapterFor(m);
+
+const sha1 = (x) => crypto.createHash('sha1').update(String(x)).digest('hex');
+const md5 = (x) => crypto.createHash('md5').update(String(x)).digest('hex');
+const normUrl = (u) => String(u || '').trim().replace(/#.*$/, '').replace(/\/$/, '').toLowerCase();
+
+// ───────── 일정 ─────────
+// Vercel Cron: vercel.json "10 21 * * *"(UTC) = 매일 06:10 KST. Hobby 요금제는 하루 1회, 지정한 시(hour) 안에서 실행 시각이 달라질 수 있다.
+export const CRON_DESC = '매일 06:10(KST) 목표 · Vercel Hobby 요금제는 하루 1회이며 실제 실행은 06시대 중 지연될 수 있음';
+export function nextCronAt(from = new Date()) {
+  const d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate(), 21, 10));
+  if (d <= from) d.setUTCDate(d.getUTCDate() + 1);
+  return d;
+}
+export function nextRunAt(src, st = {}) {
+  if (!src.data.active || !isAutoMethod(src.data.method)) return null;
+  if (st.cursor) return nextCronAt().toISOString();
+  const interval = Math.max(Number(src.data.intervalHours) || 24, 1) * 3600000;
+  const base = st.lastSuccessAt ? new Date(st.lastSuccessAt).getTime() + interval - 3600000 : Date.now();
+  return nextCronAt(new Date(Math.max(base, Date.now()))).toISOString();
+}
+const BACKFILL_DAYS = { '7일': 7, '30일': 30, '90일': 90, '1년': 365 };
+export function backfillStart(src) {
+  if (src.data.backfill === '사용자 지정' && src.data.backfillFrom) return src.data.backfillFrom;
+  const days = BACKFILL_DAYS[src.data.backfill] || 30;
+  return new Date(Date.now() - days * 86400000 + 9 * 3600000).toISOString().slice(0, 10);
+}
+
+// ───────── 상태·이력 ─────────
+const statusRef = (id) => fdb().doc(`collect_status/${id}`);
+export async function collectStatusAll() {
+  const snap = await fdb().collection('collect_status').get();
+  const m = new Map(snap.docs.map((d) => [Number(d.id), d.data()]));
+  return allRecords({ type: 'source' }).map((r) => {
+    const st = m.get(r.id) || {};
+    return { id: r.id, lastSuccessAt: null, lastAttemptAt: null, lastOk: null, lastMessage: '', ...st, cursor: st.cursor ? true : false, nextRunAt: nextRunAt(r, st), auto: isAutoMethod(r.data.method) };
+  });
+}
+export async function collectLogs(sourceId) {
+  const snap = await fdb().collection('collect_logs').orderBy('at', 'desc').limit(sourceId ? 500 : 200).get();
+  let rows = snap.docs.map((d) => ({ id: d.id, ...d.data(), ok: d.data().ok ? 1 : 0 }));
+  if (sourceId) rows = rows.filter((r) => r.source_id === sourceId).slice(0, 100);
+  return rows;
+}
+async function logCollect(sourceId, log) {
+  await fdb().collection('collect_logs').add({ source_id: sourceId, new_count: 0, changed_count: 0, ...log });
+}
+
+// ───────── 저장: 중복 방지 + 변경 감지 ─────────
+function indexes() {
+  const byHash = new Map(); const byUrl = new Map(); const byExt = new Map();
+  for (const r of allRecords({ type: 'inbox', includeDeleted: true })) {
+    if (r.data.hash) byHash.set(r.data.hash, r);
+    if (r.data.url) byUrl.set(normUrl(r.data.url), r);
+    if (r.data.externalId) byExt.set(`${r.data.sourceId}|${r.data.externalId}`, r);
+  }
+  const infoUrls = new Set(allRecords({ type: 'info' }).map((r) => normUrl(r.data.url)).filter(Boolean));
+  return { byHash, byUrl, byExt, infoUrls };
+}
+const attText = (atts = []) => atts.filter((a) => a?.url).map((a) => `${a.name || '첨부'} | ${a.url}`).join('\n');
+const contentHashOf = (it) => md5(`${it.title}|${(it.body || '').replace(/\s+/g, ' ').trim()}|${(it.attachments || []).map((a) => a.url).sort().join(',')}`);
+
+async function saveBody(id, body) {
+  if (!body) return;
+  await fdb().doc(`collect_text/${id}`).set({ body: String(body).slice(0, 20000), at: now() }).catch(() => {});
+}
+export async function getBody(id) {
+  const s = await fdb().doc(`collect_text/${id}`).get();
+  return s.exists ? s.data().body || '' : '';
+}
+
+export async function saveItems(src, items, { onNew, onChanged } = {}) {
+  const settings = getSettings();
+  const idx = indexes();
+  const cfg = parseConfig(src);
+  const aiOn = aiStatus().enabled && settings.aiAutoEnabled !== false;
+  const today = kstToday();
+  let added = 0; let changed = 0; let skipped = 0;
+  for (const it of items.slice(0, 500)) {
+    if (!it.title) { skipped++; continue; }
+    const externalId = String(it.externalId || it.url || it.title).slice(0, 500);
+    const hash = sha1(`${src.id}|${externalId}`);
+    const contentHash = contentHashOf(it);
+    const prev = idx.byHash.get(hash) || idx.byExt.get(`${src.id}|${externalId}`) || (it.url ? idx.byUrl.get(normUrl(it.url)) : null);
+    if (!prev) {
+      if (it.url && idx.infoUrls.has(normUrl(it.url))) { skipped++; continue; } // 이미 정식 등록된 원문
+      const c = classify({ title: it.title, body: it.body }, settings, src.data.keywords || []);
+      const category = it.category || guessCategory(it, cfg.category);
+      const rec = await createRecord('inbox', {
+        title: it.title.slice(0, 300), sourceId: src.id, sourceOrg: cfg.org || src.data.name, category, url: it.url || '',
+        publishedAt: it.postedAt || '', modifiedAt: it.modifiedAt || '', collectedAt: today, promulgatedAt: it.promulgatedAt || '', effectiveAt: it.effectiveAt || '', occurredAt: it.occurredAt || '',
+        summary: (it.body || '').slice(0, 800), attachments: attText(it.attachments),
+        industries: c.industries, workAreas: c.workAreas, priority: c.priority, tags: c.matchedKeywords.slice(0, 8), matchedKeywords: c.matchedKeywords,
+        relevance: c.relevance, status: '검토 대기', aiStatus: aiOn && c.relevance !== '낮음' && !it.extra?.imageOnly ? '대기' : '미대상', important: c.important, changed: false,
+      }, { extra: { hash, sig: contentHash, contentHash, externalId, score: c.score, firstSeenAt: now(), changeCount: 0, ...(it.extra || {}) } });
+      await saveBody(rec.id, it.body);
+      idx.byHash.set(hash, rec); if (it.url) idx.byUrl.set(normUrl(it.url), rec);
+      added++;
+      if (onNew) await onNew(rec, c);
+      continue;
+    }
+    if (prev.deletedAt) { skipped++; continue; }
+    const prevHash = prev.data.contentHash;
+    if (!prevHash) { updateRecord(prev.id, {}, { extra: { contentHash, externalId } }); skipped++; continue; } // 이전 버전 자료: 기준값만 기록
+    if (prevHash === contentHash) { skipped++; continue; }
+    // 원문 또는 첨부 변경 → 신규 등록하지 않고 변경 이력 생성(updateRecord가 변경 내역을 이력에 남김)
+    const patch = { title: it.title.slice(0, 300), summary: (it.body || '').slice(0, 800), attachments: attText(it.attachments), changed: true };
+    if (it.modifiedAt) patch.modifiedAt = it.modifiedAt;
+    if (it.effectiveAt) patch.effectiveAt = it.effectiveAt;
+    if (prev.data.status === '제외') patch.status = '검토 대기';
+    if (prev.data.aiStatus === '완료' && aiOn) patch.aiStatus = '대기';
+    const upd = updateRecord(prev.id, patch, { action: 'source-changed', extra: { sig: contentHash, contentHash, changeCount: (prev.data.changeCount || 0) + 1, lastChangedAt: now() } });
+    await saveBody(prev.id, it.body);
+    changed++;
+    if (onChanged) await onChanged(upd);
+  }
+  return { added, changed, skipped };
+}
+
+// ───────── 잠금 ─────────
+async function acquireLock(ms, owner) {
+  const ref = fdb().doc('meta/collect_lock');
+  return fdb().runTransaction(async (tx) => {
+    const s = await tx.get(ref);
+    if (s.exists && s.data().until > Date.now()) return false;
+    tx.set(ref, { until: Date.now() + ms, owner, at: now() });
+    return true;
+  });
+}
+async function releaseLock(owner) {
+  const ref = fdb().doc('meta/collect_lock');
+  await fdb().runTransaction(async (tx) => { const s = await tx.get(ref); if (s.exists && s.data().owner === owner) tx.delete(ref); }).catch(() => {});
+}
+
+// ───────── 수집처 1건 실행 ─────────
+async function runSource(src, { timeLeft, recollect = false, notify }) {
+  const adapter = adapterFor(src.data.method);
+  const at = now();
+  const ref = statusRef(src.id);
+  const st = (await ref.get()).data() || {};
+  if (!adapter) return { id: src.id, skipped: '자동 수집 방식이 아님' };
+  if (!src.data.feedUrl && src.data.method !== LAW_METHOD) {
+    const msg = '수집 주소가 설정되지 않았습니다.';
+    await ref.set({ lastAttemptAt: at, lastOk: false, lastMessage: msg, needsSetup: true }, { merge: true });
+    await logCollect(src.id, { at, ok: false, message: msg });
+    return { id: src.id, error: msg };
+  }
+  const since = recollect ? backfillStart(src) : st.lastSuccessAt ? new Date(new Date(st.lastSuccessAt).getTime() - 3 * 86400000 + 9 * 3600000).toISOString().slice(0, 10) : backfillStart(src);
+  const isNewIdx = indexes();
+  const ctx = {
+    since, cursor: recollect ? null : st.cursor || null, timeLeft,
+    isNew: (it) => !isNewIdx.byHash.get(sha1(`${src.id}|${String(it.externalId || it.url || it.title).slice(0, 500)}`)) && !(it.url && isNewIdx.byUrl.get(normUrl(it.url))),
+  };
+  let lastErr = null;
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const r = await adapter(src, ctx);
+      const saved = await saveItems(src, r.items || [], {
+        onNew: async (rec, c) => { if (c.important) await notify('collect', '자동 수집: 중요 정보', rec.data.title, `/inbox/${rec.id}`, `inb:${rec.id}`); },
+        onChanged: async (rec) => { await notify('collect', '자동 수집: 기존 자료 변경 감지', rec.data.title, `/inbox/${rec.id}`, `chg:${rec.id}:${rec.data.contentHash}`); },
+      });
+      await commit();
+      const msg = `${r.note || ''}${r.done === false ? ' · 남은 작업은 다음 실행에서 이어서 처리' : ''}`.trim();
+      await ref.set({ lastAttemptAt: at, lastOk: true, lastMessage: msg.slice(0, 500), ...(r.done === false ? {} : { lastSuccessAt: at }), cursor: r.done === false ? (r.cursor || { resume: true }) : null, failCount: 0, needsSetup: false, lastNew: saved.added, lastChanged: saved.changed }, { merge: true });
+      await logCollect(src.id, { at, ok: true, message: msg.slice(0, 500), new_count: saved.added, changed_count: saved.changed, partial: r.done === false, recollect, since });
+      return { id: src.id, name: src.data.name, ...saved, partial: r.done === false, note: r.note };
+    } catch (e) {
+      lastErr = e;
+      const msg = e.name === 'AbortError' || e.name === 'TimeoutError' ? '응답 시간 초과' : e.message;
+      lastErr.msg = msg;
+      if (e.needsSetup || attempt === 2 || timeLeft() < 40000 || /robots\.txt|형식이 아닙니다|HTTP 4\d\d/.test(msg)) break;
+      await new Promise((r) => setTimeout(r, 2500));
+    }
+  }
+  const msg = String(lastErr.msg || lastErr.message).slice(0, 500);
+  await ref.set({ lastAttemptAt: at, lastOk: false, lastMessage: msg, failCount: (st.failCount || 0) + 1, needsSetup: !!lastErr.needsSetup }, { merge: true });
+  await logCollect(src.id, { at, ok: false, message: msg });
+  if (!lastErr.needsSetup) await notify('collect-fail', '자동 정보 수집 실패', `${src.data.name}: ${msg}`, `/sources/${src.id}`, `cfail:${src.id}:${kstToday()}`);
+  return { id: src.id, name: src.data.name, error: msg, needsSetup: !!lastErr.needsSetup };
+}
+
+// ───────── 전체/선택 실행 ─────────
+// sourceIds가 있으면 그 수집처만(주기와 무관하게) 실행. budgetMs 안에서 처리하고 남은 수집처는 pending으로 돌려준다.
+export async function runCollection({ sourceIds = null, budgetMs = 200000, recollect = false, trigger = 'manual', notify = async () => {}, manualAll = false } = {}) {
+  const settings = getSettings();
+  if (!sourceIds && !manualAll && !settings.collectorEnabled) return { skipped: '자동 수집 사용 안 함(환경설정에서 자동 수집을 켜세요)', results: [], pending: [] };
+  const started = Date.now();
+  const timeLeft = () => budgetMs - (Date.now() - started);
+  const owner = `${trigger}-${started}-${Math.random().toString(36).slice(2, 8)}`;
+  if (!(await acquireLock(budgetMs + 60000, owner))) return { busy: true, message: '다른 수집 작업이 실행 중입니다. 잠시 후 다시 시도하세요.' };
+  try {
+    const status = new Map((await fdb().collection('collect_status').get()).docs.map((d) => [Number(d.id), d.data()]));
+    let targets = allRecords({ type: 'source' }).filter((s) => isAutoMethod(s.data.method));
+    if (sourceIds) targets = targets.filter((s) => sourceIds.includes(s.id));
+    else {
+      targets = targets.filter((s) => s.data.active).filter((s) => {
+        if (manualAll) return true;
+        const st = status.get(s.id) || {};
+        if (st.cursor) return true;
+        if (!st.lastSuccessAt) return true;
+        return Date.now() - new Date(st.lastSuccessAt).getTime() >= (Math.max(Number(s.data.intervalHours) || 24, 1) - 1) * 3600000;
+      });
+      // 이어서 처리할 작업 → 한 번도 성공 못한 곳 → 오래된 순
+      targets.sort((a, b) => (status.get(b.id)?.cursor ? 1 : 0) - (status.get(a.id)?.cursor ? 1 : 0) || String(status.get(a.id)?.lastSuccessAt || '').localeCompare(String(status.get(b.id)?.lastSuccessAt || '')));
+    }
+    const results = []; const pending = [];
+    for (const src of targets) {
+      if (timeLeft() < 35000) { pending.push(src.id); continue; }
+      try { results.push(await runSource(src, { timeLeft, recollect, notify })); } catch (e) { results.push({ id: src.id, name: src.data.name, error: e.message }); }
+    }
+    await fdb().doc('meta/collect').set({ lastRunAt: now(), lastTrigger: trigger, lastResults: results.map((r) => ({ id: r.id, ok: !r.error, added: r.added || 0, changed: r.changed || 0 })), pending }, { merge: true });
+    return { results, pending, elapsedMs: Date.now() - started };
+  } finally {
+    await releaseLock(owner);
+  }
+}
+
+export async function collectMeta() {
+  const s = await fdb().doc('meta/collect').get();
+  return { ...(s.exists ? s.data() : {}), schedule: CRON_DESC, nextCronAt: nextCronAt().toISOString() };
+}
+
+// 누락 자료 재수집: 다음 실행에서 최초 수집 기간 전체를 다시 확인(중복은 자동 제외)
+export async function requestRecollect(sourceId) {
+  const src = getRecord(sourceId);
+  if (!src || src.type !== 'source') throw Object.assign(new Error('수집처를 찾을 수 없습니다.'), { status: 404 });
+  await statusRef(sourceId).set({ cursor: null }, { merge: true });
+}

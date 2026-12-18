@@ -5,18 +5,27 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import http from 'node:http';
 
 const PROJECT = 'demo-safety';
 const BUCKET = 'demo-safety.appspot.com';
 const AUTH = '127.0.0.1:9099'; const FS = '127.0.0.1:8080'; const ST = '127.0.0.1:9199';
 const PORT = 3900 + Math.floor(Math.random() * 90);
 const BASE = `http://127.0.0.1:${PORT}`;
+const FEED_PORT = PORT + 100;
+let feedXml = '';
+const feedServer = http.createServer((req, res) => {
+  if (req.url === '/feed.xml') { res.writeHead(200, { 'Content-Type': 'application/rss+xml; charset=utf-8' }); return res.end(feedXml); }
+  if (req.url === '/page.html') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end('<html><head><title>석산 발파작업 안전수칙 안내</title><meta name="description" content="발파 작업 전 대피 확인"></head><body><p>발파 작업 시 경계원 배치</p></body></html>'); }
+  res.writeHead(404); res.end();
+});
 let proc; let token = '';
 
 const ENV = {
   FIREBASE_AUTH_EMULATOR_HOST: AUTH, FIRESTORE_EMULATOR_HOST: FS, FIREBASE_STORAGE_EMULATOR_HOST: ST,
   GCLOUD_PROJECT: PROJECT, VITE_FIREBASE_API_KEY: 'fake-api-key', VITE_FIREBASE_PROJECT_ID: PROJECT,
-  VITE_FIREBASE_APP_ID: '1:1:web:1', VITE_FIREBASE_STORAGE_BUCKET: BUCKET, CRON_SECRET: 'test-cron-secret', OPENAI_API_KEY: '',
+  VITE_FIREBASE_APP_ID: '1:1:web:1', VITE_FIREBASE_STORAGE_BUCKET: BUCKET, CRON_SECRET: 'test-cron-secret', OPENAI_API_KEY: '', GEMINI_API_KEY: '',
+  ALLOW_PRIVATE_FETCH_HOSTS: `127.0.0.1:${FEED_PORT}`,
 };
 
 async function signIn(email, password) {
@@ -36,13 +45,14 @@ async function storageUpload(path, bytes, t) {
 }
 
 before(async () => {
+  await new Promise((r) => feedServer.listen(FEED_PORT, '127.0.0.1', r));
   await fetch(`http://${FS}/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: 'DELETE' });
   await fetch(`http://${AUTH}/emulator/v1/projects/${PROJECT}/accounts`, { method: 'DELETE' });
   proc = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(PORT) }, stdio: ['ignore', 'ignore', 'inherit'] });
   for (let i = 0; i < 80; i++) { try { await fetch(`${BASE}/api/config`); return; } catch { await new Promise((r) => setTimeout(r, 100)); } }
   throw new Error('server did not start');
 });
-after(() => { proc?.kill(); });
+after(() => { proc?.kill(); feedServer.close(); });
 
 test('상태 확인과 공개 설정에는 비밀값이 없다', async () => {
   const h = await call('GET', '/api/health');
@@ -199,6 +209,100 @@ test('알림·저장 검색·설정', async () => {
   assert.ok((await call('GET', '/api/bootstrap')).body.savedSearches.some((x) => x.name === '컨베이어'));
   assert.equal((await call('PUT', '/api/settings', { orgName: '테스트 레미콘' })).status, 200);
   assert.equal((await call('GET', '/api/bootstrap')).body.settings.orgName, '테스트 레미콘');
+});
+
+const rss = (items) => `<?xml version="1.0" encoding="utf-8"?><rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/"><channel><title>테스트</title>${items.map((i) => `<item><title><![CDATA[${i.t}]]></title><link>${i.l}</link><description><![CDATA[${i.d}]]></description><dc:date>${i.at}</dc:date></item>`).join('')}</channel></rss>`;
+test('자동 정보 모니터링: 기본 수집처 설정 → RSS 수집 → 중복 방지 → 변경 감지 → 수집함 처리', async () => {
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+  const st = await call('GET', '/api/collect/status');
+  assert.equal(st.status, 200, JSON.stringify(st.body));
+  for (const k of ['LAW_API_OC', 'DATA_GO_KR_SERVICE_KEY', 'GEMINI_API_KEY']) assert.equal(typeof st.body.env[k], 'boolean');
+  assert.ok(!JSON.stringify(st.body).includes('test-cron-secret'));
+  let boot = (await call('GET', '/api/bootstrap')).body;
+  const srcs = boot.records.filter((r) => r.type === 'source');
+  assert.ok(srcs.some((s) => s.data.feedUrl === 'https://www.moel.go.kr/rss/notice.do' && s.data.method === 'RSS/Atom 자동'));
+  assert.ok(srcs.some((s) => s.data.method === 'KOSHA 중대재해 사이렌(포털 공개 조회)'));
+  assert.ok(srcs.some((s) => s.data.name === '국가법령정보센터' && s.data.method === '공식 Open API(국가법령정보센터)'));
+  assert.ok(srcs.some((s) => s.data.method === '수동 URL 등록'));
+  assert.ok(boot.records.filter((r) => r.type === 'law' && r.data.track).length >= 7);
+  assert.equal(boot.records.find((r) => r.type === 'law' && r.data.name === '사업장 위험성평가에 관한 지침').data.lawTarget, '행정규칙');
+  // 설정은 한 번만 적용(재호출 시 중복 생성 없음)
+  await call('GET', '/api/collect/status');
+  assert.equal((await call('GET', '/api/bootstrap')).body.records.filter((r) => r.type === 'source').length, srcs.length);
+  // 정기 작업 테스트에서 외부 사이트에 접속하지 않도록 자동 수집처는 끄고, 제외 키워드 설정
+  for (const s of srcs.filter((x) => x.data.active)) await call('PATCH', `/api/records/${s.id}`, { data: { active: false } });
+  assert.equal((await call('PUT', '/api/settings', { excludeKeywords: ['채용'] })).status, 200);
+
+  // 법령 API 인증값이 없으면 '추가 설정 필요'로 표시(가짜 성공 없음)
+  const lawSrc = srcs.find((s) => s.data.name === '국가법령정보센터');
+  const lr = await call('POST', `/api/sources/${lawSrc.id}/collect`, {});
+  assert.equal(lr.body.ok, false); assert.match(lr.body.error, /LAW_API_OC/);
+  assert.equal((await call('GET', '/api/collect/status')).body.statuses.find((x) => x.id === lawSrc.id).needsSetup, true);
+
+  feedXml = rss([
+    { t: '레미콘 믹서트럭 끼임 중대재해 예방 안내', l: 'https://example.org/n/1', d: '레미콘 공장 믹서트럭 정비 중 끼임 사고 예방을 위한 안전수칙', at: `${today} 09:00:00` },
+    { t: '2027년 직원 채용 공고', l: 'https://example.org/n/2', d: '채용 안내', at: `${today} 10:00:00` },
+  ]);
+  const c = await call('POST', '/api/records', { type: 'source', data: { name: '테스트 피드', method: 'RSS/Atom 자동', feedUrl: `http://127.0.0.1:${FEED_PORT}/feed.xml`, active: true, backfill: '1년', collectConfig: '{"org":"테스트기관","category":"기관 공지"}' } });
+  assert.equal(c.status, 200, JSON.stringify(c.body));
+  const sid = c.body.record.id;
+  const inbox0 = (await call('GET', '/api/bootstrap')).body.records.filter((r) => r.type === 'inbox').length;
+  const t1 = await call('POST', `/api/sources/${sid}/test`, {});
+  assert.equal(t1.body.ok, true, JSON.stringify(t1.body)); assert.equal(t1.body.count, 2);
+  assert.equal((await call('GET', '/api/bootstrap')).body.records.filter((r) => r.type === 'inbox').length, inbox0); // 테스트는 저장하지 않음
+  const r1 = await call('POST', `/api/sources/${sid}/collect`, {});
+  assert.equal(r1.body.ok, true, JSON.stringify(r1.body)); assert.equal(r1.body.added, 2);
+  const r2 = await call('POST', `/api/sources/${sid}/collect`, {});
+  assert.equal(r2.body.added, 0); assert.equal(r2.body.changed, 0);
+  boot = (await call('GET', '/api/bootstrap')).body;
+  const inb = boot.records.filter((r) => r.type === 'inbox');
+  const a = inb.find((r) => r.data.url === 'https://example.org/n/1');
+  const b = inb.find((r) => r.data.url === 'https://example.org/n/2');
+  assert.equal(a.data.sourceOrg, '테스트기관'); assert.equal(a.data.status, '검토 대기'); assert.equal(a.data.collectedAt, today);
+  assert.ok(a.data.industries.includes('레미콘')); assert.equal(a.data.important, true); assert.ok(a.data.matchedKeywords.includes('레미콘'));
+  assert.equal(a.data.aiStatus, '미대상'); // AI 미연동이면 대기열에 넣지 않음
+  assert.equal(b.data.relevance, '낮음');
+  assert.match((await call('GET', `/api/inbox/${a.id}/body`)).body.body, /안전수칙/);
+  // 원문 변경 → 신규 등록 없이 변경 이력
+  feedXml = rss([{ t: '레미콘 믹서트럭 끼임 중대재해 예방 안내', l: 'https://example.org/n/1', d: '레미콘 공장 믹서트럭 정비 중 끼임 사고 예방을 위한 안전수칙(개정: 잠금장치 추가)', at: `${today} 09:00:00` }]);
+  const r3 = await call('POST', `/api/sources/${sid}/collect`, {});
+  assert.equal(r3.body.added, 0); assert.equal(r3.body.changed, 1);
+  boot = (await call('GET', '/api/bootstrap')).body;
+  assert.equal(boot.records.filter((r) => r.type === 'inbox').length, inbox0 + 2);
+  assert.equal(boot.records.find((r) => r.id === a.id).data.changed, true);
+  assert.ok((await call('GET', `/api/records/${a.id}/history`)).body.history.some((h) => h.action === 'source-changed'));
+  const logs = (await call('GET', `/api/collect/logs?sourceId=${sid}`)).body.logs;
+  assert.ok(logs.length >= 3 && logs.every((l) => l.ok));
+
+  // 수집함 처리: 검토 완료, 정식 등록, 후속업무 생성, 제외
+  assert.equal((await call('POST', '/api/inbox/bulk', { ids: [a.id], action: 'review' })).status, 200);
+  const acc = await call('POST', `/api/inbox/${a.id}/accept`, {});
+  assert.equal(acc.status, 200, JSON.stringify(acc.body));
+  assert.equal(acc.body.record.data.sourceOrg, '테스트기관');
+  const acc2 = await call('POST', `/api/inbox/${a.id}/accept`, {}); // 중복 등록 방지
+  assert.equal(acc2.body.record.id, acc.body.record.id);
+  const tk = await call('POST', `/api/inbox/${a.id}/create`, { kind: 'task' });
+  assert.equal(tk.status, 200); assert.equal(tk.body.record.type, 'task');
+  const rk = await call('POST', `/api/inbox/${a.id}/create`, { kind: 'ra' });
+  assert.equal(rk.body.record.type, 'ra');
+  assert.equal((await call('POST', '/api/inbox/bulk', { ids: [b.id], action: 'exclude' })).body.updated, 1);
+  assert.equal((await call('POST', '/api/inbox/bulk', { ids: [b.id], action: 'nope' })).status, 400);
+  boot = (await call('GET', '/api/bootstrap')).body;
+  assert.equal(boot.records.find((r) => r.id === a.id).data.status, '정식 등록');
+  assert.equal(boot.records.find((r) => r.id === b.id).data.status, '제외');
+
+  // 수동 URL 등록 + 중복 안내
+  const u1 = await call('POST', '/api/inbox/url', { url: `http://127.0.0.1:${FEED_PORT}/page.html` });
+  assert.equal(u1.status, 200, JSON.stringify(u1.body)); assert.equal(u1.body.added, 1);
+  assert.equal(u1.body.record.data.title, '석산 발파작업 안전수칙 안내'); assert.ok(u1.body.record.data.industries.includes('석산'));
+  assert.equal((await call('POST', '/api/inbox/url', { url: `http://127.0.0.1:${FEED_PORT}/page.html` })).body.duplicate, true);
+  assert.equal((await call('POST', '/api/inbox/url', { url: 'http://127.0.0.1:22/' })).status, 400);
+
+  // AI 미연동: 분석 거부, 대기열 실행은 사유만 반환
+  assert.equal((await call('POST', `/api/inbox/${a.id}/analyze`, {})).status, 503);
+  assert.match((await call('POST', '/api/ai/queue/run', {})).body.stoppedBy, /미연동/);
+  // 관리자 진단은 공식 기관 도메인만 허용
+  assert.equal((await call('POST', '/api/collect/probe', { url: 'https://example.com/' })).status, 400);
 });
 
 test('정기 작업(Cron)은 비밀값 없이는 거부', async () => {

@@ -17,6 +17,11 @@ export const DEFAULT_SETTINGS = {
   taxonomy: null, // null이면 DEFAULT_TAXONOMY 사용
   orgName: '',
   collectorEnabled: true,
+  keywords: null, // null이면 기본 키워드(server/collect/keywords.js) 사용. [{word, group, priority(1~3)}]
+  excludeKeywords: [],
+  aiAutoEnabled: true, // 자동 수집 자료 Gemini 자동 분석
+  aiDailyLimit: 15, // 하루 최대 자동 분석 건수 (Gemini 무료 등급 기준)
+  aiAllowedModels: ['flash', 'flash-lite'], // 자동 분석 허용 모델 계열(무료 등급). Pro 등 유료 위주 모델은 사용하지 않음
 };
 
 const STATE = () => fdb().doc('meta/state');

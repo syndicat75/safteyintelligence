@@ -3,6 +3,7 @@ import { useStore, navigate } from '../store.jsx';
 import { titleOf, fmtDate, kstToday, kstDate, weekStart, isOverdue, checklistRate, dday, daysBetween, entityPath, prevYm, OPT } from '../util.js';
 import { Badge, DemoBadge, Empty, PageHead, Progress } from '../components/ui.jsx';
 import { GroupedBars, StackBar } from '../components/Charts.jsx';
+import { MonitorDashboard } from './Monitor.jsx';
 
 function Widget({ title, more, children, className = '' }) {
   return (
@@ -109,6 +110,8 @@ export default function Dashboard() {
       </PageHead>
       {!store.hasReal && store.records.some((r) => r.demo) && <div className="notice demo mb-16">현재 화면은 <b>예시(DEMO) 데이터</b>로 구성되어 있습니다. 실제 정보를 등록하면 예시 데이터는 집계에서 자동으로 제외되며, 환경설정에서 일괄 삭제할 수 있습니다.</div>}
 
+      <MonitorDashboard />
+      <h2 style={{ margin: '8px 0', fontSize: 16 }}>등록 정보·업무 현황</h2>
       <div className="kpis">
         {K.map((x) => <button key={x.k} className={`kpi ${x.cls || ''}`} onClick={() => navigate(x.to)}><div className="k">{x.k}</div><div className="v">{x.v}<small>{x.unit ?? '건'}</small></div>{x.s && <div className="s">{x.s}</div>}</button>)}
       </div>

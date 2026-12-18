@@ -17,13 +17,15 @@ async function assertPublic(urlStr) {
   try { u = new URL(urlStr); } catch { throw new Error('올바른 URL이 아닙니다.'); }
   if (!['http:', 'https:'].includes(u.protocol)) throw new Error('http/https 주소만 허용됩니다.');
   if (process.env.ALLOW_PRIVATE_FETCH === '1') return u;
+  // 테스트용: 지정한 host:port만 예외 허용(그 외 내부 주소는 계속 차단)
+  if (process.env.ALLOW_PRIVATE_FETCH_HOSTS && process.env.ALLOW_PRIVATE_FETCH_HOSTS.split(',').includes(u.host)) return u;
   const host = u.hostname.replace(/^\[|\]$/g, '');
   const addrs = net.isIP(host) ? [{ address: host }] : await dns.lookup(host, { all: true });
   if (addrs.some((a) => isPrivate(a.address))) throw new Error('내부망 주소는 조회할 수 없습니다.');
   return u;
 }
 
-export async function safeFetch(urlStr, { timeoutMs = 10000, maxBytes = 2 * 1024 * 1024 } = {}) {
+export async function safeFetch(urlStr, { timeoutMs = 10000, maxBytes = 2 * 1024 * 1024, binary = false, headers = {}, method = 'GET', body } = {}) {
   let url = urlStr;
   for (let hop = 0; hop < 4; hop++) {
     await assertPublic(url);
@@ -31,8 +33,8 @@ export async function safeFetch(urlStr, { timeoutMs = 10000, maxBytes = 2 * 1024
     const timer = setTimeout(() => ctrl.abort(), timeoutMs);
     try {
       const res = await fetch(url, {
-        redirect: 'manual', signal: ctrl.signal,
-        headers: { 'User-Agent': 'SafetyIntelligence/1.0 (+information monitoring)', Accept: 'text/html,application/xhtml+xml,application/rss+xml,application/atom+xml,application/xml;q=0.9,*/*;q=0.5' },
+        redirect: 'manual', signal: ctrl.signal, method, body,
+        headers: { 'User-Agent': 'SafetyIntelligence/1.0 (+information monitoring)', Accept: 'text/html,application/xhtml+xml,application/rss+xml,application/atom+xml,application/xml,application/json;q=0.9,*/*;q=0.5', ...headers },
       });
       if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
         url = new URL(res.headers.get('location'), url).toString();
@@ -51,11 +53,12 @@ export async function safeFetch(urlStr, { timeoutMs = 10000, maxBytes = 2 * 1024
       }
       const buf = Buffer.concat(chunks);
       const ctype = res.headers.get('content-type') || '';
+      if (binary && !/(text|json|xml)/i.test(ctype)) return { ok: res.ok, status: res.status, url, contentType: ctype, buffer: buf, text: '' };
       let charset = (/charset=([\w-]+)/i.exec(ctype) || [])[1];
       if (!charset) charset = (/<meta[^>]+charset=["']?([\w-]+)/i.exec(buf.toString('latin1').slice(0, 4000)) || [])[1] || (/encoding=["']([\w-]+)/i.exec(buf.toString('latin1').slice(0, 300)) || [])[1] || 'utf-8';
       let text;
       try { text = new TextDecoder(charset.toLowerCase()).decode(buf); } catch { text = buf.toString('utf8'); }
-      return { ok: res.ok, status: res.status, url, contentType: ctype, text };
+      return { ok: res.ok, status: res.status, url, contentType: ctype, text, buffer: binary ? buf : undefined };
     } finally {
       clearTimeout(timer);
     }

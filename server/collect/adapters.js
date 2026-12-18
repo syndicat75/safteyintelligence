@@ -1,0 +1,274 @@
+// 수집 방식별 수집기(어댑터). 모든 수집기는 공통 항목 구조로 변환해 돌려준다.
+// 공통 항목: { externalId, url, title, postedAt, modifiedAt, promulgatedAt, effectiveAt, occurredAt,
+//             body, attachments:[{name,url}], category, extra }
+// 출처에서 확인되지 않는 값은 빈 문자열('미확인')로 둔다. 가상 결과를 만들지 않는다.
+import { XMLParser } from 'fast-xml-parser';
+import { env } from '../env.js';
+import { politeFetch, checkRobots, hostAllowed, parseConfig, htmlToText } from './net.js';
+import { parseTable } from '../xlsx.js';
+
+const xml = new XMLParser({ ignoreAttributes: false, attributeNamePrefix: '@', textNodeName: '#text', processEntities: true, htmlEntities: true });
+const arr = (x) => (x == null ? [] : Array.isArray(x) ? x : [x]);
+const txt = (v) => (v == null ? '' : typeof v === 'object' ? (v['#text'] ?? '') : String(v)).toString();
+const clean = (v) => htmlToText(txt(v)).replace(/\s+/g, ' ').trim();
+
+export function toKstDate(s) {
+  if (!s) return '';
+  const str = String(s).trim();
+  let m = /^(\d{4})[.\-/년\s]*(\d{1,2})[.\-/월\s]*(\d{1,2})/.exec(str);
+  if (m && !/[A-Za-z]/.test(str.slice(0, 4))) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+  m = /^(\d{4})(\d{2})(\d{2})$/.exec(str);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  const d = new Date(str);
+  return Number.isNaN(d.getTime()) ? '' : new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(d);
+}
+
+// ───────── RSS / Atom ─────────
+export function parseFeed(text) {
+  const j = xml.parse(text);
+  const items = [];
+  if (j.rss?.channel) {
+    for (const it of arr(j.rss.channel.item)) {
+      const enc = arr(it.enclosure).map((e) => ({ name: e['@url']?.split('/').pop() || '첨부', url: e['@url'] })).filter((a) => a.url);
+      items.push({ title: clean(it.title), url: txt(it.link).trim(), date: txt(it.pubDate || it['dc:date']).trim(), body: clean(it.description || it['content:encoded']).slice(0, 8000), guid: txt(it.guid).trim(), attachments: enc, category: arr(it.category).map(txt).join(', ') });
+    }
+  } else if (j.feed) {
+    for (const it of arr(j.feed.entry)) {
+      const links = arr(it.link);
+      const href = (links.find((l) => !l['@rel'] || l['@rel'] === 'alternate') || links[0] || {})['@href'] || '';
+      const enc = links.filter((l) => l['@rel'] === 'enclosure').map((l) => ({ name: l['@title'] || '첨부', url: l['@href'] }));
+      items.push({ title: clean(it.title), url: href, date: txt(it.published || it.updated).trim(), updated: txt(it.updated).trim(), body: clean(it.summary || it.content).slice(0, 8000), guid: txt(it.id).trim(), attachments: enc });
+    }
+  } else if (j['rdf:RDF']) {
+    for (const it of arr(j['rdf:RDF'].item)) items.push({ title: clean(it.title), url: txt(it.link).trim(), date: txt(it['dc:date']).trim(), body: clean(it.description).slice(0, 8000), guid: '' });
+  } else {
+    throw new Error('RSS/Atom 형식이 아닙니다.');
+  }
+  return items.filter((i) => i.title);
+}
+
+async function rss(src, ctx) {
+  const cfg = parseConfig(src);
+  const res = await politeFetch(src.data.feedUrl);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (/<html[\s>]/i.test(res.text.slice(0, 500)) && !/<rss|<feed|<rdf/i.test(res.text.slice(0, 2000))) throw new Error('피드 대신 웹페이지(HTML)가 응답되었습니다. 피드 주소를 확인하세요.');
+  const raw = parseFeed(res.text);
+  const items = raw.map((it) => ({
+    externalId: it.guid || it.url || it.title, url: it.url, title: it.title,
+    postedAt: toKstDate(it.date), modifiedAt: it.updated ? toKstDate(it.updated) : '',
+    body: it.body, attachments: it.attachments || [], extra: it.category ? { feedCategory: it.category } : undefined,
+  }));
+  const fresh = items.filter((i) => !i.postedAt || !ctx.since || i.postedAt >= ctx.since);
+  // 선택: 원문 페이지 본문 보강(피드 요약이 짧을 때). robots.txt 허용·허용 도메인인 경우만, 회당 최대 개수 제한
+  if (cfg.fetchDetail) await enrichDetails(src, fresh.filter((i) => ctx.isNew(i)), cfg, ctx);
+  return { items: fresh, done: true, note: `피드 ${raw.length}건 (가장 오래된 게시일 ${items.map((i) => i.postedAt).filter(Boolean).sort()[0] || '미확인'})` };
+}
+
+async function enrichDetails(src, items, cfg, ctx) {
+  const max = Math.min(Number(cfg.detailMax) || 15, 30);
+  for (const it of items.slice(0, max)) {
+    if (ctx.timeLeft() < 20000) break;
+    if (!it.url || !hostAllowed(src, it.url)) continue;
+    try {
+      if (!(await checkRobots(it.url)).allowed) continue;
+      const r = await politeFetch(it.url, { timeoutMs: 15000, maxBytes: 3 * 1024 * 1024 });
+      if (!r.ok) continue;
+      let html = r.text;
+      if (cfg.bodyStart && cfg.bodyEnd) { const a = html.indexOf(cfg.bodyStart); const b = a >= 0 ? html.indexOf(cfg.bodyEnd, a) : -1; if (a >= 0 && b > a) html = html.slice(a, b); }
+      const body = htmlToText(html).slice(0, 8000);
+      if (body.length > (it.body || '').length) it.body = body;
+      const att = [...r.text.matchAll(/<a[^>]+href=["']([^"']+)["'][^>]*>([^<]{1,200}\.(?:pdf|hwp|hwpx|docx?|xlsx?|pptx?|zip))\s*</gi)].map((m) => ({ name: m[2].trim(), url: new URL(m[1], it.url).toString() }));
+      if (att.length) it.attachments = [...(it.attachments || []), ...att].slice(0, 20);
+    } catch { /* 본문 보강 실패는 무시(피드 정보로 저장) */ }
+  }
+}
+
+// ───────── 공개 게시판(HTML) ─────────
+// 설정: { linkPattern: "정규식(상세 링크 href)", idGroup: 1, pages: 1, pageParam: "pageIndex", fetchDetail: true }
+async function htmlBoard(src, ctx) {
+  const cfg = parseConfig(src);
+  if (cfg.__error) throw new Error(cfg.__error);
+  if (!cfg.linkPattern) throw new Error('공개 게시판 수집에는 수집 세부 설정의 linkPattern(상세 글 링크 정규식)이 필요합니다.');
+  const re = new RegExp(cfg.linkPattern);
+  const pages = Math.min(Number(cfg.pages) || 1, 5);
+  const out = []; const seen = new Set();
+  for (let p = 1; p <= pages; p++) {
+    const u = new URL(src.data.feedUrl);
+    if (p > 1 && cfg.pageParam) u.searchParams.set(cfg.pageParam, String(p));
+    const rb = await checkRobots(u.toString());
+    if (!rb.allowed) throw new Error('robots.txt에서 이 게시판 수집을 허용하지 않습니다. 수집을 중단합니다.');
+    const res = await politeFetch(u.toString());
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    // 목록의 행 단위(tr/li)로 잘라 링크·제목·날짜를 찾는다
+    const rows = res.text.split(/<\/tr>|<\/li>/i);
+    for (const row of rows) {
+      const a = /<a[^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i.exec(row.replace(/&amp;/g, '&'));
+      if (!a) continue;
+      const m = re.exec(a[1]); if (!m) continue;
+      const url = new URL(a[1], u).toString();
+      const title = htmlToText(a[2]).replace(/\s+/g, ' ').trim() || htmlToText(row).slice(0, 200);
+      if (!title || seen.has(url)) continue;
+      seen.add(url);
+      const date = (/(\d{4}[.\-/]\d{1,2}[.\-/]\d{1,2})/.exec(htmlToText(row)) || [])[1] || '';
+      out.push({ externalId: m[Number(cfg.idGroup) || 1] || url, url, title, postedAt: toKstDate(date), body: '', attachments: [] });
+    }
+    if (ctx.timeLeft() < 30000) break;
+  }
+  const fresh = out.filter((i) => !i.postedAt || !ctx.since || i.postedAt >= ctx.since);
+  if (cfg.fetchDetail !== false) await enrichDetails(src, fresh.filter((i) => ctx.isNew(i)), cfg, ctx);
+  return { items: fresh, done: true, note: `목록 ${out.length}건` };
+}
+
+// ───────── 공공데이터포털 Open API ─────────
+// 설정: { params: {...}, itemsPath: "response.body.items.item", map: { title, url, postedAt, body, externalId, occurredAt }, pageSize: 100, maxPages: 5 }
+// 서비스키는 DATA_GO_KR_SERVICE_KEY 환경변수에서만 읽고 로그·화면에 남기지 않는다.
+function getPath(o, p) { return String(p || '').split('.').filter(Boolean).reduce((a, k) => (a == null ? a : a[k]), o); }
+function mapRow(row, map = {}) {
+  const pick = (k) => { const f = map[k]; if (!f) return ''; if (Array.isArray(f)) return f.map((x) => row[x]).filter((x) => x != null && x !== '').join(' / '); return row[f] ?? ''; };
+  return {
+    externalId: String(pick('externalId') || ''), url: String(pick('url') || ''), title: clean(pick('title')).slice(0, 300),
+    postedAt: toKstDate(pick('postedAt')), occurredAt: toKstDate(pick('occurredAt')),
+    body: Object.entries(map.bodyFields ? Object.fromEntries(map.bodyFields.map((k) => [k, row[k]])) : row).filter(([, v]) => v != null && v !== '' && typeof v !== 'object').map(([k, v]) => `${k}: ${clean(v)}`).join('\n').slice(0, 8000),
+    attachments: [], extra: { raw: Object.fromEntries(Object.entries(row).filter(([, v]) => typeof v !== 'object').slice(0, 40)) },
+  };
+}
+async function dataGoKr(src, ctx) {
+  const key = env('dataGoKrKey');
+  if (!key) { const e = new Error('DATA_GO_KR_SERVICE_KEY 환경변수가 설정되지 않았습니다. 공공데이터포털에서 활용신청 후 발급받은 일반 인증키(Decoding)를 Vercel 환경변수에 등록하세요.'); e.needsSetup = true; throw e; }
+  const cfg = parseConfig(src);
+  if (cfg.__error) throw new Error(cfg.__error);
+  const pageSize = Math.min(Number(cfg.pageSize) || 100, 1000);
+  const maxPages = Math.min(Number(cfg.maxPages) || 5, 50);
+  let page = Number(ctx.cursor?.page) || 1;
+  const items = []; let total = null; let done = false;
+  for (let n = 0; n < maxPages; n++) {
+    const u = new URL(src.data.feedUrl);
+    for (const [k, v] of Object.entries(cfg.params || {})) u.searchParams.set(k, String(v));
+    u.searchParams.set(cfg.pageNoParam || 'pageNo', String(page));
+    u.searchParams.set(cfg.pageSizeParam || 'numOfRows', String(pageSize));
+    if (!u.searchParams.has('type') && !u.searchParams.has('_type') && cfg.json !== false) u.searchParams.set(cfg.typeParam || 'type', 'json');
+    u.searchParams.set('serviceKey', key);
+    let res;
+    try { res = await politeFetch(u.toString(), { timeoutMs: 25000 }); } catch (e) { throw new Error(String(e.message).split(key).join('***')); }
+    const body = res.text.split(key).join('***');
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${body.slice(0, 200)}`);
+    let j;
+    if (/^\s*[{[]/.test(body)) j = JSON.parse(body); else j = xml.parse(body);
+    const header = getPath(j, 'response.header') || getPath(j, 'header') || {};
+    const code = String(header.resultCode ?? '00');
+    if (!['00', '0', '000'].includes(code)) throw new Error(`API 오류 ${code}: ${header.resultMsg || ''}`);
+    if (/SERVICE_KEY|SERVICE KEY|등록되지 않은/i.test(body.slice(0, 500)) && !getPath(j, cfg.itemsPath || 'response.body.items.item')) throw new Error(`인증 오류: ${clean(body).slice(0, 200)}`);
+    const rows = arr(getPath(j, cfg.itemsPath || 'response.body.items.item'));
+    total = Number(getPath(j, cfg.totalPath || 'response.body.totalCount') ?? total);
+    for (const row of rows) items.push(mapRow(row, cfg.map || {}));
+    if (!rows.length || (total != null && page * pageSize >= total)) { done = true; break; }
+    page++;
+    if (ctx.timeLeft() < 40000) break;
+  }
+  const fresh = items.filter((i) => i.title).filter((i) => !i.postedAt || !ctx.since || i.postedAt >= ctx.since || cfg.ignoreSince);
+  return { items: fresh, done, cursor: done ? null : { page }, note: `응답 ${items.length}건${total != null ? ` / 전체 ${total}건` : ''}` };
+}
+
+// ───────── 공개 데이터 파일 (CSV/XLSX/JSON) ─────────
+// 설정: { map: {...}, filterKeywords: [...], maxRows: 300 }  filterKeywords가 있으면 일치하는 행만 저장
+async function dataFile(src, ctx) {
+  const cfg = parseConfig(src);
+  if (cfg.__error) throw new Error(cfg.__error);
+  const res = await politeFetch(src.data.feedUrl, { timeoutMs: 60000, maxBytes: 30 * 1024 * 1024, binary: true });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  let rows;
+  const ct = (res.contentType || '').toLowerCase();
+  if (/json/.test(ct) || /^\s*[[{]/.test(res.text?.slice(0, 5) || '')) {
+    const j = JSON.parse(res.text); rows = arr(cfg.itemsPath ? getPath(j, cfg.itemsPath) : j);
+  } else {
+    rows = await parseTable(res.buffer, src.data.feedUrl);
+  }
+  const offset = Number(ctx.cursor?.offset) || 0;
+  const kws = (cfg.filterKeywords || []).map((k) => String(k).toLowerCase());
+  const maxRows = Math.min(Number(cfg.maxRows) || 300, 2000);
+  const picked = []; let i = offset;
+  for (; i < rows.length && picked.length < maxRows; i++) {
+    const r = rows[i];
+    const line = Object.values(r).join(' ').toLowerCase();
+    if (kws.length && !kws.some((k) => line.includes(k))) continue;
+    const m = mapRow(r, cfg.map || {});
+    if (!m.externalId) m.externalId = `${src.data.feedUrl}#${i}`;
+    if (!m.url) m.url = cfg.pageUrl || src.data.url || '';
+    picked.push(m);
+  }
+  const done = i >= rows.length;
+  return { items: picked.filter((x) => x.title), done, cursor: done ? null : { offset: i }, note: `파일 ${rows.length}행 중 ${offset + 1}~${i}행 확인, 조건 일치 ${picked.length}건`, ignoreSince: true };
+}
+
+// ───────── 뉴스 검색 API (네이버 검색 API, developers.naver.com) ─────────
+// 설정: { queries: ["레미콘 사고", ...], display: 20 }  인증: NAVER_CLIENT_ID / NAVER_CLIENT_SECRET (헤더)
+async function naverNews(src, ctx) {
+  const id = env('naverClientId'); const secret = env('naverClientSecret');
+  if (!id || !secret) { const e = new Error('NAVER_CLIENT_ID / NAVER_CLIENT_SECRET 환경변수가 없습니다. 네이버 개발자센터에서 애플리케이션 등록(검색 API) 후 등록하세요.'); e.needsSetup = true; throw e; }
+  const cfg = parseConfig(src);
+  const queries = (cfg.queries?.length ? cfg.queries : ['중대재해 레미콘', '석산 사고', '아스콘 공장 사고', '산업안전보건법 개정']).slice(0, 10);
+  const items = [];
+  for (const q of queries) {
+    const u = new URL('https://openapi.naver.com/v1/search/news.json');
+    u.searchParams.set('query', q); u.searchParams.set('display', String(Math.min(Number(cfg.display) || 20, 100))); u.searchParams.set('sort', 'date');
+    const r = await fetch(u, { headers: { 'X-Naver-Client-Id': id, 'X-Naver-Client-Secret': secret }, signal: AbortSignal.timeout(15000) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(`네이버 검색 API 오류 (HTTP ${r.status}) ${j.errorMessage || ''}`);
+    for (const it of j.items || []) items.push({ externalId: it.originallink || it.link, url: it.originallink || it.link, title: clean(it.title), postedAt: toKstDate(it.pubDate), body: clean(it.description), attachments: [], extra: { query: q, naverLink: it.link } });
+  }
+  const fresh = items.filter((i) => !i.postedAt || !ctx.since || i.postedAt >= ctx.since);
+  return { items: fresh, done: true, note: `검색어 ${queries.length}개` };
+}
+
+// ───────── KOSHA 산업안전포털 '중대재해 발생 알림(중대재해 사이렌)' ─────────
+// 포털 화면(https://portal.kosha.or.kr/archive/imprtnDsstrAlrame/CSADV50000)이 사용하는 공개 조회 요청과 같은 방식으로 목록만 읽는다.
+// 로그인·인증이 필요 없는 공개 목록이며, 하루 1회·소량(페이지당 4건)만 요청한다. 알림 내용은 이미지 카드로 게시되어 텍스트 본문이 없다.
+const SIREN_PAGE = 'https://portal.kosha.or.kr/archive/imprtnDsstrAlrame/CSADV50000';
+async function koshaSiren(src, ctx) {
+  const cfg = parseConfig(src);
+  const endpoint = src.data.feedUrl || 'https://portal.kosha.or.kr/api/portal24/bizC/p/CSADV50000/selectImprtnDsstrSirnList';
+  if (!/^https:\/\/portal\.kosha\.or\.kr\//.test(endpoint)) throw new Error('KOSHA 포털 주소만 사용할 수 있습니다.');
+  const rows = Math.min(Number(cfg.rowsPerPage) || 4, 8);
+  const maxPages = Math.min(Number(cfg.maxPages) || 6, 15);
+  let page = Number(ctx.cursor?.page) || 1;
+  const items = []; let total = null; let done = false;
+  for (let n = 0; n < maxPages; n++) {
+    const res = await politeFetch(endpoint, {
+      method: 'POST', timeoutMs: 40000, maxBytes: 20 * 1024 * 1024,
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Referer: SIREN_PAGE },
+      body: JSON.stringify({ crtrDate: '', pstSeCd: '', tpbizCd: '', typeCd: '', sggCd: '', ocrnDate: '', page, rowsPerPage: rows }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const j = JSON.parse(res.text);
+    if (j.result !== 'success') throw new Error(`KOSHA 포털 응답 오류: ${String(j.message || j.result || '').slice(0, 100)}`);
+    const list = arr(j.payload?.imprtnDsstrSirnList);
+    total = Number(j.payload?.totalCount ?? total);
+    let older = false;
+    for (const r of list) {
+      const no = r.imprtnDsstrSirnNo;
+      const postedAt = toKstDate(r.frstRegDt);
+      if (ctx.since && postedAt && postedAt < ctx.since) { older = true; continue; }
+      const title = clean(r.imprtnDsstrSirnNm);
+      const m = /\((\d{2})(\d{2})(\d{2})\)/.exec(title); // 제목의 (YYMMDD) = 재해 발생일 표기
+      items.push({
+        externalId: `kosha-siren:${no}`, url: `${SIREN_PAGE}?imprtnDsstrSirnNo=${no}`, title: `[KOSHA 중대재해 발생 알림] ${title}`,
+        postedAt, occurredAt: m ? `20${m[1]}-${m[2]}-${m[3]}` : '', category: '재해사례',
+        body: `KOSHA 산업안전포털 '중대재해 발생 알림(중대재해 사이렌)' 게시물입니다. 재해 내용은 원문 페이지의 이미지 카드로 게시되어 있어 텍스트로 수집되지 않았습니다. 원문에서 업종·재해유형·발생 개요를 확인하세요.\n※ 중대재해 사이렌은 동종·유사재해 예방을 위해 신속 전파하는 자료로, 고용노동부 공표 통계와 차이가 있을 수 있습니다(포털 안내문).`,
+        attachments: [], extra: { koshaSirenNo: no, imageOnly: true },
+      });
+    }
+    if (older || !list.length || (total != null && page * rows >= total)) { done = true; break; }
+    page++;
+    if (ctx.timeLeft() < 50000) break;
+  }
+  return { items, done, cursor: done ? null : { page }, note: `목록 ${items.length}건 확인(전체 ${total ?? '미확인'}건)`, ignoreSince: true };
+}
+
+export const ADAPTERS = {
+  'KOSHA 중대재해 사이렌(포털 공개 조회)': koshaSiren,
+  'RSS/Atom 자동': rss,
+  '공개 게시판(HTML)': htmlBoard,
+  '공식 Open API(공공데이터포털)': dataGoKr,
+  '공개 데이터 파일': dataFile,
+  '뉴스 검색 API(네이버)': naverNews,
+};

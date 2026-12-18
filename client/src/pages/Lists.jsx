@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useStore, useRoute, navigate } from '../store.jsx';
 import { api } from '../api.js';
 import { OPT, titleOf, fmtDate, fmtDateTime, kstToday, checklistRate, taskProgress, dday } from '../util.js';
+import { SourcesMonitor } from './Monitor.jsx';
 import RecordList from '../components/RecordList.jsx';
 import { PageHead, Badge, Progress, Link, Empty, DemoBadge } from '../components/ui.jsx';
 
@@ -200,11 +201,12 @@ export function SourcesPage() {
   const [logs, setLogs] = useState(null);
   return (
     <div>
-      <PageHead crumb="12" title="정보 수집처 관리" desc="수집 기관과 RSS/Atom 피드를 관리합니다. 피드가 설정된 수집처만 자동 수집되며, 수집 자료는 임시보관함에서 검토 후 정식 등록됩니다.">
+      <PageHead crumb="12" title="정보 수집처 관리" desc="수집 기관별 수집 방식(공식 RSS·Open API·공개 조회·파일·수동)과 연결 상태를 관리합니다. 수집 자료는 자동 정보 수집함에 쌓이며 담당자 검토 후 정식 등록됩니다.">
         <button className="btn" onClick={async () => setLogs((await api.get('/api/collect/logs')).logs)}>전체 수집 기록</button>
-        <Link className="btn" to="/inbox">수집 임시보관함</Link>
+        <Link className="btn" to="/inbox">자동 정보 수집함</Link>
       </PageHead>
-      <div className="notice info mb-16"><div><b>자동 수집 안내</b> — 서버가 15분마다 '사용' 상태이면서 'RSS/Atom 자동' 방식이고 피드 URL이 있는 수집처를 주기(시간)에 맞춰 확인합니다. 신규 게시물은 중복을 제외하고 임시보관함에 쌓이며, 기존 게시물의 내용 변경도 감지합니다. 공식 RSS를 제공하지 않는 기관은 수동 수집으로 관리하세요. 자동 수집 자료는 검토 없이 확정 정보로 처리되지 않습니다.</div></div>
+      <div className="notice info mb-16"><div><b>자동 수집 안내</b> — 매일 06:10(KST) 정기 작업이 '사용' 상태의 자동 수집처를 수집 주기에 맞춰 확인합니다(Vercel Hobby 요금제는 하루 1회). 마지막 성공 이후 자료만 가져오고, 처음에는 '최초 수집 대상 기간'만큼 과거 자료를 확인합니다. 시간이 부족하면 남은 작업을 다음 실행에서 이어서 처리합니다. 공식 RSS·Open API를 우선 사용하며, 로그인·접근제한이 있는 사이트는 수집하지 않습니다. 자동 수집 자료는 검토 없이 확정 정보로 처리되지 않습니다.</div></div>
+      <SourcesMonitor />
       <RecordList type="source" columns={['name', 'category', 'method', 'active']} allowImport
         cardExtra={(r) => { const c = store.collect.find((x) => x.id === r.id) || {}; return <span className="small muted">마지막 성공: {c.lastSuccessAt ? fmtDateTime(c.lastSuccessAt) : '없음'}{c.lastOk === false && <> · <Badge cls="red">최근 실패</Badge></>}</span>; }} />
       {logs && (
