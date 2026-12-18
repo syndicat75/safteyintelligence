@@ -17,6 +17,18 @@ let feedXml = '';
 const feedServer = http.createServer((req, res) => {
   if (req.url === '/feed.xml') { res.writeHead(200, { 'Content-Type': 'application/rss+xml; charset=utf-8' }); return res.end(feedXml); }
   if (req.url === '/page.html') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end('<html><head><title>석산 발파작업 안전수칙 안내</title><meta name="description" content="발파 작업 전 대피 확인"></head><body><p>발파 작업 시 경계원 배치</p></body></html>'); }
+  if (req.url.startsWith('/odcloud')) { // 공공데이터포털 파일데이터 API(odcloud) 형식 모의 응답
+    const q = new URL(req.url, 'http://x').searchParams;
+    if (q.get('serviceKey') !== 'test-dg-key') { res.writeHead(401, { 'Content-Type': 'application/json' }); return res.end('{"code":-401,"msg":"인증키는 필수 항목 입니다."}'); }
+    const all = [
+      { '재해구분(제목)': '레미콘 믹서트럭 세척 중 끼임', '재해발생 개요(내용)': '드럼 세척 중 회전부에 끼임', '재해발생 원인': '운전 정지 미실시', '재해예방 대책': '정비 시 기동장치 잠금' },
+      { '재해구분(제목)': '사무실 계단 넘어짐', '재해발생 개요(내용)': '계단 이동 중 넘어짐', '재해발생 원인': '바닥 미끄러움', '재해예방 대책': '미끄럼 방지' },
+      { '재해구분(제목)': '골재 컨베이어 벨트 협착', '재해발생 개요(내용)': '벨트 청소 중 협착', '재해발생 원인': '방호덮개 미설치', '재해예방 대책': '방호덮개 설치' },
+    ];
+    const page = Number(q.get('page')); const per = Number(q.get('perPage'));
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ page, perPage: per, totalCount: all.length, currentCount: 0, data: all.slice((page - 1) * per, page * per) }));
+  }
   res.writeHead(404); res.end();
 });
 let proc; let token = '';
@@ -25,7 +37,7 @@ const ENV = {
   FIREBASE_AUTH_EMULATOR_HOST: AUTH, FIRESTORE_EMULATOR_HOST: FS, FIREBASE_STORAGE_EMULATOR_HOST: ST,
   GCLOUD_PROJECT: PROJECT, VITE_FIREBASE_API_KEY: 'fake-api-key', VITE_FIREBASE_PROJECT_ID: PROJECT,
   VITE_FIREBASE_APP_ID: '1:1:web:1', VITE_FIREBASE_STORAGE_BUCKET: BUCKET, CRON_SECRET: 'test-cron-secret', OPENAI_API_KEY: '', GEMINI_API_KEY: '',
-  ALLOW_PRIVATE_FETCH_HOSTS: `127.0.0.1:${FEED_PORT}`,
+  ALLOW_PRIVATE_FETCH_HOSTS: `127.0.0.1:${FEED_PORT}`, DATA_GO_KR_SERVICE_KEY: 'test-dg-key',
 };
 
 async function signIn(email, password) {
@@ -224,6 +236,11 @@ test('자동 정보 모니터링: 기본 수집처 설정 → RSS 수집 → 중
   assert.ok(srcs.some((s) => s.data.method === 'KOSHA 중대재해 사이렌(포털 공개 조회)'));
   assert.ok(srcs.some((s) => s.data.name === '국가법령정보센터' && s.data.method === '공식 Open API(국가법령정보센터)'));
   assert.ok(srcs.some((s) => s.data.method === '수동 URL 등록'));
+  // 공공데이터포털 수집처는 확인된 호출 주소가 미리 채워지고 사용 안 함 상태로 추가
+  const dg = srcs.find((s) => s.data.setupKey === 'datagokr-mfg-file');
+  assert.equal(dg.data.feedUrl, 'https://api.odcloud.kr/api/15163146/v1/uddi:3c9aaf7a-965f-4531-9f31-d1049e13e115');
+  assert.equal(dg.data.active, false);
+  assert.equal(srcs.find((s) => s.data.setupKey === 'datagokr-fatal').data.feedUrl, 'https://apis.data.go.kr/B552468/sifArchive/view');
   assert.ok(boot.records.filter((r) => r.type === 'law' && r.data.track).length >= 7);
   assert.equal(boot.records.find((r) => r.type === 'law' && r.data.name === '사업장 위험성평가에 관한 지침').data.lawTarget, '행정규칙');
   // 설정은 한 번만 적용(재호출 시 중복 생성 없음)
@@ -410,4 +427,24 @@ test('관리자가 이미 Firebase 계정이 있는 이메일(승인 전 Google 
   const pw = await signIn('pre.google@gmail.com', 'pass12345');
   assert.equal((await call('GET', '/api/auth/state', null, { as: pw })).body.user?.email, 'pre.google@gmail.com');
   assert.equal((await call('POST', '/api/users', { email: 'pre.google@gmail.com', name: 'x', password: 'pass12345' })).status, 400);
+});
+
+test('공공데이터포털 Open API 수집: 인증키는 서버에서만 사용, 키워드 일치 행만 저장, 페이지 이어받기', async () => {
+  const url = `http://127.0.0.1:${FEED_PORT}/odcloud/15163146`;
+  const cfg = { org: '한국산업안전보건공단', category: '재해사례', pageNoParam: 'page', pageSizeParam: 'perPage', json: false, itemsPath: 'data', totalPath: 'totalCount', pageSize: 2, maxPages: 5, map: { title: '재해구분(제목)', externalId: '재해구분(제목)' }, filterKeywords: ['레미콘', '컨베이어'] };
+  const c = await call('POST', '/api/records', { type: 'source', data: { name: '테스트 공공데이터', method: '공식 Open API(공공데이터포털)', feedUrl: url, active: true, collectConfig: JSON.stringify(cfg) } });
+  const sid = c.body.record.id;
+  const t = await call('POST', `/api/sources/${sid}/test`, {});
+  assert.equal(t.body.ok, true, JSON.stringify(t.body));
+  assert.equal(t.body.count, 2);
+  assert.ok(!JSON.stringify(t.body).includes('test-dg-key'));
+  const r = await call('POST', `/api/sources/${sid}/collect`, {});
+  assert.equal(r.body.ok, true, JSON.stringify(r.body));
+  const inbox = (await call('GET', '/api/bootstrap')).body.records.filter((x) => x.type === 'inbox' && x.data.sourceId === sid);
+  assert.deepEqual(inbox.map((x) => x.data.title).sort(), ['골재 컨베이어 벨트 협착', '레미콘 믹서트럭 세척 중 끼임']);
+  assert.ok(inbox.every((x) => x.data.category === '재해사례'));
+  assert.ok(!JSON.stringify(inbox).includes('test-dg-key'));
+  // 재수집 시 중복 없음
+  await call('POST', `/api/sources/${sid}/collect`, {});
+  assert.equal((await call('GET', '/api/bootstrap')).body.records.filter((x) => x.type === 'inbox' && x.data.sourceId === sid).length, 2);
 });

@@ -165,8 +165,11 @@ async function dataGoKr(src, ctx) {
     page++;
     if (ctx.timeLeft() < 40000) break;
   }
-  const fresh = items.filter((i) => i.title).filter((i) => !i.postedAt || !ctx.since || i.postedAt >= ctx.since || cfg.ignoreSince);
-  return { items: fresh, done, cursor: done ? null : { page }, note: `응답 ${items.length}건${total != null ? ` / 전체 ${total}건` : ''}` };
+  const kws = (cfg.filterKeywords || []).map((k) => String(k).toLowerCase());
+  const fresh = items.filter((i) => i.title).filter((i) => !i.postedAt || !ctx.since || i.postedAt >= ctx.since || cfg.ignoreSince)
+    .filter((i) => !kws.length || kws.some((k) => `${i.title}\n${i.body}`.toLowerCase().includes(k)))
+    .map((i) => (cfg.category && !i.category ? { ...i, category: cfg.category } : i));
+  return { items: fresh, done, cursor: done ? null : { page }, note: `응답 ${items.length}건${total != null ? ` / 전체 ${total}건` : ''}${kws.length ? ` · 키워드 일치 ${fresh.length}건` : ''}` };
 }
 
 // ───────── 공개 데이터 파일 (CSV/XLSX/JSON) ─────────

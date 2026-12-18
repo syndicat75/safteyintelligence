@@ -5,11 +5,28 @@
 import { fdb } from '../firebase.js';
 import { allRecords, createRecord, updateRecord, commit, now } from '../store.js';
 
-const VERSION = 1;
+const VERSION = 2;
 const LAW_METHOD = '공식 Open API(국가법령정보센터)';
 const SEED_MEMO = 'RSS/Atom 피드 주소는 기관에서 공식 제공 여부를 확인한 후 입력하세요.';
 const ADMIN_RULES = new Set(['사업장 위험성평가에 관한 지침']);
 const TRACK_LAWS = ['산업안전보건법', '산업안전보건법 시행령', '산업안전보건법 시행규칙', '산업안전보건기준에 관한 규칙', '중대재해 처벌 등에 관한 법률', '중대재해 처벌 등에 관한 법률 시행령', '사업장 위험성평가에 관한 지침'];
+
+// 공공데이터포털 수집처: 2026-12 운영 서버(서울 리전)에서 데이터 상세 페이지의 Swagger 명세로 확인한 호출 주소.
+// 인증키 없이 호출하면 SERVICE_KEY_IS_NULL / "인증키는 필수 항목" 응답이 오는 것까지 확인(실제 데이터 응답은 인증키 발급 후 확인 필요).
+const DATAGOKR_PRESETS = {
+  'datagokr-fatal': {
+    feedUrl: 'https://apis.data.go.kr/B552468/sifArchive/view',
+    collectConfig: JSON.stringify({ org: '한국산업안전보건공단', category: '재해사례', params: { callApiId: '1170', cateSeCd: '1', disasterOverview: '컨베이어' }, pageSize: 50, maxPages: 2, itemsPath: 'response.body.items.item', totalPath: 'response.body.totalCount', map: { title: 'disasterOverview', externalId: 'disasterOverview' } }),
+  },
+  'datagokr-mfg-file': {
+    feedUrl: 'https://api.odcloud.kr/api/15163146/v1/uddi:3c9aaf7a-965f-4531-9f31-d1049e13e115',
+    collectConfig: JSON.stringify({ org: '한국산업안전보건공단', category: '재해사례', pageNoParam: 'page', pageSizeParam: 'perPage', json: false, itemsPath: 'data', totalPath: 'totalCount', pageSize: 200, maxPages: 6, map: { title: '재해구분(제목)', externalId: '재해구분(제목)' }, filterKeywords: ['레미콘', '콘크리트', '골재', '석산', '채석', '아스콘', '아스팔트', '크러셔', '파쇄', '컨베이어', '믹서', '사일로'] }),
+  },
+};
+const DATAGOKR_MEMO = {
+  'datagokr-fatal': '추가 설정 필요: ① 공공데이터포털(data.go.kr) 15161362 "사망사고 고위험요인(SIF) 아카이브 조회서비스" 활용신청 → ② 발급된 일반 인증키(Decoding)를 Vercel 환경변수 DATA_GO_KR_SERVICE_KEY로 등록 → ③ 세부 설정의 검색어(disasterOverview, 예: 컨베이어·믹서·골재)와 업종구분(cateSeCd)을 확인 후 사용으로 전환. callApiId·cateSeCd 값은 명세의 예시값이므로 활용신청 후 실제 응답으로 확인하세요. 날짜가 없는 사례 검색 서비스라 "신규 사례"만 추가됩니다.',
+  'datagokr-mfg-file': '추가 설정 필요: ① 공공데이터포털 15163146 "산업재해 사례(업무상 사고사례)" 파일데이터의 "API 활용신청"(odcloud) → ② DATA_GO_KR_SERVICE_KEY 등록(공공데이터포털 인증키 공용) → ③ 사용으로 전환. 1회성 데이터라 최초 1회 수집 후에는 새 자료가 거의 없습니다. 원본 파일의 직접 다운로드 주소는 공개되어 있지 않아(로그인 필요) 파일 데이터 API를 사용합니다.',
+};
 
 export const DEFAULT_SOURCES = [
   {
@@ -37,16 +54,16 @@ export const DEFAULT_SOURCES = [
     memo: '산업안전포털 화면이 사용하는 공개 목록 조회와 같은 요청(로그인 불필요)을 하루 1회 소량으로 호출합니다. 공식 Open API가 아니므로 포털 구조가 바뀌면 실패할 수 있습니다. 알림 내용은 이미지라 텍스트·AI 분석 대상에서 제외되며 원문에서 확인해야 합니다.',
   },
   {
-    key: 'datagokr-fatal', name: '공공데이터포털 — 사망사고 고위험요인 아카이브 (Open API)', category: '한국산업안전보건공단', url: 'https://www.data.go.kr/data/15161362/openapi.do', method: '공식 Open API(공공데이터포털)',
-    feedUrl: '', collectConfig: '', active: false,
-    historyRange: 'API 제공 범위(활용신청 후 확인)', targets: '사망사고 고위험요인(업종·작업·기인물별)',
-    memo: '추가 설정 필요: ① 공공데이터포털에서 이 API 활용신청 → ② 발급된 일반 인증키(Decoding)를 Vercel 환경변수 DATA_GO_KR_SERVICE_KEY로 등록 → ③ 상세 페이지의 요청 주소(End Point)와 응답 항목을 수집 주소·세부 설정에 입력 후 사용으로 전환.',
+    key: 'datagokr-fatal', name: '공공데이터포털 — 사망사고 고위험요인(SIF) 아카이브 (Open API)', category: '한국산업안전보건공단', url: 'https://www.data.go.kr/data/15161362/openapi.do', method: '공식 Open API(공공데이터포털)',
+    ...DATAGOKR_PRESETS['datagokr-fatal'], active: false,
+    historyRange: '검색어에 일치하는 재해사례 전체(날짜 없음 — 신규 사례만 추가 저장)', targets: '사망·중상해 사례의 고위험작업·재해유발요인·감소대책(예시)',
+    memo: DATAGOKR_MEMO['datagokr-fatal'],
   },
   {
-    key: 'datagokr-mfg-file', name: '공공데이터포털 — 제조업 산업재해 사례 (파일데이터)', category: '한국산업안전보건공단', url: 'https://www.data.go.kr/data/15163146/fileData.do', method: '공개 데이터 파일',
-    feedUrl: '', collectConfig: '{"filterKeywords":["레미콘","콘크리트","골재","석산","채석","아스콘","아스팔트","크러셔","파쇄","컨베이어","믹서","사일로"],"maxRows":300}', active: false,
-    historyRange: '파일 전체(갱신 주기는 데이터 상세 페이지 참조)', targets: '제조업 재해사례 중 레미콘·석산·아스콘 관련 키워드 행',
-    memo: '추가 설정 필요: 데이터 상세 페이지의 파일 다운로드 주소(또는 파일데이터 Open API 주소)를 수집 주소에 입력하고 사용으로 전환하세요. 파일 형식(CSV/XLSX)은 자동 인식합니다.',
+    key: 'datagokr-mfg-file', name: '공공데이터포털 — 산업재해 사례(업무상 사고사례) (파일데이터 API)', category: '한국산업안전보건공단', url: 'https://www.data.go.kr/data/15163146/fileData.do', method: '공식 Open API(공공데이터포털)',
+    ...DATAGOKR_PRESETS['datagokr-mfg-file'], active: false,
+    historyRange: '2026-09-03 기준 1회성 데이터(약 1,100건) — 키워드 일치 행만 저장', targets: '제조업 사고사례 중 레미콘·석산·아스콘 관련 키워드 행',
+    memo: DATAGOKR_MEMO['datagokr-mfg-file'],
   },
   {
     key: 'naver-news', name: '안전 뉴스 검색 (네이버 검색 API)', category: '안전 전문 언론', url: 'https://developers.naver.com/docs/serviceapi/search/news/news.md', method: '뉴스 검색 API(네이버)',
@@ -101,6 +118,13 @@ export async function ensureCollectSetup({ force = false } = {}) {
     const { key, ...data } = d;
     await createRecord('source', { ...data, intervalHours: 24, backfill: '30일' }, { extra: { setupKey: key } });
     done.push(`수집처 추가: ${d.name}`);
+  }
+  // 5) (v2) 공공데이터포털 수집처: 확인된 호출 주소·세부 설정 채우기(주소가 비어 있을 때만 — 사용자가 입력한 값은 유지)
+  for (const s of allRecords({ type: 'source' })) {
+    const preset = DATAGOKR_PRESETS[s.data.setupKey];
+    if (!preset || s.data.feedUrl) continue;
+    updateRecord(s.id, { ...preset, method: '공식 Open API(공공데이터포털)', ...(s.data.memo?.startsWith('추가 설정 필요') ? { memo: DATAGOKR_MEMO[s.data.setupKey] } : {}) }, { action: 'collect-setup' });
+    done.push(`공공데이터포털 호출 주소 설정: ${s.data.name}`);
   }
   await commit();
   await ref.set({ version: VERSION, at: now(), done }, { merge: true });
