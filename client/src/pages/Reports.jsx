@@ -3,6 +3,7 @@ import { useStore, navigate, useRoute } from '../store.jsx';
 import { api } from '../api.js';
 import { titleOf, fmtDate, fmtDateTime, kstToday, kstDate, prevYm, nextYm, isOverdue, checklistRate, taskProgress, download } from '../util.js';
 import { PageHead, Empty, Badge, Spinner } from '../components/ui.jsx';
+import { markdownToPlain } from '../components/Markdown.jsx';
 
 const SECTION_TITLES = [
   '월간 업무 총괄', '주요 안전보건 이슈', '신규 수집 정보 현황', '법령 및 제도 변경사항', '중대재해 및 주요 산업재해 사례', '업종별 주요 안전보건 정보',
@@ -123,7 +124,7 @@ function ReportEditor({ id }) {
     try {
       const summary = rep.sections.map((s) => `${s.no}. ${s.title}\n${s.text || ''}\n${(s.tables || []).map((t) => [t.columns.join(' | '), ...t.rows.map((r) => r.join(' | '))].join('\n')).join('\n')}`).join('\n\n');
       const r = await api.post('/api/ai/run', { task: 'report', extraText: summary });
-      setSec(15, { text: `${rep.sections[14].text ? rep.sections[14].text + '\n\n' : ''}[AI 초안 — 검토 후 수정하세요]\n${r.record.data.output}`, edited: true });
+      setSec(15, { text: `${rep.sections[14].text ? rep.sections[14].text + '\n\n' : ''}[AI 초안 — 검토 후 수정하세요]\n${markdownToPlain(r.record.data.output)}`, edited: true });
       store.toast('AI 초안이 종합 검토 의견에 추가되었습니다. 반드시 검토·수정하세요.', 'warn');
     } catch (e) { store.toast(e.message, 'error'); } finally { setAiBusy(false); }
   }

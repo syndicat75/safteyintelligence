@@ -4,6 +4,7 @@ import { useStore, navigate } from '../store.jsx';
 import { api } from '../api.js';
 import { uploadTo, storageUrl } from '../firebase.js';
 import { Badge, DemoBadge, Empty, Modal, Spinner } from './ui.jsx';
+import { Markdown, markdownToPlain } from './Markdown.jsx';
 
 // ───────── 첨부파일 ─────────
 const PREVIEW = /^(application\/pdf|image\/(png|jpeg|gif|webp|bmp)|text\/plain)$/;
@@ -208,13 +209,18 @@ export function AiResult({ rec, target }) {
   const [text, setText] = useState(rec.data.output);
   const [applyField, setApplyField] = useState('');
   const textFields = target ? ENTITIES[target.type].fields.filter((f) => f.type === 'textarea') : [];
+  // 근거 관리번호 클릭 → 해당 자료로 이동 (삭제되었거나 없는 번호는 안내)
+  const openCite = (code) => {
+    const r = store.records.find((x) => x.code === code);
+    if (r) navigate(entityPath(r)); else store.toast(`${code} 자료를 찾을 수 없습니다. (삭제되었거나 등록되지 않은 번호)`, 'warn');
+  };
   async function save(status) {
     try {
       const r = await api.patch(`/api/records/${rec.id}`, { data: { output: text, status } });
       store.patchRecord(r.record);
       if (status === '확정' && applyField && target) {
         const cur = target.data[applyField] || '';
-        const r2 = await api.patch(`/api/records/${target.id}`, { data: { [applyField]: (cur ? cur + '\n\n' : '') + `[AI 보조 분석 검토 반영 ${fmtDate(new Date().toISOString())}]\n` + text } });
+        const r2 = await api.patch(`/api/records/${target.id}`, { data: { [applyField]: (cur ? cur + '\n\n' : '') + `[AI 보조 분석 검토 반영 ${fmtDate(new Date().toISOString())}]\n` + markdownToPlain(text) } });
         store.patchRecord(r2.record);
       }
       store.toast(status === '확정' ? '검토 완료로 확정되었습니다.' : status === '폐기' ? '폐기 처리되었습니다.' : '저장되었습니다.');
@@ -228,7 +234,7 @@ export function AiResult({ rec, target }) {
         <span className="small muted">{fmtDateTime(rec.createdAt)} · {rec.data.model}</span>
       </div>
       {rec.data.basis && <div className="small muted mt-8">근거 자료: {rec.data.basis}</div>}
-      {edit ? <textarea className="input mt-8" rows={14} value={text} onChange={(e) => setText(e.target.value)} /> : <div className="out">{rec.data.output}</div>}
+      {edit ? <textarea className="input mt-8" rows={14} value={text} onChange={(e) => setText(e.target.value)} /> : <div className="out"><Markdown text={rec.data.output} onCite={openCite} /></div>}
       {store.canEdit && rec.data.status !== '폐기' && (
         <div className="row mt-8">
           {edit ? <button className="btn sm" onClick={() => save(rec.data.status)}>편집 저장</button> : <button className="btn sm" onClick={() => setEdit(true)}>편집</button>}
