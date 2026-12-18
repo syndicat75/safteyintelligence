@@ -3,7 +3,7 @@
 let appPromise = null;
 const loadApp = () => (appPromise ||= import('../server/app.js').then((m) => m.default));
 
-export const config = { maxDuration: 60 };
+export const config = { maxDuration: 300 };
 
 export default async function handler(req, res) {
   let app;

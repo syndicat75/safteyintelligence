@@ -19,6 +19,7 @@ before(async () => {
         { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] },
       ] }));
       if (mode === 'blocked') return res.end(JSON.stringify({ promptFeedback: { blockReason: 'SAFETY' } }));
+      if (mode === 'nothink' && JSON.parse(body).generationConfig?.thinkingConfig) { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: 'Thinking is not supported by this model.' } })); }
       if (mode === 'flaky') { mode = 'ok'; res.statusCode = 503; return res.end(JSON.stringify({ error: { message: 'overloaded' } })); }
       if (mode === 'error') { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: 'API key not valid' } })); }
       res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '생각', thought: true }, { text: '요약 결과 [INF-2026-0001]' }] } }] }));
@@ -43,6 +44,7 @@ test('Gemini: 모델 자동 선택(정식 Flash 우선)과 요청 형식', async
   assert.equal(gen.key, 'test-gemini-key');
   assert.ok(gen.body.systemInstruction.parts[0].text.includes('확인되지 않은 법령'));
   assert.ok(gen.body.contents[0].parts[0].text.includes('정보 3건'));
+  assert.deepEqual(gen.body.generationConfig.thinkingConfig, { thinkingBudget: 512 });
   assert.equal(pickGeminiModel([{ name: 'models/gemini-3-pro-preview', supportedGenerationMethods: ['generateContent'] }]), 'gemini-3-pro-preview');
 });
 
@@ -62,4 +64,14 @@ test('Gemini: 일시 오류(503)는 1회 재시도해 결과를 받는다', asyn
   const out = await runAi({ task: 'report', extraText: 'x' });
   assert.equal(out.output, '요약 결과 [INF-2026-0001]');
   assert.equal(seen.filter((x) => x.url.includes(':generateContent')).length, n + 2);
+});
+
+test('Gemini: thinking 설정을 지원하지 않는 모델이면 설정 없이 다시 요청', async () => {
+  const { runAi } = await import('../server/ai.js');
+  mode = 'nothink';
+  const out = await runAi({ task: 'report', extraText: 'x' });
+  mode = 'ok';
+  assert.equal(out.output, '요약 결과 [INF-2026-0001]');
+  const last = seen.filter((x) => x.url.includes(':generateContent')).at(-1);
+  assert.equal(last.body.generationConfig.thinkingConfig, undefined);
 });

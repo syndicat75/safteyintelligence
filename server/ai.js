@@ -22,26 +22,30 @@ function apiError(name, status, msg) {
 
 // ───────── Google Gemini ─────────
 const GEMINI_BASE = () => (env('geminiBaseUrl') || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '');
-// Gemini 응답이 간헐적으로 지연되는 경우가 있어, 한 번의 호출은 25초로 제한하고 시간 초과·일시 오류(429/500/503)는 1회 재시도한다.
-// (Vercel 함수 최대 실행 시간 60초 안에 재시도까지 끝나도록 함)
+// 한 번의 분석 요청 전체 시간 예산(Vercel 함수 maxDuration 300초 안). 시간 초과는 재시도하지 않고,
+// 일시 오류(429/500/502/503, 연결 오류)만 남은 시간 안에서 1회 재시도한다.
+const AI_BUDGET_MS = 240000;
 async function geminiOnce(path, body, timeoutMs) {
   const res = await fetch(`${GEMINI_BASE()}${path}`, {
     method: body ? 'POST' : 'GET',
     headers: { 'x-goog-api-key': env('geminiKey'), 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(timeoutMs),
-  }).catch((e) => { const err = apiError('Gemini', 504, e.name === 'TimeoutError' ? '응답 시간이 초과되었습니다. 잠시 후 다시 시도하세요.' : e.message); err.retryable = true; throw err; });
+  }).catch((e) => {
+    const timeout = e.name === 'TimeoutError';
+    const err = apiError('Gemini', 504, timeout ? '응답 시간이 초과되었습니다. 잠시 후 다시 시도하세요.' : e.message);
+    err.retryable = !timeout; throw err;
+  });
   const j = await res.json().catch(() => ({}));
-  if (!res.ok) { const err = apiError('Gemini', res.status, j.error?.message); err.retryable = [429, 500, 502, 503].includes(res.status); throw err; }
+  if (!res.ok) { const err = apiError('Gemini', res.status, j.error?.message); err.retryable = [429, 500, 502, 503].includes(res.status); err.apiStatus = res.status; throw err; }
   return j;
 }
-async function gemini(path, body) {
-  const started = Date.now();
-  try { return await geminiOnce(path, body, body ? 25000 : 10000); } catch (e) {
-    const left = 54000 - (Date.now() - started);
-    if (!e.retryable || left < 8000) throw e;
-    await new Promise((r) => setTimeout(r, 500));
-    return geminiOnce(path, body, Math.min(left - 600, 28000));
+async function gemini(path, body, started = Date.now()) {
+  const left = () => AI_BUDGET_MS - (Date.now() - started);
+  try { return await geminiOnce(path, body, body ? left() : 15000); } catch (e) {
+    if (!e.retryable || left() < 15000) throw e;
+    await new Promise((r) => setTimeout(r, 800));
+    return geminiOnce(path, body, body ? left() : 15000);
   }
 }
 // 모델 미지정 시: 계정에서 쓸 수 있는 Gemini 텍스트 모델 중 최신 버전의 정식(비 preview) Flash 모델을 우선 선택
@@ -67,13 +71,29 @@ async function geminiModel() {
   if (!resolved.gemini) { const e = new Error('사용 가능한 Gemini 모델을 찾지 못했습니다. GEMINI_MODEL 환경변수를 지정하세요.'); e.status = 503; e.expose = true; throw e; }
   return resolved.gemini;
 }
+// 사고(thinking) 깊이를 낮춰 응답 시간을 줄인다. Gemini 3 이상: thinkingLevel, 2.5: thinkingBudget.
+// 모델이 해당 설정을 지원하지 않아 400 오류가 나면 설정 없이 다시 요청한다.
+function thinkingFor(model) {
+  const v = parseFloat((model.match(/gemini-(\d+(?:\.\d+)?)/) || [])[1] || '0');
+  if (v >= 3) return { thinkingLevel: 'low' };
+  if (v >= 2.5) return { thinkingBudget: /pro/.test(model) ? 1024 : 512 };
+  return null;
+}
 async function runGemini(system, userText) {
+  const started = Date.now();
   const model = await geminiModel();
-  const r = await gemini(`/models/${encodeURIComponent(model)}:generateContent`, {
+  const req = (thinking) => ({
     systemInstruction: { parts: [{ text: system }] },
     contents: [{ role: 'user', parts: [{ text: userText }] }],
-    generationConfig: { temperature: 0.3 },
+    generationConfig: { temperature: 0.3, ...(thinking ? { thinkingConfig: thinking } : {}) },
   });
+  const path = `/models/${encodeURIComponent(model)}:generateContent`;
+  const thinking = env('geminiThinking') === 'default' ? null : thinkingFor(model);
+  let r;
+  try { r = await gemini(path, req(thinking), started); } catch (e) {
+    if (!(thinking && e.apiStatus === 400 && /think/i.test(e.message))) throw e;
+    r = await gemini(path, req(null), started);
+  }
   if (r.promptFeedback?.blockReason) { const e = new Error(`AI가 이 요청을 처리하지 않았습니다(차단 사유: ${r.promptFeedback.blockReason}). 자료 내용을 확인해 주세요.`); e.status = 422; e.expose = true; throw e; }
   const c = r.candidates?.[0] || {};
   if (['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII'].includes(c.finishReason)) { const e = new Error(`AI가 이 요청에 대한 답변을 중단했습니다(사유: ${c.finishReason}). 자료 내용을 확인해 주세요.`); e.status = 422; e.expose = true; throw e; }
