@@ -2,6 +2,7 @@
 // 공통 항목: { externalId, url, title, postedAt, modifiedAt, promulgatedAt, effectiveAt, occurredAt,
 //             body, attachments:[{name,url}], category, extra }
 // 출처에서 확인되지 않는 값은 빈 문자열('미확인')로 둔다. 가상 결과를 만들지 않는다.
+import crypto from 'node:crypto';
 import { XMLParser } from 'fast-xml-parser';
 import { env } from '../env.js';
 import { politeFetch, checkRobots, hostAllowed, parseConfig, htmlToText } from './net.js';
@@ -318,6 +319,153 @@ async function koshaSiren(src, ctx) {
   return { items, done, cursor: done ? null : { page }, note: `목록 ${items.length}건 확인(전체 ${total ?? '미확인'}건)`, ignoreSince: true };
 }
 
+// ───────── KOSHA 산업안전포털 공개 조회(연구보고서·교육자료·표준게시판) ─────────
+// 포털 화면(SPA)이 로그인 없이 호출하는 공개 조회 API를 화면과 같은 형식으로 요청한다(2026-12 포털 스크립트에서 확인).
+//  research : /api/portal24/bizV/p/VCPDG04001/searchRschList (산업안전보건연구원 연구보고서)
+//  media    : /api/portal24/bizV/p/VCPDG01007/selectMediaList (안전보건 자료실 교재/교안 등, shpCd)
+//  tboard   : /api/compn24/auth/stdtboard/process.do (표준게시판 bbsId — KRAS 자료실, 공지사항 등)
+// 응답 구조가 바뀌면 '구조 변경 의심' 오류로 처리한다(빈 결과를 성공으로 보지 않음).
+export const KOSHA_PORTAL = 'https://portal.kosha.or.kr';
+const structErr = (msg) => Object.assign(new Error(`응답 구조 변경 의심: ${msg}`), { structure: true });
+const keysOf = (o) => Object.keys(o || {}).sort().join(',');
+const ymd = (v) => toKstDate(String(v || '').slice(0, 10).replace(/T.*/, ''));
+const dtStamp = (v) => { const m = /^(\d{4})(\d{2})(\d{2})(\d{2})?(\d{2})?/.exec(String(v || '')); return m ? `${m[1]}-${m[2]}-${m[3]}${m[4] ? ` ${m[4]}:${m[5] || '00'}` : ''}` : ''; };
+
+function tboardBody(bbsId, page, rows) {
+  const param = {
+    common: { frontInfo: { viewId: '', menuId: '', siteId: '' }, frontAuthKey: '', auth: {}, securityInfo: {}, data: { pagingInfo: null, whereId: null, tboard: { systemCd: '20', channel: 'web', bbsId, bbsGrpId: '', serviceId: 'basicAccess' } } },
+    service: { info: { id: '', type: '' }, data: { searchDefaultCndGrid: [{ curPageCo: page, recodePageCo: rows, rowsPerPage: rows, pstSeCd: '1200001', atcflCntSrchYn: 'Y', artclNoList: [], pstNoOrder: 'Y', isDesc: 'Y', sortType: '01', sortOrder: '1', isAddPstCn: 'N' }], searchArtclCndGrid: [] } },
+  };
+  return '_JSON=' + encodeURIComponent(encodeURIComponent(JSON.stringify(param)).replace(/'/g, '%27'));
+}
+
+async function koshaPortalPage(kind, endpoint, cfg, page, rows) {
+  const isTb = kind === 'tboard';
+  let body;
+  if (kind === 'research') body = JSON.stringify({ page, rowsPerPage: rows, rschCd: 'all', rschRptpPlcyRschCd: '', startDt: 1989, endDt: new Date().getFullYear(), searchType: 'all', searchVal: '' });
+  else if (kind === 'media') body = JSON.stringify({ shpCd: String(cfg.shpCd || '07'), searchCondition: 'all', searchValue: null, ascDesc: 'desc', page, rowsPerPage: rows });
+  else body = tboardBody(String(cfg.bbsId), page, rows);
+  const res = await politeFetch(endpoint, {
+    method: 'POST', timeoutMs: 40000, maxBytes: 20 * 1024 * 1024,
+    headers: { 'Content-Type': isTb ? 'application/x-www-form-urlencoded; charset=UTF-8' : 'application/json', Accept: 'application/json', chnlId: 'portal24', Referer: cfg.pageUrl ? new URL(cfg.pageUrl, KOSHA_PORTAL).toString() : `${KOSHA_PORTAL}/` },
+    body,
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  let j; try { j = JSON.parse(res.text); } catch { throw structErr('JSON이 아닌 응답'); }
+  if (isTb) {
+    if (j.code !== 0 || !j.response) throw new Error(`KOSHA 게시판 응답 오류: ${String(j.message || j.code).slice(0, 100)}`);
+    const R = j.response;
+    if (!Array.isArray(R.pstNoGrid) || !Array.isArray(R.bbsPstGrid)) throw structErr('게시판 목록(pstNoGrid/bbsPstGrid) 없음');
+    const byNo = new Map(R.bbsPstGrid.map((p) => [p.pstNo, p]));
+    const list = R.pstNoGrid.map((b) => byNo.get(b.pstNo)).filter(Boolean);
+    if (list.length && (list[0].pstNm === undefined || list[0].regYmd === undefined)) throw structErr('게시물 제목·등록일 항목 없음');
+    return { list, total: Number(R.totalCnt ?? 0), shape: `tboard:${keysOf(list[0])}` };
+  }
+  if (j.result !== 'success') throw new Error(`KOSHA 포털 응답 오류: ${String(j.message || j.result || '').slice(0, 100)}`);
+  const list = j.payload?.list;
+  if (!Array.isArray(list)) throw structErr('payload.list 없음');
+  const need = kind === 'research' ? ['rschRptpNo', 'rschRptpTtl'] : ['medSeq', 'medName'];
+  if (list.length && need.some((k) => list[0][k] === undefined)) throw structErr(`필수 항목(${need.join('·')}) 없음`);
+  return { list, total: Number(j.payload.totalCount ?? 0), shape: `${kind}:${keysOf(list[0])}` };
+}
+
+function koshaPortalItem(kind, r, cfg) {
+  const label = cfg.titlePrefix ? `${cfg.titlePrefix} ` : '';
+  if (kind === 'research') {
+    const summary = htmlToText(r.rschRptpSmryCn || '').replace(/\s+/g, ' ').trim();
+    return {
+      externalId: `kosha-rsch:${r.rschRptpNo}`, url: `${KOSHA_PORTAL}/archive/research/Research-Data-Report1/Research-Data/Research-Report-Detail1?rschRptpNo=${r.rschRptpNo}`,
+      title: `${label}${clean(r.rschRptpTtl)}`, postedAt: '', category: cfg.category || '연구보고서',
+      body: [`연구자: ${clean(r.rschRptpRscrCn) || '미확인'}`, `연구 수행연도: ${r.rschRptpFlfmtYr || '미확인'}`, r.rschRptpKywdCn ? `중심어: ${clean(r.rschRptpKywdCn)}` : '', summary ? `요약: ${summary.slice(0, 6000)}` : '요약: 포털 목록에 요약이 없습니다. 원문에서 확인하세요.', '※ 포털 목록 API는 등록일을 제공하지 않아 게시일은 미확인으로 둡니다.'].filter(Boolean).join('\n'),
+      attachments: [], extra: { rschRptpNo: r.rschRptpNo, researchYear: r.rschRptpFlfmtYr || '' },
+    };
+  }
+  if (kind === 'media') {
+    return {
+      externalId: `kosha-media:${r.medSeq}`, url: `${KOSHA_PORTAL}/archive/cent-archive/master-arch/master-list5/master-detail5?medSeq=${r.medSeq}&shpCd=${encodeURIComponent(cfg.shpCd || '07')}`,
+      title: `${label}${clean(r.medName)}`, postedAt: toKstDate(r.contsRegYmd) || ymd(r.frstRegDt), category: cfg.category || '교육자료',
+      body: [clean(r.medNote), r.medKeyword ? `키워드: ${clean(r.medKeyword)}` : ''].filter(Boolean).join('\n'),
+      attachments: [], extra: { medSeq: r.medSeq },
+    };
+  }
+  const page = new URL(cfg.pageUrl, KOSHA_PORTAL).toString();
+  return {
+    externalId: `kosha-tboard:${cfg.bbsId}:${r.pstNo}`, url: `${page}?bbsId=${encodeURIComponent(cfg.bbsId)}&pstNo=${encodeURIComponent(r.pstNo)}`,
+    title: `${label}${clean(r.pstNm)}`, postedAt: toKstDate(r.regYmd || r.pstgYmd), modifiedAt: toKstDate(String(r.lastMdfcnDt || '').slice(0, 8)), category: cfg.category || '',
+    body: `KOSHA 산업안전포털 게시판 '${cfg.boardName || cfg.bbsId}' 게시물입니다. 게시판 목록 API는 제목·게시일·수정일만 제공하므로 본문과 첨부파일은 원문 페이지에서 확인하세요.\n등록일: ${toKstDate(r.regYmd) || '미확인'} · 최종 수정: ${dtStamp(r.lastMdfcnDt) || '미확인'}`,
+    // 수정일시가 바뀌면 기존 자료 변경으로 감지한다
+    version: String(r.lastMdfcnDt || ''), attachments: [], extra: { pstNo: r.pstNo, bbsId: cfg.bbsId, lastMdfcnDt: r.lastMdfcnDt || '', titleOnly: true },
+  };
+}
+
+async function koshaPortal(src, ctx) {
+  const cfg = parseConfig(src);
+  if (cfg.__error) throw new Error(cfg.__error);
+  const kind = cfg.kind;
+  if (!['research', 'media', 'tboard'].includes(kind)) throw Object.assign(new Error('수집 세부 설정의 kind(research·media·tboard)가 필요합니다.'), { needsSetup: true });
+  if (kind === 'tboard' && (!cfg.bbsId || !cfg.pageUrl)) throw Object.assign(new Error('표준게시판 수집에는 bbsId와 pageUrl(게시판 화면 경로)이 필요합니다.'), { needsSetup: true });
+  const endpoint = src.data.feedUrl;
+  const testHosts = String(process.env.ALLOW_PRIVATE_FETCH_HOSTS || '').split(',').filter(Boolean); // 자동 테스트용 모의 서버만
+  if (!endpoint || !(endpoint.startsWith(`${KOSHA_PORTAL}/api/`) || testHosts.some((h) => endpoint.startsWith(`http://${h}/`)))) throw new Error('KOSHA 산업안전포털(portal.kosha.or.kr) 공개 조회 주소만 사용할 수 있습니다.');
+  const rows = Math.min(Math.max(Number(cfg.rowsPerPage) || 10, 1), 20);
+  const maxPages = Math.min(Number(cfg.maxPages) || 5, 30);
+  const items = []; let total = null; let shape = ''; let done = false; let cut = false; let page = Number(ctx.cursor?.page) || 1; let prevFirst = null; let skipped = 0;
+  for (let n = 0; n < maxPages; n++) {
+    const r = await koshaPortalPage(kind, endpoint, cfg, page, rows);
+    total = r.total; shape = shape || r.shape;
+    const first = JSON.stringify(r.list[0] ? [r.list[0].rschRptpNo, r.list[0].medSeq, r.list[0].pstNo] : null);
+    if (n > 0 && first === prevFirst) { done = true; break; } // 페이지 이동이 반영되지 않으면 중단(중복 방지)
+    prevFirst = first;
+    let kept = 0; let fresh = 0; let older = false;
+    for (const row of r.list) {
+      if (cfg.skipTranslated && row.langCrtrNtnltyNm) { skipped++; continue; } // 외국어 번역본 제외
+      const it = koshaPortalItem(kind, row, cfg);
+      const isNew = ctx.isNew(it);
+      // 기존 자료는 기간과 관계없이 넘겨 수정 여부를 확인하고, 새 자료는 최초 수집 기간 안의 것만 저장
+      if (isNew && it.postedAt && ctx.since && it.postedAt < ctx.since) { older = true; continue; }
+      kept++; if (isNew) fresh++;
+      items.push(it);
+    }
+    const end = !r.list.length || (total != null && page * rows >= total);
+    if (end || older || (kept > 0 && fresh === 0 && n + 1 >= (Number(cfg.minPages) || 1))) { done = true; break; }
+    page++;
+    if (ctx.timeLeft() < 50000) { cut = true; break; }
+  }
+  // 최대 페이지까지 확인했으면 이번 실행은 완료(다음 실행은 최신 목록부터 다시 확인). 시간이 부족해 멈춘 경우만 이어서 처리.
+  if (!cut) done = true;
+  return { items, done, cursor: done ? null : { page }, shape, total, note: `목록 확인 ${items.length}건(전체 ${total ?? '미확인'}건${skipped ? `, 외국어 번역본 ${skipped}건 제외` : ''})`, ignoreSince: true };
+}
+
+// ───────── 웹페이지 변경 감지 ─────────
+// 공식 API·RSS·게시판 목록이 없는 안내 페이지(제도·심사기준 등)를 정해진 주기로 읽어 본문이 바뀌었는지 확인한다.
+// robots.txt 허용·허용 도메인만 대상으로 하며, 변경 시 기존 자료의 변경 이력으로 남긴다(내용을 생성하지 않음).
+async function pageWatch(src, ctx) {
+  const cfg = parseConfig(src);
+  if (cfg.__error) throw new Error(cfg.__error);
+  const url = src.data.feedUrl;
+  if (!hostAllowed(src, url)) throw new Error('허용 도메인 밖의 주소입니다.');
+  const rb = await checkRobots(url);
+  if (!rb.allowed) throw new Error('robots.txt에서 이 페이지 수집을 허용하지 않습니다. 수집을 중단합니다.');
+  const res = await politeFetch(url, { timeoutMs: 30000, maxBytes: 5 * 1024 * 1024 });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  let html = res.text;
+  if (cfg.bodyStart) {
+    const a = html.indexOf(cfg.bodyStart);
+    if (a < 0) throw structErr(`본문 시작 표식(${String(cfg.bodyStart).slice(0, 40)})을 찾지 못함`);
+    const b = cfg.bodyEnd ? html.indexOf(cfg.bodyEnd, a) : -1;
+    html = html.slice(a, b > a ? b : undefined);
+  }
+  const text = htmlToText(html.replace(/<(script|style|noscript)[\s\S]*?<\/\1>/gi, ' ')).replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n').trim();
+  const min = Number(cfg.minChars) || 200;
+  if (text.length < min) throw structErr(`본문이 ${text.length}자로 너무 짧음(스크립트로 그리는 화면이거나 구조가 바뀜)`);
+  const hash = crypto.createHash('sha1').update(text).digest('hex').slice(0, 16);
+  const title = cfg.title || `${src.data.name} 안내 페이지`;
+  return {
+    items: [{ externalId: `page:${url}`, url, title: `[페이지 감시] ${title}`, postedAt: '', category: cfg.category || '', body: text.slice(0, 8000), version: hash, attachments: [], extra: { pageHash: hash, pageChars: text.length } }],
+    done: true, shape: `page:${cfg.bodyStart ? 'marked' : 'full'}`, total: 1, note: `페이지 본문 ${text.length}자 확인(지문 ${hash})`, ignoreSince: true,
+  };
+}
+
 export const ADAPTERS = {
   'KOSHA 중대재해 사이렌(포털 공개 조회)': koshaSiren,
   'RSS/Atom 자동': rss,
@@ -325,4 +473,6 @@ export const ADAPTERS = {
   '공식 Open API(공공데이터포털)': dataGoKr,
   '공개 데이터 파일': dataFile,
   '뉴스 검색 API(네이버)': naverNews,
+  'KOSHA 산업안전포털 공개 조회(게시판·자료실)': koshaPortal,
+  '웹페이지 변경 감지': pageWatch,
 };

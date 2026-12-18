@@ -207,7 +207,7 @@ export function SourcesPage() {
       </PageHead>
       <div className="notice info mb-16"><div><b>자동 수집 안내</b> — 매일 06:10(KST) 정기 작업이 '사용' 상태의 자동 수집처를 수집 주기에 맞춰 확인합니다(Vercel Hobby 요금제는 하루 1회). 마지막 성공 이후 자료만 가져오고, 처음에는 '최초 수집 대상 기간'만큼 과거 자료를 확인합니다. 시간이 부족하면 남은 작업을 다음 실행에서 이어서 처리합니다. 공식 RSS·Open API를 우선 사용하며, 로그인·접근제한이 있는 사이트는 수집하지 않습니다. 자동 수집 자료는 검토 없이 확정 정보로 처리되지 않습니다.</div></div>
       <SourcesMonitor />
-      <RecordList type="source" columns={['name', 'category', 'method', 'active']} allowImport
+      <RecordList type="source" columns={['name', 'category', 'method', 'automation', 'active']} allowImport
         cardExtra={(r) => { const c = store.collect.find((x) => x.id === r.id) || {}; return <span className="small muted">마지막 성공: {c.lastSuccessAt ? fmtDateTime(c.lastSuccessAt) : '없음'}{c.lastOk === false && <> · <Badge cls="red">최근 실패</Badge></>}</span>; }} />
       {logs && (
         <div className="card mt-16"><div className="card-h"><h2>수집 기록 (최근 200건)</h2><button className="btn sm ghost" onClick={() => setLogs(null)}>닫기</button></div>

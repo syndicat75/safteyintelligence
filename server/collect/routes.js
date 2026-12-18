@@ -14,7 +14,7 @@ import { notifyBatch, runNotifier } from '../jobs.js';
 import { ensureCollectSetup } from './setup.js';
 
 export const MANUAL_URL_METHOD = '수동 URL 등록';
-const PROBE_DOMAINS = ['moel.go.kr', 'law.go.kr', 'kosha.or.kr', 'data.go.kr', 'odcloud.kr', 'korea.kr'];
+const PROBE_DOMAINS = ['moel.go.kr', 'law.go.kr', 'kosha.or.kr', 'data.go.kr', 'odcloud.kr', 'korea.kr', 'standard.go.kr', 'kats.go.kr'];
 
 async function testSource(src) {
   const adapter = adapterFor(src.data.method);

@@ -5,7 +5,7 @@
 import { fdb } from '../firebase.js';
 import { allRecords, createRecord, updateRecord, commit, now } from '../store.js';
 
-const VERSION = 6;
+const VERSION = 7;
 const LAW_METHOD = '공식 Open API(국가법령정보센터)';
 const SEED_MEMO = 'RSS/Atom 피드 주소는 기관에서 공식 제공 여부를 확인한 후 입력하세요.';
 const ADMIN_RULES = new Set(['사업장 위험성평가에 관한 지침']);
@@ -52,6 +52,66 @@ const V3_CONFIGS = ["{\"org\":\"한국산업안전보건공단\",\"category\":\"
 const DATAGOKR_MEMO = {
   'datagokr-fatal': '공식 명세: GET /B552468/sifArchive/view, 필수 callApiId=1170·cateSeCd·disasterOverview(검색어). 운영 확인(2026-12): cateSeCd=1이 전업종 사례를 반환하고, 응답 항목은 cateSeNm·sifLclsfNm~sifSclsfNm·orgtNm(기인물)·situation·disasterOverview·disasterFactor·dcrsCntrplnCn(감소대책 예시). 날짜가 없는 검색형 서비스라 세부 설정 paramSets의 검색어별로 조회해 새 사례만 추가합니다. 인증키: DATA_GO_KR_SERVICE_KEY(15161362 활용신청 필요).',
   'datagokr-mfg-file': '추가 설정 필요: ① 공공데이터포털 15163146 "산업재해 사례(업무상 사고사례)" 파일데이터의 "API 활용신청"(odcloud) → ② DATA_GO_KR_SERVICE_KEY 등록(공공데이터포털 인증키 공용) → ③ 사용으로 전환. 1회성 데이터라 최초 1회 수집 후에는 새 자료가 거의 없습니다. 원본 파일의 직접 다운로드 주소는 공개되어 있지 않아(로그인 필요) 파일 데이터 API를 사용합니다.',
+};
+
+
+// KOSHA 산업안전포털 공개 조회(2026-12 확인): 포털 화면 스크립트가 로그인 없이 호출하는 목록 API.
+// robots.txt: portal.kosha.or.kr은 robots.txt 대신 화면(HTML)을 돌려줌(별도 제한 없음), oshri.kosha.or.kr은 "Allow: /".
+const PORTAL_API = 'https://portal.kosha.or.kr/api';
+const TBOARD_API = `${PORTAL_API}/compn24/auth/stdtboard/process.do`;
+const tb = (o) => JSON.stringify({ kind: 'tboard', rowsPerPage: 10, maxPages: 3, ...o });
+const PORTAL_SOURCES = [
+  {
+    key: 'kosha-oshri-report', name: '산업안전보건연구원 연구보고서 (KOSHA 포털 공개 조회)', category: '산업안전보건연구원', url: 'https://portal.kosha.or.kr/archive/research/Research-Data-Report1/Research-Data',
+    feedUrl: `${PORTAL_API}/portal24/bizV/p/VCPDG04001/searchRschList`, collectConfig: JSON.stringify({ kind: 'research', org: '산업안전보건연구원', category: '연구·통계', titlePrefix: '[연구보고서]', rowsPerPage: 10, maxPages: 3 }),
+    historyRange: '1989년 이후 전체(약 2,400건) — 최신 등록순 30건부터 확인, 이후 신규 등록분만 추가(등록일 항목 없음)', targets: '산업안전보건연구원 연구보고서(연구자·수행연도·중심어·요약)',
+    automationNote: '산업안전보건연구원 누리집(oshri.kosha.or.kr)은 KOSHA 산업안전포털로 통합 운영되며 RSS·공식 Open API는 확인되지 않음. 포털 "연구보고서 > 연구자료" 화면이 호출하는 공개 조회 POST /api/portal24/bizV/p/VCPDG04001/searchRschList(로그인 불필요)를 사용. 응답: payload.list[rschRptpNo, rschRptpTtl, rschRptpRscrCn, rschRptpFlfmtYr, rschRptpKywdCn, rschRptpSmryCn], totalCount. 2026-12-18 개발 환경 연결 테스트: 전체 2,365건 조회 성공. 상세 링크: Research-Report-Detail1?rschRptpNo=번호. 등록일 항목이 없어 게시일은 "미확인"으로 저장.',
+  },
+  {
+    key: 'kosha-edu-material', name: 'KOSHA 안전보건 자료실 — 교재/교안 (KOSHA 포털 공개 조회)', category: '한국산업안전보건공단', url: 'https://portal.kosha.or.kr/archive/cent-archive/master-arch/master-list5',
+    feedUrl: `${PORTAL_API}/portal24/bizV/p/VCPDG01007/selectMediaList`, collectConfig: JSON.stringify({ kind: 'media', shpCd: '07', org: '한국산업안전보건공단', category: '교육자료', titlePrefix: '[교육자료]', skipTranslated: true, rowsPerPage: 20, maxPages: 5 }),
+    backfill: '90일', historyRange: '전체 약 600건(교재/교안) — 등록일(contsRegYmd) 기준, 외국어 번역본 제외', targets: 'KOSHA 안전보건교육 교재·교안(실무길잡이·SIF 교안 등)',
+    automationNote: '포털 "안전보건 자료실 > 전체 자료 > 교재/교안" 화면이 호출하는 공개 조회 POST /api/portal24/bizV/p/VCPDG01007/selectMediaList(shpCd=07). 응답: payload.list[medSeq, medName, medNote, medKeyword, contsRegYmd, langCrtrNtnltyNm], totalCount. 2026-12-18 개발 환경 연결 테스트: 612건 조회 성공. 같은 교안의 외국어 번역본(langCrtrNtnltyNm 있음)은 제외. 상세 링크: master-detail5?medSeq=번호&shpCd=07.',
+  },
+  {
+    key: 'kras-data', name: 'KRAS 위험성평가 자료실 (KOSHA 포털 공개 조회)', category: '위험성평가 지원시스템(KRAS)', url: 'https://portal.kosha.or.kr/kras/evaluation/risk-data',
+    feedUrl: TBOARD_API, collectConfig: tb({ bbsId: 'B2025080500003', pageUrl: '/kras/evaluation/risk-data', boardName: 'KRAS 위험성평가 자료실', org: '위험성평가 지원시스템(KRAS)', category: '위험성평가', titlePrefix: '[KRAS 자료실]' }),
+    backfill: '1년', historyRange: '전체 약 50건 — 등록일 기준, 수정일시가 바뀌면 변경 이력으로 기록', targets: '위험성평가 안내서·제도 개편 안내·우수사례집·OPS',
+    automationNote: 'KRAS는 KOSHA 산업안전포털 "KRAS(위험성평가)" 메뉴로 통합되어 있으며 자료실은 표준게시판(bbsId B2025080500003, 로그인 불필요). 포털 게시판 스크립트와 같은 형식으로 POST /api/compn24/auth/stdtboard/process.do(serviceId basicAccess) 호출. 응답: response.pstNoGrid·bbsPstGrid[pstNo, pstNm, regYmd, lastMdfcnDt], totalCnt. 2026-12-18 개발 환경 연결 테스트: 54건 조회 성공. 목록 API는 본문을 주지 않아 제목·게시일·수정일만 저장(AI 자동 분석 제외, 원문 확인 필요). "위험성평가 인정" 메뉴는 외부 링크라 별도 확인 필요.',
+  },
+  {
+    key: 'kosha-ra-best', name: 'KOSHA 위험성평가 우수사례 (KOSHA 포털 공개 조회)', category: '한국산업안전보건공단', url: 'https://portal.kosha.or.kr/archive/cent-archive/knowhow/induestry-safety/type1',
+    feedUrl: TBOARD_API, collectConfig: tb({ bbsId: 'B2025012000003', pageUrl: '/archive/cent-archive/knowhow/induestry-safety/type1', boardName: '노하우/사례 > 위험성평가 우수사례', org: '한국산업안전보건공단', category: '위험성평가', titlePrefix: '[위험성평가 우수사례]' }),
+    backfill: '사용자 지정', backfillFrom: '2024-01-01', historyRange: '전체 약 180건 — 2024년 이후 등록분부터 저장(최근 게시가 드물어 1년으로는 0건)', targets: '위험성평가·안전보건관리체계 우수사례집',
+    automationNote: '표준게시판 bbsId B2025012000003(로그인 불필요), 호출 방식은 KRAS 자료실과 같음. 2026-12-18 개발 환경 연결 테스트: 184건 조회 성공. 제목·게시일·수정일만 제공.',
+  },
+  {
+    key: 'kosha-guide-notice', name: 'KOSHA GUIDE 알림마당 공지사항 (KOSHA 포털 공개 조회)', category: '한국산업안전보건공단', url: 'https://portal.kosha.or.kr/archive/resources/tech-support/revision/RevisionNoticePage',
+    feedUrl: TBOARD_API, collectConfig: tb({ bbsId: 'B2025011500001', pageUrl: '/archive/resources/tech-support/revision/RevisionNoticePage', boardName: 'KOSHA GUIDE 알림마당 공지사항', org: '한국산업안전보건공단', category: '기술자료', titlePrefix: '[KOSHA GUIDE 공지]' }),
+    backfill: '1년', historyRange: '전체 약 10여 건 — 제·개정 공표문·신구 연계표', targets: 'KOSHA GUIDE 제·개정 공표, 신·구 연계표',
+    automationNote: '표준게시판 bbsId B2025011500001(로그인 불필요). 2026-12-18 개발 환경 연결 테스트: 13건 조회 성공. KOSHA GUIDE 목록 자체는 공공데이터포털 15144147 수집처에서 수집(중복 아님: 이 게시판은 제·개정 공표문·연계표).',
+  },
+  {
+    key: 'kosha-critical-issue', name: 'KOSHA 중대사고 이슈리포트 (KOSHA 포털 공개 조회)', category: '한국산업안전보건공단', url: 'https://portal.kosha.or.kr/archive/disaster-case/disaster-collec/accident-collec/critical-issue',
+    feedUrl: TBOARD_API, collectConfig: tb({ bbsId: 'B2025022104015', pageUrl: '/archive/disaster-case/disaster-collec/accident-collec/critical-issue', boardName: '재해사례집 > 중대사고 이슈리포트', org: '한국산업안전보건공단', category: '재해사례', titlePrefix: '[중대사고 이슈리포트]', maxPages: 1 }),
+    backfill: '사용자 지정', backfillFrom: '2022-01-01', historyRange: '전체 10건(연 1회 내외 발간) — 2022년 이후 등록분 저장', targets: '중대사고 이슈리포트(재해사례집)',
+    automationNote: '표준게시판 bbsId B2025022104015(로그인 불필요). 2026-12-18 개발 환경 연결 테스트: 10건 조회 성공. 업무상 사고사례 게시판은 공공데이터포털 15121001(국내재해사례) 수집처와 중복되어 추가하지 않음.',
+  },
+].map((d) => ({ method: 'KOSHA 산업안전포털 공개 조회(게시판·자료실)', active: true, automation: '연결 확인(운영 저장 확인 전)', memo: '공식 Open API가 아닌 포털 화면의 공개 조회 요청을 하루 1회 소량 호출합니다. 포털 구조가 바뀌면 "구조 변경 의심"으로 표시됩니다.', ...d }));
+
+// 기존 기관 항목(수동) — 자동화 검증 결과 기록(값이 없을 때만)
+const ORG_AUTOMATION = {
+  고용노동부: { automation: '운영 수집·저장 확인', automationNote: '공식 RSS(https://www.moel.go.kr/rss/notice.do·policy.do·lawinfo.do)를 별도 수집처 3곳(고용노동부 공지사항·정책자료·법령정보 RSS)에서 자동 수집 중(2026-12 운영 서버 수집·저장 확인). 이 항목은 기관 바로가기용으로 수동 유지. moel.go.kr은 해외 접속을 차단해 개발 환경에서는 확인할 수 없고 운영 서버(서울 리전)에서만 확인 가능.' },
+  한국산업안전보건공단: { automation: '연결 확인(운영 저장 확인 전)', automationNote: '자동 수집은 별도 수집처에서 수행: 중대재해 사이렌(포털 공개 조회, 운영 확인), 공공데이터포털 사고사망·국내재해사례·KOSHA GUIDE(Open API, 운영 확인), 교재/교안·위험성평가 우수사례·KOSHA GUIDE 공지·중대사고 이슈리포트(포털 공개 조회, 2026-12-18 추가). 이 항목은 기관 바로가기용으로 수동 유지.' },
+  산업안전보건연구원: { automation: '연결 확인(운영 저장 확인 전)', automationNote: '누리집이 KOSHA 산업안전포털로 통합되어 RSS·Open API 없음. 연구보고서는 "산업안전보건연구원 연구보고서" 수집처(포털 공개 조회)에서 자동 수집. 이 항목은 기관 바로가기용으로 수동 유지.' },
+  '위험성평가 지원시스템(KRAS)': { automation: '연결 확인(운영 저장 확인 전)', automationNote: 'KRAS 메뉴가 KOSHA 산업안전포털로 통합됨. 위험성평가 자료실은 "KRAS 위험성평가 자료실" 수집처(포털 공개 조회)에서 자동 수집. 인정·재인정 심사기준 안내는 별도 확인 필요(kras.kosha.or.kr은 해외 접속 차단으로 운영 서버에서 확인 예정). 이 항목은 기관 바로가기용으로 수동 유지.' },
+  e나라표준인증: { automation: '미확인', automationNote: '확인 중: www.standard.go.kr 접속 허용 후 공식 Open API·RSS·KS 제·개정 고시 게시판 제공 여부와 이용정책을 확인합니다. 확인 전까지 수동 관리.' },
+};
+// 기존 자동 수집처 — 이미 확인된 검증 결과(값이 없을 때만)
+const KEY_AUTOMATION = {
+  'moel-notice': '운영 수집·저장 확인', 'moel-policy': '운영 수집·저장 확인', 'moel-lawinfo': '운영 수집·저장 확인', 'kosha-siren': '운영 수집·저장 확인',
+  'datagokr-kosha-news': '운영 수집·저장 확인', 'datagokr-kosha-disaster': '운영 수집·저장 확인', 'datagokr-kosha-guide': '운영 수집·저장 확인',
+  'datagokr-fatal': '연결 확인(운영 저장 확인 전)', 'datagokr-mfg-file': '추가 설정 필요', 'naver-news': '미확인',
 };
 
 export const DEFAULT_SOURCES = [
@@ -120,6 +180,7 @@ export const DEFAULT_SOURCES = [
     historyRange: '해당 없음', targets: '담당자가 직접 등록한 공개 웹페이지',
     memo: '자동 정보 수집함의 "URL로 추가"로 등록한 자료가 이 수집처로 분류됩니다.',
   },
+  ...PORTAL_SOURCES,
 ];
 
 let applied = 0;
@@ -157,7 +218,7 @@ export async function ensureCollectSetup({ force = false } = {}) {
   }
   // 4) 기본 수집처 추가(이미 같은 키·같은 수집 주소가 있으면 건너뜀)
   for (const d of DEFAULT_SOURCES) {
-    const exists = sources.some((s) => s.data.setupKey === d.key || (d.feedUrl && s.data.feedUrl === d.feedUrl) || (d.method === '수동 URL 등록' && s.data.method === d.method));
+    const exists = sources.some((s) => s.data.setupKey === d.key || (d.feedUrl && d.feedUrl !== TBOARD_API && s.data.feedUrl === d.feedUrl) || (d.method === '수동 URL 등록' && s.data.method === d.method));
     if (exists) continue;
     const { key, ...data } = d;
     await createRecord('source', { intervalHours: 24, backfill: '30일', ...data }, { extra: { setupKey: key } });
@@ -182,6 +243,14 @@ export async function ensureCollectSetup({ force = false } = {}) {
     if (s.data.setupKey !== 'datagokr-fatal' || ![SIF_V2_CONFIG, SIF_V5_CONFIG].includes(s.data.collectConfig)) continue;
     updateRecord(s.id, { collectConfig: DATAGOKR_PRESETS['datagokr-fatal'].collectConfig, ...(s.data.memo?.startsWith('추가 설정 필요') ? { memo: DATAGOKR_MEMO['datagokr-fatal'] } : {}), historyRange: '검색어(컨베이어·믹서·파쇄·덤프)별 최대 30건 — 날짜 없음, 신규 사례만 추가' }, { action: 'collect-setup' });
     done.push(`세부 설정 보완: ${s.data.name}`);
+  }
+  // 8) (v7) 자동화 검증 결과 기록(값이 없을 때만 — 사용자가 입력한 값은 유지)
+  for (const s of allRecords({ type: 'source' })) {
+    if (s.data.automation) continue;
+    const org = (s.data.method || '수동') === '수동' ? ORG_AUTOMATION[s.data.name] : null;
+    if (org) { updateRecord(s.id, org, { action: 'collect-setup' }); done.push(`자동화 검증 결과 기록: ${s.data.name}`); continue; }
+    const st = KEY_AUTOMATION[s.data.setupKey];
+    if (st) updateRecord(s.id, { automation: st }, { action: 'collect-setup' });
   }
   await commit();
   await ref.set({ version: VERSION, at: now(), done }, { merge: true });

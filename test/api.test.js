@@ -15,6 +15,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const FEED_PORT = PORT + 100;
 let feedXml = '';
 let koshaNews = []; const newsCalls = [];
+let portalPosts = []; const portalCalls = []; let watchText = '';
 const feedServer = http.createServer((req, res) => {
   if (req.url === '/feed.xml') { res.writeHead(200, { 'Content-Type': 'application/rss+xml; charset=utf-8' }); return res.end(feedXml); }
   if (req.url === '/page.html') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end('<html><head><title>석산 발파작업 안전수칙 안내</title><meta name="description" content="발파 작업 전 대피 확인"></head><body><p>발파 작업 시 경계원 배치</p></body></html>'); }
@@ -28,6 +29,27 @@ const feedServer = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     return res.end(JSON.stringify({ header: { resultCode: '00', resultMsg: 'NORMAL SERVICE' }, body: { pageNo: page, numOfRows: per, totalCount: all.length, items: { item: all.slice((page - 1) * per, page * per) } } }));
   }
+  if (req.url.startsWith('/kp-')) { // KOSHA 산업안전포털 공개 조회 모의 응답(포털 스크립트와 같은 요청 형식)
+    let body = ''; req.on('data', (c) => { body += c; }); req.on('end', () => {
+      portalCalls.push(req.url);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      if (req.url === '/kp-tboard') {
+        const j = JSON.parse(decodeURIComponent(decodeURIComponent(body.replace(/^_JSON=/, ''))));
+        const bbsId = j.common.data.tboard.bbsId; const cnd = j.service.data.searchDefaultCndGrid[0];
+        if (bbsId !== 'B-TEST' || j.common.data.tboard.serviceId !== 'basicAccess') return res.end(JSON.stringify({ code: -1, message: 'error', response: {} }));
+        const page = cnd.curPageCo; const per = cnd.rowsPerPage; const rows = portalPosts.slice((page - 1) * per, page * per);
+        return res.end(JSON.stringify({ code: 0, message: 'OK', response: { totalCnt: portalPosts.length, pstNoGrid: rows.map((p, i) => ({ rnum: i + 1, pstNo: p.pstNo })), bbsPstGrid: [...rows].reverse().map((p) => ({ bbsId, pstSeCd: '1200001', ...p })) } }));
+      }
+      if (req.url === '/kp-research') {
+        const q = JSON.parse(body);
+        const all = [{ rschRptpNo: 902, rschRptpTtl: '레미콘 믹서트럭 끼임 재해 예방 연구', rschRptpRscrCn: '홍길동 등 3명', rschRptpFlfmtYr: '2026', rschRptpKywdCn: '레미콘, 끼임', rschRptpSmryCn: '<p><b>1. 연구배경</b></p><p>믹서트럭 정비 중 끼임</p>' }, { rschRptpNo: 901, rschRptpTtl: '사무실 조도 연구', rschRptpRscrCn: '김', rschRptpFlfmtYr: '2025', rschRptpKywdCn: null, rschRptpSmryCn: '<p>&nbsp;</p>' }];
+        return res.end(JSON.stringify({ result: 'success', message: 'success', payload: { totalCount: all.length, list: all.slice((q.page - 1) * q.rowsPerPage, q.page * q.rowsPerPage) } }));
+      }
+      return res.end(JSON.stringify({ result: 'success', message: 'success', payload: { totalCount: 3, items: [] } })); // 구조가 바뀐 응답
+    });
+    return;
+  }
+  if (req.url === '/watch.html') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(`<html><body><script>var x=1</script><div id="c">${watchText}</div></body></html>`); }
   if (req.url.startsWith('/odcloud')) { // 공공데이터포털 파일데이터 API(odcloud) 형식 모의 응답
     const q = new URL(req.url, 'http://x').searchParams;
     if (q.get('serviceKey') !== 'test-dg-key') { res.writeHead(401, { 'Content-Type': 'application/json' }); return res.end('{"code":-401,"msg":"인증키는 필수 항목 입니다."}'); }
@@ -523,4 +545,72 @@ test('공공데이터포털 검색형 API: 검색어별(paramSets) 조회, 같�
   assert.deepEqual(newsCalls, [1, 1]); // 검색어마다 1쪽부터
   assert.equal(r.body.added, 3); // 두 검색어가 같은 3건을 돌려줘도 한 번만 저장
   assert.equal(r.body.partial, false);
+});
+
+test('KOSHA 포털 공개 조회: 표준게시판 신규·수정 감지, 연구보고서, 응답 구조 변경 감지', async () => {
+  const post = (n, reg, mod) => ({ pstNo: `2026120${n}0000AB${n}`, pstNm: `위험성평가 안내서 ${n}`, regYmd: reg, lastMdfcnDt: mod, pstgYmd: reg });
+  portalPosts = [post(3, '20261215', '20261215100000'), post(2, '20261210', '20261210100000'), post(1, '20240101', '20240101100000')];
+  const cfg = { kind: 'tboard', bbsId: 'B-TEST', pageUrl: '/kras/evaluation/risk-data', boardName: 'KRAS 자료실', category: '위험성평가', titlePrefix: '[KRAS 자료실]', rowsPerPage: 2, maxPages: 3 };
+  const c = await call('POST', '/api/records', { type: 'source', data: { name: '테스트 KRAS 자료실', method: 'KOSHA 산업안전포털 공개 조회(게시판·자료실)', feedUrl: `http://127.0.0.1:${FEED_PORT}/kp-tboard`, active: true, backfill: '1년', collectConfig: JSON.stringify(cfg) } });
+  const sid = c.body.record.id;
+  const t = await call('POST', `/api/sources/${sid}/test`, {});
+  assert.equal(t.body.ok, true, JSON.stringify(t.body));
+  portalCalls.length = 0;
+  const r1 = await call('POST', `/api/sources/${sid}/collect`, {});
+  assert.equal(r1.body.added, 2, JSON.stringify(r1.body)); // 2024년 글은 최초 수집 기간(1년) 밖
+  let inbox = (await call('GET', '/api/bootstrap')).body.records.filter((x) => x.type === 'inbox' && x.data.sourceId === sid);
+  const top = inbox.find((x) => x.data.title === '[KRAS 자료실] 위험성평가 안내서 3');
+  assert.equal(top.data.url, 'https://portal.kosha.or.kr/kras/evaluation/risk-data?bbsId=B-TEST&pstNo=202612030000AB3');
+  assert.equal(top.data.publishedAt, '2026-12-15');
+  assert.equal(top.data.category, '위험성평가');
+  assert.equal(top.data.aiStatus, '미대상'); // 목록 API는 제목만 제공 → AI 자동 분석 제외
+  // 다시 수집: 신규 0, 첫 쪽이 모두 기존 자료라 더 내려가지 않음
+  portalCalls.length = 0;
+  const r2 = await call('POST', `/api/sources/${sid}/collect`, {});
+  assert.equal(r2.body.added, 0); assert.equal(r2.body.changed, 0);
+  assert.equal(portalCalls.length, 1);
+  // 게시물 수정(수정일시 변경) → 신규가 아닌 변경 이력
+  portalPosts[1] = post(2, '20261210', '20261218093000');
+  const r3 = await call('POST', `/api/sources/${sid}/collect`, {});
+  assert.equal(r3.body.added, 0); assert.equal(r3.body.changed, 1, JSON.stringify(r3.body));
+  inbox = (await call('GET', '/api/bootstrap')).body.records.filter((x) => x.type === 'inbox' && x.data.sourceId === sid);
+  assert.equal(inbox.length, 2);
+  assert.equal(inbox.find((x) => x.data.title.endsWith('안내서 2')).data.changed, true);
+  // 연구보고서
+  const rc = await call('POST', '/api/records', { type: 'source', data: { name: '테스트 연구보고서', method: 'KOSHA 산업안전포털 공개 조회(게시판·자료실)', feedUrl: `http://127.0.0.1:${FEED_PORT}/kp-research`, active: true, collectConfig: JSON.stringify({ kind: 'research', titlePrefix: '[연구보고서]', category: '연구·통계', maxPages: 2 }) } });
+  const rr = await call('POST', `/api/sources/${rc.body.record.id}/collect`, {});
+  assert.equal(rr.body.added, 2, JSON.stringify(rr.body));
+  const rep = (await call('GET', '/api/bootstrap')).body.records.find((x) => x.type === 'inbox' && x.data.sourceId === rc.body.record.id && /레미콘/.test(x.data.title));
+  assert.equal(rep.data.url, 'https://portal.kosha.or.kr/archive/research/Research-Data-Report1/Research-Data/Research-Report-Detail1?rschRptpNo=902');
+  assert.equal(rep.data.publishedAt, ''); // 등록일이 없는 출처: 날짜를 만들지 않음
+  assert.match(rep.data.summary, /믹서트럭 정비 중 끼임/);
+  // 응답 구조가 바뀐 경우: 실패 + 구조 변경 의심으로 표시(빈 성공으로 처리하지 않음)
+  const bc = await call('POST', '/api/records', { type: 'source', data: { name: '테스트 구조변경', method: 'KOSHA 산업안전포털 공개 조회(게시판·자료실)', feedUrl: `http://127.0.0.1:${FEED_PORT}/kp-broken`, active: true, collectConfig: JSON.stringify({ kind: 'media' }) } });
+  const br = await call('POST', `/api/sources/${bc.body.record.id}/collect`, {});
+  assert.equal(br.body.ok, false);
+  assert.match(br.body.error, /구조 변경 의심/);
+  const st = (await call('GET', '/api/collect/status')).body.statuses.find((x) => x.id === bc.body.record.id);
+  assert.match(st.structureAlert, /구조 변경 의심/);
+});
+
+test('웹페이지 변경 감지: 첫 수집은 기준본, 본문이 바뀌면 변경 이력', async () => {
+  watchText = '위험성평가 인정 심사 기준 안내 '.repeat(20);
+  const c = await call('POST', '/api/records', { type: 'source', data: { name: '테스트 페이지 감시', method: '웹페이지 변경 감지', url: `http://127.0.0.1:${FEED_PORT}/`, feedUrl: `http://127.0.0.1:${FEED_PORT}/watch.html`, active: true, collectConfig: JSON.stringify({ title: '인정 심사 안내', bodyStart: '<div id="c">', bodyEnd: '</div>', category: '위험성평가' }) } });
+  const sid = c.body.record.id;
+  const r1 = await call('POST', `/api/sources/${sid}/collect`, {});
+  assert.equal(r1.body.added, 1, JSON.stringify(r1.body));
+  const r2 = await call('POST', `/api/sources/${sid}/collect`, {});
+  assert.equal(r2.body.added, 0); assert.equal(r2.body.changed, 0);
+  watchText = '위험성평가 인정 심사 기준 개정 안내 '.repeat(20);
+  const r3 = await call('POST', `/api/sources/${sid}/collect`, {});
+  assert.equal(r3.body.changed, 1, JSON.stringify(r3.body));
+  const rec = (await call('GET', '/api/bootstrap')).body.records.find((x) => x.type === 'inbox' && x.data.sourceId === sid);
+  assert.equal(rec.data.title, '[페이지 감시] 인정 심사 안내');
+  assert.equal(rec.data.changed, true);
+  // 본문 표식이 사라지면 구조 변경 의심
+  watchText = '';
+  const c2 = await call('POST', '/api/records', { type: 'source', data: { name: '테스트 페이지 감시2', method: '웹페이지 변경 감지', url: `http://127.0.0.1:${FEED_PORT}/`, feedUrl: `http://127.0.0.1:${FEED_PORT}/watch.html`, active: true, collectConfig: JSON.stringify({ bodyStart: '<section id="none">' }) } });
+  const r4 = await call('POST', `/api/sources/${c2.body.record.id}/collect`, {});
+  assert.equal(r4.body.ok, false);
+  assert.match(r4.body.error, /구조 변경 의심/);
 });

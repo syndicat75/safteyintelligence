@@ -8,6 +8,7 @@ import { Attachments, HistoryPanel, LinkPicker, LinkedList, DiffView, AiPanel, A
 import ChecklistRunner from './ChecklistRunner.jsx';
 import { Markdown } from './Markdown.jsx';
 import { SubtaskEditor } from './RecordForm.jsx';
+import { methodType, AutomationBadge } from './sourceMeta.jsx';
 
 const AI_TASKS_BY_TYPE = {
   info: ['summarize', 'legal', 'applicability', 'tasks', 'ra', 'edu', 'creative', 'similar'],
@@ -87,13 +88,17 @@ function SourcePanel({ rec }) {
     setBusy(false); load(); store.sync();
     store.toast(r.ok ? `수집 완료: ${r.total}건 확인, 신규 ${r.added}건, 변경 ${r.changed}건 → 임시보관함` : `수집 실패: ${r.error}`, r.ok ? 'ok' : 'error');
   }
-  const auto = rec.data.method === 'RSS/Atom 자동' && rec.data.feedUrl;
+  const auto = !!st.auto && (!!rec.data.feedUrl || rec.data.method === '공식 Open API(국가법령정보센터)');
   return (
     <div className="card mb-16">
       <div className="card-h"><h2>수집 상태</h2>{store.canEdit && <button className="btn sm primary" disabled={busy || !rec.data.feedUrl} onClick={run}>{busy ? '수집 중…' : '지금 수집'}</button>}</div>
       <div className="card-b">
-        {!auto && <div className="notice warn mb-8">이 수집처는 {rec.data.feedUrl ? '수동 수집으로 설정되어 있어 자동 수집이 실행되지 않습니다.' : 'RSS/Atom 피드 URL이 없어 자동 수집이 동작하지 않습니다. 기관 홈페이지에서 직접 확인한 후 [정보 등록]으로 수동 등록하세요.'}</div>}
-        <div className="stat-strip"><span>마지막 수집 성공<b>{st.lastSuccessAt ? fmtDateTime(st.lastSuccessAt) : '없음'}</b></span><span>마지막 시도<b>{st.lastAttemptAt ? fmtDateTime(st.lastAttemptAt) : '없음'}</b></span><span>결과<b>{st.lastOk == null ? '-' : st.lastOk ? '성공' : '실패'}</b></span></div>
+        <div className="row mb-8" style={{ gap: 8, flexWrap: 'wrap' }}><Badge cls={methodType(rec.data.method).cls}>{methodType(rec.data.method).label}</Badge><AutomationBadge src={rec} />{st.structureAlert && <Badge cls="red">구조 변경 의심</Badge>}</div>
+        {!auto && <div className="notice warn mb-8">자동 수집이 실행되지 않는 수집처입니다{rec.data.automationNote ? '' : '. 기관이 공식 제공하는 RSS·Open API 또는 수집이 허용된 공개 게시판이 확인되면 수집 방식과 수집 주소를 설정하세요'}. 기관 홈페이지에서 직접 확인한 후 [정보 등록]으로 수동 등록하세요.</div>}
+        {rec.data.automationNote && <div className="notice info mb-8"><div><b>자동화 검증 내용</b> — {rec.data.automationNote}</div></div>}
+        {st.structureAlert && <div className="notice danger mb-8">사이트 구조 변경 의심: {st.structureAlert}{st.structureAlertAt ? ` (${fmtDateTime(st.structureAlertAt)})` : ''}</div>}
+        <div className="stat-strip"><span>마지막 수집 성공<b>{st.lastSuccessAt ? fmtDateTime(st.lastSuccessAt) : '없음'}</b></span><span>마지막 시도<b>{st.lastAttemptAt ? fmtDateTime(st.lastAttemptAt) : '없음'}</b></span><span>결과<b>{st.lastOk == null ? '-' : st.lastOk ? '성공' : '실패'}</b></span><span>최근 신규·변경<b>{st.lastOk ? `${st.lastNew ?? 0} · ${st.lastChanged ?? 0}` : '-'}</b></span>{st.lastTotal != null && <span>출처 전체 건수<b>{st.lastTotal}</b></span>}</div>
+        {st.lastOk === false && st.lastMessage && <div className="notice danger mt-8">최근 오류: {st.lastMessage}</div>}
         {logs.length > 0 && <table className="tbl compact mt-16"><thead><tr><th>일시</th><th>결과</th><th>신규</th><th>변경</th><th>메시지</th></tr></thead><tbody>{logs.slice(0, 20).map((l) => <tr key={l.id}><td className="nowrap small">{fmtDateTime(l.at)}</td><td>{l.ok ? <Badge cls="green">성공</Badge> : <Badge cls="red">실패</Badge>}</td><td>{l.new_count}</td><td>{l.changed_count}</td><td className="small">{l.message}</td></tr>)}</tbody></table>}
       </div>
     </div>

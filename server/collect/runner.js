@@ -79,7 +79,8 @@ function indexes() {
   return { byHash, byUrl, byExt, infoUrls };
 }
 const attText = (atts = []) => atts.filter((a) => a?.url).map((a) => `${a.name || '첨부'} | ${a.url}`).join('\n');
-const contentHashOf = (it) => md5(`${it.title}|${(it.body || '').replace(/\s+/g, ' ').trim()}|${(it.attachments || []).map((a) => a.url).sort().join(',')}`);
+// version(게시판 수정일시·페이지 지문 등)을 주는 수집기만 해시에 포함한다(기존 자료의 해시는 그대로 유지)
+const contentHashOf = (it) => md5(`${it.title}|${(it.body || '').replace(/\s+/g, ' ').trim()}|${(it.attachments || []).map((a) => a.url).sort().join(',')}${it.version ? `|v:${it.version}` : ''}`);
 
 async function saveBody(id, body) {
   if (!body) return;
@@ -112,7 +113,7 @@ export async function saveItems(src, items, { onNew, onChanged } = {}) {
         publishedAt: it.postedAt || '', modifiedAt: it.modifiedAt || '', collectedAt: today, promulgatedAt: it.promulgatedAt || '', effectiveAt: it.effectiveAt || '', occurredAt: it.occurredAt || '',
         summary: (it.body || '').slice(0, 800), attachments: attText(it.attachments),
         industries: c.industries, workAreas: c.workAreas, priority: c.priority, tags: c.matchedKeywords.slice(0, 8), matchedKeywords: c.matchedKeywords,
-        relevance: c.relevance, status: '검토 대기', aiStatus: aiOn && c.relevance !== '낮음' && !it.extra?.imageOnly ? '대기' : '미대상', important: c.important, changed: false,
+        relevance: c.relevance, status: '검토 대기', aiStatus: aiOn && c.relevance !== '낮음' && !it.extra?.imageOnly && !it.extra?.titleOnly ? '대기' : '미대상', important: c.important, changed: false,
       }, { extra: { hash, sig: contentHash, contentHash, externalId, score: c.score, firstSeenAt: now(), changeCount: 0, ...(it.extra || {}) } });
       await saveBody(rec.id, it.body);
       idx.byHash.set(hash, rec); if (it.url) idx.byUrl.set(normUrl(it.url), rec);
@@ -153,6 +154,20 @@ async function releaseLock(owner) {
   await fdb().runTransaction(async (tx) => { const s = await tx.get(ref); if (s.exists && s.data().owner === owner) tx.delete(ref); }).catch(() => {});
 }
 
+// ───────── 사이트 구조 변경 감지 ─────────
+// 수집기가 돌려준 응답 형태(shape: 항목 이름 목록)와 전체 건수를 직전 성공 때와 비교한다.
+// 항목 구성이 바뀌거나, 전에는 자료가 있었는데 0건이 되면 '구조 변경 의심'으로 표시하고 알린다(수집 결과는 그대로 저장).
+export function structureCheck(st, r) {
+  const fields = {};
+  if (r.shape !== undefined) fields.shape = r.shape;
+  if (r.total !== undefined && r.total !== null) fields.lastTotal = r.total;
+  let alert = '';
+  if (r.shape && st.shape && r.shape !== st.shape) alert = '응답 항목 구성이 이전과 다릅니다(사이트 구조 변경 의심).';
+  else if (r.total === 0 && Number(st.lastTotal) > 0) alert = `이전에는 ${st.lastTotal}건이 조회되었으나 이번에는 0건입니다(구조 변경 또는 일시 장애 의심).`;
+  if (alert) { fields.structureAlert = alert; fields.structureAlertAt = now(); } else if (r.shape !== undefined || r.total !== undefined) fields.structureAlert = '';
+  return { alert, fields };
+}
+
 // ───────── 수집처 1건 실행 ─────────
 async function runSource(src, { timeLeft, recollect = false, notify }) {
   const adapter = adapterFor(src.data.method);
@@ -181,8 +196,10 @@ async function runSource(src, { timeLeft, recollect = false, notify }) {
         onChanged: async (rec) => { await notify('collect', '자동 수집: 기존 자료 변경 감지', rec.data.title, `/inbox/${rec.id}`, `chg:${rec.id}:${rec.data.contentHash}`); },
       });
       await commit();
-      const msg = `${r.note || ''}${r.done === false ? ' · 남은 작업은 다음 실행에서 이어서 처리' : ''}`.trim();
-      await ref.set({ lastAttemptAt: at, lastOk: true, lastMessage: msg.slice(0, 500), ...(r.done === false ? {} : { lastSuccessAt: at }), cursor: r.done === false ? (r.cursor || { resume: true }) : null, failCount: 0, needsSetup: false, lastNew: saved.added, lastChanged: saved.changed }, { merge: true });
+      const struct = structureCheck(st, r);
+      const msg = `${r.note || ''}${r.done === false ? ' · 남은 작업은 다음 실행에서 이어서 처리' : ''}${struct.alert ? ` · ⚠ ${struct.alert}` : ''}`.trim();
+      await ref.set({ lastAttemptAt: at, lastOk: true, lastMessage: msg.slice(0, 500), ...(r.done === false ? {} : { lastSuccessAt: at }), cursor: r.done === false ? (r.cursor || { resume: true }) : null, failCount: 0, needsSetup: false, lastNew: saved.added, lastChanged: saved.changed, ...struct.fields }, { merge: true });
+      if (struct.alert) await notify('collect-fail', '수집처 구조 변경 의심', `${src.data.name}: ${struct.alert}`, `/sources/${src.id}`, `cstruct:${src.id}:${kstToday()}`);
       await logCollect(src.id, { at, ok: true, message: msg.slice(0, 500), new_count: saved.added, changed_count: saved.changed, partial: r.done === false, recollect, since });
       return { id: src.id, name: src.data.name, ...saved, partial: r.done === false, note: r.note };
     } catch (e) {
@@ -194,7 +211,7 @@ async function runSource(src, { timeLeft, recollect = false, notify }) {
     }
   }
   const msg = String(lastErr.msg || lastErr.message).slice(0, 500);
-  await ref.set({ lastAttemptAt: at, lastOk: false, lastMessage: msg, failCount: (st.failCount || 0) + 1, needsSetup: !!lastErr.needsSetup }, { merge: true });
+  await ref.set({ lastAttemptAt: at, lastOk: false, lastMessage: msg, failCount: (st.failCount || 0) + 1, needsSetup: !!lastErr.needsSetup, ...(lastErr.structure ? { structureAlert: msg, structureAlertAt: at } : {}) }, { merge: true });
   await logCollect(src.id, { at, ok: false, message: msg });
   if (!lastErr.needsSetup) await notify('collect-fail', '자동 정보 수집 실패', `${src.data.name}: ${msg}`, `/sources/${src.id}`, `cfail:${src.id}:${kstToday()}`);
   return { id: src.id, name: src.data.name, error: msg, needsSetup: !!lastErr.needsSetup };

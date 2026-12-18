@@ -1,4 +1,5 @@
 // 자동 정보 모니터링 화면: 자동 정보 수집함, 수집 자료 상세(AI 분석), 중요 정보 브리핑, 대시보드 위젯, 수집처 상태, 키워드·AI 설정
+import { methodType, AutomationBadge } from '../components/sourceMeta.jsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useStore, useRoute, navigate, setQuery } from '../store.jsx';
 import { api } from '../api.js';
@@ -570,14 +571,15 @@ export function SourceStatusTable({ st, compact, onChanged }) {
   return (
     <>
       <table className="tbl compact">
-        <thead><tr><th>수집처</th><th className="hide-sm">방식</th><th>상태</th><th className="hide-sm">마지막 성공</th>{!compact && <th className="hide-sm">다음 예정</th>}<th className="hide-sm">최근 결과</th>{!compact && store.canEdit && <th />}</tr></thead>
+        <thead><tr><th>수집처</th><th className="hide-sm">수집 방식</th>{!compact && <th className="hide-sm">자동화 검증</th>}<th>연결 상태</th><th className="hide-sm">마지막 성공</th>{!compact && <th className="hide-sm">다음 예정</th>}<th className="hide-sm">최근 결과</th>{!compact && store.canEdit && <th />}</tr></thead>
         <tbody>{sources.filter((s) => !compact || s.data.active).map((src) => {
           const s = stMap.get(src.id);
           return (
             <tr key={src.id}>
               <td><Link to={`/sources/${src.id}`}><b>{src.data.name}</b></Link>{!compact && src.data.historyRange && <div className="small muted">과거 자료: {src.data.historyRange}</div>}</td>
-              <td className="hide-sm small">{src.data.method || '수동'}</td>
-              <td>{connBadge(src, s)}</td>
+              <td className="hide-sm small"><Badge cls={methodType(src.data.method).cls}>{methodType(src.data.method).label}</Badge><div className="muted">{src.data.method || '수동'} · {s?.auto ? '자동 수집' : '자동 수집 없음'}</div></td>
+              {!compact && <td className="hide-sm small"><AutomationBadge src={src} />{src.data.automationNote && <div className="muted" style={{ maxWidth: 260 }}>{String(src.data.automationNote).slice(0, 90)}{String(src.data.automationNote).length > 90 ? '…' : ''}</div>}</td>}
+              <td>{connBadge(src, s)}{s?.structureAlert && <div className="mt-4"><span title={s.structureAlert}><Badge cls="red">구조 변경 의심</Badge></span></div>}</td>
               <td className="hide-sm small nowrap">{s?.lastSuccessAt ? fmtDateTime(s.lastSuccessAt) : '-'}</td>
               {!compact && <td className="hide-sm small nowrap">{s?.nextRunAt ? fmtDateTime(s.nextRunAt) : '-'}</td>}
               <td className="hide-sm small" style={{ maxWidth: 380 }}>{s?.lastAttemptAt ? <>{fmtDateTime(s.lastAttemptAt)} · {s.lastOk ? `신규 ${s.lastNew ?? 0} · 변경 ${s.lastChanged ?? 0}` : ''} <span className="muted">{String(s.lastMessage || '').slice(0, compact ? 80 : 240)}</span></> : <span className="muted">{s?.auto ? '아직 실행되지 않음' : (src.data.memo || '').slice(0, 90)}</span>}</td>
