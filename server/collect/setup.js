@@ -32,7 +32,7 @@ export const DEFAULT_SOURCES = [
   },
   {
     key: 'kosha-siren', name: 'KOSHA 중대재해 발생 알림(중대재해 사이렌)', category: '한국산업안전보건공단', url: 'https://portal.kosha.or.kr/archive/imprtnDsstrAlrame/CSADV50000', method: 'KOSHA 중대재해 사이렌(포털 공개 조회)',
-    feedUrl: 'https://portal.kosha.or.kr/api/portal24/bizC/p/CSADV50000/selectImprtnDsstrSirnList', collectConfig: '{"org":"한국산업안전보건공단","rowsPerPage":4,"maxPages":6}', active: true,
+    feedUrl: 'https://portal.kosha.or.kr/api/portal24/bizC/p/CSADV50000/selectImprtnDsstrSirnList', collectConfig: '{"org":"한국산업안전보건공단","rowsPerPage":8,"maxPages":6}', active: true,
     historyRange: '2019년 이후 전체 목록(900건 이상) — 최초 수집은 설정한 기간만', targets: '중대재해 발생 알림(업종·재해유형은 이미지 카드)',
     memo: '산업안전포털 화면이 사용하는 공개 목록 조회와 같은 요청(로그인 불필요)을 하루 1회 소량으로 호출합니다. 공식 Open API가 아니므로 포털 구조가 바뀌면 실패할 수 있습니다. 알림 내용은 이미지라 텍스트·AI 분석 대상에서 제외되며 원문에서 확인해야 합니다.',
   },

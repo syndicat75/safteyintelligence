@@ -228,21 +228,25 @@ async function koshaSiren(src, ctx) {
   const cfg = parseConfig(src);
   const endpoint = src.data.feedUrl || 'https://portal.kosha.or.kr/api/portal24/bizC/p/CSADV50000/selectImprtnDsstrSirnList';
   if (!/^https:\/\/portal\.kosha\.or\.kr\//.test(endpoint)) throw new Error('KOSHA 포털 주소만 사용할 수 있습니다.');
-  const rows = Math.min(Number(cfg.rowsPerPage) || 4, 8);
+  const rows = Math.min(Number(cfg.rowsPerPage) || 8, 8); // 포털 화면 기본값 8건
   const maxPages = Math.min(Number(cfg.maxPages) || 6, 15);
   let page = Number(ctx.cursor?.page) || 1;
-  const items = []; let total = null; let done = false;
+  const items = []; let total = null; let done = false; let prevFirst = null;
   for (let n = 0; n < maxPages; n++) {
     const res = await politeFetch(endpoint, {
       method: 'POST', timeoutMs: 40000, maxBytes: 20 * 1024 * 1024,
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', Referer: SIREN_PAGE },
-      body: JSON.stringify({ crtrDate: '', pstSeCd: '', tpbizCd: '', typeCd: '', sggCd: '', ocrnDate: '', page, rowsPerPage: rows }),
+      // resultPageTotalCnt가 없으면 포털이 page/rowsPerPage를 무시하고 최신 10건만 돌려준다(화면과 같은 형식으로 요청).
+      body: JSON.stringify({ crtrDate: '', pstSeCd: '', tpbizCd: '', typeCd: '', sggCd: '', ocrnDate: '', page, resultPageTotalCnt: total || 0, rowsPerPage: rows }),
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const j = JSON.parse(res.text);
     if (j.result !== 'success') throw new Error(`KOSHA 포털 응답 오류: ${String(j.message || j.result || '').slice(0, 100)}`);
     const list = arr(j.payload?.imprtnDsstrSirnList);
     total = Number(j.payload?.totalCount ?? total);
+    const first = list[0]?.imprtnDsstrSirnNo;
+    if (n > 0 && first != null && first === prevFirst) { done = true; break; } // 페이지 이동이 반영되지 않으면 중단(중복 방지)
+    prevFirst = first;
     let older = false;
     for (const r of list) {
       const no = r.imprtnDsstrSirnNo;

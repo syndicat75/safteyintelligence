@@ -276,7 +276,7 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
     const started = Date.now();
     try {
       const r = await safeFetch(url, { timeoutMs: 25000, maxBytes: 4 * 1024 * 1024 });
-      res.json({ ok: r.ok, status: r.status, finalUrl: r.url, contentType: r.contentType, size: r.text.length, ms: Date.now() - started, text: r.text.slice(0, Math.min(Number(req.body?.max) || 6000, 60000)) });
+      res.json({ ok: r.ok, status: r.status, finalUrl: r.url, contentType: r.contentType, size: r.text.length, ms: Date.now() - started, text: r.text.slice(Math.max(0, Number(req.body?.offset) || 0), Math.max(0, Number(req.body?.offset) || 0) + Math.min(Number(req.body?.max) || 6000, 60000)) });
     } catch (e) {
       res.json({ ok: false, error: `${e.name}: ${e.message}${e.cause ? ` (${e.cause.code || e.cause.message})` : ''}`, ms: Date.now() - started });
     }
