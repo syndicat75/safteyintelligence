@@ -5,7 +5,7 @@
 import { fdb } from '../firebase.js';
 import { allRecords, createRecord, updateRecord, commit, now } from '../store.js';
 
-const VERSION = 5;
+const VERSION = 6;
 const LAW_METHOD = '공식 Open API(국가법령정보센터)';
 const SEED_MEMO = 'RSS/Atom 피드 주소는 기관에서 공식 제공 여부를 확인한 후 입력하세요.';
 const ADMIN_RULES = new Set(['사업장 위험성평가에 관한 지침']);
@@ -18,7 +18,7 @@ const DATAGOKR_PRESETS = {
     feedUrl: 'https://apis.data.go.kr/B552468/sifArchive/view',
     // 운영 응답 확인(2026-12): 최상위가 { header, body } 형태, cateSeCd=1 → '전업종'(2는 0건). 검색어별로 조회해 신규 사례만 추가.
     collectConfig: JSON.stringify({ org: '한국산업안전보건공단', category: '재해사례', titlePrefix: '[SIF 고위험요인]', json: false, params: { callApiId: '1170', cateSeCd: '1' }, paramSets: [{ disasterOverview: '컨베이어' }, { disasterOverview: '믹서' }, { disasterOverview: '파쇄' }, { disasterOverview: '덤프' }], pageSize: 30, maxPages: 1,
-      map: { title: ['orgtNm', 'situation'], externalId: 'disasterOverview', bodyFields: ['cateSeNm', 'sifLclsfNm', 'sifMclsfNm', 'sifSclsfNm', 'disasterType', 'orgtNm', 'situation', 'disasterOverview', 'disasterFactor', 'dcrsCntrplnCn'], labels: { cateSeNm: '구분', sifLclsfNm: '업종 대분류', sifMclsfNm: '업종 중분류(작업)', sifSclsfNm: '업종 소분류(단위작업)', disasterType: '재해종류', orgtNm: '기인물', situation: '고위험작업·상황', disasterOverview: '재해 개요', disasterFactor: '재해유발요인', dcrsCntrplnCn: '위험성 감소대책(예시)' } } }),
+      map: { title: ['orgtNm', 'disasterOverview'], externalId: 'disasterOverview', bodyFields: ['cateSeNm', 'sifLclsfNm', 'sifMclsfNm', 'sifSclsfNm', 'disasterType', 'orgtNm', 'situation', 'disasterOverview', 'disasterFactor', 'dcrsCntrplnCn'], labels: { cateSeNm: '구분', sifLclsfNm: '업종 대분류', sifMclsfNm: '업종 중분류(작업)', sifSclsfNm: '업종 소분류(단위작업)', disasterType: '재해종류', orgtNm: '기인물', situation: '고위험작업·상황', disasterOverview: '재해 개요', disasterFactor: '재해유발요인', dcrsCntrplnCn: '위험성 감소대책(예시)' } } }),
   },
   'datagokr-mfg-file': {
     feedUrl: 'https://api.odcloud.kr/api/15163146/v1/uddi:3c9aaf7a-965f-4531-9f31-d1049e13e115',
@@ -46,6 +46,7 @@ const KOSHA_BOARD_PRESETS = {
 
 // v2에서 등록한 SIF 세부 설정(응답 경로가 실제와 달라 0건) — 그대로면 v5 설정으로 교체
 const SIF_V2_CONFIG = '{"org":"한국산업안전보건공단","category":"재해사례","params":{"callApiId":"1170","cateSeCd":"1","disasterOverview":"컨베이어"},"pageSize":50,"maxPages":2,"itemsPath":"response.body.items.item","totalPath":"response.body.totalCount","map":{"title":"disasterOverview","externalId":"disasterOverview"}}';
+const SIF_V5_CONFIG = "{\"org\":\"한국산업안전보건공단\",\"category\":\"재해사례\",\"titlePrefix\":\"[SIF 고위험요인]\",\"json\":false,\"params\":{\"callApiId\":\"1170\",\"cateSeCd\":\"1\"},\"paramSets\":[{\"disasterOverview\":\"컨베이어\"},{\"disasterOverview\":\"믹서\"},{\"disasterOverview\":\"파쇄\"},{\"disasterOverview\":\"덤프\"}],\"pageSize\":30,\"maxPages\":1,\"map\":{\"title\":[\"orgtNm\",\"situation\"],\"externalId\":\"disasterOverview\",\"bodyFields\":[\"cateSeNm\",\"sifLclsfNm\",\"sifMclsfNm\",\"sifSclsfNm\",\"disasterType\",\"orgtNm\",\"situation\",\"disasterOverview\",\"disasterFactor\",\"dcrsCntrplnCn\"],\"labels\":{\"cateSeNm\":\"구분\",\"sifLclsfNm\":\"업종 대분류\",\"sifMclsfNm\":\"업종 중분류(작업)\",\"sifSclsfNm\":\"업종 소분류(단위작업)\",\"disasterType\":\"재해종류\",\"orgtNm\":\"기인물\",\"situation\":\"고위험작업·상황\",\"disasterOverview\":\"재해 개요\",\"disasterFactor\":\"재해유발요인\",\"dcrsCntrplnCn\":\"위험성 감소대책(예시)\"}}}";
 // v3에서 등록한 세부 설정(그대로면 v4 설정으로 교체)
 const V3_CONFIGS = ["{\"org\":\"한국산업안전보건공단\",\"category\":\"재해사례\",\"titlePrefix\":\"[사고사망 속보]\",\"json\":false,\"params\":{\"callApiId\":\"1040\"},\"pageSize\":50,\"maxPages\":2,\"latestOnly\":true,\"map\":{\"title\":\"keyword\",\"externalId\":\"arno\",\"url\":\"contents\",\"bodyFields\":[\"keyword\",\"contents\"],\"labels\":{\"keyword\":\"사망사고 속보\",\"contents\":\"속보 이미지\"},\"attachments\":[{\"field\":\"contents\",\"name\":\"사망사고 속보 이미지\"}]}}", "{\"org\":\"한국산업안전보건공단\",\"category\":\"재해사례\",\"titlePrefix\":\"[국내재해사례]\",\"json\":false,\"params\":{\"callApiId\":\"1060\"},\"pageSize\":50,\"maxPages\":2,\"latestOnly\":true,\"map\":{\"title\":\"keyword\",\"externalId\":\"boardno\",\"bodyFields\":[\"business\",\"keyword\",\"contents\",\"atcflcnt\"],\"labels\":{\"business\":\"업종(게시판 종류)\",\"keyword\":\"제목\",\"contents\":\"내용\",\"atcflcnt\":\"첨부파일 건수\"}}}"];
 const DATAGOKR_MEMO = {
@@ -176,9 +177,9 @@ export async function ensureCollectSetup({ force = false } = {}) {
     updateRecord(s.id, { collectConfig: preset.collectConfig }, { action: 'collect-setup' });
     done.push(`세부 설정 보완: ${s.data.name}`);
   }
-  // 7) (v5) SIF 아카이브: 응답 경로 수정·검색어별 조회(사용자가 세부 설정을 바꾸지 않았을 때만)
+  // 7) (v5·v6) SIF 아카이브: 응답 경로 수정·검색어별 조회(사용자가 세부 설정을 바꾸지 않았을 때만)
   for (const s of allRecords({ type: 'source' })) {
-    if (s.data.setupKey !== 'datagokr-fatal' || s.data.collectConfig !== SIF_V2_CONFIG) continue;
+    if (s.data.setupKey !== 'datagokr-fatal' || ![SIF_V2_CONFIG, SIF_V5_CONFIG].includes(s.data.collectConfig)) continue;
     updateRecord(s.id, { collectConfig: DATAGOKR_PRESETS['datagokr-fatal'].collectConfig, ...(s.data.memo?.startsWith('추가 설정 필요') ? { memo: DATAGOKR_MEMO['datagokr-fatal'] } : {}), historyRange: '검색어(컨베이어·믹서·파쇄·덤프)별 최대 30건 — 날짜 없음, 신규 사례만 추가' }, { action: 'collect-setup' });
     done.push(`세부 설정 보완: ${s.data.name}`);
   }
