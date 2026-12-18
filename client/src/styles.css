@@ -432,3 +432,4 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .md .md-table table { min-width: 100%; }
 .md a.cite { font-size: 0.88em; white-space: nowrap; text-decoration: none; }
 .md a.cite:hover { text-decoration: underline; }
+.field-block .v.md-v { white-space: normal; line-height: 1.65; }

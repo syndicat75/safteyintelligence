@@ -6,6 +6,7 @@ import { Badge, DemoBadge, Empty, Modal, Progress, Star, Tabs, Link } from './ui
 import { CellValue } from './RecordList.jsx';
 import { Attachments, HistoryPanel, LinkPicker, LinkedList, DiffView, AiPanel, AiResult } from './Panels.jsx';
 import ChecklistRunner from './ChecklistRunner.jsx';
+import { Markdown } from './Markdown.jsx';
 import { SubtaskEditor } from './RecordForm.jsx';
 
 const AI_TASKS_BY_TYPE = {
@@ -154,7 +155,7 @@ function InfoBlock({ rec, fields }) {
           {short.map((f) => <React.Fragment key={f.key}><div className="k">{f.label}</div><div>{f.type === 'url' && rec.data[f.key] ? <a href={rec.data[f.key]} target="_blank" rel="noopener noreferrer">{rec.data[f.key]} ↗</a> : <CellValue rec={rec} f={f} />}</div></React.Fragment>)}
         </div>
       )}
-      {long.map((f) => <div key={f.key} className="field-block"><div className="k">{f.label}</div><div className="v">{rec.data[f.key] || <span className="muted">입력되지 않음</span>}</div></div>)}
+      {long.map((f) => <div key={f.key} className="field-block"><div className="k">{f.label}</div><div className={rec.type === 'ai' && f.key === 'output' ? 'v md-v' : 'v'}>{!rec.data[f.key] ? <span className="muted">입력되지 않음</span> : rec.type === 'ai' && f.key === 'output' ? <Markdown text={rec.data[f.key]} /> : rec.data[f.key]}</div></div>)}
     </div>
   );
 }
