@@ -5,7 +5,7 @@
 import { fdb } from '../firebase.js';
 import { allRecords, createRecord, updateRecord, commit, now } from '../store.js';
 
-const VERSION = 3;
+const VERSION = 4;
 const LAW_METHOD = '공식 Open API(국가법령정보센터)';
 const SEED_MEMO = 'RSS/Atom 피드 주소는 기관에서 공식 제공 여부를 확인한 후 입력하세요.';
 const ADMIN_RULES = new Set(['사업장 위험성평가에 관한 지침']);
@@ -28,12 +28,12 @@ const KOSHA_BOARD_PRESETS = {
   'datagokr-kosha-news': {
     feedUrl: 'https://apis.data.go.kr/B552468/news_api02/getNews_api02',
     collectConfig: JSON.stringify({ org: '한국산업안전보건공단', category: '재해사례', titlePrefix: '[사고사망 속보]', json: false, params: { callApiId: '1040' }, pageSize: 50, maxPages: 2, latestOnly: true,
-      map: { title: 'keyword', externalId: 'arno', url: 'contents', bodyFields: ['keyword', 'contents'], labels: { keyword: '사망사고 속보', contents: '속보 이미지' }, attachments: [{ field: 'contents', name: '사망사고 속보 이미지' }] } }),
+      map: { title: 'keyword', externalId: 'arno', postedAtFromId: 'arno', occurredFromTitle: 'keyword', urlFromAttachment: true, bodyFields: ['keyword'], labels: { keyword: '사망사고 속보' }, attachments: [{ field: 'contents', name: '사망사고 속보 이미지', fromHtml: true }] } }),
   },
   'datagokr-kosha-disaster': {
     feedUrl: 'https://apis.data.go.kr/B552468/disaster_api02/getdisaster_api02',
     collectConfig: JSON.stringify({ org: '한국산업안전보건공단', category: '재해사례', titlePrefix: '[국내재해사례]', json: false, params: { callApiId: '1060' }, pageSize: 50, maxPages: 2, latestOnly: true,
-      map: { title: 'keyword', externalId: 'boardno', bodyFields: ['business', 'keyword', 'contents', 'atcflcnt'], labels: { business: '업종(게시판 종류)', keyword: '제목', contents: '내용', atcflcnt: '첨부파일 건수' } } }),
+      map: { title: 'keyword', externalId: 'boardno', postedAtFromId: 'boardno', bodyFields: ['business', 'keyword', 'contents', 'atcflcnt'], labels: { business: '업종(게시판 종류)', keyword: '제목', contents: '내용', atcflcnt: '첨부파일 건수' } } }),
   },
   'datagokr-kosha-guide': {
     feedUrl: 'https://apis.data.go.kr/B552468/koshaguide/getKoshaGuide',
@@ -42,6 +42,8 @@ const KOSHA_BOARD_PRESETS = {
   },
 };
 
+// v3에서 등록한 세부 설정(그대로면 v4 설정으로 교체)
+const V3_CONFIGS = ["{\"org\":\"한국산업안전보건공단\",\"category\":\"재해사례\",\"titlePrefix\":\"[사고사망 속보]\",\"json\":false,\"params\":{\"callApiId\":\"1040\"},\"pageSize\":50,\"maxPages\":2,\"latestOnly\":true,\"map\":{\"title\":\"keyword\",\"externalId\":\"arno\",\"url\":\"contents\",\"bodyFields\":[\"keyword\",\"contents\"],\"labels\":{\"keyword\":\"사망사고 속보\",\"contents\":\"속보 이미지\"},\"attachments\":[{\"field\":\"contents\",\"name\":\"사망사고 속보 이미지\"}]}}", "{\"org\":\"한국산업안전보건공단\",\"category\":\"재해사례\",\"titlePrefix\":\"[국내재해사례]\",\"json\":false,\"params\":{\"callApiId\":\"1060\"},\"pageSize\":50,\"maxPages\":2,\"latestOnly\":true,\"map\":{\"title\":\"keyword\",\"externalId\":\"boardno\",\"bodyFields\":[\"business\",\"keyword\",\"contents\",\"atcflcnt\"],\"labels\":{\"business\":\"업종(게시판 종류)\",\"keyword\":\"제목\",\"contents\":\"내용\",\"atcflcnt\":\"첨부파일 건수\"}}}"];
 const DATAGOKR_MEMO = {
   'datagokr-fatal': '추가 설정 필요: ① 공공데이터포털(data.go.kr) 15161362 "사망사고 고위험요인(SIF) 아카이브 조회서비스" 활용신청 → ② 발급된 일반 인증키(Decoding)를 Vercel 환경변수 DATA_GO_KR_SERVICE_KEY로 등록 → ③ 세부 설정의 검색어(disasterOverview, 예: 컨베이어·믹서·골재)와 업종구분(cateSeCd)을 확인 후 사용으로 전환. callApiId·cateSeCd 값은 명세의 예시값이므로 활용신청 후 실제 응답으로 확인하세요. 날짜가 없는 사례 검색 서비스라 "신규 사례"만 추가됩니다.',
   'datagokr-mfg-file': '추가 설정 필요: ① 공공데이터포털 15163146 "산업재해 사례(업무상 사고사례)" 파일데이터의 "API 활용신청"(odcloud) → ② DATA_GO_KR_SERVICE_KEY 등록(공공데이터포털 인증키 공용) → ③ 사용으로 전환. 1회성 데이터라 최초 1회 수집 후에는 새 자료가 거의 없습니다. 원본 파일의 직접 다운로드 주소는 공개되어 있지 않아(로그인 필요) 파일 데이터 API를 사용합니다.',
@@ -162,6 +164,13 @@ export async function ensureCollectSetup({ force = false } = {}) {
     if (!preset || s.data.feedUrl) continue;
     updateRecord(s.id, { ...preset, method: '공식 Open API(공공데이터포털)', ...(s.data.memo?.startsWith('추가 설정 필요') ? { memo: DATAGOKR_MEMO[s.data.setupKey] } : {}) }, { action: 'collect-setup' });
     done.push(`공공데이터포털 호출 주소 설정: ${s.data.name}`);
+  }
+  // 6) (v4) 공공데이터포털 KOSHA 게시판: 운영 응답 확인 후 보완한 설정(게시일·발생일·이미지 링크)으로 교체(사용자가 세부 설정을 바꾸지 않았을 때만)
+  for (const s of allRecords({ type: 'source' })) {
+    const preset = KOSHA_BOARD_PRESETS[s.data.setupKey];
+    if (!preset || s.data.collectConfig === preset.collectConfig || !V3_CONFIGS.includes(s.data.collectConfig)) continue;
+    updateRecord(s.id, { collectConfig: preset.collectConfig }, { action: 'collect-setup' });
+    done.push(`세부 설정 보완: ${s.data.name}`);
   }
   await commit();
   await ref.set({ version: VERSION, at: now(), done }, { merge: true });

@@ -123,16 +123,38 @@ async function htmlBoard(src, ctx) {
 // 설정: { params: {...}, itemsPath: "response.body.items.item", map: { title, url, postedAt, body, externalId, occurredAt }, pageSize: 100, maxPages: 5 }
 // 서비스키는 DATA_GO_KR_SERVICE_KEY 환경변수에서만 읽고 로그·화면에 남기지 않는다.
 function getPath(o, p) { return String(p || '').split('.').filter(Boolean).reduce((a, k) => (a == null ? a : a[k]), o); }
+// HTML 본문 안의 이미지·링크 주소(src/href) 추출
+const htmlUrls = (html) => [...String(html || '').matchAll(/(?:src|href)\s*=\s*["']([^"']+)["']/gi)].map((m) => m[1].replace(/&amp;/g, '&').trim()).filter((u) => /^https?:\/\//i.test(u));
+// 게시물 번호가 YYYYMMDD로 시작하면 그 날짜를 게시일로 사용(예: 2026121708252585HKXP → 2026-12-17)
+function dateFromId(v) {
+  const m = /^(20\d{2})(\d{2})(\d{2})/.exec(String(v || ''));
+  if (!m) return '';
+  const d = new Date(`${m[1]}-${m[2]}-${m[3]}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== `${m[1]}-${m[2]}-${m[3]}` ? '' : `${m[1]}-${m[2]}-${m[3]}`;
+}
+// 제목 앞의 "[12/15, 지역]" 표기 → 발생일(연도는 게시일 기준, 게시월보다 뒤의 월이면 전년도)
+function monthDayDate(text, refDate) {
+  const m = /^\s*\[(\d{1,2})\/(\d{1,2})\s*[,\]]/.exec(String(text || ''));
+  if (!m || !refDate) return '';
+  const mo = Number(m[1]); const da = Number(m[2]);
+  if (mo < 1 || mo > 12 || da < 1 || da > 31) return '';
+  let y = Number(refDate.slice(0, 4));
+  if (mo > Number(refDate.slice(5, 7))) y -= 1;
+  return `${y}-${String(mo).padStart(2, '0')}-${String(da).padStart(2, '0')}`;
+}
 function mapRow(row, map = {}) {
   const pick = (k) => { const f = map[k]; if (!f) return ''; if (Array.isArray(f)) return f.map((x) => row[x]).filter((x) => x != null && x !== '').join(' / '); return row[f] ?? ''; };
   const labels = map.labels || {};
-  // 첨부: map.attachments = [{ field: 'fileDownloadUrl', name: '원문 파일' }] — http(s) 주소만 사용
-  const attachments = (map.attachments || []).map((a) => ({ name: a.name || a.field, url: String(row[a.field] ?? '').trim() })).filter((a) => /^https?:\/\//i.test(a.url));
+  // 첨부: map.attachments = [{ field, name, fromHtml }] — http(s) 주소만 사용(fromHtml이면 HTML 안의 src/href 추출)
+  const attachments = (map.attachments || []).flatMap((a) => (a.fromHtml ? htmlUrls(row[a.field]) : [String(row[a.field] ?? '').trim()]).map((url, i, all) => ({ name: all.length > 1 ? `${a.name || a.field} ${i + 1}` : a.name || a.field, url }))).filter((a) => /^https?:\/\//i.test(a.url));
+  let url = String(pick('url')).trim();
+  if (!/^https?:\/\//i.test(url)) url = map.urlFromAttachment && attachments[0] ? attachments[0].url : '';
+  const postedAt = toKstDate(pick('postedAt')) || (map.postedAtFromId ? dateFromId(row[map.postedAtFromId]) : '');
+  const occurredAt = toKstDate(pick('occurredAt')) || (map.occurredFromTitle ? monthDayDate(row[map.occurredFromTitle], postedAt) : '');
   return {
-    externalId: String(pick('externalId') || ''), url: /^https?:\/\//i.test(String(pick('url')).trim()) ? String(pick('url')).trim() : '', title: clean(pick('title')).slice(0, 300),
-    postedAt: toKstDate(pick('postedAt')), occurredAt: toKstDate(pick('occurredAt')),
-    body: Object.entries(map.bodyFields ? Object.fromEntries(map.bodyFields.map((k) => [k, row[k]])) : row).filter(([, v]) => v != null && v !== '' && typeof v !== 'object').map(([k, v]) => `${labels[k] || k}: ${clean(v)}`).join('\n').slice(0, 8000),
-    attachments, extra: { raw: Object.fromEntries(Object.entries(row).filter(([, v]) => typeof v !== 'object').slice(0, 40)) },
+    externalId: String(pick('externalId') || ''), url, title: clean(pick('title')).slice(0, 300), postedAt, occurredAt,
+    body: Object.entries(map.bodyFields ? Object.fromEntries(map.bodyFields.map((k) => [k, row[k]])) : row).map(([k, v]) => [k, typeof v === 'object' || v == null ? '' : clean(v)]).filter(([, v]) => v !== '').map(([k, v]) => `${labels[k] || k}: ${v}`).join('\n').slice(0, 8000),
+    attachments, extra: { raw: Object.fromEntries(Object.entries(row).filter(([, v]) => typeof v !== 'object').map(([k, v]) => [k, String(v).slice(0, 1000)]).slice(0, 40)) },
   };
 }
 // 공공데이터포털 응답은 { response: { header, body } } 또는 { header, body } 형태 — 설정이 없으면 두 위치를 모두 확인

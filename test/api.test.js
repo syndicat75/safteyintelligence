@@ -466,27 +466,31 @@ test('공공데이터포털 Open API 수집: 인증키는 서버에서만 사용
 });
 
 test('공공데이터포털 최신순 게시판(날짜 없음): 최신 쪽만 확인, 번호로 중복 방지, 첨부 링크, 인증 오류 표시', async () => {
-  koshaNews = Array.from({ length: 6 }, (_, i) => ({ arno: 600 - i, keyword: `${i === 0 ? '레미콘 공장 ' : ''}사망사고 속보 ${600 - i}: 작업 중 끼임`, contents: `https://example.org/img/${600 - i}.png` }));
+  // 운영 응답과 같은 형태: arno는 YYYYMMDD로 시작하는 문자열, contents는 <img> HTML
+  const img = (n) => `<p><img src='https://example.org/getImage.do?pstNo=${n}&amp;f=1' style='width: 100%;'`;
+  koshaNews = Array.from({ length: 6 }, (_, i) => ({ arno: `202612${String(17 - i).padStart(2, '0')}0825${600 - i}AB`, keyword: `[12/${15 - i}, 경기 안산시] ${i === 0 ? '레미콘 공장 ' : ''}믹서 청소 중 끼임 ${600 - i}`, contents: img(600 - i) }));
   const cfg = { org: '한국산업안전보건공단', category: '재해사례', titlePrefix: '[사고사망 속보]', json: false, params: { callApiId: '1040' }, pageSize: 2, maxPages: 2, latestOnly: true,
-    map: { title: 'keyword', externalId: 'arno', url: 'contents', bodyFields: ['keyword', 'contents'], labels: { keyword: '사망사고 속보', contents: '속보 이미지' }, attachments: [{ field: 'contents', name: '사망사고 속보 이미지' }] } };
+    map: { title: 'keyword', externalId: 'arno', postedAtFromId: 'arno', occurredFromTitle: 'keyword', urlFromAttachment: true, bodyFields: ['keyword'], labels: { keyword: '사망사고 속보' }, attachments: [{ field: 'contents', name: '사망사고 속보 이미지', fromHtml: true }] } };
   const c = await call('POST', '/api/records', { type: 'source', data: { name: '테스트 사고사망', method: '공식 Open API(공공데이터포털)', feedUrl: `http://127.0.0.1:${FEED_PORT}/kosha-news`, active: true, collectConfig: JSON.stringify(cfg) } });
   const sid = c.body.record.id;
   const t = await call('POST', `/api/sources/${sid}/test`, {});
   assert.equal(t.body.ok, true, JSON.stringify(t.body));
-  assert.equal(t.body.rawSample.arno, '600');
+  assert.equal(t.body.rawSample.arno, '202612170825600AB');
   assert.ok(!JSON.stringify(t.body).includes('test-dg-key'));
   newsCalls.length = 0;
   const r1 = await call('POST', `/api/sources/${sid}/collect`, {});
   assert.equal(r1.body.added, 4, JSON.stringify(r1.body)); // 2쪽 × 2건(최대 쪽수까지만)
   assert.deepEqual(newsCalls, [1, 2]);
   let inbox = (await call('GET', '/api/bootstrap')).body.records.filter((x) => x.type === 'inbox' && x.data.sourceId === sid);
-  const top = inbox.find((x) => x.data.externalId === '600');
-  assert.equal(top.data.title, '[사고사망 속보] 레미콘 공장 사망사고 속보 600: 작업 중 끼임');
-  assert.equal(top.data.url, 'https://example.org/img/600.png');
-  assert.match(top.data.attachments, /사망사고 속보 이미지 \| https:\/\/example.org\/img\/600.png/);
+  const top = inbox.find((x) => x.data.externalId === '202612170825600AB');
+  assert.equal(top.data.title, '[사고사망 속보] [12/15, 경기 안산시] 레미콘 공장 믹서 청소 중 끼임 600');
+  assert.equal(top.data.url, 'https://example.org/getImage.do?pstNo=600&f=1');
+  assert.equal(top.data.publishedAt, '2026-12-17');
+  assert.equal(top.data.occurredAt, '2026-12-15');
+  assert.match(top.data.attachments, /사망사고 속보 이미지 \| https:\/\/example.org\/getImage.do\?pstNo=600&f=1/);
   assert.equal(top.data.category, '재해사례');
   // 새 글 1건 → 1쪽에서 신규 1건, 2쪽은 이미 저장된 자료뿐이라 더 내려가지 않음
-  koshaNews.unshift({ arno: 601, keyword: '사망사고 속보 601: 추락', contents: 'https://example.org/img/601.png' });
+  koshaNews.unshift({ arno: '202612180900601AB', keyword: '[12/17, 충북 음성군] 추락 601', contents: img(601) });
   newsCalls.length = 0;
   const r2 = await call('POST', `/api/sources/${sid}/collect`, {});
   assert.equal(r2.body.added, 1, JSON.stringify(r2.body));
