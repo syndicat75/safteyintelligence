@@ -513,3 +513,14 @@ test('공공데이터포털 최신순 게시판(날짜 없음): 최신 쪽만 �
   assert.match(tb.body.error, /SERVICE_KEY_IS_NOT_REGISTERED/);
   assert.ok(!JSON.stringify(tb.body).includes('test-dg-key'));
 });
+
+test('공공데이터포털 검색형 API: 검색어별(paramSets) 조회, 같은 사례는 한 번만 저장', async () => {
+  const cfg = { category: '재해사례', json: false, params: { callApiId: '1040' }, paramSets: [{ keyword: '컨베이어' }, { keyword: '믹서' }], pageSize: 3, maxPages: 1, map: { title: 'keyword', externalId: 'arno' } };
+  const c = await call('POST', '/api/records', { type: 'source', data: { name: '테스트 검색형', method: '공식 Open API(공공데이터포털)', feedUrl: `http://127.0.0.1:${FEED_PORT}/kosha-news`, active: true, collectConfig: JSON.stringify(cfg) } });
+  newsCalls.length = 0;
+  const r = await call('POST', `/api/sources/${c.body.record.id}/collect`, {});
+  assert.equal(r.body.ok, true, JSON.stringify(r.body));
+  assert.deepEqual(newsCalls, [1, 1]); // 검색어마다 1쪽부터
+  assert.equal(r.body.added, 3); // 두 검색어가 같은 3건을 돌려줘도 한 번만 저장
+  assert.equal(r.body.partial, false);
+});

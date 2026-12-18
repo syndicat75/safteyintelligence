@@ -167,14 +167,18 @@ async function dataGoKr(src, ctx) {
   const pageSize = Math.min(Number(cfg.pageSize) || 100, 1000);
   const maxPages = Math.min(Number(cfg.maxPages) || 5, 50);
   // latestOnly: 날짜가 없는 최신순 게시판 — 매번 1쪽부터 maxPages까지만 확인하고, 한 쪽 전체가 이미 저장된 자료면 중단
-  const latestOnly = !!cfg.latestOnly;
+  // paramSets: 검색형 API(예: SIF 아카이브)는 검색어별로 여러 번 조회 — 매번 처음부터 확인(번호·내용으로 중복 제거)
+  const paramSets = Array.isArray(cfg.paramSets) && cfg.paramSets.length ? cfg.paramSets : null;
+  const latestOnly = !!cfg.latestOnly || !!paramSets;
   let page = latestOnly ? 1 : Number(ctx.cursor?.page) || 1;
   const itemsPaths = cfg.itemsPath ? [cfg.itemsPath] : ['response.body.items.item', 'body.items.item', 'response.body.items', 'body.items'];
   const totalPaths = cfg.totalPath ? [cfg.totalPath] : ['response.body.totalCount', 'body.totalCount'];
   const items = []; let total = null; let done = false; let rawSample = null; let pages = 0; let emptyBody = null;
+  for (const set of paramSets || [null]) {
+  if (set) { page = 1; total = null; }
   for (let n = 0; n < maxPages; n++) {
     const u = new URL(src.data.feedUrl);
-    for (const [k, v] of Object.entries(cfg.params || {})) u.searchParams.set(k, String(v));
+    for (const [k, v] of Object.entries({ ...(cfg.params || {}), ...(set || {}) })) u.searchParams.set(k, String(v));
     u.searchParams.set(cfg.pageNoParam || 'pageNo', String(page));
     u.searchParams.set(cfg.pageSizeParam || 'numOfRows', String(pageSize));
     if (!u.searchParams.has('type') && !u.searchParams.has('_type') && cfg.json !== false) u.searchParams.set(cfg.typeParam || 'type', 'json');
@@ -204,6 +208,8 @@ async function dataGoKr(src, ctx) {
     if (latestOnly && ctx.isNew && !mapped.some((m) => ctx.isNew(m))) { done = true; break; }
     page++;
     if (ctx.timeLeft() < 40000) break;
+  }
+  if (set && ctx.timeLeft() < 40000) break;
   }
   if (latestOnly) done = true;
   const kws = (cfg.filterKeywords || []).map((k) => String(k).toLowerCase());

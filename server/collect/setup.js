@@ -5,7 +5,7 @@
 import { fdb } from '../firebase.js';
 import { allRecords, createRecord, updateRecord, commit, now } from '../store.js';
 
-const VERSION = 4;
+const VERSION = 5;
 const LAW_METHOD = '공식 Open API(국가법령정보센터)';
 const SEED_MEMO = 'RSS/Atom 피드 주소는 기관에서 공식 제공 여부를 확인한 후 입력하세요.';
 const ADMIN_RULES = new Set(['사업장 위험성평가에 관한 지침']);
@@ -16,7 +16,9 @@ const TRACK_LAWS = ['산업안전보건법', '산업안전보건법 시행령', 
 const DATAGOKR_PRESETS = {
   'datagokr-fatal': {
     feedUrl: 'https://apis.data.go.kr/B552468/sifArchive/view',
-    collectConfig: JSON.stringify({ org: '한국산업안전보건공단', category: '재해사례', params: { callApiId: '1170', cateSeCd: '1', disasterOverview: '컨베이어' }, pageSize: 50, maxPages: 2, itemsPath: 'response.body.items.item', totalPath: 'response.body.totalCount', map: { title: 'disasterOverview', externalId: 'disasterOverview' } }),
+    // 운영 응답 확인(2026-12): 최상위가 { header, body } 형태, cateSeCd=1 → '전업종'(2는 0건). 검색어별로 조회해 신규 사례만 추가.
+    collectConfig: JSON.stringify({ org: '한국산업안전보건공단', category: '재해사례', titlePrefix: '[SIF 고위험요인]', json: false, params: { callApiId: '1170', cateSeCd: '1' }, paramSets: [{ disasterOverview: '컨베이어' }, { disasterOverview: '믹서' }, { disasterOverview: '파쇄' }, { disasterOverview: '덤프' }], pageSize: 30, maxPages: 1,
+      map: { title: ['orgtNm', 'situation'], externalId: 'disasterOverview', bodyFields: ['cateSeNm', 'sifLclsfNm', 'sifMclsfNm', 'sifSclsfNm', 'disasterType', 'orgtNm', 'situation', 'disasterOverview', 'disasterFactor', 'dcrsCntrplnCn'], labels: { cateSeNm: '구분', sifLclsfNm: '업종 대분류', sifMclsfNm: '업종 중분류(작업)', sifSclsfNm: '업종 소분류(단위작업)', disasterType: '재해종류', orgtNm: '기인물', situation: '고위험작업·상황', disasterOverview: '재해 개요', disasterFactor: '재해유발요인', dcrsCntrplnCn: '위험성 감소대책(예시)' } } }),
   },
   'datagokr-mfg-file': {
     feedUrl: 'https://api.odcloud.kr/api/15163146/v1/uddi:3c9aaf7a-965f-4531-9f31-d1049e13e115',
@@ -42,10 +44,12 @@ const KOSHA_BOARD_PRESETS = {
   },
 };
 
+// v2에서 등록한 SIF 세부 설정(응답 경로가 실제와 달라 0건) — 그대로면 v5 설정으로 교체
+const SIF_V2_CONFIG = '{"org":"한국산업안전보건공단","category":"재해사례","params":{"callApiId":"1170","cateSeCd":"1","disasterOverview":"컨베이어"},"pageSize":50,"maxPages":2,"itemsPath":"response.body.items.item","totalPath":"response.body.totalCount","map":{"title":"disasterOverview","externalId":"disasterOverview"}}';
 // v3에서 등록한 세부 설정(그대로면 v4 설정으로 교체)
 const V3_CONFIGS = ["{\"org\":\"한국산업안전보건공단\",\"category\":\"재해사례\",\"titlePrefix\":\"[사고사망 속보]\",\"json\":false,\"params\":{\"callApiId\":\"1040\"},\"pageSize\":50,\"maxPages\":2,\"latestOnly\":true,\"map\":{\"title\":\"keyword\",\"externalId\":\"arno\",\"url\":\"contents\",\"bodyFields\":[\"keyword\",\"contents\"],\"labels\":{\"keyword\":\"사망사고 속보\",\"contents\":\"속보 이미지\"},\"attachments\":[{\"field\":\"contents\",\"name\":\"사망사고 속보 이미지\"}]}}", "{\"org\":\"한국산업안전보건공단\",\"category\":\"재해사례\",\"titlePrefix\":\"[국내재해사례]\",\"json\":false,\"params\":{\"callApiId\":\"1060\"},\"pageSize\":50,\"maxPages\":2,\"latestOnly\":true,\"map\":{\"title\":\"keyword\",\"externalId\":\"boardno\",\"bodyFields\":[\"business\",\"keyword\",\"contents\",\"atcflcnt\"],\"labels\":{\"business\":\"업종(게시판 종류)\",\"keyword\":\"제목\",\"contents\":\"내용\",\"atcflcnt\":\"첨부파일 건수\"}}}"];
 const DATAGOKR_MEMO = {
-  'datagokr-fatal': '추가 설정 필요: ① 공공데이터포털(data.go.kr) 15161362 "사망사고 고위험요인(SIF) 아카이브 조회서비스" 활용신청 → ② 발급된 일반 인증키(Decoding)를 Vercel 환경변수 DATA_GO_KR_SERVICE_KEY로 등록 → ③ 세부 설정의 검색어(disasterOverview, 예: 컨베이어·믹서·골재)와 업종구분(cateSeCd)을 확인 후 사용으로 전환. callApiId·cateSeCd 값은 명세의 예시값이므로 활용신청 후 실제 응답으로 확인하세요. 날짜가 없는 사례 검색 서비스라 "신규 사례"만 추가됩니다.',
+  'datagokr-fatal': '공식 명세: GET /B552468/sifArchive/view, 필수 callApiId=1170·cateSeCd·disasterOverview(검색어). 운영 확인(2026-12): cateSeCd=1이 전업종 사례를 반환하고, 응답 항목은 cateSeNm·sifLclsfNm~sifSclsfNm·orgtNm(기인물)·situation·disasterOverview·disasterFactor·dcrsCntrplnCn(감소대책 예시). 날짜가 없는 검색형 서비스라 세부 설정 paramSets의 검색어별로 조회해 새 사례만 추가합니다. 인증키: DATA_GO_KR_SERVICE_KEY(15161362 활용신청 필요).',
   'datagokr-mfg-file': '추가 설정 필요: ① 공공데이터포털 15163146 "산업재해 사례(업무상 사고사례)" 파일데이터의 "API 활용신청"(odcloud) → ② DATA_GO_KR_SERVICE_KEY 등록(공공데이터포털 인증키 공용) → ③ 사용으로 전환. 1회성 데이터라 최초 1회 수집 후에는 새 자료가 거의 없습니다. 원본 파일의 직접 다운로드 주소는 공개되어 있지 않아(로그인 필요) 파일 데이터 API를 사용합니다.',
 };
 
@@ -170,6 +174,12 @@ export async function ensureCollectSetup({ force = false } = {}) {
     const preset = KOSHA_BOARD_PRESETS[s.data.setupKey];
     if (!preset || s.data.collectConfig === preset.collectConfig || !V3_CONFIGS.includes(s.data.collectConfig)) continue;
     updateRecord(s.id, { collectConfig: preset.collectConfig }, { action: 'collect-setup' });
+    done.push(`세부 설정 보완: ${s.data.name}`);
+  }
+  // 7) (v5) SIF 아카이브: 응답 경로 수정·검색어별 조회(사용자가 세부 설정을 바꾸지 않았을 때만)
+  for (const s of allRecords({ type: 'source' })) {
+    if (s.data.setupKey !== 'datagokr-fatal' || s.data.collectConfig !== SIF_V2_CONFIG) continue;
+    updateRecord(s.id, { collectConfig: DATAGOKR_PRESETS['datagokr-fatal'].collectConfig, ...(s.data.memo?.startsWith('추가 설정 필요') ? { memo: DATAGOKR_MEMO['datagokr-fatal'] } : {}), historyRange: '검색어(컨베이어·믹서·파쇄·덤프)별 최대 30건 — 날짜 없음, 신규 사례만 추가' }, { action: 'collect-setup' });
     done.push(`세부 설정 보완: ${s.data.name}`);
   }
   await commit();
