@@ -185,7 +185,7 @@ export function AiPanel({ rec, tasks }) {
   return (
     <div className="col gap-16">
       {!ai.enabled ? (
-        <div className="notice warn"><div><b>AI 분석 기능이 연동되지 않았습니다.</b><br />관리자가 Vercel 환경변수 <span className="mono">OPENAI_API_KEY</span>를 설정하면 요약·법적 의무 추출·적용성 분석 등 AI 보조 분석을 사용할 수 있습니다. 현재 화면의 어떤 내용도 AI가 생성한 것이 아닙니다.</div></div>
+        <div className="notice warn"><div><b>AI 분석 기능이 연동되지 않았습니다.</b><br />관리자가 Vercel 환경변수 <span className="mono">GEMINI_API_KEY</span>를 설정하면 요약·법적 의무 추출·적용성 분석 등 AI 보조 분석을 사용할 수 있습니다. 현재 화면의 어떤 내용도 AI가 생성한 것이 아닙니다.</div></div>
       ) : (
         <div className="ai-box">
           <div className="row"><span className="badge ai">AI 보조 분석</span><span className="small muted">모델: {ai.model} · 결과는 초안이며 담당자 검토 후 확정해야 합니다. 등록된 자료 내용만 근거로 사용합니다.</span></div>

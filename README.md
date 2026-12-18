@@ -16,7 +16,7 @@
 | 로그인 | Firebase **Authentication** (이메일/비밀번호, ID 토큰을 `Authorization: Bearer` 로 전달) |
 | 첨부파일·백업 | Firebase **Storage** (브라우저가 서버 발급 경로로 직접 업로드, 다운로드는 15분 유효 서명 URL) |
 | 정기 작업 | **Vercel Cron** — 매일 06:10(KST) `/api/cron/daily` (RSS 수집 + 알림 점검) |
-| AI 분석 | **OpenAI API** (서버에서만 호출) |
+| AI 분석 | **Google Gemini API** (서버에서만 호출, Gemini 키가 없고 OpenAI 키만 있으면 OpenAI 사용) |
 
 서버 디스크에는 아무것도 저장하지 않습니다. 각 서버리스 인스턴스는 Firestore `meta/state` 의 변경 번호(rev)를
 확인해 변경분만 다시 읽고, 화면은 10초 간격(탭이 보일 때)으로 변경분을 동기화합니다.
@@ -31,7 +31,8 @@
 | 서비스 계정 JSON(통째로) | `FIREBASE_SERVICE_ACCOUNT`, `FIREBASE_SERVICE_ACCOUNT_KEY`, `FIREBASE_SERVICE_ACCOUNT_JSON`, `FIREBASE_ADMIN_SDK`, `FIREBASE_ADMIN_CREDENTIALS`, `GOOGLE_APPLICATION_CREDENTIALS_JSON`, `GOOGLE_SERVICE_ACCOUNT_KEY` (JSON 또는 base64) |
 | 또는 서비스 계정 개별 값 | `FIREBASE_ADMIN_PROJECT_ID`/`FIREBASE_PROJECT_ID`, `FIREBASE_ADMIN_CLIENT_EMAIL`/`FIREBASE_CLIENT_EMAIL`, `FIREBASE_ADMIN_PRIVATE_KEY`/`FIREBASE_PRIVATE_KEY` |
 | 웹 설정(로그인·업로드용 공개값) | `VITE_FIREBASE_*` / `NEXT_PUBLIC_FIREBASE_*` / `FIREBASE_*` 의 `API_KEY`, `AUTH_DOMAIN`, `PROJECT_ID`, `STORAGE_BUCKET`, `MESSAGING_SENDER_ID`, `APP_ID`, `MEASUREMENT_ID` 또는 `FIREBASE_CONFIG`(JSON) |
-| OpenAI | `OPENAI_API_KEY` (필수), `OPENAI_MODEL` (선택 — 없으면 계정에서 사용 가능한 최신 GPT 모델 자동 선택) |
+| AI (Gemini) | `GEMINI_API_KEY` (또는 `GOOGLE_GENERATIVE_AI_API_KEY`, `GOOGLE_AI_API_KEY`, `GOOGLE_API_KEY`), `GEMINI_MODEL` (선택 — 없으면 사용 가능한 최신 정식 Gemini Flash 모델 자동 선택) |
+| AI (대체: OpenAI) | `OPENAI_API_KEY`, `OPENAI_MODEL` — Gemini 키가 없을 때만 사용 |
 | 정기 작업 | `CRON_SECRET` (Vercel Cron 요청 인증) |
 
 웹 설정값은 빌드 시점이 아니라 실행 시점에 `/api/config` 로 전달되므로 접두사(`VITE_` 등)와 관계없이 동작합니다.
@@ -60,7 +61,7 @@ npx firebase-tools emulators:start --only auth,firestore,storage --project demo-
 npm test
 ```
 
-`npm test` 는 에뮬레이터에 연결해 로그인·권한·CRUD·첨부파일·보안 규칙·백업/복원·Cron 인증 등 17개 시나리오를 검증합니다.
+`npm test` 는 에뮬레이터에 연결해 로그인·권한·CRUD·첨부파일·보안 규칙·백업/복원·Cron 인증 등 17개 시나리오와 Gemini 연동(모의 서버) 2개 시나리오를 검증합니다.
 화면까지 로컬에서 실행하려면 에뮬레이터 환경변수(`FIRESTORE_EMULATOR_HOST` 등, `test/api.test.js` 참고)를 지정하고
 `npm run build && npm start` 후 `http://localhost:3000` 에 접속합니다.
 
@@ -75,7 +76,7 @@ npm test
 ## 제한사항 (실제 동작 범위)
 
 - **자동 수집**: 정보 수집처에 RSS/Atom 피드 URL을 입력한 경우에만 수집합니다. Vercel Hobby 요금제의 Cron은 하루 1회만 실행되므로 매일 06:10(KST)에 수집하며, 수집처 화면의 '지금 수집'으로 언제든 수동 실행할 수 있습니다. 피드가 없는 기관 사이트는 수집하지 않습니다.
-- **AI 분석**: `OPENAI_API_KEY` 가 설정된 경우에만 동작합니다. 결과는 'AI 생성'으로 구분 표시되며 담당자가 확정해야 본문에 반영됩니다. 미연동 상태에서는 어떤 AI 결과도 만들지 않습니다.
+- **AI 분석**: `GEMINI_API_KEY` 가 설정된 경우에만 동작합니다. 결과는 'AI 생성'으로 구분 표시되며 담당자가 확정해야 본문에 반영됩니다. 미연동 상태에서는 어떤 AI 결과도 만들지 않습니다.
 - **알림**: 시스템 내 알림센터에만 표시합니다(화면 접속 시 10분 간격 + 매일 Cron 점검). 이메일·문자 발송, 외부 게시 기능은 없습니다.
 - **PDF**: 월간 보고서는 브라우저 인쇄 기능(A4)으로 PDF 저장합니다.
 - **엑셀 가져오기**: 서버리스 요청 크기 제한으로 4MB 이하 파일만 가능합니다.

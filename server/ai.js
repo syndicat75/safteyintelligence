@@ -1,42 +1,103 @@
-// AI 분석 (OpenAI API). API 키는 서버 환경변수로만 관리하며 브라우저로 전달하지 않는다.
-// OPENAI_API_KEY 가 없으면 AI 기능은 '미연동' 상태로 표시되고 어떤 결과도 생성하지 않는다.
+// AI 분석. 기본은 Google Gemini API(GEMINI_API_KEY), Gemini 키가 없고 OpenAI 키만 있으면 OpenAI API를 사용한다.
+// API 키는 서버 환경변수로만 관리하며 브라우저로 전달하지 않는다. 키가 없으면 '미연동'으로 표시하고 어떤 결과도 만들지 않는다.
 import { ENTITIES, titleOf } from '../shared/schema.js';
 import { allRecords, getRecord } from './store.js';
 import { env } from './env.js';
 
-const BASE = () => (env('openaiBaseUrl') || 'https://api.openai.com/v1').replace(/\/$/, '');
-// 모델을 지정하지 않으면 계정에서 사용 가능한 모델 중 아래 순서로 선택한다.
-const PREFERRED = ['gpt-5.2', 'gpt-5.1', 'gpt-5', 'gpt-5-mini', 'gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini'];
-let resolvedModel = null;
+const provider = () => (env('geminiKey') ? 'gemini' : env('openaiKey') ? 'openai' : null);
+const PROVIDER_LABEL = { gemini: 'Google Gemini', openai: 'OpenAI' };
+const resolved = { gemini: null, openai: null };
 
 export function aiStatus() {
-  const enabled = !!env('openaiKey');
-  return { enabled, provider: 'OpenAI', model: enabled ? (env('openaiModel') || resolvedModel || '자동 선택') : null };
+  const p = provider();
+  if (!p) return { enabled: false, provider: 'Google Gemini', model: null };
+  const configured = p === 'gemini' ? env('geminiModel') : env('openaiModel');
+  return { enabled: true, provider: PROVIDER_LABEL[p], model: configured || resolved[p] || '자동 선택' };
 }
 
+function apiError(name, status, msg) {
+  const e = new Error(`${name} API 오류 (HTTP ${status}): ${msg || '응답 없음'}`);
+  e.status = status === 429 ? 429 : 502; e.expose = true; return e;
+}
+
+// ───────── Google Gemini ─────────
+const GEMINI_BASE = () => (env('geminiBaseUrl') || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '');
+async function gemini(path, body) {
+  const res = await fetch(`${GEMINI_BASE()}${path}`, {
+    method: body ? 'POST' : 'GET',
+    headers: { 'x-goog-api-key': env('geminiKey'), 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(55000),
+  }).catch((e) => { throw apiError('Gemini', 504, e.name === 'TimeoutError' ? '응답 시간이 초과되었습니다. 자료를 줄이거나 다시 시도하세요.' : e.message); });
+  const j = await res.json().catch(() => ({}));
+  if (!res.ok) throw apiError('Gemini', res.status, j.error?.message);
+  return j;
+}
+// 모델 미지정 시: 계정에서 쓸 수 있는 Gemini 텍스트 모델 중 최신 버전의 정식(비 preview) Flash 모델을 우선 선택
+// (서버리스 함수 실행 시간 제한 안에서 안정적으로 응답하도록 Flash 계열을 기본으로 함. GEMINI_MODEL로 Pro 등 지정 가능)
+export function pickGeminiModel(models) {
+  const cands = models
+    .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+    .map((m) => String(m.name || '').replace(/^models\//, ''))
+    .filter((id) => /^gemini-\d/.test(id) && !/(image|tts|audio|live|embed|vision|robotics|computer|thinking-exp|learnlm|aqa)/i.test(id));
+  const score = (id) => {
+    const v = parseFloat((id.match(/^gemini-(\d+(?:\.\d+)?)/) || [])[1] || '0');
+    const flash = /flash/.test(id) && !/lite/.test(id) ? 3 : /pro/.test(id) ? 2 : /lite/.test(id) ? 1 : 0;
+    const stable = /(preview|exp|latest|\d{3,})/.test(id) ? 0 : 1;
+    return stable * 1000 + v * 10 + flash;
+  };
+  return cands.sort((a, b) => score(b) - score(a))[0] || null;
+}
+async function geminiModel() {
+  if (env('geminiModel')) return env('geminiModel');
+  if (resolved.gemini) return resolved.gemini;
+  const list = await gemini('/models?pageSize=1000');
+  resolved.gemini = pickGeminiModel(list.models || []);
+  if (!resolved.gemini) { const e = new Error('사용 가능한 Gemini 모델을 찾지 못했습니다. GEMINI_MODEL 환경변수를 지정하세요.'); e.status = 503; e.expose = true; throw e; }
+  return resolved.gemini;
+}
+async function runGemini(system, userText) {
+  const model = await geminiModel();
+  const r = await gemini(`/models/${encodeURIComponent(model)}:generateContent`, {
+    systemInstruction: { parts: [{ text: system }] },
+    contents: [{ role: 'user', parts: [{ text: userText }] }],
+    generationConfig: { temperature: 0.3 },
+  });
+  if (r.promptFeedback?.blockReason) { const e = new Error(`AI가 이 요청을 처리하지 않았습니다(차단 사유: ${r.promptFeedback.blockReason}). 자료 내용을 확인해 주세요.`); e.status = 422; e.expose = true; throw e; }
+  const c = r.candidates?.[0] || {};
+  if (['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII'].includes(c.finishReason)) { const e = new Error(`AI가 이 요청에 대한 답변을 중단했습니다(사유: ${c.finishReason}). 자료 내용을 확인해 주세요.`); e.status = 422; e.expose = true; throw e; }
+  const output = (c.content?.parts || []).filter((x) => !x.thought).map((x) => x.text || '').join('').trim();
+  return { output, model: r.modelVersion || model, truncated: c.finishReason === 'MAX_TOKENS' };
+}
+
+// ───────── OpenAI (Gemini 키가 없을 때만) ─────────
+const OPENAI_BASE = () => (env('openaiBaseUrl') || 'https://api.openai.com/v1').replace(/\/$/, '');
+const OPENAI_PREFERRED = ['gpt-5.2', 'gpt-5.1', 'gpt-5', 'gpt-5-mini', 'gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini'];
 async function openai(path, body) {
-  const res = await fetch(`${BASE()}${path}`, {
+  const res = await fetch(`${OPENAI_BASE()}${path}`, {
     method: body ? 'POST' : 'GET',
     headers: { Authorization: `Bearer ${env('openaiKey')}`, 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(120000),
+    signal: AbortSignal.timeout(55000),
   });
   const j = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const e = new Error(`OpenAI API 오류 (HTTP ${res.status}): ${j.error?.message || '응답 없음'}`);
-    e.status = res.status === 401 ? 502 : res.status === 429 ? 429 : 502; e.expose = true; throw e;
-  }
+  if (!res.ok) throw apiError('OpenAI', res.status, j.error?.message);
   return j;
 }
-
-async function chooseModel() {
+async function openaiModel() {
   if (env('openaiModel')) return env('openaiModel');
-  if (resolvedModel) return resolvedModel;
-  const list = await openai('/models');
-  const ids = new Set((list.data || []).map((m) => m.id));
-  resolvedModel = PREFERRED.find((m) => ids.has(m)) || [...ids].filter((id) => /^gpt-/.test(id) && !/(audio|realtime|transcribe|tts|image|search)/.test(id)).sort().pop();
-  if (!resolvedModel) { const e = new Error('사용 가능한 OpenAI 모델을 찾지 못했습니다. OPENAI_MODEL 환경변수를 지정하세요.'); e.status = 503; throw e; }
-  return resolvedModel;
+  if (resolved.openai) return resolved.openai;
+  const ids = new Set(((await openai('/models')).data || []).map((m) => m.id));
+  resolved.openai = OPENAI_PREFERRED.find((m) => ids.has(m)) || [...ids].filter((id) => /^gpt-/.test(id) && !/(audio|realtime|transcribe|tts|image|search)/.test(id)).sort().pop();
+  if (!resolved.openai) { const e = new Error('사용 가능한 OpenAI 모델을 찾지 못했습니다. OPENAI_MODEL 환경변수를 지정하세요.'); e.status = 503; throw e; }
+  return resolved.openai;
+}
+async function runOpenai(system, userText) {
+  const model = await openaiModel();
+  const r = await openai('/chat/completions', { model, messages: [{ role: 'system', content: system }, { role: 'user', content: userText }] });
+  const choice = r.choices?.[0] || {};
+  if (choice.message?.refusal) { const e = new Error('AI가 이 요청에 대한 분석을 거절했습니다. 자료 내용을 확인해 주세요.'); e.status = 422; e.expose = true; throw e; }
+  return { output: String(choice.message?.content || '').trim(), model: r.model || model, truncated: choice.finish_reason === 'length' };
 }
 
 export const AI_TASKS = {
@@ -98,7 +159,7 @@ export function retrieve(query, { type, exclude, limit = 15 } = {}) {
 
 export async function runAi({ task, recordId, question, extraText }) {
   const st = aiStatus();
-  if (!st.enabled) { const e = new Error('AI가 연동되지 않았습니다. 서버 환경변수 OPENAI_API_KEY 설정이 필요합니다.'); e.status = 503; throw e; }
+  if (!st.enabled) { const e = new Error('AI가 연동되지 않았습니다. Vercel 환경변수 GEMINI_API_KEY 설정이 필요합니다.'); e.status = 503; throw e; }
   const def = AI_TASKS[task];
   if (!def) { const e = new Error('알 수 없는 분석 유형'); e.status = 400; throw e; }
   const basis = [];
@@ -118,16 +179,8 @@ export async function runAi({ task, recordId, question, extraText }) {
   if (extraText) material += `## 추가 자료\n${String(extraText).slice(0, 60000)}\n\n`;
   const userText = `${def.prompt}\n${question && task !== 'qa' ? `\n추가 요청: ${question}\n` : ''}${task === 'qa' ? `\n질문: ${question}\n` : ''}\n<자료>\n${material}</자료>`;
 
-  const model = await chooseModel();
-  const response = await openai('/chat/completions', {
-    model,
-    messages: [{ role: 'system', content: SYSTEM }, { role: 'user', content: userText }],
-  });
-  const choice = response.choices?.[0] || {};
-  if (choice.message?.refusal) {
-    const e = new Error('AI가 이 요청에 대한 분석을 거절했습니다. 자료 내용을 확인해 주세요.'); e.status = 422; throw e;
-  }
-  const output = String(choice.message?.content || '').trim();
-  if (!output) { const e = new Error('AI 응답이 비어 있습니다. 잠시 후 다시 시도하세요.'); e.status = 502; throw e; }
-  return { title: `${def.label}${target ? ` — ${titleOf(target)}` : ''}`.slice(0, 200), task, output, model: response.model || model, basis: [...new Set(basis)].join(', '), truncated: choice.finish_reason === 'length' };
+  const out = provider() === 'gemini' ? await runGemini(SYSTEM, userText) : await runOpenai(SYSTEM, userText);
+  if (!out.output) { const e = new Error('AI 응답이 비어 있습니다. 잠시 후 다시 시도하세요.'); e.status = 502; e.expose = true; throw e; }
+  const { output, model } = out;
+  return { title: `${def.label}${target ? ` — ${titleOf(target)}` : ''}`.slice(0, 200), task, output, model, basis: [...new Set(basis)].join(', '), truncated: out.truncated };
 }

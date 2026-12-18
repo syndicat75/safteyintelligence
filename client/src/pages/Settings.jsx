@@ -182,7 +182,7 @@ function Integrations() {
   }
   const ok = (v) => (v === 'ok' ? <Badge cls="green">정상</Badge> : v ? <Badge cls="red">{v}</Badge> : <Badge cls="gray">확인 안 됨</Badge>);
   const env = health?.envNames || {};
-  const ENV_LABEL = { serviceAccountJson: '서비스 계정(JSON)', adminProjectId: '서버 프로젝트 ID', adminClientEmail: '서버 서비스 계정 이메일', adminPrivateKey: '서버 비공개 키', webConfigJson: '웹 설정(JSON)', apiKey: '웹 API 키', authDomain: '인증 도메인', projectId: '프로젝트 ID', storageBucket: 'Storage 버킷', messagingSenderId: '메시징 발신자 ID', appId: '앱 ID', measurementId: '측정 ID', openaiKey: 'OpenAI API 키', openaiModel: 'OpenAI 모델', openaiBaseUrl: 'OpenAI 주소', cronSecret: '정기 작업 비밀값' };
+  const ENV_LABEL = { serviceAccountJson: '서비스 계정(JSON)', adminProjectId: '서버 프로젝트 ID', adminClientEmail: '서버 서비스 계정 이메일', adminPrivateKey: '서버 비공개 키', webConfigJson: '웹 설정(JSON)', apiKey: '웹 API 키', authDomain: '인증 도메인', projectId: '프로젝트 ID', storageBucket: 'Storage 버킷', messagingSenderId: '메시징 발신자 ID', appId: '앱 ID', measurementId: '측정 ID', geminiKey: 'Gemini API 키', geminiModel: 'Gemini 모델', openaiKey: 'OpenAI API 키(대체)', openaiModel: 'OpenAI 모델', openaiBaseUrl: 'OpenAI 주소', cronSecret: '정기 작업 비밀값' };
   return (
     <div className="col gap-16" style={{ maxWidth: 820 }}>
       <div className="card card-b">
@@ -204,8 +204,8 @@ function Integrations() {
         <table className="tbl"><tbody>{Object.entries(ENV_LABEL).map(([k, l]) => <tr key={k}><td>{l}</td><td>{env[k]?.length ? env[k].map((n) => <code key={n} style={{ marginRight: 6 }}>{n}</code>) : <span className="muted small">미설정</span>}</td></tr>)}</tbody></table>
       </div>}
       <div className="card card-b">
-        <div className="row between"><h3>AI 분석 (OpenAI)</h3>{ai.enabled ? <Badge cls="green">연동됨 · {ai.model}</Badge> : <Badge cls="gray">미연동</Badge>}</div>
-        <p className="small">{ai.enabled ? 'AI 분석 결과는 공식 정보와 구분된 "AI 생성" 표시와 근거 자료 목록이 함께 저장되며, 담당자가 검토·확정해야 본문에 반영됩니다.' : 'AI 기능은 Vercel 환경변수 OPENAI_API_KEY(필요 시 OPENAI_MODEL)가 설정되면 활성화됩니다. API 키는 서버에서만 사용되며 브라우저로 전달되지 않습니다. 미연동 상태에서는 어떤 AI 결과도 생성·표시하지 않습니다.'}</p>
+        <div className="row between"><h3>AI 분석 ({ai.provider || 'Google Gemini'})</h3>{ai.enabled ? <Badge cls="green">연동됨 · {ai.model}</Badge> : <Badge cls="gray">미연동</Badge>}</div>
+        <p className="small">{ai.enabled ? 'AI 분석 결과는 공식 정보와 구분된 "AI 생성" 표시와 근거 자료 목록이 함께 저장되며, 담당자가 검토·확정해야 본문에 반영됩니다.' : 'AI 기능은 Vercel 환경변수 GEMINI_API_KEY(필요 시 GEMINI_MODEL)가 설정되면 활성화됩니다. API 키는 서버에서만 사용되며 브라우저로 전달되지 않습니다. 미연동 상태에서는 어떤 AI 결과도 생성·표시하지 않습니다.'}</p>
       </div>
       <div className="card card-b">
         <div className="row between"><h3>외부 정보 자동 수집 (RSS/Atom)</h3>{store.settings.collectorEnabled ? <Badge cls={feeds.length ? 'green' : 'orange'}>{feeds.length ? `${feeds.length}개 수집처 자동 수집 설정` : '설정된 피드 없음'}</Badge> : <Badge cls="gray">사용 안 함</Badge>}</div>

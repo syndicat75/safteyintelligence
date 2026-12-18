@@ -1,0 +1,55 @@
+// Gemini 연동 테스트 — 실제 Google API 대신 같은 형식으로 응답하는 모의 서버를 사용한다.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+
+let server; const seen = [];
+let mode = 'ok';
+before(async () => {
+  server = http.createServer((req, res) => {
+    let body = ''; req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+      seen.push({ method: req.method, url: req.url, key: req.headers['x-goog-api-key'], body: body ? JSON.parse(body) : null });
+      res.setHeader('Content-Type', 'application/json');
+      if (req.url.startsWith('/models?')) return res.end(JSON.stringify({ models: [
+        { name: 'models/gemini-2.5-pro', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/gemini-9.9-flash-preview', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/gemini-2.5-flash-image', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] },
+      ] }));
+      if (mode === 'blocked') return res.end(JSON.stringify({ promptFeedback: { blockReason: 'SAFETY' } }));
+      if (mode === 'error') { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: 'API key not valid' } })); }
+      res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '생각', thought: true }, { text: '요약 결과 [INF-2026-0001]' }] } }] }));
+    });
+  }).listen(0);
+  process.env.GEMINI_API_KEY = 'test-gemini-key';
+  process.env.GEMINI_BASE_URL = `http://127.0.0.1:${server.address().port}`;
+  delete process.env.GEMINI_MODEL; delete process.env.OPENAI_API_KEY;
+});
+after(() => server.close());
+
+test('Gemini: 모델 자동 선택(정식 Flash 우선)과 요청 형식', async () => {
+  const { runAi, aiStatus, pickGeminiModel } = await import('../server/ai.js');
+  assert.equal(aiStatus().provider, 'Google Gemini');
+  assert.equal(aiStatus().enabled, true);
+  const out = await runAi({ task: 'report', extraText: '이번 달 집계: 정보 3건' });
+  assert.equal(out.output, '요약 결과 [INF-2026-0001]'); // thought 파트 제외
+  assert.equal(out.model, 'gemini-2.5-flash');
+  assert.equal(out.truncated, false);
+  const gen = seen.find((x) => x.url.includes(':generateContent'));
+  assert.equal(gen.url, '/models/gemini-2.5-flash:generateContent');
+  assert.equal(gen.key, 'test-gemini-key');
+  assert.ok(gen.body.systemInstruction.parts[0].text.includes('확인되지 않은 법령'));
+  assert.ok(gen.body.contents[0].parts[0].text.includes('정보 3건'));
+  assert.equal(pickGeminiModel([{ name: 'models/gemini-3-pro-preview', supportedGenerationMethods: ['generateContent'] }]), 'gemini-3-pro-preview');
+});
+
+test('Gemini: 차단·오류 응답은 결과를 만들지 않고 오류로 알린다', async () => {
+  const { runAi } = await import('../server/ai.js');
+  mode = 'blocked';
+  await assert.rejects(runAi({ task: 'report', extraText: 'x' }), /처리하지 않았습니다/);
+  mode = 'error';
+  await assert.rejects(runAi({ task: 'report', extraText: 'x' }), /Gemini API 오류 \(HTTP 400\): API key not valid/);
+  mode = 'ok';
+});
