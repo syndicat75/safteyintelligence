@@ -472,19 +472,20 @@ export function MonitorDashboard() {
   const recent = inbox.filter((r) => (r.data.collectedAt || kstDate(r.createdAt)) >= weekAgo);
   const statuses = (st?.statuses || []).filter((s) => s.auto && store.get(s.id)?.data.active);
   const okSrc = statuses.filter((s) => s.lastOk === true).length;
-  const failSrc = statuses.filter((s) => s.lastOk === false).length;
+  const setupSrc = statuses.filter((s) => s.lastOk === false && s.needsSetup).length;
+  const failSrc = statuses.filter((s) => s.lastOk === false && !s.needsSetup).length;
   const byPri = (a, b) => (PRI[b.data.priority] || 0) - (PRI[a.data.priority] || 0) || b.id - a.id;
   const K = [
     { k: '오늘 신규 정보', v: todayItems.length, to: '/inbox?tab=today' },
     { k: '오늘 중요 정보', v: todayItems.filter((r) => r.data.important).length, to: '/inbox?tab=important', cls: 'warn' },
-    { k: '법령 변경', v: recent.filter((r) => LAW_CATS.includes(r.data.category)).length, s: '최근 7일', to: '/inbox?tab=law' },
+    { k: '법령·고시 변경', v: recent.filter((r) => LAW_CATS.includes(r.data.category)).length, s: `최근 7일 · 예고(미확정) ${recent.filter((r) => r.data.category === '입법·행정예고').length}건 포함`, to: '/inbox?tab=law' },
     { k: '신규 재해사례', v: recent.filter((r) => r.data.category === '재해사례').length, s: '최근 7일', to: '/inbox?tab=incident' },
     { k: '미검토 수집 정보', v: inbox.filter(isPendingReview).length, to: '/inbox?tab=pending', cls: 'warn' },
     { k: 'AI 분석 완료', v: inbox.filter((r) => r.data.aiStatus === '완료').length, to: '/inbox?tab=aidone' },
     { k: 'AI 분석 대기', v: inbox.filter((r) => r.data.aiStatus === '대기').length, to: '/inbox?tab=aiwait' },
     { k: '후속조치 필요', v: inbox.filter((r) => isPendingReview(r) && r.data.ai?.followups?.length).length, s: 'AI 제안 있음·미검토', to: '/briefing' },
     { k: '수집처 정상', v: st ? okSrc : '-', to: '/sources', cls: 'good' },
-    { k: '수집처 실패', v: st ? failSrc : '-', to: '/sources', cls: failSrc ? 'alert' : '' },
+    { k: '수집처 실패', v: st ? failSrc : '-', s: setupSrc ? `추가 설정 필요 ${setupSrc}곳 별도` : '', to: '/sources', cls: failSrc ? 'alert' : '' },
   ];
   const aiBrief = inbox.filter((r) => r.data.ai && (r.data.collectedAt || kstDate(r.createdAt)) >= addDays(today, -3)).sort(byPri).slice(0, 5);
   const lawAlerts = [...store.list('law_change').filter((r) => kstDate(r.createdAt) >= addDays(today, -30)), ...recent.filter((r) => LAW_CATS.includes(r.data.category) && !r.data.lawChangeId)].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 6);
