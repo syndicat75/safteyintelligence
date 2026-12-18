@@ -171,7 +171,7 @@ async function dataGoKr(src, ctx) {
   let page = latestOnly ? 1 : Number(ctx.cursor?.page) || 1;
   const itemsPaths = cfg.itemsPath ? [cfg.itemsPath] : ['response.body.items.item', 'body.items.item', 'response.body.items', 'body.items'];
   const totalPaths = cfg.totalPath ? [cfg.totalPath] : ['response.body.totalCount', 'body.totalCount'];
-  const items = []; let total = null; let done = false; let rawSample = null; let pages = 0;
+  const items = []; let total = null; let done = false; let rawSample = null; let pages = 0; let emptyBody = null;
   for (let n = 0; n < maxPages; n++) {
     const u = new URL(src.data.feedUrl);
     for (const [k, v] of Object.entries(cfg.params || {})) u.searchParams.set(k, String(v));
@@ -193,6 +193,7 @@ async function dataGoKr(src, ctx) {
     const code = String(header.resultCode ?? '00');
     if (!['00', '0', '000'].includes(code)) throw new Error(`API 오류 ${code}: ${header.resultMsg || ''}`);
     const rows = arr(firstPath(j, itemsPaths));
+    if (!rows.length && emptyBody == null) emptyBody = clean(body).slice(0, 600); // 0건일 때 원인 확인용(인증키는 가린 상태)
     const t = firstPath(j, totalPaths);
     if (t !== undefined) total = Number(t);
     pages++;
@@ -209,7 +210,7 @@ async function dataGoKr(src, ctx) {
   const fresh = items.filter((i) => i.title).filter((i) => !i.postedAt || !ctx.since || i.postedAt >= ctx.since || cfg.ignoreSince)
     .filter((i) => !kws.length || kws.some((k) => `${i.title}\n${i.body}`.toLowerCase().includes(k)))
     .map((i) => ({ ...i, title: cfg.titlePrefix ? `${cfg.titlePrefix} ${i.title}`.slice(0, 300) : i.title, ...(cfg.category && !i.category ? { category: cfg.category } : {}) }));
-  return { items: fresh, done, cursor: done ? null : { page }, rawSample, note: `응답 ${items.length}건(${pages}쪽)${total != null ? ` / 전체 ${total}건` : ''}${fresh.length !== items.length ? ` · 저장 대상 ${fresh.length}건` : ''}` };
+  return { items: fresh, done, cursor: done ? null : { page }, rawSample, emptyBody: items.length ? null : emptyBody, note: `응답 ${items.length}건(${pages}쪽)${total != null ? ` / 전체 ${total}건` : ''}${fresh.length !== items.length ? ` · 저장 대상 ${fresh.length}건` : ''}` };
 }
 
 // ───────── 공개 데이터 파일 (CSV/XLSX/JSON) ─────────

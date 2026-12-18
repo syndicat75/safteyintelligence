@@ -22,7 +22,7 @@ async function testSource(src) {
   const started = Date.now();
   try {
     const r = await adapter(src, { since: '', cursor: null, timeLeft: () => 120000 - (Date.now() - started), isNew: () => false });
-    return { ok: true, count: (r.items || []).length, note: r.note, done: r.done !== false, ms: Date.now() - started, samples: (r.items || []).slice(0, 5).map((i) => ({ title: i.title, postedAt: i.postedAt, url: i.url, attachments: (i.attachments || []).length })), rawSample: r.rawSample || null };
+    return { ok: true, count: (r.items || []).length, note: r.note, done: r.done !== false, ms: Date.now() - started, samples: (r.items || []).slice(0, 5).map((i) => ({ title: i.title, postedAt: i.postedAt, url: i.url, attachments: (i.attachments || []).length })), rawSample: r.rawSample || null, emptyBody: r.emptyBody || null };
   } catch (e) {
     return { ok: false, error: e.name === 'TimeoutError' || e.name === 'AbortError' ? '응답 시간 초과' : `${e.message}${e.cause ? ` (${e.cause.code || e.cause.message})` : ''}`, needsSetup: !!e.needsSetup, ms: Date.now() - started };
   }
