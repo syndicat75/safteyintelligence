@@ -19,6 +19,7 @@ before(async () => {
         { name: 'models/text-embedding-004', supportedGenerationMethods: ['embedContent'] },
       ] }));
       if (mode === 'blocked') return res.end(JSON.stringify({ promptFeedback: { blockReason: 'SAFETY' } }));
+      if (mode === 'flaky') { mode = 'ok'; res.statusCode = 503; return res.end(JSON.stringify({ error: { message: 'overloaded' } })); }
       if (mode === 'error') { res.statusCode = 400; return res.end(JSON.stringify({ error: { message: 'API key not valid' } })); }
       res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '생각', thought: true }, { text: '요약 결과 [INF-2026-0001]' }] } }] }));
     });
@@ -52,4 +53,13 @@ test('Gemini: 차단·오류 응답은 결과를 만들지 않고 오류로 알�
   mode = 'error';
   await assert.rejects(runAi({ task: 'report', extraText: 'x' }), /Gemini API 오류 \(HTTP 400\): API key not valid/);
   mode = 'ok';
+});
+
+test('Gemini: 일시 오류(503)는 1회 재시도해 결과를 받는다', async () => {
+  const { runAi } = await import('../server/ai.js');
+  mode = 'flaky';
+  const n = seen.filter((x) => x.url.includes(':generateContent')).length;
+  const out = await runAi({ task: 'report', extraText: 'x' });
+  assert.equal(out.output, '요약 결과 [INF-2026-0001]');
+  assert.equal(seen.filter((x) => x.url.includes(':generateContent')).length, n + 2);
 });

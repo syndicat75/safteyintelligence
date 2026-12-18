@@ -22,16 +22,27 @@ function apiError(name, status, msg) {
 
 // ───────── Google Gemini ─────────
 const GEMINI_BASE = () => (env('geminiBaseUrl') || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/$/, '');
-async function gemini(path, body) {
+// Gemini 응답이 간헐적으로 지연되는 경우가 있어, 한 번의 호출은 25초로 제한하고 시간 초과·일시 오류(429/500/503)는 1회 재시도한다.
+// (Vercel 함수 최대 실행 시간 60초 안에 재시도까지 끝나도록 함)
+async function geminiOnce(path, body, timeoutMs) {
   const res = await fetch(`${GEMINI_BASE()}${path}`, {
     method: body ? 'POST' : 'GET',
     headers: { 'x-goog-api-key': env('geminiKey'), 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(55000),
-  }).catch((e) => { throw apiError('Gemini', 504, e.name === 'TimeoutError' ? '응답 시간이 초과되었습니다. 자료를 줄이거나 다시 시도하세요.' : e.message); });
+    signal: AbortSignal.timeout(timeoutMs),
+  }).catch((e) => { const err = apiError('Gemini', 504, e.name === 'TimeoutError' ? '응답 시간이 초과되었습니다. 잠시 후 다시 시도하세요.' : e.message); err.retryable = true; throw err; });
   const j = await res.json().catch(() => ({}));
-  if (!res.ok) throw apiError('Gemini', res.status, j.error?.message);
+  if (!res.ok) { const err = apiError('Gemini', res.status, j.error?.message); err.retryable = [429, 500, 502, 503].includes(res.status); throw err; }
   return j;
+}
+async function gemini(path, body) {
+  const started = Date.now();
+  try { return await geminiOnce(path, body, body ? 25000 : 10000); } catch (e) {
+    const left = 54000 - (Date.now() - started);
+    if (!e.retryable || left < 8000) throw e;
+    await new Promise((r) => setTimeout(r, 500));
+    return geminiOnce(path, body, Math.min(left - 600, 28000));
+  }
 }
 // 모델 미지정 시: 계정에서 쓸 수 있는 Gemini 텍스트 모델 중 최신 버전의 정식(비 preview) Flash 모델을 우선 선택
 // (서버리스 함수 실행 시간 제한 안에서 안정적으로 응답하도록 Flash 계열을 기본으로 함. GEMINI_MODEL로 Pro 등 지정 가능)
