@@ -107,6 +107,7 @@ export async function processAiQueue({ budgetMs = 120000, max = null } = {}) {
   if (usage.blockedUntil && usage.blockedUntil > now()) return { stoppedBy: `무료 사용량 초과로 ${usage.blockedUntil.slice(11, 16)}(UTC)까지 대기`, analyzed: 0 };
   const limit = Number(settings.aiDailyLimit ?? DEFAULT_AI_LIMIT);
   let remaining = Math.max(0, limit - (usage.today.auto || 0));
+  const byMax = max != null && max < remaining;
   if (max != null) remaining = Math.min(remaining, max);
   const queue = allRecords({ type: 'inbox' }).filter((r) => r.data.aiStatus === '대기' && r.data.status !== '제외')
     .sort((a, b) => (PRI[b.data.priority] || 0) - (PRI[a.data.priority] || 0) || (b.data.score || 0) - (a.data.score || 0) || String(b.data.publishedAt || '').localeCompare(String(a.data.publishedAt || '')));
@@ -122,7 +123,7 @@ export async function processAiQueue({ budgetMs = 120000, max = null } = {}) {
       const rec = queue[i];
       const cached = rec.data.contentHash && done.get(rec.data.contentHash);
       if (cached) { updateRecord(rec.id, { aiStatus: '완료' }, { action: 'ai-auto', extra: { ai: { ...cached, reusedFrom: true } } }); reused++; i++; continue; }
-      if (remaining - batch.length <= 0) { if (!batch.length) stoppedBy = `하루 최대 분석 건수(${limit}건) 도달 — 남은 자료는 다음 실행에서 우선 분석`; break; }
+      if (remaining - batch.length <= 0) { if (!batch.length) stoppedBy = byMax ? `이번 실행 요청 건수(${max}건) 처리 — 남은 자료는 다음 실행에서 분석` : `하루 최대 분석 건수(${limit}건) 도달 — 남은 자료는 다음 실행에서 우선 분석`; break; }
       batch.push(rec); i++;
     }
     if (!batch.length) break;
