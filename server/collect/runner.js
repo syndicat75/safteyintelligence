@@ -26,11 +26,18 @@ export function nextCronAt(from = new Date()) {
   if (d <= from) d.setUTCDate(d.getUTCDate() + 1);
   return d;
 }
+// 정기 작업은 하루 1회(06:10)라 수집 주기를 그대로 적용하면 오후에 수동 수집한 곳이 다음 날 아침을 건너뛴다.
+// 하루 단위 실행 간격만큼 여유(최대 18시간, 주기의 75% 이내)를 두고 '수집할 때가 됨'으로 판단한다.
+const intervalMs = (src) => Math.max(Number(src.data.intervalHours) || 24, 1) * 3600000;
+const slackMs = (src) => Math.min(18 * 3600000, intervalMs(src) * 0.75);
+export function isDue(src, st = {}, at = Date.now()) {
+  if (st.cursor || !st.lastSuccessAt) return true;
+  return at - new Date(st.lastSuccessAt).getTime() >= intervalMs(src) - slackMs(src);
+}
 export function nextRunAt(src, st = {}) {
   if (!src.data.active || !isAutoMethod(src.data.method)) return null;
   if (st.cursor) return nextCronAt().toISOString();
-  const interval = Math.max(Number(src.data.intervalHours) || 24, 1) * 3600000;
-  const base = st.lastSuccessAt ? new Date(st.lastSuccessAt).getTime() + interval - 3600000 : Date.now();
+  const base = st.lastSuccessAt ? new Date(st.lastSuccessAt).getTime() + intervalMs(src) - slackMs(src) : Date.now();
   return nextCronAt(new Date(Math.max(base, Date.now()))).toISOString();
 }
 const BACKFILL_DAYS = { '7일': 7, '30일': 30, '90일': 90, '1년': 365 };
@@ -209,10 +216,7 @@ export async function runCollection({ sourceIds = null, budgetMs = 200000, recol
     else {
       targets = targets.filter((s) => s.data.active).filter((s) => {
         if (manualAll) return true;
-        const st = status.get(s.id) || {};
-        if (st.cursor) return true;
-        if (!st.lastSuccessAt) return true;
-        return Date.now() - new Date(st.lastSuccessAt).getTime() >= (Math.max(Number(s.data.intervalHours) || 24, 1) - 1) * 3600000;
+        return isDue(s, status.get(s.id) || {});
       });
       // 이어서 처리할 작업 → 한 번도 성공 못한 곳 → 오래된 순
       targets.sort((a, b) => (status.get(b.id)?.cursor ? 1 : 0) - (status.get(a.id)?.cursor ? 1 : 0) || String(status.get(a.id)?.lastSuccessAt || '').localeCompare(String(status.get(b.id)?.lastSuccessAt || '')));
