@@ -244,3 +244,66 @@ test('백업 → 예시 데이터 일괄 삭제(실제 데이터 유지) → 복
   const c = await call('POST', '/api/records', { type: 'doc', data: { title: '복원 후 문서' } });
   assert.ok(!after.some((r) => r.id === c.body.record.id || r.code === c.body.record.code));
 });
+
+// 에뮬레이터는 서명 없는 JSON id_token으로 Google 로그인을 흉내 낼 수 있다.
+async function googleSignIn(sub, email, name = 'G 사용자') {
+  const r = await fetch(`http://${AUTH}/identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=fake`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ requestUri: 'http://localhost', returnSecureToken: true, postBody: `id_token=${encodeURIComponent(JSON.stringify({ sub, email, email_verified: true, name }))}&providerId=google.com` }),
+  });
+  const j = await r.json();
+  if (!j.idToken) throw new Error(JSON.stringify(j));
+  return j;
+}
+
+test('Google 로그인: 미등록 계정은 차단·가입 요청 → 관리자 승인 후 사용, 거절 시 계정 삭제', async () => {
+  assert.equal((await call('GET', '/api/auth/state')).body.googleSignIn, true);
+  const g = await googleSignIn('google-sub-1', 'new.person@gmail.com', '새 사용자');
+  const st = await call('GET', '/api/auth/state', null, { as: g.idToken });
+  assert.equal(st.body.user, null);
+  assert.match(st.body.blocked, /승인을 요청/);
+  assert.equal((await call('GET', '/api/bootstrap', null, { as: g.idToken })).status, 401);
+  // 비관리자는 요청 목록을 볼 수 없음
+  assert.equal((await call('POST', '/api/users', { email: 'plain@example.com', name: '일반', password: 'plain1234', role: 'user' })).status, 200);
+  const ut = await signIn('plain@example.com', 'plain1234');
+  assert.equal((await call('GET', '/api/users/requests', null, { as: ut })).status, 403);
+  let rq = await call('GET', '/api/users/requests');
+  assert.equal(rq.status, 200);
+  const req = rq.body.requests.find((r) => r.email === 'new.person@gmail.com');
+  assert.ok(req, JSON.stringify(rq.body));
+  assert.equal(req.name, '새 사용자');
+  const ap = await call('POST', `/api/users/requests/${req.id}/approve`, { role: 'viewer' });
+  assert.equal(ap.status, 200, JSON.stringify(ap.body));
+  assert.ok(ap.body.users.some((u) => u.email === 'new.person@gmail.com' && u.role === 'viewer'));
+  assert.ok(!ap.body.requests.some((r) => r.id === req.id));
+  const g2 = await googleSignIn('google-sub-1', 'new.person@gmail.com');
+  const st2 = await call('GET', '/api/auth/state', null, { as: g2.idToken });
+  assert.equal(st2.body.user?.role, 'viewer');
+  assert.equal((await call('GET', '/api/bootstrap', null, { as: g2.idToken })).status, 200);
+  assert.equal((await call('POST', '/api/records', { type: 'doc', data: { title: 'x' } }, { as: g2.idToken })).status, 403);
+
+  // 거절: 요청 삭제 + Firebase 계정 삭제
+  const b = await googleSignIn('google-sub-2', 'stranger@gmail.com');
+  await call('GET', '/api/auth/state', null, { as: b.idToken });
+  rq = await call('GET', '/api/users/requests');
+  const r2 = rq.body.requests.find((r) => r.email === 'stranger@gmail.com');
+  assert.ok(r2);
+  const rj = await call('DELETE', `/api/users/requests/${r2.id}`);
+  assert.equal(rj.status, 200);
+  assert.ok(!rj.body.requests.some((r) => r.id === r2.id));
+  const lookup = await fetch(`http://${AUTH}/identitytoolkit.googleapis.com/v1/accounts:lookup?key=fake`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: b.idToken }) });
+  assert.notEqual(lookup.status, 200);
+});
+
+test('관리자가 이미 Firebase 계정이 있는 이메일(승인 전 Google 로그인)을 사용자로 추가하면 그 계정을 등록한다', async () => {
+  const g = await googleSignIn('google-sub-3', 'pre.google@gmail.com', '먼저 로그인');
+  await call('GET', '/api/auth/state', null, { as: g.idToken });
+  const c = await call('POST', '/api/users', { email: 'pre.google@gmail.com', name: '등록됨', password: 'pass12345', role: 'user' });
+  assert.equal(c.status, 200, JSON.stringify(c.body));
+  assert.equal((await call('GET', '/api/users/requests')).body.requests.filter((r) => r.email === 'pre.google@gmail.com').length, 0);
+  const g2 = await googleSignIn('google-sub-3', 'pre.google@gmail.com');
+  assert.equal((await call('GET', '/api/auth/state', null, { as: g2.idToken })).body.user?.role, 'user');
+  const pw = await signIn('pre.google@gmail.com', 'pass12345');
+  assert.equal((await call('GET', '/api/auth/state', null, { as: pw })).body.user?.email, 'pre.google@gmail.com');
+  assert.equal((await call('POST', '/api/users', { email: 'pre.google@gmail.com', name: 'x', password: 'pass12345' })).status, 400);
+});

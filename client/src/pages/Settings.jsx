@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useStore, useRoute, setQuery } from '../store.jsx';
 import { api } from '../api.js';
-import { changePassword, uploadTo, storageUrl } from '../firebase.js';
+import { changePassword, uploadTo, storageUrl, linkGoogle, signInProviders } from '../firebase.js';
 import { ENTITIES, titleOf, fmtDateTime, download, kstToday, OPT } from '../util.js';
 import { PageHead, Tabs, Badge, Empty, DemoBadge, Modal } from '../components/ui.jsx';
 import RecordList from '../components/RecordList.jsx';
@@ -78,15 +78,39 @@ function Users() {
   const store = useStore();
   const [users, setUsers] = useState([]);
   const [form, setForm] = useState(null);
-  const load = () => api.get('/api/users').then((r) => setUsers(r.users)).catch((e) => store.toast(e.message, 'error'));
+  const [reqs, setReqs] = useState([]);
+  const [reqRole, setReqRole] = useState({});
+  const load = () => {
+    api.get('/api/users').then((r) => setUsers(r.users)).catch((e) => store.toast(e.message, 'error'));
+    api.get('/api/users/requests').then((r) => setReqs(r.requests)).catch(() => {});
+  };
   useEffect(() => { load(); }, []); // eslint-disable-line
+  async function approve(r) {
+    try { const x = await api.post(`/api/users/requests/${r.id}/approve`, { role: reqRole[r.id] || 'user' }); setUsers(x.users); setReqs(x.requests); store.reload(); store.toast(`${r.email} 사용을 승인했습니다.`); } catch (e) { store.toast(e.message, 'error'); }
+  }
+  async function reject(r) {
+    if (!(await store.confirm(`${r.email}의 가입 요청을 거절할까요?\n이 Google 계정의 로그인 정보도 Firebase에서 삭제됩니다.`, { ok: '거절' }))) return;
+    try { const x = await api.del(`/api/users/requests/${r.id}`); setReqs(x.requests); store.toast('거절했습니다.'); } catch (e) { store.toast(e.message, 'error'); }
+  }
   const ROLE = { admin: '관리자', user: '일반 사용자', viewer: '조회 전용' };
   async function patch(id, data) { try { const r = await api.patch(`/api/users/${id}`, data); setUsers(r.users); store.reload(); store.toast('변경되었습니다.'); } catch (e) { store.toast(e.message, 'error'); } }
   async function create() { try { const r = await api.post('/api/users', form); setUsers(r.users); setForm(null); store.reload(); store.toast('사용자가 추가되었습니다.'); } catch (e) { store.toast(e.message, 'error'); } }
   return (
     <div>
       <div className="notice info mb-16">관리자: 전체 기능 + 환경설정·사용자·백업·예시 데이터 관리 / 일반 사용자: 자료 등록·수정·삭제 / 조회 전용: 열람만 가능</div>
+      {reqs.length > 0 && (
+        <div className="card card-b mb-16">
+          <h3>Google 로그인 가입 요청 <Badge cls="orange">{reqs.length}</Badge></h3>
+          <p className="small muted">등록되지 않은 Google 계정으로 로그인을 시도한 사용자입니다. 승인하기 전에는 어떤 자료도 볼 수 없습니다.</p>
+          <table className="tbl compact"><thead><tr><th>이메일</th><th>이름</th><th className="hide-sm">요청 일시</th><th>권한</th><th /></tr></thead>
+            <tbody>{reqs.map((r) => (
+              <tr key={r.id}><td>{r.email}</td><td>{r.name}</td><td className="hide-sm small">{fmtDateTime(r.requestedAt)}</td>
+                <td><select className="input sm" style={{ width: 'auto' }} value={reqRole[r.id] || 'user'} onChange={(e) => setReqRole({ ...reqRole, [r.id]: e.target.value })}>{Object.entries(ROLE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
+                <td className="nowrap"><button className="btn xs primary" onClick={() => approve(r)}>승인</button> <button className="btn xs danger" onClick={() => reject(r)}>거절</button></td></tr>))}</tbody></table>
+        </div>
+      )}
       <button className="btn primary mb-16" onClick={() => setForm({ email: '', name: '', password: '', role: 'user' })}>+ 사용자 추가</button>
+      <div className="help mb-16">Gmail 주소로 등록한 사용자는 같은 주소의 Google 계정으로도 로그인할 수 있습니다. 회사 도메인 등 다른 주소는 비밀번호로 로그인한 뒤 '내 계정'에서 Google 계정을 연결하세요.</div>
       <table className="tbl"><thead><tr><th>이메일(로그인 ID)</th><th>이름</th><th>권한</th><th>상태</th><th className="hide-sm">최근 로그인</th><th /></tr></thead>
         <tbody>{users.map((u) => (
           <tr key={u.id}><td>{u.username}</td><td>{u.name}</td>
@@ -176,7 +200,8 @@ function Integrations() {
   const feeds = store.list('source').filter((s) => s.data.method === 'RSS/Atom 자동' && s.data.feedUrl);
   const [health, setHealth] = useState(null);
   const [rules, setRules] = useState(null);
-  useEffect(() => { api.get('/api/health').then(setHealth).catch((e) => setHealth({ error: e.message })); }, []);
+  const [authSt, setAuthSt] = useState(null);
+  useEffect(() => { api.get('/api/health').then(setHealth).catch((e) => setHealth({ error: e.message })); api.get('/api/auth/state').then(setAuthSt).catch(() => {}); }, []);
   async function deployRules() {
     try { setRules({ busy: true }); setRules(await api.post('/api/admin/deploy-rules')); } catch (e) { setRules({ error: e.message }); }
   }
@@ -191,6 +216,7 @@ function Integrations() {
         {health && !health.error && <table className="tbl mt-8"><tbody>
           <tr><td>프로젝트</td><td>{health.firebase.projectId || '-'}{health.firebase.emulator ? ' (로컬 에뮬레이터)' : ''}</td></tr>
           <tr><td>Cloud Firestore (업무 데이터)</td><td>{ok(health.checks.firestore)}</td></tr>
+          <tr><td>Google 로그인</td><td>{!authSt ? '확인 중' : authSt.googleSignIn ? <Badge cls="green">사용 중</Badge> : <><Badge cls="gray">꺼짐</Badge> <span className="small muted">Firebase 콘솔 → Authentication → 로그인 방법 → Google → 사용 설정</span></>}</td></tr>
           <tr><td>Storage (첨부파일·백업)</td><td>{ok(health.checks.storage)} <span className="small muted">{health.firebase.bucket}</span></td></tr>
           <tr><td>Authentication (로그인)</td><td>{health.firebase.webConfigComplete ? <Badge cls="green">웹 설정 확인</Badge> : <Badge cls="red">웹 설정 누락</Badge>}</td></tr>
           <tr><td>정기 작업 (Vercel Cron)</td><td>{health.cron.secretConfigured ? <Badge cls="green">CRON_SECRET 설정됨 · 매일 06:10(KST)</Badge> : <Badge cls="orange">CRON_SECRET 미설정 — Vercel Cron 요청만 하루 1회 허용</Badge>}</td></tr>
@@ -219,16 +245,33 @@ function Integrations() {
 function Account() {
   const store = useStore();
   const [f, setF] = useState({ current: '', next: '', confirm: '' });
+  const [providers, setProviders] = useState(signInProviders());
+  const [google, setGoogle] = useState(false);
+  useEffect(() => { api.get('/api/auth/state').then((r) => setGoogle(!!r.googleSignIn)).catch(() => {}); }, []);
+  const hasPassword = providers.includes('password');
+  const hasGoogle = providers.includes('google.com');
   async function save() {
     if (f.next !== f.confirm) return store.toast('새 비밀번호 확인이 일치하지 않습니다.', 'error');
     if (!/[A-Za-z]/.test(f.next) || !/[0-9]/.test(f.next) || f.next.length < 8) return store.toast('비밀번호는 영문과 숫자를 포함해 8자 이상이어야 합니다.', 'error');
     try { await changePassword(f.current, f.next); setF({ current: '', next: '', confirm: '' }); store.toast('비밀번호가 변경되었습니다.'); } catch (e) { store.toast(e.message, 'error'); }
   }
+  async function link() {
+    try { await linkGoogle(); setProviders(signInProviders()); store.toast('Google 계정이 연결되었습니다. 이제 Google로도 로그인할 수 있습니다.'); } catch (e) { store.toast(e.message, 'error'); }
+  }
   return (
     <div style={{ maxWidth: 420 }}>
       <p>{store.user.name} ({store.user.username}) · {store.user.role === 'admin' ? '관리자' : store.user.role === 'viewer' ? '조회 전용' : '일반 사용자'}</p>
-      {[['current', '현재 비밀번호'], ['next', '새 비밀번호 (영문+숫자 8자 이상)'], ['confirm', '새 비밀번호 확인']].map(([k, l]) => <div key={k} className="mb-16"><label className="label">{l}</label><input type="password" className="input" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} autoComplete={k === 'current' ? 'current-password' : 'new-password'} /></div>)}
-      <button className="btn primary" onClick={save}>비밀번호 변경</button>
+      <h3>로그인 방법</h3>
+      <div className="row mb-16" style={{ gap: 6 }}>
+        {hasPassword && <Badge cls="blue">이메일·비밀번호</Badge>}
+        {hasGoogle && <Badge cls="green">Google 계정</Badge>}
+        {google && !hasGoogle && <button className="btn sm" onClick={link}>Google 계정 연결</button>}
+      </div>
+      {hasPassword ? <>
+        <h3>비밀번호 변경</h3>
+        {[['current', '현재 비밀번호'], ['next', '새 비밀번호 (영문+숫자 8자 이상)'], ['confirm', '새 비밀번호 확인']].map(([k, l]) => <div key={k} className="mb-16"><label className="label">{l}</label><input type="password" className="input" value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} autoComplete={k === 'current' ? 'current-password' : 'new-password'} /></div>)}
+        <button className="btn primary" onClick={save}>비밀번호 변경</button>
+      </> : <p className="small muted">Google 계정으로만 로그인하는 사용자입니다. 비밀번호 로그인이 필요하면 관리자에게 '비밀번호 초기화'를 요청하세요.</p>}
     </div>
   );
 }

@@ -24,7 +24,8 @@ export async function authenticate(req) {
     return null;
   }
   const u = cachedUsers().find((x) => x.uid === decoded.uid);
-  if (!u || u.active === false) return { blocked: true, uid: decoded.uid, email: decoded.email };
+  if (!u) return { blocked: true, unregistered: true, uid: decoded.uid, email: decoded.email || null, name: decoded.name || null, provider: decoded.firebase?.sign_in_provider || null, emailVerified: !!decoded.email_verified };
+  if (u.active === false) return { blocked: true, uid: decoded.uid, email: decoded.email };
   return { ...publicUser(u), uid: u.uid };
 }
 
@@ -56,10 +57,10 @@ export async function setupFirstAdmin({ email, name, password }) {
   });
   let user;
   try {
-    try { user = await fauth().createUser({ email, password, displayName: name || email }); } catch (e) {
+    try { user = await fauth().createUser({ email, password, displayName: name || email, emailVerified: true }); } catch (e) {
       if (e.code !== 'auth/email-already-exists') throw e;
       user = await fauth().getUserByEmail(email);
-      await fauth().updateUser(user.uid, { password, displayName: name || email, disabled: false });
+      await fauth().updateUser(user.uid, { password, displayName: name || email, disabled: false, emailVerified: true });
     }
     await fdb().doc(`users/${user.uid}`).set({ email, name: name || email, role: 'admin', active: true, createdAt: now() });
     await setClaims(user.uid, 'admin', true);
@@ -80,13 +81,57 @@ export async function createUser({ email, name, password, role = 'user' }) {
   if (!EMAIL_RE.test(email || '')) { const e = new Error('올바른 이메일 주소를 입력하세요.'); e.status = 400; throw e; }
   if (!ROLES.includes(role)) { const e = new Error('권한 값 오류'); e.status = 400; throw e; }
   const pe = checkPasswordPolicy(password); if (pe) { const e = new Error(pe); e.status = 400; throw e; }
+  // 관리자가 등록하는 이메일은 확인된 것으로 표시한다(emailVerified). 그래야 같은 Gmail 주소로 Google 로그인 시
+  // Firebase가 비밀번호를 지우지 않고 Google 로그인을 같은 계정(uid)에 연결한다.
   let user;
-  try { user = await fauth().createUser({ email, password, displayName: name || email }); } catch (e) {
-    const err = new Error(e.code === 'auth/email-already-exists' ? '이미 등록된 이메일입니다.' : `사용자 생성 실패: ${e.message}`); err.status = 400; throw err;
+  try { user = await fauth().createUser({ email, password, displayName: name || email, emailVerified: true }); } catch (e) {
+    if (e.code !== 'auth/email-already-exists') { const err = new Error(`사용자 생성 실패: ${e.message}`); err.status = 400; throw err; }
+    // Firebase 계정은 있지만 이 시스템 사용자로 등록되지 않은 경우(예: 승인 전 Google 로그인) → 그 계정을 등록한다.
+    user = await fauth().getUserByEmail(email);
+    if (cachedUsers().some((x) => x.uid === user.uid)) { const err = new Error('이미 등록된 이메일입니다.'); err.status = 400; throw err; }
+    await fauth().updateUser(user.uid, { password, displayName: user.displayName || name || email, disabled: false, emailVerified: true });
   }
-  await fdb().doc(`users/${user.uid}`).set({ email, name: name || email, role, active: true, createdAt: now() });
+  await fdb().doc(`users/${user.uid}`).set({ email, name: name || user.displayName || email, role, active: true, createdAt: now() });
+  await fdb().doc(`signup_requests/${user.uid}`).delete().catch(() => {});
   await setClaims(user.uid, role, true);
   await bumpState('usersRev');
+}
+
+// ───────── Google 로그인 가입 요청 (관리자 승인 후 사용) ─────────
+// 등록되지 않은 Google 계정으로 로그인하면 요청만 기록하고 접근은 차단한다. 승인 전에는 어떤 데이터도 볼 수 없다.
+export async function recordSignupRequest(b) {
+  if (!b?.unregistered || b.provider !== 'google.com' || !b.emailVerified || !b.email) return false;
+  const ref = fdb().doc(`signup_requests/${b.uid}`);
+  const snap = await ref.get();
+  if (!snap.exists) {
+    const pending = await fdb().collection('signup_requests').count().get().then((c) => c.data().count).catch(() => 0);
+    if (pending >= 100) return false; // 과도한 요청 누적 방지
+  }
+  await ref.set({ email: b.email, name: String(b.name || b.email).slice(0, 60), provider: b.provider, requestedAt: snap.exists ? snap.data().requestedAt : now(), lastTriedAt: now() }, { merge: true });
+  return true;
+}
+export async function listSignupRequests() {
+  const qs = await fdb().collection('signup_requests').get();
+  return qs.docs.map((d) => ({ id: d.id, ...d.data() })).filter((r) => !cachedUsers().some((u) => u.uid === r.id)).sort((a, b) => String(b.requestedAt).localeCompare(String(a.requestedAt)));
+}
+export async function approveSignupRequest(uid, role = 'user') {
+  if (!ROLES.includes(role)) { const e = new Error('권한 값 오류'); e.status = 400; throw e; }
+  const ref = fdb().doc(`signup_requests/${uid}`);
+  const snap = await ref.get();
+  if (!snap.exists) { const e = new Error('가입 요청이 없습니다.'); e.status = 404; throw e; }
+  const fu = await fauth().getUser(uid).catch(() => null);
+  if (!fu) { await ref.delete(); const e = new Error('해당 Google 계정이 더 이상 존재하지 않습니다.'); e.status = 404; throw e; }
+  const r = snap.data();
+  await fdb().doc(`users/${uid}`).set({ email: fu.email || r.email, name: r.name || fu.displayName || fu.email, role, active: true, createdAt: now() });
+  if (fu.disabled) await fauth().updateUser(uid, { disabled: false });
+  await setClaims(uid, role, true);
+  await ref.delete();
+  await bumpState('usersRev');
+}
+export async function rejectSignupRequest(uid) {
+  await fdb().doc(`signup_requests/${uid}`).delete();
+  // 시스템 사용자로 등록되지 않은 Firebase 계정만 삭제한다(등록된 사용자는 건드리지 않음).
+  if (!cachedUsers().some((u) => u.uid === uid)) await fauth().deleteUser(uid).catch(() => {});
 }
 
 export async function updateUser(uid, { name, role, active, password }, actor) {
@@ -116,28 +161,48 @@ export async function touchLogin(uid) {
   await fdb().doc(`users/${uid}`).set({ lastLogin: now() }, { merge: true }).catch(() => {});
 }
 
-// Firebase Authentication의 '이메일/비밀번호' 로그인 방법이 꺼져 있으면 서버(서비스 계정)가 켠다.
-// 이 시스템의 유일한 로그인 방식이므로 필요 시 자동 설정하며, 인스턴스당 한 번만 확인한다.
-let emailSignIn = null;
-export function ensureEmailSignIn() {
-  if (process.env.FIREBASE_AUTH_EMULATOR_HOST) return Promise.resolve({ ok: true, emulator: true });
-  if (emailSignIn) return emailSignIn;
-  emailSignIn = (async () => {
+// Firebase Authentication 설정 확인 (서비스 계정 권한으로 Identity Toolkit 관리 API 호출)
+// - '이메일/비밀번호' 로그인이 꺼져 있으면 켠다.
+// - Vercel 운영 도메인(VERCEL_PROJECT_PRODUCTION_URL)이 승인된 도메인 목록에 없으면 추가한다(Google 팝업 로그인에 필요).
+// - Google 로그인 사용 여부는 확인만 한다. Google 제공업체는 OAuth 클라이언트가 필요해 Firebase 콘솔에서 켜야 한다.
+// 결과는 인스턴스당 캐시하며, Google이 꺼져 있으면 5분마다 다시 확인한다(콘솔에서 켠 뒤 재배포 없이 반영).
+let authCfg = null;
+let authCfgAt = 0;
+function productionDomains() {
+  return [process.env.VERCEL_PROJECT_PRODUCTION_URL].filter(Boolean).map((d) => String(d).replace(/^https?:\/\//, '').replace(/\/.*$/, '').toLowerCase());
+}
+export function ensureAuthConfig() {
+  if (process.env.FIREBASE_AUTH_EMULATOR_HOST) return Promise.resolve({ ok: true, emulator: true, google: true });
+  if (authCfg && (Date.now() - authCfgAt < 5 * 60 * 1000 || authCfg.__final)) return authCfg;
+  authCfgAt = Date.now();
+  authCfg = (async () => {
     const app = fbApp();
     const projectId = app.options.projectId;
     const { access_token: token } = await app.options.credential.getAccessToken();
+    const H = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
     const url = `https://identitytoolkit.googleapis.com/admin/v2/projects/${projectId}/config`;
-    const cur = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    const cur = await fetch(url, { headers: H });
     const cj = await cur.json().catch(() => ({}));
     if (!cur.ok) throw new Error(`인증 설정 조회 실패 (HTTP ${cur.status}) ${cj.error?.message || ''}`);
-    if (cj.signIn?.email?.enabled && cj.signIn.email.passwordRequired !== false) return { ok: true, changed: false };
-    const up = await fetch(`${url}?updateMask=signIn.email.enabled,signIn.email.passwordRequired`, {
-      method: 'PATCH', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ signIn: { email: { enabled: true, passwordRequired: true } } }),
-    });
-    const uj = await up.json().catch(() => ({}));
-    if (!up.ok) throw new Error(`이메일/비밀번호 로그인 사용 설정 실패 (HTTP ${up.status}) ${uj.error?.message || ''}`);
-    return { ok: true, changed: true };
-  })().catch((e) => { emailSignIn = null; return { ok: false, error: e.message }; });
-  return emailSignIn;
+    const out = { ok: true, changed: [] };
+    const mask = []; const body = {};
+    if (!(cj.signIn?.email?.enabled && cj.signIn.email.passwordRequired !== false)) { mask.push('signIn.email.enabled', 'signIn.email.passwordRequired'); body.signIn = { email: { enabled: true, passwordRequired: true } }; out.changed.push('email'); }
+    const domains = cj.authorizedDomains || [];
+    const missing = productionDomains().filter((d) => !domains.includes(d));
+    if (missing.length) { mask.push('authorizedDomains'); body.authorizedDomains = [...domains, ...missing]; out.changed.push(`authorizedDomains:${missing.join(',')}`); }
+    if (mask.length) {
+      const up = await fetch(`${url}?updateMask=${mask.join(',')}`, { method: 'PATCH', headers: H, body: JSON.stringify(body) });
+      const uj = await up.json().catch(() => ({}));
+      if (!up.ok) throw new Error(`로그인 설정 변경 실패 (HTTP ${up.status}) ${uj.error?.message || ''}`);
+    }
+    out.authorizedDomains = [...domains, ...missing];
+    const g = await fetch(`https://identitytoolkit.googleapis.com/admin/v2/projects/${projectId}/defaultSupportedIdpConfigs/google.com`, { headers: H });
+    const gj = await g.json().catch(() => ({}));
+    out.google = g.ok && !!gj.enabled;
+    if (!out.google) out.googleNote = 'Firebase 콘솔 → Authentication → 로그인 방법에서 Google을 사용 설정하세요.';
+    return out;
+  })().then((r) => { if (r.google) authCfg.__final = true; return r; })
+    .catch((e) => { authCfg = null; return { ok: false, google: false, error: e.message }; });
+  return authCfg;
 }
+export const ensureEmailSignIn = ensureAuthConfig;

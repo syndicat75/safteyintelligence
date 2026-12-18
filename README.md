@@ -13,7 +13,7 @@
 | 화면 | React 19 + Vite (정적 파일, `dist/`) |
 | 서버 API | Express 5 → Vercel 서버리스 함수 `api/index.js` (`/api/*`) |
 | 데이터 | Firebase **Cloud Firestore** (서버에서 Admin SDK로만 접근) |
-| 로그인 | Firebase **Authentication** (이메일/비밀번호, ID 토큰을 `Authorization: Bearer` 로 전달) |
+| 로그인 | Firebase **Authentication** (이메일/비밀번호 + Google 로그인, ID 토큰을 `Authorization: Bearer` 로 전달) |
 | 첨부파일·백업 | Firebase **Storage** (브라우저가 서버 발급 경로로 직접 업로드, 다운로드는 15분 유효 서명 URL) |
 | 정기 작업 | **Vercel Cron** — 매일 06:10(KST) `/api/cron/daily` (RSS 수집 + 알림 점검) |
 | AI 분석 | **Google Gemini API** (서버에서만 호출, Gemini 키가 없고 OpenAI 키만 있으면 OpenAI 사용) |
@@ -39,7 +39,11 @@
 
 ## Firebase 프로젝트 준비 (콘솔에서 1회)
 
-1. Authentication → 로그인 방법 → **이메일/비밀번호** 사용 설정
+1. Authentication → 로그인 방법 → **이메일/비밀번호** 사용 설정 (꺼져 있으면 서버가 자동으로 켭니다)
+   - Google 로그인을 쓰려면 같은 화면에서 **Google** → 사용 설정 → 프로젝트 지원 이메일 선택 → 저장.
+     (Google 제공업체는 OAuth 클라이언트가 필요해 서버가 자동으로 켤 수 없습니다. 켜면 5분 이내에 로그인 화면에 버튼이 나타납니다.)
+   - Vercel 운영 도메인(`VERCEL_PROJECT_PRODUCTION_URL`, Vercel 시스템 환경변수)은 서버가 Authentication → 설정 → **승인된 도메인**에 자동 추가합니다.
+     별도 도메인을 연결했다면 그 도메인을 직접 추가하세요.
 2. Firestore Database 생성 (네이티브 모드)
 3. Storage 버킷 생성 (요금제에 따라 Blaze 필요할 수 있음)
 4. 보안 규칙: 최초 관리자 설정 시 서버가 자동 배포합니다. 실패하면 환경설정 → 외부 연동 상태 → '보안 규칙 다시 배포'
@@ -71,6 +75,10 @@ npm test
 - 권한: 관리자(전체+환경설정·사용자·백업) / 일반 사용자(등록·수정·삭제) / 조회 전용(열람만). 권한은 Firestore `users` 문서와 Auth 커스텀 클레임에 함께 저장됩니다.
 - Storage: `files/{자료ID}/{파일ID}` 경로에만 일반 사용자 이상이 새로 업로드(50MB 이하, 덮어쓰기·삭제 불가). `backups/` 는 관리자 전용.
 - 사용 중지된 사용자는 Auth 계정 비활성 + 토큰 폐기 + 서버 차단.
+- Google 로그인: 등록되지 않은 Google 계정은 로그인해도 아무 자료에 접근할 수 없고 '가입 요청'만 남습니다.
+  관리자가 환경설정 → 사용자·권한에서 권한을 골라 승인해야 사용할 수 있으며, 거절하면 해당 Firebase 계정이 삭제됩니다.
+  관리자가 Gmail 주소로 추가한 사용자는 같은 Google 계정으로 바로 로그인할 수 있고(같은 계정으로 연결),
+  그 밖의 주소는 비밀번호로 로그인한 뒤 환경설정 → 내 계정 → 'Google 계정 연결'로 연결합니다.
 - API 키·서비스 계정 키는 서버에서만 사용하며 브라우저로 전달되지 않습니다.
 
 ## 제한사항 (실제 동작 범위)

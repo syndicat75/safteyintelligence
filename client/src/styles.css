@@ -433,3 +433,6 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .md a.cite { font-size: 0.88em; white-space: nowrap; text-decoration: none; }
 .md a.cite:hover { text-decoration: underline; }
 .field-block .v.md-v { white-space: normal; line-height: 1.65; }
+.auth-or { display: flex; align-items: center; gap: 10px; margin: 14px 0; color: var(--text-3); font-size: 12px; }
+.auth-or::before, .auth-or::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.google-btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; font-weight: 600; }

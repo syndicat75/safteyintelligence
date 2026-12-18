@@ -10,7 +10,7 @@ import {
   sync, withUow, commit, allocId, stateStamp, changesSince, cachedUsers, publicUser, bumpState, newEpoch,
 } from './store.js';
 import { fdb, fbucket, frules, firebaseStatus } from './firebase.js';
-import { authenticate, requireAuth, requireEditor, requireAdmin, setupFirstAdmin, isSetupDone, createUser, updateUser, touchLogin, ensureEmailSignIn } from './users.js';
+import { authenticate, requireAuth, requireEditor, requireAdmin, setupFirstAdmin, isSetupDone, createUser, updateUser, touchLogin, ensureAuthConfig, recordSignupRequest, listSignupRequests, approveSignupRequest, rejectSignupRequest } from './users.js';
 import { ENTITIES, RECORD_TYPES, titleOf, DEFAULT_TAXONOMY } from '../shared/schema.js';
 import { exportRecords, parseImport, templateFor } from './xlsx.js';
 import { collectSource, collectStatusAll, collectLogs, runNotifier, runCollector } from './jobs.js';
@@ -109,12 +109,22 @@ app.get('/api/cron/daily', wrap(async (req, res) => {
 // ───────── 인증 ─────────
 app.get('/api/auth/state', wrap(async (req, res) => {
   const done = await isSetupDone();
-  const signIn = await ensureEmailSignIn();
+  const signIn = await ensureAuthConfig();
+  let blocked = null;
+  if (req.blocked) {
+    const b = req.blocked;
+    if (b.unregistered) {
+      const requested = await recordSignupRequest(b).catch(() => false);
+      blocked = requested
+        ? `등록되지 않은 계정입니다 (${b.email}). 관리자에게 사용 승인을 요청했습니다. 승인 후 다시 로그인하세요.`
+        : `등록되지 않은 계정입니다${b.email ? ` (${b.email})` : ''}. 관리자에게 사용자 등록을 요청하세요.`;
+    } else blocked = '사용이 중지된 계정입니다. 관리자에게 문의하세요.';
+  }
   if (req.user) {
     const me = cachedUsers().find((x) => x.uid === req.user.uid);
     if (!me?.lastLogin || Date.now() - new Date(me.lastLogin).getTime() > 10 * 60 * 1000) touchLogin(req.user.uid);
   }
-  res.json({ needsSetup: !done, signInError: signIn.ok ? null : signIn.error, user: req.user || null, blocked: req.blocked ? '사용이 중지되었거나 등록되지 않은 계정입니다. 관리자에게 문의하세요.' : null });
+  res.json({ needsSetup: !done, signInError: signIn.ok ? null : signIn.error, googleSignIn: !!signIn.google, user: req.user || null, blocked });
 }));
 app.post('/api/auth/setup', wrap(async (req, res) => {
   const { email, name, password, withDemo } = req.body || {};
@@ -124,7 +134,7 @@ app.post('/api/auth/setup', wrap(async (req, res) => {
   if (withDemo) await seedDemo(uid);
   await commit();
   const rules = await deployRules().catch((e) => ({ error: e.message }));
-  const signIn = await ensureEmailSignIn();
+  const signIn = await ensureAuthConfig();
   res.json({ ok: true, rules, signIn });
 }));
 
@@ -496,6 +506,16 @@ app.post('/api/users', requireAdmin, wrap(async (req, res) => {
   await sync();
   res.json({ users: cachedUsers().map(publicUser) });
 }));
+app.get('/api/users/requests', requireAdmin, wrap(async (req, res) => res.json({ requests: await listSignupRequests() })));
+app.post('/api/users/requests/:id/approve', requireAdmin, wrap(async (req, res) => {
+  await approveSignupRequest(String(req.params.id), String(req.body?.role || 'user'));
+  await sync();
+  res.json({ users: cachedUsers().map(publicUser), requests: await listSignupRequests() });
+}));
+app.delete('/api/users/requests/:id', requireAdmin, wrap(async (req, res) => {
+  await rejectSignupRequest(String(req.params.id));
+  res.json({ requests: await listSignupRequests() });
+}));
 app.patch('/api/users/:id', requireAdmin, wrap(async (req, res) => {
   await updateUser(String(req.params.id), req.body || {}, req.user);
   await sync();
@@ -571,7 +591,7 @@ async function deployRules() {
 }
 app.post('/api/admin/deploy-rules', requireAdmin, wrap(async (req, res) => { res.json(await deployRules()); }));
 app.get('/api/admin/diagnostics', requireAdmin, wrap(async (req, res) => {
-  const signIn = await ensureEmailSignIn();
+  const signIn = await ensureAuthConfig();
   const c = adminCredentials();
   const known = new Set(Object.values(envReport()).flat());
   // 인식하지 못한 관련 환경변수 "이름"(값 제외): 다른 이름으로 등록된 키를 찾기 위함

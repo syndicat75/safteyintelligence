@@ -269,6 +269,6 @@ export default function App() {
   const logout = async () => { await fbLogout().catch(() => {}); setAuth((a) => ({ ...a, user: null })); };
   if (!auth) return <div className="auth-wrap"><Spinner /></div>;
   if (auth.error) return <div className="auth-wrap"><div className="auth-card"><b>서버에 연결할 수 없습니다.</b><p className="small">{auth.error}</p><button className="btn primary" onClick={() => location.reload()}>다시 시도</button></div></div>;
-  if (auth.needsSetup || !auth.user) return <AuthPage needsSetup={auth.needsSetup} blocked={auth.blocked} signInError={auth.signInError} onDone={check} />;
-  return <StoreProvider key={auth.user.id} onUnauthorized={() => setAuth({ needsSetup: false, user: null })}><Shell onLogout={logout} /></StoreProvider>;
+  if (auth.needsSetup || !auth.user) return <AuthPage needsSetup={auth.needsSetup} blocked={auth.blocked} signInError={auth.signInError} googleSignIn={auth.googleSignIn} onDone={check} />;
+  return <StoreProvider key={auth.user.id} onUnauthorized={() => setAuth((a) => ({ ...a, needsSetup: false, user: null }))}><Shell onLogout={logout} /></StoreProvider>;
 }

@@ -4,6 +4,7 @@ import { initializeApp } from 'firebase/app';
 import {
   getAuth, connectAuthEmulator, onAuthStateChanged, signInWithEmailAndPassword, signOut,
   EmailAuthProvider, reauthenticateWithCredential, updatePassword, browserLocalPersistence, setPersistence,
+  GoogleAuthProvider, signInWithPopup, linkWithPopup,
 } from 'firebase/auth';
 import { getStorage, connectStorageEmulator, ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
 
@@ -43,10 +44,18 @@ const AUTH_ERR = {
   'auth/user-disabled': '사용이 중지된 계정입니다. 관리자에게 문의하세요.',
   'auth/too-many-requests': '로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요.',
   'auth/network-request-failed': '네트워크 오류로 로그인 서버에 연결하지 못했습니다.',
-  'auth/operation-not-allowed': 'Firebase 콘솔에서 이메일/비밀번호 로그인이 사용 설정되지 않았습니다.',
+  'auth/operation-not-allowed': 'Firebase 콘솔에서 해당 로그인 방법(이메일/비밀번호 또는 Google)이 사용 설정되지 않았습니다.',
   'auth/configuration-not-found': 'Firebase 콘솔에서 Authentication(이메일/비밀번호)이 아직 설정되지 않았습니다.',
   'auth/weak-password': '비밀번호가 너무 약합니다.',
   'auth/requires-recent-login': '보안을 위해 다시 로그인한 뒤 시도하세요.',
+  'auth/internal-error': '로그인 처리 중 오류가 발생했습니다. 네트워크 연결과 브라우저 설정(팝업 허용·쿠키 차단 여부)을 확인한 뒤 다시 시도하세요.',
+  'auth/popup-closed-by-user': 'Google 로그인 창이 닫혀 로그인이 취소되었습니다.',
+  'auth/cancelled-popup-request': 'Google 로그인이 취소되었습니다.',
+  'auth/popup-blocked': '브라우저가 Google 로그인 팝업을 차단했습니다. 이 사이트의 팝업을 허용한 뒤 다시 시도하세요.',
+  'auth/unauthorized-domain': '이 사이트 주소가 Firebase 승인된 도메인에 없습니다. Firebase 콘솔 → Authentication → 설정 → 승인된 도메인에 추가하세요.',
+  'auth/account-exists-with-different-credential': '이 이메일은 비밀번호 로그인 계정으로 이미 등록되어 있습니다. 비밀번호로 로그인한 뒤 환경설정 → 내 계정에서 \'Google 계정 연결\'을 누르세요.',
+  'auth/credential-already-in-use': '이 Google 계정은 이미 다른 사용자에게 연결되어 있습니다.',
+  'auth/provider-already-linked': '이미 Google 계정이 연결되어 있습니다.',
 };
 export const authMessage = (e) => AUTH_ERR[e?.code] || e?.message || '로그인 처리 중 오류가 발생했습니다.';
 
@@ -54,6 +63,16 @@ export async function login(email, password) {
   try { await signInWithEmailAndPassword(fb.auth, email, password); } catch (e) { throw new Error(authMessage(e)); }
 }
 export const logout = () => signOut(fb.auth);
+
+const googleProvider = () => { const p = new GoogleAuthProvider(); p.setCustomParameters({ prompt: 'select_account' }); return p; };
+export async function loginWithGoogle() {
+  try { await signInWithPopup(fb.auth, googleProvider()); } catch (e) { throw new Error(authMessage(e)); }
+}
+// 현재(비밀번호로 로그인한) 계정에 Google 로그인을 연결한다. 연결 후에는 두 방법 모두로 로그인할 수 있다.
+export async function linkGoogle() {
+  try { await linkWithPopup(fb.auth.currentUser, googleProvider()); } catch (e) { throw new Error(authMessage(e)); }
+}
+export const signInProviders = () => (fb?.auth.currentUser?.providerData || []).map((p) => p.providerId);
 
 export async function changePassword(current, next) {
   const u = fb.auth.currentUser;
