@@ -105,7 +105,8 @@ async function generateWith(model, system, userText, started, json = false) {
 }
 // opts.allow(modelId): 허용 모델만 사용(자동 분석은 무료 등급 Flash 계열만, 유료·Pro 모델로 자동 전환 금지)
 async function runGemini(system, userText, opts = {}) {
-  const started = Date.now();
+  // opts.budgetMs: 이 요청에 쓸 수 있는 최대 시간(호출한 함수의 남은 실행 시간 안으로 제한)
+  const started = Date.now() - (opts.budgetMs ? Math.max(0, AI_BUDGET_MS - opts.budgetMs) : 0);
   const allow = opts.allow || (() => true);
   let primary = await geminiModel();
   if (!allow(primary)) {
@@ -218,9 +219,9 @@ export async function recordAiUsage({ ok, kind = 'manual', model = '', quota = f
     });
   } catch (e) { console.error('ai usage record failed', e.message); }
 }
-export async function runGeminiJson(system, userText, { allow } = {}) {
+export async function runGeminiJson(system, userText, { allow, budgetMs } = {}) {
   if (provider() !== 'gemini') { const e = new Error('자동 분석은 Gemini API(GEMINI_API_KEY)만 사용합니다.'); e.status = 503; throw e; }
-  return runGemini(system, userText, { allow, json: true });
+  return runGemini(system, userText, { allow, json: true, budgetMs });
 }
 
 export function recordToText(rec, max = 6000) {

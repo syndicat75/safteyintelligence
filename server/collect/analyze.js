@@ -69,13 +69,13 @@ function parseJson(text) {
 }
 const oneOf = (v, opts, d) => (opts.includes(v) ? v : d);
 
-export async function analyzeInbox(rec) {
+export async function analyzeInbox(rec, { budgetMs } = {}) {
   const settings = getSettings();
   const body = (await getBody(rec.id)) || rec.data.summary || '';
   const src = rec.data.sourceId ? getRecord(rec.data.sourceId) : null;
   const isIncident = rec.data.category === '재해사례';
   const user = `다음 공개 자료를 분석해 JSON으로 답하세요.\n형식:\n${SCHEMA}\n${isIncident ? INCIDENT_SCHEMA : '"incident"는 null로 두세요.'}\n\n<원문>\n제목: ${rec.data.title}\n출처: ${src?.data.name || rec.data.sourceOrg || '미확인'}\n원문 URL: ${rec.data.url || '미확인'}\n게시일: ${rec.data.publishedAt || '미확인'}\n${rec.data.effectiveAt ? `시행일: ${rec.data.effectiveAt}\n` : ''}본문:\n${maskPII(body).slice(0, 12000)}\n</원문>`;
-  const out = await runGeminiJson(SYSTEM, user, { allow: allowFor(settings) });
+  const out = await runGeminiJson(SYSTEM, user, { allow: allowFor(settings), budgetMs });
   const j = parseJson(out.output);
   if (!j) { const e = new Error('AI 응답을 해석하지 못했습니다(JSON 형식 아님).'); e.badOutput = true; throw e; }
   const result = {
@@ -97,6 +97,7 @@ export async function analyzeInbox(rec) {
 }
 
 // 대기열 처리. 반환: { analyzed, reused, failed, stoppedBy }
+const AI_CONCURRENCY = 3;
 export async function processAiQueue({ budgetMs = 120000, max = null } = {}) {
   const settings = getSettings();
   if (!aiStatus().enabled) return { stoppedBy: 'AI 미연동(GEMINI_API_KEY 없음)', analyzed: 0 };
@@ -112,32 +113,46 @@ export async function processAiQueue({ budgetMs = 120000, max = null } = {}) {
   // 같은 본문 분석 결과 재사용
   const done = new Map(allRecords({ type: 'inbox' }).filter((r) => r.data.ai && r.data.ai.contentHash).map((r) => [r.data.ai.contentHash, r.data.ai]));
   let analyzed = 0; let reused = 0; let failed = 0; let stoppedBy = null;
-  for (const rec of queue) {
-    const cached = rec.data.contentHash && done.get(rec.data.contentHash);
-    if (cached) { updateRecord(rec.id, { aiStatus: '완료' }, { action: 'ai-auto', extra: { ai: { ...cached, reusedFrom: true } } }); reused++; continue; }
-    if (remaining <= 0) { stoppedBy = `하루 최대 분석 건수(${limit}건) 도달 — 남은 자료는 다음 실행에서 우선 분석`; break; }
-    if (Date.now() - started > budgetMs - 60000) { stoppedBy = '이번 실행 시간 한도 도달 — 다음 실행에서 이어서 분석'; break; }
-    try {
-      const result = await analyzeInbox(rec);
-      await recordAiUsage({ ok: true, kind: 'auto', model: result.model });
-      const patch = { aiStatus: '완료' };
-      // AI 판단은 참고값으로 별도 저장하고, 규칙 기반 중요도보다 높으면 중요 후보로 표시
-      if ((PRI[result.importance] || 0) >= 3 && !rec.data.important) patch.important = true;
-      updateRecord(rec.id, patch, { action: 'ai-auto', extra: { ai: result } });
-      if (result.contentHash) done.set(result.contentHash, result);
-      analyzed++; remaining--;
-      await commit();
-    } catch (e) {
-      await recordAiUsage({ ok: false, kind: 'auto', quota: !!e.quota });
+  // 무료 등급 응답이 1~3분 걸리기도 하므로 최대 AI_CONCURRENCY건을 동시에 요청한다(분당 요청 한도보다 충분히 적음).
+  // 각 요청의 제한 시간은 이번 실행의 남은 시간으로 맞춰 함수가 중간에 끊기지 않게 한다.
+  let i = 0;
+  while (i < queue.length && !stoppedBy) {
+    const batch = [];
+    while (i < queue.length && batch.length < AI_CONCURRENCY) {
+      const rec = queue[i];
+      const cached = rec.data.contentHash && done.get(rec.data.contentHash);
+      if (cached) { updateRecord(rec.id, { aiStatus: '완료' }, { action: 'ai-auto', extra: { ai: { ...cached, reusedFrom: true } } }); reused++; i++; continue; }
+      if (remaining - batch.length <= 0) { if (!batch.length) stoppedBy = `하루 최대 분석 건수(${limit}건) 도달 — 남은 자료는 다음 실행에서 우선 분석`; break; }
+      batch.push(rec); i++;
+    }
+    if (!batch.length) break;
+    const callMs = budgetMs - (Date.now() - started) - 10000;
+    if (callMs < 45000) { stoppedBy = '이번 실행 시간 한도 도달 — 다음 실행에서 이어서 분석'; break; }
+    const settled = await Promise.allSettled(batch.map((rec) => analyzeInbox(rec, { budgetMs: callMs })));
+    for (let k = 0; k < batch.length; k++) {
+      const rec = batch[k]; const s = settled[k];
       remaining--;
-      if (e.quota || e.status === 429) { stoppedBy = '무료 사용량 초과 — 남은 자료는 대기열에 보관 후 다음 실행에서 처리'; break; }
-      if (e.status === 503 && /허용 목록/.test(e.message)) { stoppedBy = e.message; break; }
+      if (s.status === 'fulfilled') {
+        const result = s.value;
+        await recordAiUsage({ ok: true, kind: 'auto', model: result.model });
+        const patch = { aiStatus: '완료' };
+        // AI 판단은 참고값으로 별도 저장하고, 규칙 기반 중요도보다 높으면 중요 후보로 표시
+        if ((PRI[result.importance] || 0) >= 3 && !rec.data.important) patch.important = true;
+        updateRecord(rec.id, patch, { action: 'ai-auto', extra: { ai: result } });
+        if (result.contentHash) done.set(result.contentHash, result);
+        analyzed++;
+        continue;
+      }
+      const e = s.reason;
+      await recordAiUsage({ ok: false, kind: 'auto', quota: !!e.quota });
+      if (e.quota || e.status === 429) { stoppedBy = '무료 사용량 초과 — 남은 자료는 대기열에 보관 후 다음 실행에서 처리'; continue; }
+      if (e.status === 503 && /허용 목록/.test(e.message)) { stoppedBy = e.message; continue; }
       failed++;
       const tries = (rec.data.aiTries || 0) + 1;
       updateRecord(rec.id, tries >= 3 ? { aiStatus: '실패' } : {}, { action: 'ai-auto', extra: { aiTries: tries, aiError: String(e.message).slice(0, 300) } });
-      await commit();
-      if (e.status === 503) { stoppedBy = 'Gemini 서버 혼잡 — 다음 실행에서 재시도'; break; }
+      if (e.status === 503 && !stoppedBy) stoppedBy = 'Gemini 서버 혼잡 — 다음 실행에서 재시도';
     }
+    await commit();
   }
   await commit();
   await fdb().doc('meta/ai_queue').set({ lastRunAt: now(), analyzed, reused, failed, stoppedBy, waiting: allRecords({ type: 'inbox' }).filter((r) => r.data.aiStatus === '대기').length }, { merge: true });
