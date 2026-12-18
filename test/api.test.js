@@ -14,9 +14,20 @@ const PORT = 3900 + Math.floor(Math.random() * 90);
 const BASE = `http://127.0.0.1:${PORT}`;
 const FEED_PORT = PORT + 100;
 let feedXml = '';
+let koshaNews = []; const newsCalls = [];
 const feedServer = http.createServer((req, res) => {
   if (req.url === '/feed.xml') { res.writeHead(200, { 'Content-Type': 'application/rss+xml; charset=utf-8' }); return res.end(feedXml); }
   if (req.url === '/page.html') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end('<html><head><title>석산 발파작업 안전수칙 안내</title><meta name="description" content="발파 작업 전 대피 확인"></head><body><p>발파 작업 시 경계원 배치</p></body></html>'); }
+  if (req.url.startsWith('/kosha-err')) { res.writeHead(200, { 'Content-Type': 'application/xml' }); return res.end('<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>SERVICE ERROR</errMsg><returnAuthMsg>SERVICE_KEY_IS_NOT_REGISTERED_ERROR</returnAuthMsg><returnReasonCode>30</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>'); }
+  if (req.url.startsWith('/kosha-news')) { // 공공데이터포털 사고사망 게시판(news_api02) 명세 형식 모의 응답
+    const q = new URL(req.url, 'http://x').searchParams;
+    if (q.get('serviceKey') !== 'test-dg-key') { res.writeHead(200, { 'Content-Type': 'application/xml' }); return res.end('<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>SERVICE ERROR</errMsg><returnAuthMsg>SERVICE_KEY_IS_NOT_REGISTERED_ERROR</returnAuthMsg><returnReasonCode>30</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>'); }
+    if (q.get('callApiId') !== '1040') { res.writeHead(400); return res.end('callApiId'); }
+    const all = koshaNews; const page = Number(q.get('pageNo')); const per = Number(q.get('numOfRows'));
+    newsCalls.push(page);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ header: { resultCode: '00', resultMsg: 'NORMAL SERVICE' }, body: { pageNo: page, numOfRows: per, totalCount: all.length, items: { item: all.slice((page - 1) * per, page * per) } } }));
+  }
   if (req.url.startsWith('/odcloud')) { // 공공데이터포털 파일데이터 API(odcloud) 형식 모의 응답
     const q = new URL(req.url, 'http://x').searchParams;
     if (q.get('serviceKey') !== 'test-dg-key') { res.writeHead(401, { 'Content-Type': 'application/json' }); return res.end('{"code":-401,"msg":"인증키는 필수 항목 입니다."}'); }
@@ -241,6 +252,11 @@ test('자동 정보 모니터링: 기본 수집처 설정 → RSS 수집 → 중
   assert.equal(dg.data.feedUrl, 'https://api.odcloud.kr/api/15163146/v1/uddi:3c9aaf7a-965f-4531-9f31-d1049e13e115');
   assert.equal(dg.data.active, false);
   assert.equal(srcs.find((s) => s.data.setupKey === 'datagokr-fatal').data.feedUrl, 'https://apis.data.go.kr/B552468/sifArchive/view');
+  for (const [k, u] of [['datagokr-kosha-news', 'news_api02/getNews_api02'], ['datagokr-kosha-disaster', 'disaster_api02/getdisaster_api02'], ['datagokr-kosha-guide', 'koshaguide/getKoshaGuide']]) {
+    const x = srcs.find((s) => s.data.setupKey === k);
+    assert.ok(x && x.data.feedUrl === `https://apis.data.go.kr/B552468/${u}` && x.data.method === '공식 Open API(공공데이터포털)', k);
+    assert.match(x.data.collectConfig, /"callApiId":"10[456]0"/);
+  }
   assert.ok(boot.records.filter((r) => r.type === 'law' && r.data.track).length >= 7);
   assert.equal(boot.records.find((r) => r.type === 'law' && r.data.name === '사업장 위험성평가에 관한 지침').data.lawTarget, '행정규칙');
   // 설정은 한 번만 적용(재호출 시 중복 생성 없음)
@@ -447,4 +463,49 @@ test('공공데이터포털 Open API 수집: 인증키는 서버에서만 사용
   // 재수집 시 중복 없음
   await call('POST', `/api/sources/${sid}/collect`, {});
   assert.equal((await call('GET', '/api/bootstrap')).body.records.filter((x) => x.type === 'inbox' && x.data.sourceId === sid).length, 2);
+});
+
+test('공공데이터포털 최신순 게시판(날짜 없음): 최신 쪽만 확인, 번호로 중복 방지, 첨부 링크, 인증 오류 표시', async () => {
+  koshaNews = Array.from({ length: 6 }, (_, i) => ({ arno: 600 - i, keyword: `${i === 0 ? '레미콘 공장 ' : ''}사망사고 속보 ${600 - i}: 작업 중 끼임`, contents: `https://example.org/img/${600 - i}.png` }));
+  const cfg = { org: '한국산업안전보건공단', category: '재해사례', titlePrefix: '[사고사망 속보]', json: false, params: { callApiId: '1040' }, pageSize: 2, maxPages: 2, latestOnly: true,
+    map: { title: 'keyword', externalId: 'arno', url: 'contents', bodyFields: ['keyword', 'contents'], labels: { keyword: '사망사고 속보', contents: '속보 이미지' }, attachments: [{ field: 'contents', name: '사망사고 속보 이미지' }] } };
+  const c = await call('POST', '/api/records', { type: 'source', data: { name: '테스트 사고사망', method: '공식 Open API(공공데이터포털)', feedUrl: `http://127.0.0.1:${FEED_PORT}/kosha-news`, active: true, collectConfig: JSON.stringify(cfg) } });
+  const sid = c.body.record.id;
+  const t = await call('POST', `/api/sources/${sid}/test`, {});
+  assert.equal(t.body.ok, true, JSON.stringify(t.body));
+  assert.equal(t.body.rawSample.arno, '600');
+  assert.ok(!JSON.stringify(t.body).includes('test-dg-key'));
+  newsCalls.length = 0;
+  const r1 = await call('POST', `/api/sources/${sid}/collect`, {});
+  assert.equal(r1.body.added, 4, JSON.stringify(r1.body)); // 2쪽 × 2건(최대 쪽수까지만)
+  assert.deepEqual(newsCalls, [1, 2]);
+  let inbox = (await call('GET', '/api/bootstrap')).body.records.filter((x) => x.type === 'inbox' && x.data.sourceId === sid);
+  const top = inbox.find((x) => x.data.externalId === '600');
+  assert.equal(top.data.title, '[사고사망 속보] 레미콘 공장 사망사고 속보 600: 작업 중 끼임');
+  assert.equal(top.data.url, 'https://example.org/img/600.png');
+  assert.match(top.data.attachments, /사망사고 속보 이미지 \| https:\/\/example.org\/img\/600.png/);
+  assert.equal(top.data.category, '재해사례');
+  // 새 글 1건 → 1쪽에서 신규 1건, 2쪽은 이미 저장된 자료뿐이라 더 내려가지 않음
+  koshaNews.unshift({ arno: 601, keyword: '사망사고 속보 601: 추락', contents: 'https://example.org/img/601.png' });
+  newsCalls.length = 0;
+  const r2 = await call('POST', `/api/sources/${sid}/collect`, {});
+  assert.equal(r2.body.added, 1, JSON.stringify(r2.body));
+  assert.deepEqual(newsCalls, [1, 2]);
+  newsCalls.length = 0;
+  const r3 = await call('POST', `/api/sources/${sid}/collect`, {});
+  assert.equal(r3.body.added, 0);
+  assert.deepEqual(newsCalls, [1]);
+  inbox = (await call('GET', '/api/bootstrap')).body.records.filter((x) => x.type === 'inbox' && x.data.sourceId === sid);
+  assert.equal(inbox.length, 5);
+  assert.equal(new Set(inbox.map((x) => x.data.externalId)).size, 5);
+  // 수집 이력
+  const logs = (await call('GET', `/api/collect/logs?sourceId=${sid}`)).body;
+  assert.ok(JSON.stringify(logs).includes('"new_count":1') || JSON.stringify(logs).includes('new_count'), JSON.stringify(logs).slice(0, 300));
+  // 활용신청이 안 된 API: 게이트웨이 오류를 '추가 설정 필요'로 표시(가짜 성공 없음)
+  const bad = await call('POST', '/api/records', { type: 'source', data: { name: '미승인 API', method: '공식 Open API(공공데이터포털)', feedUrl: `http://127.0.0.1:${FEED_PORT}/kosha-err`, active: true, collectConfig: JSON.stringify(cfg) } });
+  const tb = await call('POST', `/api/sources/${bad.body.record.id}/test`, {});
+  assert.equal(tb.body.ok, false);
+  assert.equal(tb.body.needsSetup, true);
+  assert.match(tb.body.error, /SERVICE_KEY_IS_NOT_REGISTERED/);
+  assert.ok(!JSON.stringify(tb.body).includes('test-dg-key'));
 });

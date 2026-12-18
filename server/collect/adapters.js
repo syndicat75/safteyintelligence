@@ -125,13 +125,18 @@ async function htmlBoard(src, ctx) {
 function getPath(o, p) { return String(p || '').split('.').filter(Boolean).reduce((a, k) => (a == null ? a : a[k]), o); }
 function mapRow(row, map = {}) {
   const pick = (k) => { const f = map[k]; if (!f) return ''; if (Array.isArray(f)) return f.map((x) => row[x]).filter((x) => x != null && x !== '').join(' / '); return row[f] ?? ''; };
+  const labels = map.labels || {};
+  // 첨부: map.attachments = [{ field: 'fileDownloadUrl', name: '원문 파일' }] — http(s) 주소만 사용
+  const attachments = (map.attachments || []).map((a) => ({ name: a.name || a.field, url: String(row[a.field] ?? '').trim() })).filter((a) => /^https?:\/\//i.test(a.url));
   return {
-    externalId: String(pick('externalId') || ''), url: String(pick('url') || ''), title: clean(pick('title')).slice(0, 300),
+    externalId: String(pick('externalId') || ''), url: /^https?:\/\//i.test(String(pick('url')).trim()) ? String(pick('url')).trim() : '', title: clean(pick('title')).slice(0, 300),
     postedAt: toKstDate(pick('postedAt')), occurredAt: toKstDate(pick('occurredAt')),
-    body: Object.entries(map.bodyFields ? Object.fromEntries(map.bodyFields.map((k) => [k, row[k]])) : row).filter(([, v]) => v != null && v !== '' && typeof v !== 'object').map(([k, v]) => `${k}: ${clean(v)}`).join('\n').slice(0, 8000),
-    attachments: [], extra: { raw: Object.fromEntries(Object.entries(row).filter(([, v]) => typeof v !== 'object').slice(0, 40)) },
+    body: Object.entries(map.bodyFields ? Object.fromEntries(map.bodyFields.map((k) => [k, row[k]])) : row).filter(([, v]) => v != null && v !== '' && typeof v !== 'object').map(([k, v]) => `${labels[k] || k}: ${clean(v)}`).join('\n').slice(0, 8000),
+    attachments, extra: { raw: Object.fromEntries(Object.entries(row).filter(([, v]) => typeof v !== 'object').slice(0, 40)) },
   };
 }
+// 공공데이터포털 응답은 { response: { header, body } } 또는 { header, body } 형태 — 설정이 없으면 두 위치를 모두 확인
+const firstPath = (j, paths) => { for (const p of paths) { const v = getPath(j, p); if (v !== undefined && v !== null && v !== '') return v; } return undefined; };
 async function dataGoKr(src, ctx) {
   const key = env('dataGoKrKey');
   if (!key) { const e = new Error('DATA_GO_KR_SERVICE_KEY 환경변수가 설정되지 않았습니다. 공공데이터포털에서 활용신청 후 발급받은 일반 인증키(Decoding)를 Vercel 환경변수에 등록하세요.'); e.needsSetup = true; throw e; }
@@ -139,8 +144,12 @@ async function dataGoKr(src, ctx) {
   if (cfg.__error) throw new Error(cfg.__error);
   const pageSize = Math.min(Number(cfg.pageSize) || 100, 1000);
   const maxPages = Math.min(Number(cfg.maxPages) || 5, 50);
-  let page = Number(ctx.cursor?.page) || 1;
-  const items = []; let total = null; let done = false;
+  // latestOnly: 날짜가 없는 최신순 게시판 — 매번 1쪽부터 maxPages까지만 확인하고, 한 쪽 전체가 이미 저장된 자료면 중단
+  const latestOnly = !!cfg.latestOnly;
+  let page = latestOnly ? 1 : Number(ctx.cursor?.page) || 1;
+  const itemsPaths = cfg.itemsPath ? [cfg.itemsPath] : ['response.body.items.item', 'body.items.item', 'response.body.items', 'body.items'];
+  const totalPaths = cfg.totalPath ? [cfg.totalPath] : ['response.body.totalCount', 'body.totalCount'];
+  const items = []; let total = null; let done = false; let rawSample = null; let pages = 0;
   for (let n = 0; n < maxPages; n++) {
     const u = new URL(src.data.feedUrl);
     for (const [k, v] of Object.entries(cfg.params || {})) u.searchParams.set(k, String(v));
@@ -149,27 +158,36 @@ async function dataGoKr(src, ctx) {
     if (!u.searchParams.has('type') && !u.searchParams.has('_type') && cfg.json !== false) u.searchParams.set(cfg.typeParam || 'type', 'json');
     u.searchParams.set('serviceKey', key);
     let res;
-    try { res = await politeFetch(u.toString(), { timeoutMs: 25000 }); } catch (e) { throw new Error(String(e.message).split(key).join('***')); }
-    const body = res.text.split(key).join('***');
-    if (!res.ok) throw new Error(`HTTP ${res.status} ${body.slice(0, 200)}`);
-    let j;
-    if (/^\s*[{[]/.test(body)) j = JSON.parse(body); else j = xml.parse(body);
+    try { res = await politeFetch(u.toString(), { timeoutMs: 25000 }); } catch (e) { throw new Error(String(e.message).split(key).join('***').split(encodeURIComponent(key)).join('***')); }
+    const body = res.text.split(key).join('***').split(encodeURIComponent(key)).join('***');
+    let j = null;
+    try { j = /^\s*[{[]/.test(body) ? JSON.parse(body) : xml.parse(body); } catch { j = null; }
+    // 게이트웨이 오류(인증키 미등록·서비스 없음 등)는 HTTP 상태와 관계없이 이 형식으로 온다
+    const gw = j && getPath(j, 'OpenAPI_ServiceResponse.cmmMsgHeader');
+    if (gw) { const e = new Error(`공공데이터포털 오류: ${gw.errMsg || ''} ${gw.returnAuthMsg || ''} (코드 ${gw.returnReasonCode ?? '-'})`.trim()); if (/SERVICE_KEY|등록되지 않은|NOT_REGISTERED/i.test(`${gw.errMsg} ${gw.returnAuthMsg}`)) e.needsSetup = true; throw e; }
+    if (!res.ok) throw new Error(`HTTP ${res.status} ${clean(body).slice(0, 200)}`);
+    if (!j) throw new Error(`응답 형식을 해석하지 못했습니다: ${clean(body).slice(0, 150)}`);
     const header = getPath(j, 'response.header') || getPath(j, 'header') || {};
     const code = String(header.resultCode ?? '00');
     if (!['00', '0', '000'].includes(code)) throw new Error(`API 오류 ${code}: ${header.resultMsg || ''}`);
-    if (/SERVICE_KEY|SERVICE KEY|등록되지 않은/i.test(body.slice(0, 500)) && !getPath(j, cfg.itemsPath || 'response.body.items.item')) throw new Error(`인증 오류: ${clean(body).slice(0, 200)}`);
-    const rows = arr(getPath(j, cfg.itemsPath || 'response.body.items.item'));
-    total = Number(getPath(j, cfg.totalPath || 'response.body.totalCount') ?? total);
-    for (const row of rows) items.push(mapRow(row, cfg.map || {}));
+    const rows = arr(firstPath(j, itemsPaths));
+    const t = firstPath(j, totalPaths);
+    if (t !== undefined) total = Number(t);
+    pages++;
+    if (!rawSample && rows[0]) rawSample = Object.fromEntries(Object.entries(rows[0]).map(([k, v]) => [k, typeof v === 'object' ? '[object]' : String(v).slice(0, 200)]));
+    const mapped = rows.map((row) => mapRow(row, cfg.map || {}));
+    items.push(...mapped);
     if (!rows.length || (total != null && page * pageSize >= total)) { done = true; break; }
+    if (latestOnly && ctx.isNew && !mapped.some((m) => ctx.isNew(m))) { done = true; break; }
     page++;
     if (ctx.timeLeft() < 40000) break;
   }
+  if (latestOnly) done = true;
   const kws = (cfg.filterKeywords || []).map((k) => String(k).toLowerCase());
   const fresh = items.filter((i) => i.title).filter((i) => !i.postedAt || !ctx.since || i.postedAt >= ctx.since || cfg.ignoreSince)
     .filter((i) => !kws.length || kws.some((k) => `${i.title}\n${i.body}`.toLowerCase().includes(k)))
-    .map((i) => (cfg.category && !i.category ? { ...i, category: cfg.category } : i));
-  return { items: fresh, done, cursor: done ? null : { page }, note: `응답 ${items.length}건${total != null ? ` / 전체 ${total}건` : ''}${kws.length ? ` · 키워드 일치 ${fresh.length}건` : ''}` };
+    .map((i) => ({ ...i, title: cfg.titlePrefix ? `${cfg.titlePrefix} ${i.title}`.slice(0, 300) : i.title, ...(cfg.category && !i.category ? { category: cfg.category } : {}) }));
+  return { items: fresh, done, cursor: done ? null : { page }, rawSample, note: `응답 ${items.length}건(${pages}쪽)${total != null ? ` / 전체 ${total}건` : ''}${fresh.length !== items.length ? ` · 저장 대상 ${fresh.length}건` : ''}` };
 }
 
 // ───────── 공개 데이터 파일 (CSV/XLSX/JSON) ─────────

@@ -599,6 +599,8 @@ export function SourceStatusTable({ st, compact, onChanged }) {
           {test.r.ok ? <>
             <div className="notice info mb-8">연결 성공 · 응답 {test.r.count}건 · {test.r.ms}ms {test.r.note ? `· ${test.r.note}` : ''} (저장하지 않음)</div>
             {test.r.samples?.length ? <ul>{test.r.samples.map((x, i) => <li key={i} className="small">{fmtDate(x.postedAt) || '게시일 미확인'} · {x.title}</li>)}</ul> : <Empty>응답에 항목이 없습니다.</Empty>}
+            {test.r.rawSample && <details className="mt-4"><summary className="small">응답 항목 원문(첫 건) — 공식 명세의 항목명과 비교</summary>
+              <table className="table small"><tbody>{Object.entries(test.r.rawSample).map(([k, v]) => <tr key={k}><td className="nowrap"><code>{k}</code></td><td>{v}</td></tr>)}</tbody></table></details>}
           </> : <div className={`notice ${test.r.needsSetup ? 'warn' : 'danger'}`}>{test.r.needsSetup ? '추가 설정 필요: ' : '연결 실패: '}{test.r.error}</div>}
         </Modal>
       )}
