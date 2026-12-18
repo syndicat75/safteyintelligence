@@ -37,7 +37,7 @@ async function geminiOnce(path, body, timeoutMs) {
     err.retryable = !timeout; throw err;
   });
   const j = await res.json().catch(() => ({}));
-  if (!res.ok) { const err = apiError('Gemini', res.status, j.error?.message); err.retryable = [429, 500, 502, 503].includes(res.status); err.apiStatus = res.status; throw err; }
+  if (!res.ok) { const err = apiError('Gemini', res.status, j.error?.message); err.retryable = [500, 502, 503].includes(res.status) || (res.status === 429 && !/quota|per day/i.test(j.error?.message || '')); err.apiStatus = res.status; throw err; }
   return j;
 }
 async function gemini(path, body, started = Date.now()) {
@@ -49,28 +49,39 @@ async function gemini(path, body, started = Date.now()) {
   }
 }
 // 모델 미지정 시: 계정에서 쓸 수 있는 Gemini 텍스트 모델 중 최신 버전의 정식(비 preview) Flash 모델을 우선 선택
-// (서버리스 함수 실행 시간 제한 안에서 안정적으로 응답하도록 Flash 계열을 기본으로 함. GEMINI_MODEL로 Pro 등 지정 가능)
+// (서버리스 함수에서 빠르게 응답하는 Flash 계열을 기본으로 함. GEMINI_MODEL로 Pro 등 지정 가능)
+const usableIds = (models) => models
+  .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+  .map((m) => String(m.name || '').replace(/^models\//, ''))
+  .filter((id) => /^gemini-\d/.test(id) && !/(image|tts|audio|live|embed|vision|robotics|computer|thinking-exp|learnlm|aqa)/i.test(id));
+const ver = (id) => parseFloat((id.match(/^gemini-(\d+(?:\.\d+)?)/) || [])[1] || '0');
+const stable = (id) => (/(preview|exp|latest|\d{3,})/.test(id) ? 0 : 1);
 export function pickGeminiModel(models) {
-  const cands = models
-    .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
-    .map((m) => String(m.name || '').replace(/^models\//, ''))
-    .filter((id) => /^gemini-\d/.test(id) && !/(image|tts|audio|live|embed|vision|robotics|computer|thinking-exp|learnlm|aqa)/i.test(id));
-  const score = (id) => {
-    const v = parseFloat((id.match(/^gemini-(\d+(?:\.\d+)?)/) || [])[1] || '0');
-    const flash = /flash/.test(id) && !/lite/.test(id) ? 3 : /pro/.test(id) ? 2 : /lite/.test(id) ? 1 : 0;
-    const stable = /(preview|exp|latest|\d{3,})/.test(id) ? 0 : 1;
-    return stable * 1000 + v * 10 + flash;
-  };
-  return cands.sort((a, b) => score(b) - score(a))[0] || null;
+  const fam = (id) => (/flash/.test(id) && !/lite/.test(id) ? 3 : /pro/.test(id) ? 2 : /lite/.test(id) ? 1 : 0);
+  return usableIds(models).sort((a, b) => (stable(b) * 1000 + ver(b) * 10 + fam(b)) - (stable(a) * 1000 + ver(a) * 10 + fam(a)))[0] || null;
+}
+// 사용량 한도(429)·과부하(503) 시 대체 모델 순서: 정식 → Flash → Flash-Lite → Pro, 같은 계열은 최신 버전 우선
+// (Gemini 무료 등급은 모델별로 한도가 따로 적용된다)
+export function geminiFallbacks(models, primary) {
+  const fam = (id) => (/flash/.test(id) && !/lite/.test(id) ? 3 : /lite/.test(id) ? 2 : /pro/.test(id) ? 1 : 0);
+  return usableIds(models).filter((id) => id !== primary)
+    .sort((a, b) => (stable(b) * 1000 + fam(b) * 100 + ver(b)) - (stable(a) * 1000 + fam(a) * 100 + ver(a)));
+}
+let modelList = null;
+async function listModels() {
+  if (!modelList) modelList = (await gemini('/models?pageSize=1000')).models || [];
+  return modelList;
 }
 async function geminiModel() {
   if (env('geminiModel')) return env('geminiModel');
   if (resolved.gemini) return resolved.gemini;
-  const list = await gemini('/models?pageSize=1000');
-  resolved.gemini = pickGeminiModel(list.models || []);
+  resolved.gemini = pickGeminiModel(await listModels());
   if (!resolved.gemini) { const e = new Error('사용 가능한 Gemini 모델을 찾지 못했습니다. GEMINI_MODEL 환경변수를 지정하세요.'); e.status = 503; e.expose = true; throw e; }
   return resolved.gemini;
 }
+// 일일 한도를 넘긴 모델은 이 인스턴스에서 잠시 건너뛴다
+const exhausted = new Map();
+const isExhausted = (m) => (exhausted.get(m) || 0) > Date.now();
 // 사고(thinking) 깊이를 낮춰 응답 시간을 줄인다. Gemini 3 이상: thinkingLevel, 2.5: thinkingBudget.
 // 모델이 해당 설정을 지원하지 않아 400 오류가 나면 설정 없이 다시 요청한다.
 function thinkingFor(model) {
@@ -79,9 +90,7 @@ function thinkingFor(model) {
   if (v >= 2.5) return { thinkingBudget: /pro/.test(model) ? 1024 : 512 };
   return null;
 }
-async function runGemini(system, userText) {
-  const started = Date.now();
-  const model = await geminiModel();
+async function generateWith(model, system, userText, started) {
   const req = (thinking) => ({
     systemInstruction: { parts: [{ text: system }] },
     contents: [{ role: 'user', parts: [{ text: userText }] }],
@@ -89,10 +98,34 @@ async function runGemini(system, userText) {
   });
   const path = `/models/${encodeURIComponent(model)}:generateContent`;
   const thinking = env('geminiThinking') === 'default' ? null : thinkingFor(model);
-  let r;
-  try { r = await gemini(path, req(thinking), started); } catch (e) {
+  try { return await gemini(path, req(thinking), started); } catch (e) {
     if (!(thinking && e.apiStatus === 400 && /think/i.test(e.message))) throw e;
-    r = await gemini(path, req(null), started);
+    return gemini(path, req(null), started);
+  }
+}
+async function runGemini(system, userText) {
+  const started = Date.now();
+  const primary = await geminiModel();
+  const fallbacks = async () => { try { return geminiFallbacks(await listModels(), primary).filter((m) => !isExhausted(m)).slice(0, 2); } catch { return []; } };
+  let order = [primary];
+  if (isExhausted(primary)) { const fb = await fallbacks(); if (fb.length) order = fb; }
+  let fbAdded = order[0] !== primary;
+  let r = null; let model = primary; let lastErr = null;
+  for (let i = 0; i < order.length && i < 3; i++) {
+    model = order[i];
+    try { r = await generateWith(model, system, userText, started); lastErr = null; break; } catch (e) {
+      lastErr = e;
+      const quota = e.apiStatus === 429; const busy = e.apiStatus === 503 || e.apiStatus === 500;
+      if (quota && /quota|per day/i.test(e.message)) exhausted.set(model, Date.now() + 3 * 3600 * 1000);
+      if (!(quota || busy) || AI_BUDGET_MS - (Date.now() - started) < 30000) break;
+      if (!fbAdded && i === order.length - 1) { fbAdded = true; order.push(...(await fallbacks()).filter((m) => !order.includes(m))); }
+    }
+  }
+  if (lastErr || !r) {
+    const e = lastErr || new Error('Gemini 응답을 받지 못했습니다.');
+    if (e.apiStatus === 429) { const q = new Error(`Gemini API 사용량 한도를 초과했습니다(모델: ${model}). 무료 등급은 모델별 일일 요청 수가 제한됩니다. 한도가 초기화된 뒤 다시 시도하거나 Google AI Studio에서 결제(유료 등급)를 설정하세요.`); q.status = 429; q.expose = true; throw q; }
+    if (e.apiStatus === 503) { const q = new Error('Gemini 서버가 일시적으로 혼잡합니다. 잠시 후 다시 시도하세요.'); q.status = 503; q.expose = true; throw q; }
+    throw e;
   }
   if (r.promptFeedback?.blockReason) { const e = new Error(`AI가 이 요청을 처리하지 않았습니다(차단 사유: ${r.promptFeedback.blockReason}). 자료 내용을 확인해 주세요.`); e.status = 422; e.expose = true; throw e; }
   const c = r.candidates?.[0] || {};
