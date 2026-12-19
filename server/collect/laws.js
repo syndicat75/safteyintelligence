@@ -219,7 +219,27 @@ const lawViewUrl = (target, name) => (target === '행정규칙' ? `https://www.l
 // 법령은 버전(법령일련번호)별 본문 주소가 있다. 행정규칙은 버전별 주소를 확인하지 못해 현행 본문 주소를 쓴다.
 const versionUrl = (target, name, mst) => (target !== '행정규칙' && /^\d+$/.test(String(mst || '')) ? `https://www.law.go.kr/lsInfoP.do?lsiSeq=${mst}` : lawViewUrl(target, name));
 // 개정 1건의 단계: 시행일(최초 시행일)이 오늘 이후면 '공포(시행 예정)', 아니면 '시행 중'(이후 개정 여부는 별도 안내 — 개정 자체가 효력을 잃은 것은 아님)
-const stageOf = (v) => (!v.effectiveAt ? '확인 필요' : v.effectiveAt > kstToday() ? '공포(시행 예정)' : '시행 중');
+// 시행 단계: 조문별 시행일 전체로 판단 — 일부 조문만 시행된 개정은 "시행 중"으로 표시하지 않는다
+const PARTIAL = '일부 시행(시행 예정 조문 있음)';
+const stageOf = (v) => {
+  const ds = [...new Set([...(v.effectiveDates || []), v.effectiveAt].filter(Boolean))].sort();
+  if (!ds.length) return '확인 필요';
+  const t = kstToday();
+  if (ds[0] > t) return '공포(시행 예정)';
+  return ds.some((d) => d > t) ? PARTIAL : '시행 중';
+};
+// 매일: 자동 초안의 시행 단계를 오늘 날짜 기준으로 다시 계산(시행일이 지나면 "시행 중"으로) — 담당자가 확정한 자료와 직접 바꾼 단계는 그대로
+const AUTO_STAGES = ['공포(시행 예정)', PARTIAL, '시행 중'];
+export function refreshLawStages() {
+  let n = 0;
+  for (const r of allRecords({ type: 'law_change' })) {
+    if (!r.data.autoFrom && !r.data.lawMst) continue;
+    if (r.data.draftState !== AUTO_DRAFT || !AUTO_STAGES.includes(r.data.lawStatus)) continue;
+    const st = stageOf(r.data);
+    if (st !== r.data.lawStatus) { updateRecord(r.id, { lawStatus: st }, { action: 'auto-law-stage' }); n++; }
+  }
+  return n;
+}
 const laterNote = (v, currentMst) => (v.mst !== currentMst && !v.current && !(v.effectiveAt > kstToday()) ? '\n※ 이후 개정이 있어 이 버전의 조문은 현행 본문과 다를 수 있음(현행 본문에서 확인)' : '');
 
 // 버전 본문: 저장본 → 없으면 공식 API에서 받아 저장
@@ -239,7 +259,7 @@ async function buildChange(rec, v, prevV, { target, currentMst, backfill = false
   if (dup) {
     // 이미 등록된 자동 초안: 공식 시행일 목록이 달라졌으면 시행일·단계만 바로잡는다(담당자가 확정한 자료는 그대로)
     const dates = (v.effectiveDates || []).filter(Boolean);
-    const stage = stageOf({ ...v, effectiveAt: dates[0] || v.effectiveAt });
+    const stage = stageOf({ ...v, effectiveDates: dates, effectiveAt: dates[0] || v.effectiveAt });
     if (dup.data.draftState === AUTO_DRAFT && dates.length && (JSON.stringify(dup.data.effectiveDates || []) !== JSON.stringify(dates) || dup.data.lawStatus !== stage)) {
       const line = dates.length > 1 ? `시행일(공식 API, 조문별): ${dates.join(', ')}${dates.some((x) => x > kstToday()) ? ` — ${dates.filter((x) => x > kstToday()).join(', ')} 시행 예정 조문 있음(부칙에서 조문 확인)` : ''}` : '';
       const kc = String(dup.data.keyChanges || '').split('\n').filter((l) => !l.startsWith('시행일(공식 API')).join('\n');
@@ -342,7 +362,7 @@ export async function lawAdapter(src, ctx) {
           items.push({ externalId: `law:${latest.id}:${latest.mst}`, url: chg.data.url, title: chg.data.title, category: '법령 변경', postedAt: latest.promulgatedAt, promulgatedAt: latest.promulgatedAt, effectiveAt: latest.effectiveAt, body: `${diff.summary}\n변경 조문: ${diff.articles}`.slice(0, 4000), attachments: [], sharedUrl: true, extra: { lawChangeId: chg.id, lawId: rec.id } });
         },
       });
-      checked++; if (r.status !== 'notfound') found++;
+      checked++; if (r.status !== 'notfound') found++; else failed++; // 찾지 못함은 성공·변경 없음이 아니라 확인 실패
       // 최초 1회: 최근 1년 제·개정 이력 소급 수집(시간이 부족하면 다음 실행에서 이어서)
       let hist = '';
       if (r.status !== 'notfound' && !getRecord(law.id).data.historyBackfilledAt && ctx.timeLeft() > 60000) {
@@ -352,7 +372,7 @@ export async function lawAdapter(src, ctx) {
         hist = ` · 1년 이력: 버전 ${h.inRange ?? 0}건 중 신규 ${h.created ?? 0}건${h.compareUnavailable ? `(비교 불가 ${h.compareUnavailable})` : ''}${h.done === false ? ', 다음 실행에서 이어서' : ''}`;
         if (h.done === false) done = false;
       }
-      notes.push(`${law.data.name}: ${r.status === 'baseline' ? '기준본 저장' : r.status === 'unchanged' ? '변경 없음' : r.status === 'changed' ? `변경 감지(${r.summary})` : r.message}${hist}`);
+      notes.push(`${law.data.name}: ${r.status === 'baseline' ? '기준본 저장' : r.status === 'unchanged' ? '변경 없음' : r.status === 'changed' ? `변경 감지(${r.summary})` : `오류 ${r.message}`}${hist}`);
       await commit();
     } catch (e) {
       if (e.needsSetup) throw e;

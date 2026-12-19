@@ -868,7 +868,7 @@ test('법령 1년 이력 소급 수집·개정 전후 비교·비교 불가 표�
     assert.match(c3.before, /실시하여야 한다/); assert.match(c3.after, /근로자에게 알려야 한다/); assert.match(c3.after, /신설/);
     assert.match(c3.annexChanges, /새로 추가된 부칙 1건/); assert.match(c3.annexChanges, /경과조치/);
     assert.match(c3.annexChanges, /변경: \[별표 1\] 유해·위험 기계/); assert.match(c3.annexChanges, /신설: \[서식 3\] 위험성평가 결과 기록부/);
-    assert.equal(c3.lawStatus, '시행 중'); assert.equal(c3.priority, '긴급'); // 위험성평가 관련 조문 변경
+    assert.equal(c3.lawStatus, '일부 시행(시행 예정 조문 있음)'); assert.equal(c3.priority, '긴급'); // 위험성평가 관련 조문 변경
     // 조문별 시행일: 최초 시행일을 시행일로, 나머지 시행 예정일은 함께 기록
     assert.equal(c3.effectiveAt, ymd(-30)); assert.deepEqual(c3.effectiveDates, [ymd(-30), ymd(120)]);
     assert.match(c3.keyChanges, new RegExp(`${ymd(120)} 시행 예정 조문 있음`));

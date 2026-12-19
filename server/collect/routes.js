@@ -13,6 +13,7 @@ import { htmlToText } from './net.js';
 import { toKstDate } from './adapters.js';
 import { notifyBatch, runNotifier } from '../jobs.js';
 import { ensureCollectSetup } from './setup.js';
+import { refreshLawStages } from './laws.js';
 import { reflectInbox, reflectAll, reflectRuns, confirmDraft, ensureReflected, AUTO_DRAFT } from './reflect.js';
 
 export const MANUAL_URL_METHOD = '수동 URL 등록';
@@ -49,13 +50,14 @@ export async function dailyJob({ totalMs = 270000 } = {}) {
   const nb = await notifyBatch();
   // AI 분석 시간(약 100초)을 남기도록 수집 시간을 제한 — 브라우저 없이 정기 작업만으로 수집·분석이 매일 이어지게 한다
   const collect = await runCollection({ trigger: 'cron', budgetMs: Math.min(150000, totalMs - 125000), notify: nb.notify });
+  const lawStages = refreshLawStages(); // 시행일이 지난 조문 반영(시행 예정 → 일부 시행 → 시행 중)
   await commit();
   const reflected = await ensureReflected({ budgetMs: 25000 }).catch((e) => ({ error: e.message }));
   const left = totalMs - (Date.now() - started);
   const ai = left > 70000 ? await processAiQueue({ budgetMs: left - 15000 }).catch((e) => ({ error: e.message })) : { stoppedBy: '시간 부족 — 다음 실행에서 분석' };
   await nb.flush();
   const notified = await runNotifier({ force: true });
-  return { collect, reflected, ai, notified };
+  return { collect, lawStages, reflected, ai, notified };
 }
 
 function acceptInbox(inb, userId, override = {}) {
