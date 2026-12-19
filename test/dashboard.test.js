@@ -21,7 +21,8 @@ const fatal = R('incident', { title: '레미콘 공장 컨베이어 끼임 사�
 const otherInd = R('incident', { title: '건설현장 추락 사망', industries: ['건설'], occurredAt: '2026-12-15' });
 const oldFatal = R('incident', { title: '석산 발파 사망(2023년 사고, 이번에 수집)', industries: ['석산'], occurredAt: '2023-05-02' }); // 등록일은 최근
 const noDate = R('incident', { title: '[SIF] 컨베이어 / 2017년 12월경 레미콘 공장 끼임 사망', industries: ['레미콘'] }); // 날짜 필드 없음, 등록일 최근
-const all = [site1, site2, parent, ...kids, solo, chg, oldDone, imp, fatal, otherInd, oldFatal, noDate];
+const dupInfo = R('info', { title: '시행 임박 개정', priority: '긴급', reviewStatus: '미검토', effectiveAt: '2027-01-05' }); // 같은 개정이 정보로도 등록됨
+const all = [site1, site2, parent, ...kids, solo, chg, oldDone, imp, fatal, otherInd, oldFatal, noDate, dupInfo];
 const list = (t) => all.filter((r) => r.type === t);
 const range = periodRange('7d', { today: T });
 
@@ -36,7 +37,7 @@ test('기간 계산', () => {
 
 test('핵심 지표 = 상세 목록, 공통 업무 중복 집계 없음', () => {
   const ids = (k) => kpiItems(k, list, { today: T, range }).map((r) => r.id);
-  assert.deepEqual(ids('urgent'), [chg.id]); // 검토 완료 자료 제외
+  assert.deepEqual(ids('urgent').sort(), [chg.id, dupInfo.id].sort()); // 검토 완료 자료 제외
   assert.deepEqual(ids('effective30'), [chg.id, oldDone.id]);
   assert.deepEqual(ids('highImpact'), [chg.id]);
   assert.deepEqual(ids('fatal'), [fatal.id]); // 동종업종만, 과거 사고 소급 수집분 제외
@@ -52,6 +53,8 @@ test('브리핑·오늘 업무·법령 일정·사업장 현황', () => {
   const b = briefing(list, { today: T });
   assert.ok(b.length <= 10 && b[0].rec.id === chg.id);
   assert.ok(!b.some((x) => x.rec.id === oldDone.id)); // 검토 완료는 반복 노출 안 함
+  assert.ok(!b.some((x) => x.rec.id === dupInfo.id)); // 같은 개정 중복 노출 안 함
+  assert.ok(!b.some((x) => x.rec.id === noDate.id || x.rec.id === oldFatal.id)); // 과거 사고는 브리핑 제외
   assert.equal(b[0].siteCount, 1);
   const w = Object.fromEntries(todayWork(list, { today: T }));
   assert.deepEqual(w['오늘 완료해야 할 업무'].map((r) => r.id), [solo.id]);

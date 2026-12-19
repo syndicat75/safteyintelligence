@@ -90,7 +90,7 @@ export function briefing(list, { today = kstToday(), limit = 10 } = {}) {
     const eff = effectiveDates(x).find((d) => d >= today) || (x.data.effectiveAt >= today ? x.data.effectiveAt : '');
     const effSoon = eff && eff <= addDays(today, 30);
     const lvl = impactLevelOf(imps.get(x.id));
-    const fatal = x.type === 'incident' && FATAL.test(`${x.data.title} ${x.data.overview || ''}`) && (x.data.industries || []).some((i) => MAIN.includes(i));
+    const fatal = x.type === 'incident' && FATAL.test(`${x.data.title} ${x.data.overview || ''}`) && (x.data.industries || []).some((i) => MAIN.includes(i)) && incidentDate(x) >= since; // 과거 사고 소급 수집분은 '중대재해' 가점 없음
     const types = x.data.infoTypes || [];
     const policy = types.includes('정책 및 감독 동향') || /감독/.test(x.data.title || '');
     const raRule = types.includes('위험성평가') || /위험성평가|인정기준|재인정/.test(x.data.title || '');
@@ -103,6 +103,7 @@ export function briefing(list, { today = kstToday(), limit = 10 } = {}) {
     if (raRule) score += 1;
     if (score < 3) continue;
     if (created < since && !effSoon) continue; // 과거 자료 반복 노출 방지
+    if (x.type === 'incident' && incidentDate(x) && incidentDate(x) < since && !effSoon) continue; // 소급 수집한 과거 사고
     const summary = x.type === 'incident' ? x.data.overview : x.type === 'law_change' ? (x.data.keyChanges || x.data.target) : x.data.summary || x.data.body;
     const action = x.type === 'incident' ? x.data.applyNeeds || x.data.prevention : x.type === 'law_change' ? x.data.actions || x.data.prepNeeds : x.data.followupAction || x.data.applyNote;
     const imp = imps.get(x.id);
@@ -111,7 +112,11 @@ export function briefing(list, { today = kstToday(), limit = 10 } = {}) {
       kind: x.type === 'law_change' ? '법령 변경' : x.type === 'incident' ? (fatal ? '동종업종 중대재해' : '재해사례') : (types[0] || '정보') });
   }
   out.sort((a, b) => b.score - a.score || (a.due || '9999').localeCompare(b.due || '9999') || b.created.localeCompare(a.created));
-  return out.slice(0, limit);
+  // 같은 내용(정보·법령 변경으로 각각 등록된 같은 개정 등)은 한 번만 — 점수 높은 쪽(동점이면 법령 변경) 유지
+  const key = (t) => String(t || '').replace(/^\[[^\]]*\]\s*/, '').replace(/[\s·()（）\[\]'"‘’“”.,-]/g, '').toLowerCase();
+  const seen = new Set(); const uniq = [];
+  for (const b of out) { const k = key(titleOf(b.rec)); if (k && seen.has(k)) continue; seen.add(k); uniq.push(b); }
+  return uniq.slice(0, limit);
 }
 
 // 오늘 처리해야 할 업무
