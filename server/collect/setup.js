@@ -5,7 +5,7 @@
 import { fdb } from '../firebase.js';
 import { allRecords, createRecord, updateRecord, commit, now } from '../store.js';
 
-const VERSION = 7;
+const VERSION = 8;
 const LAW_METHOD = '공식 Open API(국가법령정보센터)';
 const SEED_MEMO = 'RSS/Atom 피드 주소는 기관에서 공식 제공 여부를 확인한 후 입력하세요.';
 const ADMIN_RULES = new Set(['사업장 위험성평가에 관한 지침']);
@@ -99,6 +99,23 @@ const PORTAL_SOURCES = [
   },
 ].map((d) => ({ method: 'KOSHA 산업안전포털 공개 조회(게시판·자료실)', active: true, automation: '연결 확인(운영 저장 확인 전)', memo: '공식 Open API가 아닌 포털 화면의 공개 조회 요청을 하루 1회 소량 호출합니다. 포털 구조가 바뀌면 "구조 변경 의심"으로 표시됩니다.', ...d }));
 
+// e나라표준인증(국가기술표준원) KS 제·개정 — 공공데이터포털 15109174 "행정안전부_관보_국가표준 제·개정(기술표준원)" 공식 Open API.
+// 명세(2026-12-19 데이터 상세 페이지 Swagger 확인): GET https://apis.data.go.kr/1741000/ApiNtnlStnd2Service/getApiNtnlStndList2
+// 필수 serviceKey·pageNo·pageSize·reqFrom·reqTo·type(1=json), 선택 search(관보제목)·pblcnSearch·lawNmSearch.
+// 응답 items.item[cntntSeqNo, cntntSj, hopePblictDt, pblcnInstNm, basisLawNm, crtnYn, rvsnRsnMainCn, pdfFilePath, detailPath]. 이용허락범위 제한 없음.
+const KS_KEYWORDS = ['콘크리트', '레디믹스트', '레미콘', '골재', '시멘트', '아스팔트', '아스콘', '쇄석', '석재', '채석', '모르타르', '혼화', '플라이 애시', '슬래그'];
+const KATS_SOURCE = {
+  key: 'kats-ks-notice', name: '국가표준(KS) 제·개정 고시 — 관보 (공공데이터포털 Open API)', category: 'e나라표준인증', url: 'https://www.data.go.kr/data/15109174/openapi.do', method: '공식 Open API(공공데이터포털)',
+  feedUrl: 'https://apis.data.go.kr/1741000/ApiNtnlStnd2Service/getApiNtnlStndList2',
+  collectConfig: JSON.stringify({ org: '국가기술표준원', category: 'KS 표준', titlePrefix: '[KS 제·개정]', params: { type: '1', reqFrom: '{sinceYmd}', reqTo: '{todayYmd}' }, pageSizeParam: 'pageSize', pageSize: 100, maxPages: 10,
+    filterKeywords: KS_KEYWORDS,
+    map: { externalId: 'cntntSeqNo', title: 'cntntSj', postedAt: 'hopePblictDt', url: 'detailPath', urlFromAttachment: true, bodyFields: ['cntntSj', 'hopePblictDt', 'pblcnInstNm', 'basisLawNm', 'crtnYn', 'rvsnRsnMainCn'], labels: { cntntSj: '관보 제목', hopePblictDt: '관보 발행일', pblcnInstNm: '발행기관', basisLawNm: '근거법령', crtnYn: '정정 여부', rvsnRsnMainCn: '개정이유 및 주요내용' }, attachments: [{ field: 'pdfFilePath', name: '관보 PDF 원문' }] } }),
+  active: false, backfill: '90일', automation: '미확인',
+  historyRange: '관보 발행일 기준(최초 90일) — 레미콘·석산·아스콘 관련 키워드(콘크리트·골재·시멘트·아스팔트 등)가 제목·개정 내용에 있는 고시만 저장', targets: 'KS 표준 제정·개정·폐지 고시(관보)',
+  automationNote: '공공데이터포털 15109174 "행정안전부_관보_국가표준 제·개정(기술표준원)" 공식 Open API(이용허락범위 제한 없음, 개발계정 일 10,000건). 인증키는 공공데이터포털 공용 DATA_GO_KR_SERVICE_KEY 사용 — 15109174 활용신청이 되어 있어야 합니다. e나라표준인증(www.standard.go.kr)에는 RSS가 없고 KS 고시 목록은 공개 HTML 게시판으로만 제공됩니다.',
+  memo: '관보 PDF·국가기술표준 고시 상세 주소를 원문 링크로 저장합니다. 키워드는 세부 설정 filterKeywords에서 조정할 수 있습니다.',
+};
+
 // 기존 기관 항목(수동) — 자동화 검증 결과 기록(값이 없을 때만)
 const ORG_AUTOMATION = {
   고용노동부: { automation: '운영 수집·저장 확인', automationNote: '공식 RSS(https://www.moel.go.kr/rss/notice.do·policy.do·lawinfo.do)를 별도 수집처 3곳(고용노동부 공지사항·정책자료·법령정보 RSS)에서 자동 수집 중(2026-12 운영 서버 수집·저장 확인). 이 항목은 기관 바로가기용으로 수동 유지. moel.go.kr은 해외 접속을 차단해 개발 환경에서는 확인할 수 없고 운영 서버(서울 리전)에서만 확인 가능.' },
@@ -181,6 +198,7 @@ export const DEFAULT_SOURCES = [
     memo: '자동 정보 수집함의 "URL로 추가"로 등록한 자료가 이 수집처로 분류됩니다.',
   },
   ...PORTAL_SOURCES,
+  KATS_SOURCE,
 ];
 
 let applied = 0;

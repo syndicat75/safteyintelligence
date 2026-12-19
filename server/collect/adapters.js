@@ -160,6 +160,13 @@ function mapRow(row, map = {}) {
 }
 // 공공데이터포털 응답은 { response: { header, body } } 또는 { header, body } 형태 — 설정이 없으면 두 위치를 모두 확인
 const firstPath = (j, paths) => { for (const p of paths) { const v = getPath(j, p); if (v !== undefined && v !== null && v !== '') return v; } return undefined; };
+// 기간 조회형 API(예: 관보 국가표준 제·개정 reqFrom/reqTo): 세부 설정 값의 {since}·{today}(YYYY-MM-DD), {sinceYmd}·{todayYmd}(YYYYMMDD)를 수집 기간으로 바꾼다
+function fillDates(v, ctx) {
+  if (!v.includes('{')) return v;
+  const today = new Date(Date.now() + 9 * 3600000).toISOString().slice(0, 10);
+  const since = ctx?.since || new Date(Date.now() + 9 * 3600000 - 30 * 86400000).toISOString().slice(0, 10);
+  return v.replace(/\{sinceYmd\}/g, since.replace(/-/g, '')).replace(/\{todayYmd\}/g, today.replace(/-/g, '')).replace(/\{since\}/g, since).replace(/\{today\}/g, today);
+}
 async function dataGoKr(src, ctx) {
   const key = env('dataGoKrKey');
   if (!key) { const e = new Error('DATA_GO_KR_SERVICE_KEY 환경변수가 설정되지 않았습니다. 공공데이터포털에서 활용신청 후 발급받은 일반 인증키(Decoding)를 Vercel 환경변수에 등록하세요.'); e.needsSetup = true; throw e; }
@@ -179,7 +186,7 @@ async function dataGoKr(src, ctx) {
   if (set) { page = 1; total = null; }
   for (let n = 0; n < maxPages; n++) {
     const u = new URL(src.data.feedUrl);
-    for (const [k, v] of Object.entries({ ...(cfg.params || {}), ...(set || {}) })) u.searchParams.set(k, String(v));
+    for (const [k, v] of Object.entries({ ...(cfg.params || {}), ...(set || {}) })) u.searchParams.set(k, fillDates(String(v), ctx));
     u.searchParams.set(cfg.pageNoParam || 'pageNo', String(page));
     u.searchParams.set(cfg.pageSizeParam || 'numOfRows', String(pageSize));
     if (!u.searchParams.has('type') && !u.searchParams.has('_type') && cfg.json !== false) u.searchParams.set(cfg.typeParam || 'type', 'json');
