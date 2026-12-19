@@ -21,6 +21,9 @@ export const effectiveDates = (r) => [...new Set([...(r.data.effectiveDates || [
 const reviewed = (r) => r.data.reviewStatus === '검토 완료' && !r.data.sourceStale && !r.data.changed;
 const important = (r) => ['긴급', '중요'].includes(r.data.priority);
 const FATAL = /사망|중대재해|숨[져지]|사상/;
+// 사고가 아니라 정책·사업·통계 기사(예: '중대재해 예방 사업 성과', '사고사망자 감소')는 중대재해 사고로 세지 않는다
+const NON_EVENT = /예방\s*(사업|지원|활동|캠페인|협약|교육)|지원\s*사업|성과|감소|캠페인|간담회|세미나|설명회|협약|공모|우수\s*사례/;
+const isFatalEvent = (x) => FATAL.test(`${x.data.title} ${x.data.overview || ''} ${x.data.damage || ''}`) && !NON_EVENT.test(x.data.title || '');
 const MAIN = ['레미콘', '석산', '아스콘'];
 // 사고 기준일: 발생일 → 공개일. 둘 다 없으면 기간 집계에서 제외(소급 수집한 과거 사고를 '최근 사고'로 세지 않음).
 export const incidentDate = (x) => {
@@ -67,7 +70,7 @@ export function kpiItems(key, list, { today = kstToday(), range } = {}) {
       const imps = new Map(list('impact').map((i) => [Number(i.data.targetId), i]));
       return list('law_change').filter((x) => { const l = impactLevelOf(imps.get(x.id)); return l && HIGH.includes(l.v); });
     }
-    case 'fatal': return list('incident').filter((x) => (x.data.industries || []).some((i) => MAIN.includes(i)) && FATAL.test(`${x.data.title} ${x.data.overview || ''} ${x.data.damage || ''}`) && inRange(incidentDate(x), r));
+    case 'fatal': return list('incident').filter((x) => (x.data.industries || []).some((i) => MAIN.includes(i)) && isFatalEvent(x) && inRange(incidentDate(x), r));
     case 'openTasks': return taskUnits(list('task')).filter(taskOpen);
     case 'overdue': return taskUnits(list('task')).filter((t) => isOverdue(t, today));
     case 'siteRate': return list('task').filter((t) => t.data.parentTask);
@@ -90,7 +93,7 @@ export function briefing(list, { today = kstToday(), limit = 10 } = {}) {
     const eff = effectiveDates(x).find((d) => d >= today) || (x.data.effectiveAt >= today ? x.data.effectiveAt : '');
     const effSoon = eff && eff <= addDays(today, 30);
     const lvl = impactLevelOf(imps.get(x.id));
-    const fatal = x.type === 'incident' && FATAL.test(`${x.data.title} ${x.data.overview || ''}`) && (x.data.industries || []).some((i) => MAIN.includes(i)) && incidentDate(x) >= since; // 과거 사고 소급 수집분은 '중대재해' 가점 없음
+    const fatal = x.type === 'incident' && isFatalEvent(x) && (x.data.industries || []).some((i) => MAIN.includes(i)) && incidentDate(x) >= since; // 과거 사고 소급 수집분은 '중대재해' 가점 없음
     const types = x.data.infoTypes || [];
     const policy = types.includes('정책 및 감독 동향') || /감독/.test(x.data.title || '');
     const raRule = types.includes('위험성평가') || /위험성평가|인정기준|재인정/.test(x.data.title || '');
@@ -111,7 +114,8 @@ export function briefing(list, { today = kstToday(), limit = 10 } = {}) {
       impact: lvl, action: String(action || '').replace(/\s+/g, ' ').slice(0, 160), siteCount: imp?.data.siteIds?.length ?? null,
       kind: x.type === 'law_change' ? '법령 변경' : x.type === 'incident' ? (fatal ? '동종업종 중대재해' : '재해사례') : (types[0] || '정보') });
   }
-  out.sort((a, b) => b.score - a.score || (a.due || '9999').localeCompare(b.due || '9999') || b.created.localeCompare(a.created));
+  const tp = (x) => (x.rec.type === 'law_change' ? 0 : x.rec.type === 'incident' ? 1 : 2); // 동점이면 법령 변경(검토 절차가 있는 자료) 우선
+  out.sort((a, b) => b.score - a.score || tp(a) - tp(b) || (a.due || '9999').localeCompare(b.due || '9999') || b.created.localeCompare(a.created));
   // 같은 내용(정보·법령 변경으로 각각 등록된 같은 개정 등)은 한 번만 — 점수 높은 쪽(동점이면 법령 변경) 유지
   const key = (t) => String(t || '').replace(/^\[[^\]]*\]\s*/, '').replace(/[\s·()（）\[\]'"‘’“”.,-]/g, '').toLowerCase();
   const seen = new Set(); const uniq = [];
@@ -144,7 +148,7 @@ export function industryTrend(list, industry, { range, today = kstToday() } = {}
   const hz = new Map();
   for (const x of inc) if (x.data.accidentType) hz.set(x.data.accidentType, (hz.get(x.data.accidentType) || 0) + 1);
   return {
-    info, incidents: inc, fatal: inc.filter((x) => FATAL.test(`${x.data.title} ${x.data.overview || ''}`)),
+    info, incidents: inc, fatal: inc.filter(isFatalEvent),
     laws: list('law_change').filter((x) => ind(x) && recent(x)),
     guides: info.filter((x) => (x.data.infoTypes || []).includes('안전보건 기술지침')),
     hazards: [...hz.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5),

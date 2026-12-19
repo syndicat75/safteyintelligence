@@ -21,8 +21,9 @@ const fatal = R('incident', { title: '레미콘 공장 컨베이어 끼임 사�
 const otherInd = R('incident', { title: '건설현장 추락 사망', industries: ['건설'], occurredAt: '2026-12-15' });
 const oldFatal = R('incident', { title: '석산 발파 사망(2023년 사고, 이번에 수집)', industries: ['석산'], occurredAt: '2023-05-02' }); // 등록일은 최근
 const noDate = R('incident', { title: '[SIF] 컨베이어 / 2017년 12월경 레미콘 공장 끼임 사망', industries: ['레미콘'] }); // 날짜 필드 없음, 등록일 최근
+const policyNews = R('incident', { title: '지역 중대재해 예방 지원 사업 성과 공유…사고사망자 감소', industries: ['레미콘'], disclosedAt: '2026-12-17' });
 const dupInfo = R('info', { title: '시행 임박 개정', priority: '긴급', reviewStatus: '미검토', effectiveAt: '2027-01-05' }); // 같은 개정이 정보로도 등록됨
-const all = [site1, site2, parent, ...kids, solo, chg, oldDone, imp, fatal, otherInd, oldFatal, noDate, dupInfo];
+const all = [site1, site2, parent, ...kids, solo, chg, oldDone, imp, fatal, otherInd, oldFatal, noDate, dupInfo, policyNews];
 const list = (t) => all.filter((r) => r.type === t);
 const range = periodRange('7d', { today: T });
 
@@ -40,7 +41,7 @@ test('핵심 지표 = 상세 목록, 공통 업무 중복 집계 없음', () => 
   assert.deepEqual(ids('urgent').sort(), [chg.id, dupInfo.id].sort()); // 검토 완료 자료 제외
   assert.deepEqual(ids('effective30'), [chg.id, oldDone.id]);
   assert.deepEqual(ids('highImpact'), [chg.id]);
-  assert.deepEqual(ids('fatal'), [fatal.id]); // 동종업종만, 과거 사고 소급 수집분 제외
+  assert.deepEqual(ids('fatal'), [fatal.id]); // 정책·통계 기사 제외 // 동종업종만, 과거 사고 소급 수집분 제외
   assert.ok(!ids('openTasks').includes(parent.id)); // 공통 업무는 사업장 업무로 집계
   assert.deepEqual(ids('openTasks').sort(), [kids[1].id, solo.id].sort());
   assert.deepEqual(ids('overdue'), [kids[1].id]);
