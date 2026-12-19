@@ -5,7 +5,7 @@
 import { fdb } from '../firebase.js';
 import { allRecords, createRecord, updateRecord, commit, now } from '../store.js';
 
-const VERSION = 11;
+const VERSION = 12;
 const LAW_METHOD = '공식 Open API(국가법령정보센터)';
 const SEED_MEMO = 'RSS/Atom 피드 주소는 기관에서 공식 제공 여부를 확인한 후 입력하세요.';
 const ADMIN_RULES = new Set(['사업장 위험성평가에 관한 지침']);
@@ -324,6 +324,18 @@ export async function ensureCollectSetup({ force = false } = {}) {
       } else if (typeof s.data.automationNote === 'string' && s.data.automationNote.includes(KRAS_LAW_OLD)) {
         updateRecord(s.id, { automationNote: s.data.automationNote.replace(KRAS_LAW_OLD, KRAS_LAW_NEW) }, { action: 'collect-setup' });
         done.push(`자동화 검증 메모 갱신: ${s.data.name}`);
+      }
+    }
+  }
+  // 12) (v12) KS 고시(관보) API 활용신청 후 운영 연결 확인 — 저장은 아직 확인 전이므로 "연결 확인"까지만
+  if ((cur.version || 0) < 12) {
+    const KS_NOTE = '운영 서버 2026-12-19 재확인(활용신청 후): 인증키 정상, 최근 90일 KS 고시 99건 응답 확인(응답 구조 response.items.item 대응 수정). 다만 목록에는 고시 번호·제목("한국산업표준 개정 예고" 등)만 있고 개별 KS 표준명은 없어, 레미콘·석산·아스콘 키워드 필터로는 저장 대상 0건 — 저장 방식 결정 전까지 "사용 안 함" 유지.';
+    for (const s of allRecords({ type: 'source' })) {
+      const isKats = s.data.setupKey === 'kats-ks-notice';
+      const isOrg = (s.data.method || '수동') === '수동' && s.data.name === 'e나라표준인증';
+      if ((isKats || isOrg) && s.data.automation === '추가 설정 필요') {
+        updateRecord(s.id, { automation: '연결 확인(운영 저장 확인 전)', automationNote: [s.data.automationNote, KS_NOTE].filter(Boolean).join('\n') }, { action: 'collect-setup' });
+        done.push(`자동화 검증 결과 갱신: ${s.data.name} → 연결 확인(운영 저장 확인 전)`);
       }
     }
   }

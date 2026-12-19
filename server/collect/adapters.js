@@ -148,7 +148,7 @@ function mapRow(row, map = {}) {
   const labels = map.labels || {};
   // 첨부: map.attachments = [{ field, name, fromHtml }] — http(s) 주소만 사용(fromHtml이면 HTML 안의 src/href 추출)
   const attachments = (map.attachments || []).flatMap((a) => (a.fromHtml ? htmlUrls(row[a.field]) : [String(row[a.field] ?? '').trim()]).map((url, i, all) => ({ name: all.length > 1 ? `${a.name || a.field} ${i + 1}` : a.name || a.field, url }))).filter((a) => /^https?:\/\//i.test(a.url));
-  let url = String(pick('url')).trim();
+  let url = String(pick('url')).trim().split(/,(?=https?:\/\/)/)[0]; // 여러 주소가 쉼표로 이어진 경우 첫 주소
   if (!/^https?:\/\//i.test(url)) url = map.urlFromAttachment && attachments[0] ? attachments[0].url : '';
   const postedAt = toKstDate(pick('postedAt')) || (map.postedAtFromId ? dateFromId(row[map.postedAtFromId]) : '');
   const occurredAt = toKstDate(pick('occurredAt')) || (map.occurredFromTitle ? monthDayDate(row[map.occurredFromTitle], postedAt) : '');
@@ -179,8 +179,8 @@ async function dataGoKr(src, ctx) {
   const paramSets = Array.isArray(cfg.paramSets) && cfg.paramSets.length ? cfg.paramSets : null;
   const latestOnly = !!cfg.latestOnly || !!paramSets;
   let page = latestOnly ? 1 : Number(ctx.cursor?.page) || 1;
-  const itemsPaths = cfg.itemsPath ? [cfg.itemsPath] : ['response.body.items.item', 'body.items.item', 'response.body.items', 'body.items'];
-  const totalPaths = cfg.totalPath ? [cfg.totalPath] : ['response.body.totalCount', 'body.totalCount'];
+  const itemsPaths = cfg.itemsPath ? [cfg.itemsPath] : ['response.body.items.item', 'body.items.item', 'response.body.items', 'body.items', 'response.items.item'];
+  const totalPaths = cfg.totalPath ? [cfg.totalPath] : ['response.body.totalCount', 'body.totalCount', 'response.totalCount'];
   const items = []; let total = null; let done = false; let rawSample = null; let pages = 0; let emptyBody = null;
   for (const set of paramSets || [null]) {
   if (set) { page = 1; total = null; }
