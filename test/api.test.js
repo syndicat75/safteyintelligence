@@ -580,10 +580,15 @@ test('KS 고시(관보) 형식: response.items.item 해석, 고정 안내 주소
   assert.ok(inbox.every((x) => x.data.url === fixed && !JSON.stringify(x.data).includes('standard.go.kr/x')));
   assert.ok(inbox.every((x) => x.data.title.startsWith('[KS 제·개정]')));
   assert.equal(recs.find((x) => x.id === sid).data.automation, '운영 수집·저장 확인');
-  assert.match(recs.find((x) => x.id === sid).data.automationNote, /실제 수집에서 3건 저장됨/);
+  assert.match(recs.find((x) => x.id === sid).data.automationNote, /이번 신규 3건\), 이 수집처에서 저장된 자료 3건 확인/);
   assert.equal(recs.find((x) => x.id === org.body.record.id).data.automation, '운영 수집·저장 확인');
-  await call('POST', `/api/sources/${sid}/collect`, {});
-  assert.equal((await call('GET', '/api/bootstrap')).body.records.filter((x) => x.type === 'inbox' && x.data.sourceId === sid).length, 3);
+  // 이미 저장된 자료가 있으면 신규 0건이어도 실제 수집 성공 시 갱신(예: 활용신청 전 상태로 남아 있던 수집처)
+  await call('PATCH', `/api/records/${sid}`, { data: { automation: '추가 설정 필요' } });
+  const r2 = await call('POST', `/api/sources/${sid}/collect`, {});
+  assert.equal(r2.body.added, 0);
+  const recs2 = (await call('GET', '/api/bootstrap')).body.records;
+  assert.equal(recs2.filter((x) => x.type === 'inbox' && x.data.sourceId === sid).length, 3);
+  assert.equal(recs2.find((x) => x.id === sid).data.automation, '운영 수집·저장 확인');
 });
 
 test('공공데이터포털 최신순 게시판(날짜 없음): 최신 쪽만 확인, 번호로 중복 방지, 첨부 링크, 인증 오류 표시', async () => {
