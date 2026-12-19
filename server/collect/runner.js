@@ -214,6 +214,13 @@ async function runSource(src, { timeLeft, recollect = false, notify }) {
       });
       if (r.done !== false) { const stored = allRecords({ type: 'inbox' }).filter((x) => x.data.sourceId === src.id).length; if (stored > 0) promoteVerified(src, saved.added, stored, at); }
       await commit();
+      if (r.partialError) { // 일부 대상 확인 실패: 처리된 자료는 저장하고, 수집처는 실패로 기록(성공·변경 없음으로 숨기지 않음)
+        const pm = String(r.partialError).slice(0, 500);
+        await ref.set({ lastAttemptAt: at, lastOk: false, lastMessage: pm, failCount: (st.failCount || 0) + 1, needsSetup: false, lastNew: saved.added, lastChanged: saved.changed }, { merge: true });
+        await logCollect(src.id, { at, ok: false, message: pm, new_count: saved.added, changed_count: saved.changed });
+        await notify('collect-fail', '자동 정보 수집 일부 실패', `${src.data.name}: ${pm}`, `/sources/${src.id}`, `cfail:${src.id}:${kstToday()}`);
+        return { id: src.id, name: src.data.name, ...saved, error: pm };
+      }
       const struct = structureCheck(st, r);
       const msg = `${r.note || ''}${r.done === false ? ' · 남은 작업은 다음 실행에서 이어서 처리' : ''}${struct.alert ? ` · ⚠ ${struct.alert}` : ''}`.trim();
       await ref.set({ lastAttemptAt: at, lastOk: true, lastMessage: msg.slice(0, 500), ...(r.done === false ? {} : { lastSuccessAt: at }), cursor: r.done === false ? (r.cursor || { resume: true }) : null, failCount: 0, needsSetup: false, lastNew: saved.added, lastChanged: saved.changed, ...struct.fields }, { merge: true });

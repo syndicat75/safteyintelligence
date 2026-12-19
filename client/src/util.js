@@ -173,4 +173,6 @@ export function bytes(n) {
 export { OPT, ENTITIES };
 
 // 다음 시행일: 조문별 시행일(effectiveDates) 중 오늘 이후 가장 가까운 날짜
+// 조문별 시행일 전체(공식 API의 시행일 목록 + 대표 시행일), 중복 제거·정렬
+export const effectiveDatesOf = (r) => [...new Set([...(r.data.effectiveDates || []), r.data.effectiveAt].filter(Boolean))].sort();
 export const nextEffective = (r, today) => [...(r.data.effectiveDates || []), r.data.effectiveAt].filter((d) => d && d >= today).sort()[0] || '';

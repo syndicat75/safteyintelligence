@@ -47,7 +47,8 @@ export async function dailyJob({ totalMs = 270000 } = {}) {
   const started = Date.now();
   await ensureCollectSetup().catch((e) => console.error('collect setup', e));
   const nb = await notifyBatch();
-  const collect = await runCollection({ trigger: 'cron', budgetMs: Math.min(190000, totalMs - 60000), notify: nb.notify });
+  // AI 분석 시간(약 100초)을 남기도록 수집 시간을 제한 — 브라우저 없이 정기 작업만으로 수집·분석이 매일 이어지게 한다
+  const collect = await runCollection({ trigger: 'cron', budgetMs: Math.min(150000, totalMs - 125000), notify: nb.notify });
   await commit();
   const reflected = await ensureReflected({ budgetMs: 25000 }).catch((e) => ({ error: e.message }));
   const left = totalMs - (Date.now() - started);

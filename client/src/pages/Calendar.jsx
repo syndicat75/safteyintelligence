@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useStore, navigate, useRoute, setQuery } from '../store.jsx';
-import { titleOf, fmtDate, kstToday, addDays, weekStart, entityPath, dday, isOverdue } from '../util.js';
+import { effectiveDatesOf, titleOf, fmtDate, kstToday, addDays, weekStart, entityPath, dday, isOverdue } from '../util.js';
 import { PageHead, Empty, DemoBadge, Link } from '../components/ui.jsx';
 
 // 일정 유형별 색상 (구분 가능한 색상 + 텍스트 라벨 병기)
@@ -14,7 +14,7 @@ export const KIND_COLOR = {
 export function buildEvents(store) {
   const ev = [];
   const add = (rec, date, kind, label) => { if (date) ev.push({ key: `${rec.id}:${kind}:${date}`, date, kind, title: label || titleOf(rec), rec }); };
-  for (const r of store.list('law_change')) { add(r, r.data.promulgatedAt, '법령 공포일'); add(r, r.data.effectiveAt, '법령 시행일'); add(r, r.data.companyApplyAt, '신규 제도 적용일', `[사내 적용] ${titleOf(r)}`); }
+  for (const r of store.list('law_change')) { add(r, r.data.promulgatedAt, '법령 공포일'); { const ds = effectiveDatesOf(r); for (const d of ds) add(r, d, '법령 시행일', ds.length > 1 ? `${titleOf(r)} (조문별 시행일 ${ds.indexOf(d) + 1}/${ds.length})` : undefined); } add(r, r.data.companyApplyAt, '신규 제도 적용일', `[사내 적용] ${titleOf(r)}`); }
   for (const r of store.list('info')) { add(r, r.data.effectiveAt, '법령 시행일', `[시행] ${titleOf(r)}`); add(r, r.data.applyAt, '신규 제도 적용일'); if (r.data.followupNeeded && r.data.followupStatus !== '완료') add(r, r.data.followupDue, '후속조치 완료 예정'); }
   for (const r of store.list('task')) if (r.data.status !== '완료') add(r, r.data.dueAt, '후속조치 완료 예정');
   for (const r of store.list('content')) if (!['배포 완료', '보류'].includes(r.data.status)) { const k = r.data.contentType === '정기 안전보건교육' ? '정기교육 자료 제작' : '콘텐츠 제작'; add(r, r.data.planAt, k, `[제작 시작] ${titleOf(r)}`); add(r, r.data.dueAt, k); }

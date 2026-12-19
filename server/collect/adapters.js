@@ -270,24 +270,52 @@ async function dataFile(src, ctx) {
   return { items: picked.filter((x) => x.title), done, cursor: done ? null : { offset: i }, note: `파일 ${rows.length}행 중 ${offset + 1}~${i}행 확인, 조건 일치 ${picked.length}건`, ignoreSince: true };
 }
 
-// ───────── 뉴스 검색 API (네이버 검색 API, developers.naver.com) ─────────
+// ───────── 뉴스 검색 API (네이버 검색 API — NAVER API HUB 우선, 기존 개발자센터 키 호환) ─────────
 // 설정: { queries: ["레미콘 사고", ...], display: 20 }  인증: NAVER_CLIENT_ID / NAVER_CLIENT_SECRET (헤더)
+// 네이버 뉴스 검색: 2026년 개발자센터 검색 API가 NAVER API HUB(네이버 클라우드)로 이관됨.
+// API HUB 방식(호스트 naverapihub.apigw.ntruss.com, 헤더 X-NCP-APIGW-API-KEY-ID / X-NCP-APIGW-API-KEY)을 먼저 시도하고,
+// 인증 실패·주소 없음이면 기존 개발자센터 방식(openapi.naver.com, X-Naver-Client-Id / Secret)으로 다시 시도한다. 성공한 방식을 결과에 표시.
+const NAVER_MODES = [
+  { name: 'NAVER API HUB', url: 'https://naverapihub.apigw.ntruss.com/search/v1/news', headers: (id, sec) => ({ 'X-NCP-APIGW-API-KEY-ID': id, 'X-NCP-APIGW-API-KEY': sec }) },
+  { name: '네이버 개발자센터(기존)', url: 'https://openapi.naver.com/v1/search/news.json', headers: (id, sec) => ({ 'X-Naver-Client-Id': id, 'X-Naver-Client-Secret': sec }) },
+];
+// 테스트 전용: 내부 접근이 명시 허용된 모의 서버만 대체 주소로 인정
+function naverUrl(mode, i) {
+  const t = process.env[i === 0 ? 'NAVER_HUB_BASE' : 'NAVER_LEGACY_BASE'];
+  if (t) { try { const allowed = String(process.env.ALLOW_PRIVATE_FETCH_HOSTS || '').split(',').map((x) => x.trim()); if (allowed.includes(new URL(t).host)) return t; } catch { /* ignore */ } }
+  return mode.url;
+}
+const naverErr = (j) => j.errorMessage || j.error?.message || j.error?.errorMessage || j.message || '';
 async function naverNews(src, ctx) {
   const id = env('naverClientId'); const secret = env('naverClientSecret');
-  if (!id || !secret) { const e = new Error('NAVER_CLIENT_ID / NAVER_CLIENT_SECRET 환경변수가 없습니다. 네이버 개발자센터에서 애플리케이션 등록(검색 API) 후 등록하세요.'); e.needsSetup = true; throw e; }
+  if (!id || !secret) { const e = new Error('NAVER_CLIENT_ID / NAVER_CLIENT_SECRET 환경변수가 없습니다. 네이버 클라우드 NAVER API HUB에서 검색 API를 구독하고 애플리케이션의 Client ID / Client Secret을 등록하세요.'); e.needsSetup = true; throw e; }
   const cfg = parseConfig(src);
   const queries = (cfg.queries?.length ? cfg.queries : ['중대재해 레미콘', '석산 사고', '아스콘 공장 사고', '산업안전보건법 개정']).slice(0, 10);
   const items = [];
-  for (const q of queries) {
-    const u = new URL('https://openapi.naver.com/v1/search/news.json');
+  let mode = null; // 첫 검색어에서 동작하는 방식을 정한 뒤 나머지 검색어에 사용
+  const call = async (m, i, q) => {
+    const u = new URL(naverUrl(m, i));
     u.searchParams.set('query', q); u.searchParams.set('display', String(Math.min(Number(cfg.display) || 20, 100))); u.searchParams.set('sort', 'date');
-    const r = await fetch(u, { headers: { 'X-Naver-Client-Id': id, 'X-Naver-Client-Secret': secret }, signal: AbortSignal.timeout(15000) });
+    const r = await fetch(u, { headers: m.headers(id, secret), signal: AbortSignal.timeout(15000) });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(`네이버 검색 API 오류 (HTTP ${r.status}) ${j.errorMessage || ''}`);
-    for (const it of j.items || []) items.push({ externalId: it.originallink || it.link, url: it.originallink || it.link, title: clean(it.title), postedAt: toKstDate(it.pubDate), body: clean(it.description), attachments: [], extra: { query: q, naverLink: it.link } });
+    return { r, j };
+  };
+  for (const q of queries) {
+    let res = null;
+    if (mode) { res = await call(NAVER_MODES[mode.i], mode.i, q); if (!res.r.ok) throw new Error(`네이버 검색 API 오류 (${NAVER_MODES[mode.i].name}, HTTP ${res.r.status}) ${naverErr(res.j)}`.trim()); }
+    else {
+      const errs = [];
+      for (let i = 0; i < NAVER_MODES.length && !mode; i++) {
+        try { res = await call(NAVER_MODES[i], i, q); } catch (e) { errs.push(`${NAVER_MODES[i].name}: ${e.message}`); res = null; continue; }
+        if (res.r.ok && Array.isArray(res.j.items)) mode = { i };
+        else errs.push(`${NAVER_MODES[i].name}: HTTP ${res.r.status} ${res.r.ok ? '응답 형식이 다름(items 없음)' : naverErr(res.j)}`.trim());
+      }
+      if (!mode) { const e = new Error(`네이버 검색 API 인증·연결 실패 — ${errs.join(' / ')}. NAVER API HUB(네이버 클라우드 콘솔)에서 검색 API 구독과 애플리케이션 Client ID / Client Secret을 확인하세요(IAM 액세스 키가 아님).`); e.needsSetup = errs.some((x) => /HTTP 40[13]/.test(x)); throw e; }
+    }
+    for (const it of res.j.items || []) items.push({ externalId: it.originallink || it.link, url: it.originallink || it.link, title: clean(it.title), postedAt: toKstDate(it.pubDate), body: clean(it.description), attachments: [], extra: { query: q, naverLink: it.link } });
   }
   const fresh = items.filter((i) => !i.postedAt || !ctx.since || i.postedAt >= ctx.since);
-  return { items: fresh, done: true, note: `검색어 ${queries.length}개` };
+  return { items: fresh, done: true, note: `검색어 ${queries.length}개 · 인증 방식: ${NAVER_MODES[mode.i].name}` };
 }
 
 // ───────── KOSHA 산업안전포털 '중대재해 발생 알림(중대재해 사이렌)' ─────────

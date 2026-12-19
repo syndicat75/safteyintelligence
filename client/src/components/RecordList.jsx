@@ -1,5 +1,5 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { ENTITIES, OPT, titleOf, fmtDate, isOverdue, taskProgress, checklistRate, kstToday, weekStart, kstDate, recordText, matchQuery, download, dday, daysBetween } from '../util.js';
+import { nextEffective, ENTITIES, OPT, titleOf, fmtDate, isOverdue, taskProgress, checklistRate, kstToday, weekStart, kstDate, recordText, matchQuery, download, dday, daysBetween } from '../util.js';
 import { useStore, navigate, setQuery, useRoute } from '../store.jsx';
 import { api } from '../api.js';
 import { Badge, DemoBadge, Empty, Pager, Star, Progress, Hl, Modal } from './ui.jsx';
@@ -17,7 +17,7 @@ export function specialMatch(rec, q, today = kstToday()) {
   if (q.overdue === '1' && !isOverdue(rec, today)) return false;
   if (q.open === '1' && rec.type === 'task' && ['완료', '보류'].includes(d.status)) return false;
   if (q.active === '1' && rec.type === 'content' && (DONE_CONTENT.includes(d.status) || d.status === '주제 발굴')) return false;
-  if (q.upcoming === '1' && !(d.effectiveAt && d.effectiveAt >= today)) return false;
+  if (q.upcoming === '1' && !nextEffective(rec, today)) return false;
   if (q.demo === '1' && !rec.demo) return false;
   if (q.real === '1' && rec.demo) return false;
   if (q.from && kstDate(rec.createdAt) < q.from) return false;

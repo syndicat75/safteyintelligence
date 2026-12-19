@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { useStore, navigate } from '../store.jsx';
-import { nextEffective, titleOf, fmtDate, kstToday, kstDate, weekStart, isOverdue, checklistRate, dday, daysBetween, entityPath, prevYm, OPT } from '../util.js';
+import { nextEffective, effectiveDatesOf, titleOf, fmtDate, kstToday, kstDate, weekStart, isOverdue, checklistRate, dday, daysBetween, entityPath, prevYm, OPT } from '../util.js';
 import { Badge, DemoBadge, Empty, PageHead, Progress } from '../components/ui.jsx';
 import { GroupedBars, StackBar } from '../components/Charts.jsx';
 import { MonitorDashboard } from './Monitor.jsx';
@@ -50,7 +50,7 @@ export default function Dashboard() {
     // 이번 달 일정
     const events = [];
     const addEv = (r, date, label) => { if (date && date.startsWith(ym)) events.push({ r, date, label }); };
-    for (const c of changes) { addEv(c, c.data.effectiveAt, '시행일'); addEv(c, c.data.promulgatedAt, '공포일'); }
+    for (const c of changes) { for (const d of effectiveDatesOf(c)) addEv(c, d, '시행일'); addEv(c, c.data.promulgatedAt, '공포일'); }
     for (const t of openTasks) addEv(t, t.data.dueAt, '완료 예정');
     for (const c of contents) if (!['배포 완료', '보류'].includes(c.data.status)) addEv(c, c.data.dueAt, '콘텐츠 완료 예정');
     for (const c of certs) { addEv(c, c.data.auditAt, '심사 예정'); addEv(c, c.data.validUntil, '유효기간 만료'); }
@@ -73,7 +73,7 @@ export default function Dashboard() {
       mustSee: info.filter((r) => ['긴급', '중요'].includes(r.data.priority) && r.data.reviewStatus !== '검토 완료').sort((a, b) => OPT.priority.indexOf(a.data.priority) - OPT.priority.indexOf(b.data.priority) || byNew(a, b)).slice(0, 6),
       recent: [...info].sort(byNew).slice(0, 7),
       recentChanges: [...changes].sort(byNew).slice(0, 6),
-      imminent: [...changes.filter((c) => c.data.effectiveAt >= today), ...info.filter((i) => i.data.effectiveAt >= today)].sort((a, b) => a.data.effectiveAt.localeCompare(b.data.effectiveAt)).slice(0, 6),
+      imminent: [...changes.map((c) => ({ ...c, data: { ...c.data, effectiveAt: nextEffective(c, today) } })).filter((c) => c.data.effectiveAt), ...info.filter((i) => i.data.effectiveAt >= today)].sort((a, b) => a.data.effectiveAt.localeCompare(b.data.effectiveAt)).slice(0, 6),
       recentInc: [...incidents].sort((a, b) => (b.data.occurredAt || b.createdAt).localeCompare(a.data.occurredAt || a.createdAt)).slice(0, 6),
       raIssues: [...ra.filter((r) => r.data.reviewFlag || ['긴급', '중요'].includes(r.data.priority)), ...info.filter((i) => (i.data.infoTypes || []).includes('위험성평가') || (i.data.workAreas || []).includes('위험성평가'))].sort(byNew).slice(0, 6),
     };

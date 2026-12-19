@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useStore, navigate, useRoute } from '../store.jsx';
 import { api } from '../api.js';
-import { titleOf, fmtDate, fmtDateTime, kstToday, kstDate, prevYm, nextYm, isOverdue, checklistRate, taskProgress, download } from '../util.js';
+import { effectiveDatesOf, titleOf, fmtDate, fmtDateTime, kstToday, kstDate, prevYm, nextYm, isOverdue, checklistRate, taskProgress, download } from '../util.js';
 import { PageHead, Empty, Badge, Spinner } from '../components/ui.jsx';
 import { markdownToPlain } from '../components/Markdown.jsx';
 
@@ -33,7 +33,7 @@ export function generateReport(store, ym, { excludeReported = true, logs = [] } 
   const newInfo = info.filter((r) => inMonth(created(r), ym));
   const prevInfo = info.filter((r) => inMonth(created(r), pm));
   const activeInfo = info.filter((r) => (inMonth(created(r), ym) || inMonth(updated(r), ym)) && !isStale(r));
-  const monthChanges = changes.filter((r) => (inMonth(created(r), ym) || inMonth(updated(r), ym) || inMonth(r.data.effectiveAt, ym) || inMonth(r.data.promulgatedAt, ym)) && !isStale(r));
+  const monthChanges = changes.filter((r) => (inMonth(created(r), ym) || inMonth(updated(r), ym) || effectiveDatesOf(r).some((d) => inMonth(d, ym)) || inMonth(r.data.promulgatedAt, ym)) && !isStale(r));
   const monthInc = inc.filter((r) => (inMonth(created(r), ym) || inMonth(updated(r), ym)) && !isStale(r));
   const doneTasks = tasks.filter((t) => t.data.status === '완료' && inMonth(t.data.doneAt || updated(t), ym));
   const prevDone = tasks.filter((t) => t.data.status === '완료' && inMonth(t.data.doneAt || updated(t), pm));
@@ -46,7 +46,7 @@ export function generateReport(store, ym, { excludeReported = true, logs = [] } 
   const important = activeInfo.filter((r) => ['긴급', '중요'].includes(r.data.priority));
   const nextItems = [
     ...tasks.filter((t) => t.data.status !== '완료' && inMonth(t.data.dueAt, nm)).map((t) => ['업무', titleOf(t), fmtDate(t.data.dueAt), t.data.status]),
-    ...changes.filter((c) => inMonth(c.data.effectiveAt, nm)).map((c) => ['법령 시행', titleOf(c), fmtDate(c.data.effectiveAt), c.data.applicability || '']),
+    ...changes.flatMap((c) => effectiveDatesOf(c).filter((d) => inMonth(d, nm)).map((d) => ['법령 시행', titleOf(c), fmtDate(d), c.data.applicability || ''])),
     ...contents.filter((c) => inMonth(c.data.dueAt, nm)).map((c) => ['콘텐츠', titleOf(c), fmtDate(c.data.dueAt), c.data.status]),
     ...certs.filter((c) => inMonth(c.data.auditAt, nm)).map((c) => ['인정·재인정심사', titleOf(c), fmtDate(c.data.auditAt), c.data.status]),
   ];
@@ -60,7 +60,7 @@ export function generateReport(store, ym, { excludeReported = true, logs = [] } 
   if (!important.length) S(2).text = '당월 긴급·중요 등급 정보 없음';
   const byType = {}; for (const r of newInfo) for (const t of r.data.infoTypes?.length ? r.data.infoTypes : ['미분류']) byType[t] = (byType[t] || 0) + 1;
   S(3).tables = [{ columns: ['정보 유형', '건수'], rows: Object.entries(byType) }, { columns: ['관리번호', '제목', '출처', '검토상태'], rows: activeInfo.map((r) => [r.code, D(r) + titleOf(r), r.data.sourceOrg || '', r.data.reviewStatus]) }];
-  S(4).tables = [{ columns: ['변경사항', '개정 유형', '공포일', '시행일', '당사 적용', '대응'], rows: monthChanges.map((r) => [D(r) + titleOf(r), r.data.changeType || '', fmtDate(r.data.promulgatedAt), fmtDate(r.data.effectiveAt), r.data.applicability || '', r.data.responseNeeded ? (r.data.responseDone ? '대응 완료' : '대응 필요') : '-']) }];
+  S(4).tables = [{ columns: ['변경사항', '개정 유형', '공포일', '시행일', '당사 적용', '대응'], rows: monthChanges.map((r) => [D(r) + titleOf(r), r.data.changeType || '', fmtDate(r.data.promulgatedAt), effectiveDatesOf(r).map(fmtDate).join(', ') || '-', r.data.applicability || '', r.data.responseNeeded ? (r.data.responseDone ? '대응 완료' : '대응 필요') : '-']) }];
   S(5).tables = [{ columns: ['사고명', '발생일', '재해 유형', '업종', '원인'], rows: monthInc.map((r) => [D(r) + titleOf(r), fmtDate(r.data.occurredAt), r.data.accidentType || '', (r.data.industries || []).join(', '), r.data.causeStatus || '']) }];
   S(6).tables = [{ columns: ['업종', '신규 정보', '재해 사례', '관련 콘텐츠'], rows: ['레미콘', '석산', '아스콘', '공통'].map((ind) => [ind, newInfo.filter((r) => (r.data.industries || []).includes(ind)).length, monthInc.filter((r) => (r.data.industries || []).includes(ind)).length, contents.filter((c) => (c.data.industries || []).includes(ind) && inMonth(updated(c), ym)).length]) }];
   S(7).tables = [{ columns: ['구분', '세부 항목', '제목', '예정일'], rows: monthRa.map((r) => [r.data.section, r.data.topic || '', D(r) + titleOf(r), fmtDate(r.data.dueAt)]) }];

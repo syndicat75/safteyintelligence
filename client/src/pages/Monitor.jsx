@@ -571,7 +571,7 @@ export function MonitorDashboard() {
           <MList items={aiBrief} empty={st?.ai?.enabled ? '최근 AI 분석 결과가 없습니다.' : 'AI 미연동 — 분석 결과 없음'} render={(r) => <li key={r.id} onClick={() => navigate(`/inbox/${r.id}`)}><div className="wt"><div className="t">{r.data.title}</div><div className="small muted">{(r.data.ai.summary || '').slice(0, 90)}</div></div><div className="wm"><Badge v={r.data.ai.importance} /></div></li>} />
         </MiniWidget>
         <MiniWidget title="법령 변경 알림" more="/inbox?tab=law">
-          <MList items={lawAlerts} empty="최근 법령 변경 정보가 없습니다." render={(r) => <li key={r.id} onClick={() => navigate(entityPath(r))}><div className="wt"><div className="t">{r.data.title}</div><div className="small muted">{r.type === 'law_change' ? `${r.data.lawStatus || ''} · 시행 ${fmtDate(r.data.effectiveAt) || '미확인'}` : r.data.category}</div></div>{r.data.effectiveAt && r.data.effectiveAt >= today && <div className="wm"><Badge cls="orange">{dday(r.data.effectiveAt)}</Badge></div>}</li>} />
+          <MList items={lawAlerts} empty="최근 법령 변경 정보가 없습니다." render={(r) => <li key={r.id} onClick={() => navigate(entityPath(r))}><div className="wt"><div className="t">{r.data.title}</div><div className="small muted">{r.type === 'law_change' ? `${r.data.lawStatus || ''} · 시행 ${fmtDate(r.data.effectiveAt) || '미확인'}` : r.data.category}</div></div>{nextEffective(r, today) && <div className="wm"><Badge cls="orange">{dday(nextEffective(r, today))}</Badge></div>}</li>} />
         </MiniWidget>
         <MiniWidget title="레미콘·석산·아스콘 관련 소식" more="/inbox">
           <MList items={industryNews} empty="최근 7일 업종 관련 수집 자료가 없습니다." render={(r) => <li key={r.id} onClick={() => navigate(`/inbox/${r.id}`)}><div className="wt"><div className="t">{r.data.title}</div><div className="small muted">{(r.data.industries || []).join(', ')} · {r.data.sourceOrg}</div></div></li>} />
@@ -724,7 +724,7 @@ export function EnvStatus({ st }) {
   const rows = [
     ['LAW_API_OC', '국가법령정보센터 Open API — 법령 변경 자동 추적', 'open.law.go.kr → 공동활용 → OPEN API 신청(승인 후 OC 값 = 신청 이메일 ID)'],
     ['DATA_GO_KR_SERVICE_KEY', '공공데이터포털 Open API', 'data.go.kr 로그인 → 데이터 상세 → 활용신청 → 마이페이지의 일반 인증키(Decoding)'],
-    ['NAVER_CLIENT_ID', '네이버 뉴스 검색 API (선택)', 'developers.naver.com → Application 등록 → 검색 API 사용'],
+    ['NAVER_CLIENT_ID', '네이버 뉴스 검색 API (선택)', '네이버 클라우드 콘솔 → NAVER API HUB → 검색 API 구독 → Application 등록 후 Client ID/Secret (IAM 키 아님). 기존 개발자센터 키도 호환'],
     ['NAVER_CLIENT_SECRET', '네이버 뉴스 검색 API (선택)', '위와 동일'],
     ['GEMINI_API_KEY', 'Gemini AI 분석', 'Google AI Studio에서 발급(무료 등급)'],
     ['CRON_SECRET', '정기 작업 호출 보호 (권장)', '임의의 긴 문자열을 Vercel 환경변수로 등록'],

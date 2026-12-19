@@ -89,6 +89,15 @@ const feedServer = http.createServer((req, res) => {
   if (req.url === '/feed.xml') { res.writeHead(200, { 'Content-Type': 'application/rss+xml; charset=utf-8' }); return res.end(feedXml); }
   if (req.url === '/page.html') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end('<html><head><title>석산 발파작업 안전수칙 안내</title><meta name="description" content="발파 작업 전 대피 확인"></head><body><p>발파 작업 시 경계원 배치</p></body></html>'); }
   if (req.url.startsWith('/kosha-err')) { res.writeHead(200, { 'Content-Type': 'application/xml' }); return res.end('<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>SERVICE ERROR</errMsg><returnAuthMsg>SERVICE_KEY_IS_NOT_REGISTERED_ERROR</returnAuthMsg><returnReasonCode>30</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>'); }
+  if (req.url.startsWith('/naver-hub') || req.url.startsWith('/naver-legacy')) { // NAVER API HUB / 기존 개발자센터 모의 응답(헤더 이름으로 인증 확인)
+    const hub = req.url.startsWith('/naver-hub');
+    const ok = hub ? req.headers['x-ncp-apigw-api-key-id'] === naverKeys.id && req.headers['x-ncp-apigw-api-key'] === naverKeys.secret && naverKeys.mode === 'hub'
+      : req.headers['x-naver-client-id'] === naverKeys.id && req.headers['x-naver-client-secret'] === naverKeys.secret && naverKeys.mode === 'legacy';
+    if (!ok) { res.writeHead(401, { 'Content-Type': 'application/json' }); return res.end(hub ? '{"error":{"errorCode":"200","message":"Authentication Failed"}}' : '{"errorMessage":"NID AUTH Result Invalid (1000) : Authentication failed.","errorCode":"024"}'); }
+    const q = new URL(req.url, 'http://x').searchParams.get('query');
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ total: 1, start: 1, display: 1, items: [{ title: `<b>${q}</b> 뉴스 ${hub ? 'H' : 'L'}`, originallink: `https://news.example.org/${hub ? 'h' : 'l'}/${encodeURIComponent(q)}`, link: 'https://n.news.naver.com/x', description: '레미콘 공장 사고', pubDate: 'Fri, 18 Dec 2026 09:00:00 +0900' }] }));
+  }
   if (req.url.startsWith('/kats')) { // 관보 국가표준 제·개정 API 형식(response.items.item, body 없음) 모의 응답
     const rows = [1, 2, 3].map((n) => ({ cntntSeqNo: `I00${n}`, cntntSj: `국가기술표준원고시제2026-05${n}호(한국산업표준 개정)`, hopePblictDt: '2026.12.18', cmplatSeNm: '고시', pblcnInstNm: '산업통상부', basisLawNm: '산업표준화법 제5조 1항', crtnYn: '아니오', rvsnRsnMainCn: '', detailPath: `https://standard.go.kr/x?n=${n},https://standard.go.kr/x?n=${n}` }));
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -141,12 +150,13 @@ const feedServer = http.createServer((req, res) => {
   res.writeHead(404); res.end();
 });
 let proc; let token = '';
+const naverKeys = { id: 'nv-id', secret: 'nv-secret', mode: 'hub' };
 
 const ENV = {
   FIREBASE_AUTH_EMULATOR_HOST: AUTH, FIRESTORE_EMULATOR_HOST: FS, FIREBASE_STORAGE_EMULATOR_HOST: ST,
   GCLOUD_PROJECT: PROJECT, VITE_FIREBASE_API_KEY: 'fake-api-key', VITE_FIREBASE_PROJECT_ID: PROJECT,
   VITE_FIREBASE_APP_ID: '1:1:web:1', VITE_FIREBASE_STORAGE_BUCKET: BUCKET, CRON_SECRET: 'test-cron-secret', OPENAI_API_KEY: '', GEMINI_API_KEY: '',
-  ALLOW_PRIVATE_FETCH_HOSTS: `127.0.0.1:${FEED_PORT}`, DATA_GO_KR_SERVICE_KEY: 'test-dg-key',
+  ALLOW_PRIVATE_FETCH_HOSTS: `127.0.0.1:${FEED_PORT}`, NAVER_CLIENT_ID: 'nv-id', NAVER_CLIENT_SECRET: 'nv-secret', NAVER_HUB_BASE: `http://127.0.0.1:${FEED_PORT}/naver-hub`, NAVER_LEGACY_BASE: `http://127.0.0.1:${FEED_PORT}/naver-legacy`, DATA_GO_KR_SERVICE_KEY: 'test-dg-key',
 };
 
 async function signIn(email, password) {
@@ -565,6 +575,25 @@ test('공공데이터포털 Open API 수집: 인증키는 서버에서만 사용
   // 재수집 시 중복 없음
   await call('POST', `/api/sources/${sid}/collect`, {});
   assert.equal((await call('GET', '/api/bootstrap')).body.records.filter((x) => x.type === 'inbox' && x.data.sourceId === sid).length, 3);
+});
+
+test('네이버 뉴스 검색: NAVER API HUB 인증 방식 우선, 기존 개발자센터 키 호환, 둘 다 실패하면 원인 표시', async () => {
+  const c = await call('POST', '/api/records', { type: 'source', data: { name: '테스트 네이버', method: '뉴스 검색 API(네이버)', feedUrl: 'https://openapi.naver.com/v1/search/news.json', active: true, collectConfig: JSON.stringify({ queries: ['레미콘 사고', '석산 사고'], display: 5 }) } });
+  const sid = c.body.record.id;
+  naverKeys.mode = 'hub';
+  let t = await call('POST', `/api/sources/${sid}/test`, {});
+  assert.equal(t.body.ok, true, JSON.stringify(t.body)); assert.equal(t.body.count, 2); assert.match(t.body.note, /NAVER API HUB/);
+  assert.ok(!JSON.stringify(t.body).includes('nv-secret'));
+  naverKeys.mode = 'legacy';
+  t = await call('POST', `/api/sources/${sid}/test`, {});
+  assert.equal(t.body.ok, true, JSON.stringify(t.body)); assert.match(t.body.note, /개발자센터/);
+  naverKeys.mode = 'none';
+  t = await call('POST', `/api/sources/${sid}/test`, {});
+  assert.equal(t.body.ok, false); assert.match(t.body.error, /NAVER API HUB: HTTP 401.*개발자센터\(기존\): HTTP 401/); assert.equal(t.body.needsSetup, true);
+  assert.ok(!JSON.stringify(t.body).includes('nv-secret'));
+  naverKeys.mode = 'hub';
+  const r = await call('POST', `/api/sources/${sid}/collect`, {});
+  assert.equal(r.body.added, 2, JSON.stringify(r.body));
 });
 
 test('KS 고시(관보) 형식: response.items.item 해석, 고정 안내 주소로 전체 저장, 저장 확인 시 자동화 상태 자동 갱신', async () => {

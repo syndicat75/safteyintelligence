@@ -211,7 +211,27 @@ async function processLawQueue({ remaining, started, budgetMs }) {
 
 // 대기열 처리. 반환: { analyzed, reused, failed, stoppedBy }
 const AI_CONCURRENCY = 3;
-export async function processAiQueue({ budgetMs = 120000, max = null } = {}) {
+// AI 분석 대기열 실행 잠금: 정기 작업과 수동 실행(또는 여러 서버 인스턴스)이 겹쳐 같은 자료를 두 번 분석하거나 하루 한도를 넘지 않도록 한다
+async function aiLease(ms, owner) {
+  const ref = fdb().doc('meta/ai_lock');
+  return fdb().runTransaction(async (tx) => {
+    const s = await tx.get(ref);
+    if (s.exists && s.data().until > Date.now()) return false;
+    tx.set(ref, { until: Date.now() + ms, owner, at: now() });
+    return true;
+  });
+}
+async function aiRelease(owner) {
+  const ref = fdb().doc('meta/ai_lock');
+  await fdb().runTransaction(async (tx) => { const s = await tx.get(ref); if (s.exists && s.data().owner === owner) tx.delete(ref); }).catch(() => {});
+}
+export async function processAiQueue(opts = {}) {
+  if (!aiStatus().enabled) return { stoppedBy: 'AI 미연동(GEMINI_API_KEY 없음)', analyzed: 0 };
+  const owner = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  if (!(await aiLease((opts.budgetMs || 120000) + 60000, owner))) return { stoppedBy: '다른 AI 분석 작업이 실행 중 — 중복 실행하지 않음', analyzed: 0, busy: true };
+  try { return await processAiQueueInner(opts); } finally { await aiRelease(owner); }
+}
+async function processAiQueueInner({ budgetMs = 120000, max = null } = {}) {
   const settings = getSettings();
   if (!aiStatus().enabled) return { stoppedBy: 'AI 미연동(GEMINI_API_KEY 없음)', analyzed: 0 };
   if (settings.aiAutoEnabled === false) return { stoppedBy: 'AI 자동 분석 사용 안 함', analyzed: 0 };

@@ -105,7 +105,7 @@ export async function listVersions(name, target) {
       try {
         const j = await drf('lawSearch.do', { target: 'eflaw', query: name, nw, display: 100, sort: 'ddes' });
         for (const x of arr(j.LawSearch?.law)) if (norm(s(x.법령명한글)) === norm(name)) add({ ...lawMeta(x), current: false });
-      } catch (e) { if (e.needsSetup) throw e; }
+      } catch (e) { e.message = `연혁(시행일 기준) 조회 실패: ${e.message}`; throw e; } // 일부 연혁 누락을 "변경 없음"으로 보이지 않게 실패로 처리
     }
   }
   for (const v of out.values()) { v.effectiveDates.sort(); if (v.effectiveDates.length) v.effectiveAt = v.effectiveDates[0]; } // 시행일 = 최초 시행일, 나머지는 effectiveDates
@@ -119,7 +119,7 @@ export async function findUpcoming(name) {
     const today = kstToday();
     return list.map((hit) => ({ target: 'law', id: s(hit.법령ID), mst: s(hit.법령일련번호), name: s(hit.법령명한글), promulgatedAt: toKstDate(s(hit.공포일자)), promulgationNo: s(hit.공포번호), effectiveAt: toKstDate(s(hit.시행일자)), changeType: s(hit.제개정구분명) }))
       .filter((x) => x.effectiveAt > today).sort((a, b) => b.effectiveAt.localeCompare(a.effectiveAt));
-  } catch { return []; }
+  } catch (e) { e.message = `시행 예정 법령 조회 실패: ${e.message}`; throw e; } // 조회 실패를 "시행 예정 없음(변경 없음)"으로 처리하지 않는다
 }
 
 // 조문 본문 → [{ key, no, title, text }]
@@ -333,7 +333,7 @@ export async function lawAdapter(src, ctx) {
   if (!env('lawOc')) { const e = new Error('LAW_API_OC 환경변수가 설정되지 않았습니다. 국가법령정보 공동활용(open.law.go.kr) → OPEN API 신청 후 OC 값을 등록하세요.'); e.needsSetup = true; throw e; }
   const laws = allRecords({ type: 'law' }).filter((r) => r.data.track).sort((a, b) => a.id - b.id);
   const startAfter = Number(ctx.cursor?.after) || 0;
-  const items = []; const notes = []; let last = startAfter; let done = true; let checked = 0; let found = 0;
+  const items = []; const notes = []; let last = startAfter; let done = true; let checked = 0; let found = 0; let failed = 0;
   for (const law of laws.filter((l) => l.id > startAfter)) {
     if (ctx.timeLeft() < 45000) { done = false; break; }
     try {
@@ -357,13 +357,16 @@ export async function lawAdapter(src, ctx) {
     } catch (e) {
       if (e.needsSetup) throw e;
       checked++;
+      failed++;
       notes.push(`${law.data.name}: 오류 ${e.message}`);
     }
     last = law.id;
   }
   // 확인한 법령을 하나도 찾지 못했으면 성공으로 기록하지 않는다(인증·주소 문제일 가능성)
   if (checked >= 2 && found === 0) throw new Error(`추적 법령 ${checked}건을 모두 확인하지 못했습니다: ${notes.join(' / ')}`.slice(0, 1500));
-  return { items, done, cursor: done ? null : { after: last }, note: notes.join(' / '), ignoreSince: true };
+  // 일부 법령 확인 실패: 수집 자체는 계속하되 성공으로 숨기지 않도록 실패로 기록(다음 실행에서 다시 확인)
+  const partialError = failed ? `법령 ${checked}건 중 ${failed}건 확인 실패(나머지는 처리됨): ${notes.filter((n) => n.includes(': 오류 ')).join(' / ')}`.slice(0, 1500) : '';
+  return { items, done, cursor: done ? null : { after: last }, note: notes.join(' / '), ignoreSince: true, partialError };
 }
 
 export const lawHash = (x) => crypto.createHash('sha1').update(x).digest('hex');
