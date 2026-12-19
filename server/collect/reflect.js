@@ -69,7 +69,7 @@ const clean = (v) => {
 // 원문 필드가 HTML(게시판 본문)인 경우 글자만 남긴다
 const ENT = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'" };
 export const stripHtml = (v) => (/<[a-z/!][^>]*>/i.test(String(v || ''))
-  ? String(v).replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d)>/gi, '\n').replace(/<\/t[dh]>/gi, ' ').replace(/<[^>]+>/g, '')
+  ? String(v).replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d)>/gi, '\n').replace(/<\/t[dh]>/gi, ' ').replace(/<[^>]+>/g, '').replace(/<[a-z/!][^>]*$/i, '') // 잘린 원문 끝의 닫히지 않은 태그
     .replace(/&(nbsp|amp|lt|gt|quot|apos|#39);/g, (m, k) => ENT[k]).replace(/&#(\d+);/g, (m, n) => String.fromCharCode(Number(n)))
     .replace(/[ \t\u00a0]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{2,}/g, '\n').trim()
   : v);
