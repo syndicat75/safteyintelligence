@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { api } from '../api.js';
 import { login, loginWithGoogle } from '../firebase.js';
+import { InstallButton } from '../components/InstallApp.jsx';
 
 function Logo() {
   return (
@@ -61,6 +62,7 @@ export default function AuthPage({ needsSetup, onDone, blocked, signInError, goo
           </button>
           <div className="help mt-8">처음 Google로 로그인하면 관리자 승인 후 사용할 수 있습니다.</div>
         </>}
+        <div className="mt-16"><InstallButton variant="full" /></div>
       </form>
     </div>
   );

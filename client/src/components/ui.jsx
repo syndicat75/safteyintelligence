@@ -17,6 +17,7 @@ export function Icon({ name, size = 16 }) {
     chev: 'M9 6l6 6-6 6',
     ext: 'M14 4h6v6m0-6L10 14M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5',
     side: 'M4 4h16v16H4zM9 4v16',
+    install: 'M12 3v12m0 0-4-4m4 4 4-4M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2',
   }[name];
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill={name === 'star-fill' ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="ico">

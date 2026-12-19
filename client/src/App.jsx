@@ -17,6 +17,7 @@ import SearchPage from './pages/Search.jsx';
 import SettingsPage from './pages/Settings.jsx';
 import NotificationsPage, { kindOf, openNotification } from './pages/Notifications.jsx';
 import AuthPage from './pages/Auth.jsx';
+import { InstallButton } from './components/InstallApp.jsx';
 import { InboxPage, InboxDetail, BriefingPage } from './pages/Monitor.jsx';
 
 // ───────── 테마 (라이트/다크/시스템) ─────────
@@ -217,6 +218,7 @@ function Topbar({ onMenu, onCollapse, onLogout }) {
       </form>
       <div className="grow hide-sm" />
       <NewMenu />
+      <InstallButton />
       <NotifBell />
       <button className="icon-btn hide-sm" onClick={toggleTheme} aria-label={dark ? '라이트 모드' : '다크 모드'} title={dark ? '라이트 모드' : '다크 모드'}><Icon name={dark ? 'sun' : 'moon'} size={18} /></button>
       <UserMenu onLogout={onLogout} />
