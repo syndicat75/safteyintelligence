@@ -421,9 +421,17 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
       const u = new URL('https://www.law.go.kr/DRF/lawSearch.do');
       u.searchParams.set('OC', oc);
       for (const [k, v] of new URLSearchParams(q)) u.searchParams.set(k, v);
-      try { const r = await safeFetch(u.toString(), { timeoutMs: 20000, maxBytes: 200000 }); out.push({ q, status: r.status, text: r.text.split(oc).join('***').split(encodeURIComponent(oc)).join('***').slice(0, 600) }); } catch (e) { out.push({ q, error: String(e.message).split(oc).join('***') }); }
+      try {
+        // 리다이렉트 여부 확인(주소의 경로만 기록, 쿼리·OC는 기록하지 않음)
+        const first = await fetch(u.toString(), { redirect: 'manual', headers: { 'User-Agent': 'SafetyIntelligence/1.0 (+information monitoring)' } });
+        const hop = { status: first.status, location: first.headers.get('location') ? new URL(first.headers.get('location'), u).pathname : null, setCookie: !!first.headers.get('set-cookie') };
+        const r = await safeFetch(u.toString(), { timeoutMs: 20000, maxBytes: 200000 });
+        out.push({ q, hop, status: r.status, finalPath: new URL(r.url).pathname, text: r.text.split(oc).join('***').split(encodeURIComponent(oc)).join('***').slice(0, 600) });
+      } catch (e) { out.push({ q, error: String(e.message).split(oc).join('***') }); }
     }
-    res.json({ ok: true, shape, out });
+    // 관리자가 입력한 OC와 서버 환경변수가 같은지(참/거짓)만 반환 — 값은 반환하지 않음
+    const expect = typeof req.body?.expectOc === 'string' ? req.body.expectOc.trim() : '';
+    res.json({ ok: true, shape, ocMatchesExpected: expect ? expect === oc : undefined, out });
   }));
   app.post('/api/collect/setup', requireAdmin, wrap(async (req, res) => { res.json(await ensureCollectSetup({ force: true })); }));
 }
