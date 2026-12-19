@@ -20,7 +20,8 @@ const imp = R('impact', { targetId: chg.id, ai: { relevance: '높음' }, siteIds
 const fatal = R('incident', { title: '레미콘 공장 컨베이어 끼임 사망', industries: ['레미콘'], occurredAt: '2026-12-15', accidentType: '끼임' });
 const otherInd = R('incident', { title: '건설현장 추락 사망', industries: ['건설'], occurredAt: '2026-12-15' });
 const oldFatal = R('incident', { title: '석산 발파 사망(2023년 사고, 이번에 수집)', industries: ['석산'], occurredAt: '2023-05-02' }); // 등록일은 최근
-const all = [site1, site2, parent, ...kids, solo, chg, oldDone, imp, fatal, otherInd, oldFatal];
+const noDate = R('incident', { title: '[SIF] 컨베이어 / 2017년 12월경 레미콘 공장 끼임 사망', industries: ['레미콘'] }); // 날짜 필드 없음, 등록일 최근
+const all = [site1, site2, parent, ...kids, solo, chg, oldDone, imp, fatal, otherInd, oldFatal, noDate];
 const list = (t) => all.filter((r) => r.type === t);
 const range = periodRange('7d', { today: T });
 

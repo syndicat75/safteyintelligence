@@ -22,8 +22,15 @@ const reviewed = (r) => r.data.reviewStatus === '검토 완료' && !r.data.sourc
 const important = (r) => ['긴급', '중요'].includes(r.data.priority);
 const FATAL = /사망|중대재해|숨[져지]|사상/;
 const MAIN = ['레미콘', '석산', '아스콘'];
-// 사고 기준일: 발생일 → 공개일 → (둘 다 없을 때만) 등록일. 과거 사고를 소급 수집해도 '최근 사고'로 세지 않는다.
-export const incidentDate = (x) => x.data.occurredAt || x.data.disclosedAt || kst(x.createdAt);
+// 사고 기준일: 발생일 → 공개일. 둘 다 없으면 기간 집계에서 제외(소급 수집한 과거 사고를 '최근 사고'로 세지 않음).
+export const incidentDate = (x) => {
+  if (x.data.occurredAt || x.data.disclosedAt) return x.data.occurredAt || x.data.disclosedAt;
+  // 날짜 필드가 없고 제목·개요에 등록 연도보다 이전 연도(예: '2022년 2월경')가 있으면 과거 사고로 본다
+  const created = kst(x.createdAt);
+  const ys = [...`${x.data.title || ''} ${x.data.overview || ''}`.matchAll(/((?:19|20)\d{2})년/g)].map((m) => Number(m[1])).filter((y) => y < Number(created.slice(0, 4)));
+  if (ys.length) return `${Math.min(...ys)}-01-01`;
+  return ''; // 발생일·공개일을 알 수 없으면 '최근 사고'로 세지 않는다(등록일은 수집일일 뿐)
+};
 // 공통 업무에 사업장별 업무가 있으면 공통 업무는 집계에서 빼고 사업장 업무만 센다(중복 집계 방지)
 function taskUnits(tasks) {
   const parents = new Set(tasks.map((t) => Number(t.data.parentTask)).filter(Boolean));
@@ -42,7 +49,7 @@ export const KPIS = {
   newImportant: { label: '신규 중요정보', desc: '기간 내 등록 · 중요도 긴급/중요', period: true },
   effective30: { label: '30일 이내 법령 시행', desc: '오늘~30일 후 시행(조문별 시행일 포함)', period: false },
   highImpact: { label: '당사 영향도 높은 변경사항', desc: '법령 변경 중 영향 분석 관련성 높음 이상(담당자 판단 우선)', period: false },
-  fatal: { label: '최근 동종업종 중대재해', desc: '기간 내 발생(발생일 없으면 공개일, 둘 다 없으면 등록일) · 레미콘/석산/아스콘 · 사망·중대재해 표현', period: true },
+  fatal: { label: '최근 동종업종 중대재해', desc: '기간 내 발생(발생일 없으면 공개일 기준, 둘 다 미확인인 자료는 제외) · 레미콘/석산/아스콘 · 사망·중대재해 표현', period: true },
   openTasks: { label: '미완료 후속조치', desc: '종료(완료·해당 없음 승인·취소·보류) 전 업무(공통 업무는 사업장 업무로 집계)', period: false },
   overdue: { label: '기한 초과 업무', desc: '완료기한이 지난 미종료 업무', period: false },
   siteRate: { label: '사업장 조치 이행률', desc: '최종 완료 ÷ (대상 − 해당 없음 승인 − 취소)', period: false },
