@@ -429,9 +429,31 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
         out.push({ q, hop, status: r.status, finalPath: new URL(r.url).pathname, text: r.text.split(oc).join('***').split(encodeURIComponent(oc)).join('***').slice(0, 600) });
       } catch (e) { out.push({ q, error: String(e.message).split(oc).join('***') }); }
     }
+    // 요청 형식 비교(어느 조건에서 '필수입력요소' 오류가 나는지 확인) — OC는 서버에서만 붙인다
+    const variants = [];
+    if (req.body?.variants) {
+      const V = [
+        ['https+UA없음', 'https://www.law.go.kr/DRF/lawSearch.do', 'target=law&type=XML&query=산업안전보건법', {}],
+        ['http', 'http://www.law.go.kr/DRF/lawSearch.do', 'target=law&type=XML&query=산업안전보건법', null],
+        ['브라우저UA', 'https://www.law.go.kr/DRF/lawSearch.do', 'target=law&type=XML&query=산업안전보건법', { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36' }],
+        ['검색어없음', 'https://www.law.go.kr/DRF/lawSearch.do', 'target=law&type=XML', null],
+        ['본문ID', 'https://www.law.go.kr/DRF/lawService.do', 'target=law&type=XML&ID=001766', null],
+        ['HTML', 'https://www.law.go.kr/DRF/lawSearch.do', 'target=law&type=HTML&query=산업안전보건법', null],
+        ['eflaw', 'https://www.law.go.kr/DRF/lawSearch.do', 'target=eflaw&type=XML&query=산업안전보건법', null],
+        ['OC뒤', 'https://www.law.go.kr/DRF/lawSearch.do', 'target=law&type=XML&query=산업안전보건법&OC=__OC__', null],
+      ];
+      for (const [name, base, q, hdr] of V) {
+        const url = q.includes('__OC__') ? `${base}?${q.replace('__OC__', encodeURIComponent(oc))}` : `${base}?OC=${encodeURIComponent(oc)}&${q}`;
+        try {
+          const r = await fetch(url, { redirect: 'manual', headers: hdr || { 'User-Agent': 'SafetyIntelligence/1.0 (+information monitoring)' }, signal: AbortSignal.timeout(20000) });
+          const t = (await r.text()).split(oc).join('***');
+          variants.push({ name, status: r.status, location: r.headers.get('location') ? 'yes' : null, text: t.replace(/\s+/g, ' ').slice(0, 220) });
+        } catch (e) { variants.push({ name, error: String(e.message).split(oc).join('***').slice(0, 200) }); }
+      }
+    }
     // 관리자가 입력한 OC와 서버 환경변수가 같은지(참/거짓)만 반환 — 값은 반환하지 않음
     const expect = typeof req.body?.expectOc === 'string' ? req.body.expectOc.trim() : '';
-    res.json({ ok: true, shape, ocMatchesExpected: expect ? expect === oc : undefined, out });
+    res.json({ ok: true, shape, ocMatchesExpected: expect ? expect === oc : undefined, out, variants });
   }));
   app.post('/api/collect/setup', requireAdmin, wrap(async (req, res) => { res.json(await ensureCollectSetup({ force: true })); }));
 }
