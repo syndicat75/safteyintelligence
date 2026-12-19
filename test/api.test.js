@@ -1306,5 +1306,6 @@ test('2-G 시나리오 1(법령 개정 → 업종·사업장 영향 → 검토 �
   }
   const u1 = (await call('GET', '/api/admin/usage')).body;
   assert.equal(u1.ai?.today?.calls || 0, u0.ai?.today?.calls || 0);
+  assert.ok(u1.days.length >= 1 && u1.days.at(-1).reads > 0, JSON.stringify(u1.days)); // 계측값이 실제로 저장됨
   assert.equal(today(u1).fullLoads, today(u0).fullLoads);
 });

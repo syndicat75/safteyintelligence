@@ -3,7 +3,7 @@
 // - 실제 과금 기준(Google Cloud 청구)과 차이가 있을 수 있으므로 화면에는 항상 "앱 내부 추정값"으로 표시한다.
 // - 계측 결과는 인스턴스 메모리에 모았다가 최대 1분에 한 번 meta/usage 문서 1건에 합산 저장한다(계측 자체의 비용 최소화).
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { Firestore, DocumentReference, Query, Transaction, WriteBatch, BulkWriter, FieldValue } from 'firebase-admin/firestore';
+import { Firestore, DocumentReference, Query, Transaction, WriteBatch, BulkWriter, FieldValue, FieldPath } from 'firebase-admin/firestore';
 
 export const usageCtx = new AsyncLocalStorage();
 const pending = new Map(); // feature -> { r, w, full }
@@ -70,17 +70,18 @@ export async function flushUsage(fdb, { force = false } = {}) {
   if (!force && Date.now() - lastFlush < 60000) return;
   lastFlush = Date.now();
   const d = kstDay();
-  const patch = { updatedAt: new Date().toISOString() };
+  // 기능 이름에 '/'가 들어가므로 점 표기 문자열 경로 대신 FieldPath를 쓴다(문자열 경로는 '/' 불가 → 저장 실패)
+  const args = [new FieldPath('updatedAt'), new Date().toISOString()];
   for (const [f, c] of pending) {
-    for (const k of ['r', 'w', 'full']) if (c[k]) patch[`days.${d}.${f}.${k}`] = FieldValue.increment(c[k]);
+    for (const k of ['r', 'w', 'full']) if (c[k]) args.push(new FieldPath('days', d, f, k), FieldValue.increment(c[k]));
   }
   pending.clear();
   const ref = fdb().doc('meta/usage');
   await usageCtx.run({ feature: 'usage-meter' }, async () => {
-    await ref.update(patch).catch(async (e) => {
+    await ref.update(...args).catch(async (e) => {
       if (e.code !== 5 && !/NOT_FOUND|No document/i.test(e.message)) throw e;
       await ref.set({ days: {} });
-      await ref.update(patch);
+      await ref.update(...args);
     });
   }).catch((e) => console.error('usage flush failed', e.message));
 }

@@ -22,6 +22,8 @@ const reviewed = (r) => r.data.reviewStatus === '검토 완료' && !r.data.sourc
 const important = (r) => ['긴급', '중요'].includes(r.data.priority);
 const FATAL = /사망|중대재해|숨[져지]|사상/;
 const MAIN = ['레미콘', '석산', '아스콘'];
+// 사고 기준일: 발생일 → 공개일 → (둘 다 없을 때만) 등록일. 과거 사고를 소급 수집해도 '최근 사고'로 세지 않는다.
+export const incidentDate = (x) => x.data.occurredAt || x.data.disclosedAt || kst(x.createdAt);
 // 공통 업무에 사업장별 업무가 있으면 공통 업무는 집계에서 빼고 사업장 업무만 센다(중복 집계 방지)
 function taskUnits(tasks) {
   const parents = new Set(tasks.map((t) => Number(t.data.parentTask)).filter(Boolean));
@@ -40,7 +42,7 @@ export const KPIS = {
   newImportant: { label: '신규 중요정보', desc: '기간 내 등록 · 중요도 긴급/중요', period: true },
   effective30: { label: '30일 이내 법령 시행', desc: '오늘~30일 후 시행(조문별 시행일 포함)', period: false },
   highImpact: { label: '당사 영향도 높은 변경사항', desc: '법령 변경 중 영향 분석 관련성 높음 이상(담당자 판단 우선)', period: false },
-  fatal: { label: '최근 동종업종 중대재해', desc: '기간 내 발생·게시·등록 · 레미콘/석산/아스콘 · 사망·중대재해 표현', period: true },
+  fatal: { label: '최근 동종업종 중대재해', desc: '기간 내 발생(발생일 없으면 공개일, 둘 다 없으면 등록일) · 레미콘/석산/아스콘 · 사망·중대재해 표현', period: true },
   openTasks: { label: '미완료 후속조치', desc: '종료(완료·해당 없음 승인·취소·보류) 전 업무(공통 업무는 사업장 업무로 집계)', period: false },
   overdue: { label: '기한 초과 업무', desc: '완료기한이 지난 미종료 업무', period: false },
   siteRate: { label: '사업장 조치 이행률', desc: '최종 완료 ÷ (대상 − 해당 없음 승인 − 취소)', period: false },
@@ -58,7 +60,7 @@ export function kpiItems(key, list, { today = kstToday(), range } = {}) {
       const imps = new Map(list('impact').map((i) => [Number(i.data.targetId), i]));
       return list('law_change').filter((x) => { const l = impactLevelOf(imps.get(x.id)); return l && HIGH.includes(l.v); });
     }
-    case 'fatal': return list('incident').filter((x) => (x.data.industries || []).some((i) => MAIN.includes(i)) && FATAL.test(`${x.data.title} ${x.data.overview || ''} ${x.data.damage || ''}`) && [x.data.occurredAt, x.data.disclosedAt, kst(x.createdAt)].some((d) => inRange(d, r)));
+    case 'fatal': return list('incident').filter((x) => (x.data.industries || []).some((i) => MAIN.includes(i)) && FATAL.test(`${x.data.title} ${x.data.overview || ''} ${x.data.damage || ''}`) && inRange(incidentDate(x), r));
     case 'openTasks': return taskUnits(list('task')).filter(taskOpen);
     case 'overdue': return taskUnits(list('task')).filter((t) => isOverdue(t, today));
     case 'siteRate': return list('task').filter((t) => t.data.parentTask);
@@ -126,7 +128,7 @@ export function industryTrend(list, industry, { range, today = kstToday() } = {}
   const ind = (x) => { const l = x.data.industries || []; return industry === '공통' ? l.includes('공통') || !l.length : l.includes(industry); };
   const recent = (x) => inRange(kst(x.createdAt), r) || inRange(x.data.disclosedAt, r) || inRange(x.data.occurredAt, r);
   const info = list('info').filter((x) => ind(x) && recent(x));
-  const inc = list('incident').filter((x) => ind(x) && recent(x));
+  const inc = list('incident').filter((x) => ind(x) && inRange(incidentDate(x), r));
   const hz = new Map();
   for (const x of inc) if (x.data.accidentType) hz.set(x.data.accidentType, (hz.get(x.data.accidentType) || 0) + 1);
   return {
