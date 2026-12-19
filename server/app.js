@@ -15,6 +15,7 @@ import { ENTITIES, RECORD_TYPES, titleOf, DEFAULT_TAXONOMY } from '../shared/sch
 import { exportRecords, parseImport, templateFor } from './xlsx.js';
 import { collectStatusAll, collectLogs, runNotifier } from './jobs.js';
 import { registerCollectRoutes, dailyJob } from './collect/routes.js';
+import { aiUsage } from './collect/analyze.js';
 import { aiStatus, runAi, AI_TASKS } from './ai.js';
 import { safeFetch, extractMeta } from './netguard.js';
 import { seedDemo, deleteDemo, seedBase } from './seed.js';
@@ -554,6 +555,11 @@ app.delete('/api/saved-searches/:id', wrap(async (req, res) => {
 app.put('/api/settings', requireAdmin, wrap(async (req, res) => {
   const patch = {};
   for (const [k, v] of Object.entries(req.body || {})) if (k in DEFAULT_SETTINGS) patch[k] = v;
+  if ('costConfig' in patch) { // 단가·경고 기준: 알려진 키만, 숫자 또는 빈 값만 저장
+    const c = {}; const src = patch.costConfig || {};
+    for (const k of Object.keys(DEFAULT_SETTINGS.costConfig)) { const v = String(src[k] ?? '').trim(); c[k] = k === 'currency' ? (['USD', 'KRW'].includes(v) ? v : 'USD') : v === '' || !Number.isFinite(Number(v)) || Number(v) < 0 ? '' : String(Number(v)); }
+    patch.costConfig = c;
+  }
   await setSettings(patch);
   res.json({ settings: getSettings() });
 }));
@@ -647,7 +653,8 @@ app.get('/api/admin/usage', requireAdmin, wrap(async (req, res) => {
   await flushUsage(fdb, { force: true });
   const [days, snap] = await Promise.all([usageReport(fdb, 14), fdb().doc('meta/snap').get()]);
   const sm = snap.exists ? snap.data() : null;
-  res.json({ days, pending: pendingUsage(), snapshot: sm && { rev: sm.rev, chunks: sm.chunks, bytes: sm.bytes, records: sm.records, at: sm.at }, stamp: stateStamp() });
+  const ai = await aiUsage().catch(() => null);
+  res.json({ days, ai, cost: getSettings().costConfig || {}, pending: pendingUsage(), snapshot: sm && { rev: sm.rev, chunks: sm.chunks, bytes: sm.bytes, records: sm.records, at: sm.at }, stamp: stateStamp() });
 }));
 app.post('/api/admin/deploy-rules', requireAdmin, wrap(async (req, res) => { res.json(await deployRules()); }));
 app.get('/api/admin/diagnostics', requireAdmin, wrap(async (req, res) => {

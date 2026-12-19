@@ -1237,3 +1237,15 @@ test('2-D 사업장 업무: 배정 미리보기·중복 방지·사업장 권한
   assert.equal(xl.status, 200);
   assert.equal((await as('GET', `/api/tasks/${parent.id}/export`)).status, 403);
 });
+
+test('2-F 사용량·비용: 단가 미입력이면 추정하지 않음, 입력값 검증, 관리자 전용', async () => {
+  const u = await call('GET', '/api/admin/usage');
+  assert.equal(u.status, 200, JSON.stringify(u.body));
+  assert.ok(Array.isArray(u.body.days));
+  assert.ok(u.body.cost && u.body.cost.fsReadPer100k === '' && u.body.cost.aiInPer1M === ''); // 기본값: 임의 단가 없음
+  const s = await call('PUT', '/api/settings', { costConfig: { currency: 'XYZ', fsReadPer100k: '0.06', fsWritePer100k: '-1', aiInPer1M: 'abc', bogus: '9' } });
+  assert.equal(s.status, 200);
+  const c = s.body.settings.costConfig;
+  assert.equal(c.currency, 'USD'); assert.equal(c.fsReadPer100k, '0.06'); assert.equal(c.fsWritePer100k, ''); assert.equal(c.aiInPer1M, ''); assert.ok(!('bogus' in c));
+  await call('PUT', '/api/settings', { costConfig: {} }); // 원복
+});

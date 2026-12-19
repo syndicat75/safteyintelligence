@@ -24,6 +24,8 @@ export const DEFAULT_SETTINGS = {
   aiAutoEnabled: true, // 자동 수집 자료 Gemini 자동 분석
   aiDailyLimit: 15, // 하루 최대 자동 분석 건수 (Gemini 무료 등급 기준)
   impactDailyLimit: 5, // 하루 최대 당사 영향 분석(자동) 건수 — 전체 자동 분석 한도 안에서 사용
+  // 비용 추정용 단가·경고 기준(관리자 입력). 비어 있으면 비용·한도를 추정하지 않는다(임의 단가·한도 사용 금지)
+  costConfig: { currency: 'USD', fsReadPer100k: '', fsWritePer100k: '', fsReadDailyWarn: '', fsWriteDailyWarn: '', aiInPer1M: '', aiOutPer1M: '', aiDailyCallWarn: '', monthlyBudget: '' },
   aiAllowedModels: ['flash', 'flash-lite'], // 자동 분석 허용 모델 계열(무료 등급). Pro 등 유료 위주 모델은 사용하지 않음
 };
 

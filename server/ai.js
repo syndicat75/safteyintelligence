@@ -206,13 +206,14 @@ export function maskPII(text) {
 }
 
 // 사용량 기록 (일별·월별 호출 수). meta/ai_usage
-export async function recordAiUsage({ ok, kind = 'manual', model = '', quota = false, tokens = null, reused = 0 }) {
+export async function recordAiUsage({ ok, kind = 'manual', model = '', quota = false, tokens = null, reused = 0, impact = false }) {
   try {
     const { fdb } = await import('./firebase.js');
     const { FieldValue } = await import('firebase-admin/firestore');
     const d = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
     const patch = { [`days.${d}.calls`]: FieldValue.increment(1), [`days.${d}.${kind}`]: FieldValue.increment(1), [`months.${d.slice(0, 7)}.calls`]: FieldValue.increment(1), lastAt: new Date().toISOString(), lastModel: model || null };
     if (!ok) patch[`days.${d}.fail`] = FieldValue.increment(1);
+    if (impact) patch[`days.${d}.impact`] = FieldValue.increment(1); // 당사 영향 분석 호출(자동·수동 중 일부)
     if (tokens?.in) patch[`days.${d}.tokensIn`] = FieldValue.increment(tokens.in);
     if (tokens?.out) patch[`days.${d}.tokensOut`] = FieldValue.increment(tokens.out);
     if (quota) { patch.quotaHitAt = new Date().toISOString(); patch.blockedUntil = new Date(Date.now() + 3 * 3600 * 1000).toISOString(); }

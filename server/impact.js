@@ -141,7 +141,7 @@ export async function runImpact(target, { kind = 'auto', budgetMs = 90000, userI
   imp = updateRecord(imp.id, { status: '분석 중' }, { userId, action: 'impact-status' });
   try {
     const r = await analyzeImpactAi(target, rule, { budgetMs });
-    await recordAiUsage({ ok: true, kind, model: r.model, tokens: r.tokens });
+    await recordAiUsage({ ok: true, kind, impact: true, model: r.model, tokens: r.tokens });
     const wasReviewed = ['검토 완료', '검토 중'].includes(imp.data.reviewStatus) && imp.data.ai;
     imp = updateRecord(imp.id, {
       status: '완료', sourceHash: rule.sourceHash, baseVersion: rule.baseVersion, model: r.model, analyzedAt: r.at,
@@ -150,7 +150,7 @@ export async function runImpact(target, { kind = 'auto', budgetMs = 90000, userI
     }, { userId, action: kind === 'auto' ? 'impact-ai-auto' : 'impact-ai', extra: { ai: r, ruleAt: { relevance: rule.relevance, groups: rule.groups.map((g) => ({ key: g.key, siteIds: g.siteIds, applicability: g.applicability })) }, aiError: null, aiTries: 0, ...(wasReviewed ? { prevAi: imp.data.ai } : {}) } });
     return { impact: imp, reused: false };
   } catch (e) {
-    await recordAiUsage({ ok: false, kind, quota: !!e.quota });
+    await recordAiUsage({ ok: false, kind, impact: true, quota: !!e.quota });
     const tries = (imp.data.aiTries || 0) + 1;
     imp = updateRecord(imp.id, { status: e.quota || e.status === 429 ? '분석 대기' : tries >= 3 ? '실패' : '분석 대기' }, { userId, action: 'impact-ai-fail', extra: { aiTries: tries, aiError: String(e.message).slice(0, 300) } });
     return { impact: imp, error: e };

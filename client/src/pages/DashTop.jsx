@@ -114,7 +114,7 @@ function SystemStatus() {
     ['최근 AI 분석 성공', lastAi ? fmtDateTime(lastAi) : '없음'],
   ];
   return (
-    <div className="card mb-16"><div className="card-h"><h2>시스템 운영 현황</h2>{store.isAdmin && <Link to="/settings?tab=monitor">사용량·한도(관리자) →</Link>}</div>
+    <div className="card mb-16"><div className="card-h"><h2>시스템 운영 현황</h2>{store.isAdmin && <Link to="/settings?tab=usage">사용량·비용(관리자) →</Link>}</div>
       <div className="card-b"><div className="stat-strip">{items.map(([k, v]) => <span key={k}>{k}<b>{v}</b></span>)}</div>
         <div className="small muted mt-8">Firebase 사용량·API 한도 경고는 관리자 사용량 화면에서 확인합니다. 그곳의 수치는 앱 내부 계측 추정치이며, 실제 청구액이나 잔여 한도는 Firebase·Google 콘솔에서 확인해야 합니다.</div></div></div>
   );
