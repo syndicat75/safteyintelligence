@@ -808,7 +808,8 @@ test('법령 1년 이력 소급 수집·개정 전후 비교·비교 불가 표�
     // 1004: 공포·시행 예정 / 1002: 연혁
     assert.equal(byMst['1004'].data.lawStatus, '공포(시행 예정)');
     assert.equal(byMst['1004'].data.effectiveAt, ymd(180));
-    assert.equal(byMst['1002'].data.lawStatus, '연혁(이전 버전)');
+    assert.equal(byMst['1002'].data.lawStatus, '시행 중'); // 이후 개정이 있어도 개정 자체는 시행 중
+    assert.match(byMst['1002'].data.keyChanges, /이후 개정이 있어/);
     // 행정규칙: 직전 버전 없음 → 비교 불가
     assert.equal(byMst['2001'].data.compareState, '비교 불가(이전 버전 미확보)');
     assert.equal(byMst['2001'].data.lawStatus, '시행 중');
