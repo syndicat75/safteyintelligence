@@ -68,7 +68,9 @@ export function IncidentsPage() {
 }
 
 const CHANGE_VIEWS = {
-  upcoming: { title: '시행 예정 사항', desc: '시행일(조문별 시행일 포함)이 오늘 이후인 변경사항 (가까운 순)', filter: (r, today) => !!nextEffective(r, today), sort: 'effectiveAt' },
+  upcoming: { title: '시행 예정 사항', desc: '시행일(조문별 시행일 포함)이 오늘 이후인 변경사항 (가까운 순)', filter: (r, today) => !!nextEffective(r, today), sort: 'effectiveAt', dir: 'asc',
+    // 조문별 시행일이 여러 개인 개정은 '다음 시행일'(오늘 이후 가장 가까운 날)을 표시·정렬 기준으로 사용
+    map: (r, today) => ({ ...r, data: { ...r.data, effectiveAt: nextEffective(r, today) } }), labels: { effectiveAt: '다음 시행일' } },
   review: { title: '사내 적용 검토', desc: '검토가 완료되지 않았거나 적용 여부 판단이 필요한 변경사항', filter: (r) => r.data.reviewStatus !== '검토 완료' || r.data.applicability === '추가 검토 필요' },
   response: { title: '대응 필요 사항', desc: '대응이 필요하지만 아직 완료되지 않은 변경사항', filter: (r) => r.data.responseNeeded && !r.data.responseDone },
 };
@@ -84,7 +86,7 @@ export function ChangesPage() {
       <div className="btn-group mb-16">
         {[['', '전체'], ['upcoming', '시행 예정'], ['review', '사내 적용 검토'], ['response', '대응 필요']].map(([k, l]) => <button key={k} className={`btn sm ${(query.view || '') === k ? 'on' : ''}`} onClick={() => navigate(k ? `/changes?view=${k}` : '/changes')}>{l}</button>)}
       </div>
-      <RecordList key={query.view || 'all'} type="law_change" preFilter={v ? (r) => v.filter(r, today) : undefined} defaultSort={v?.sort || 'updatedAt'} columns={['title', 'lawId', 'changeType', 'promulgatedAt', 'effectiveAt', 'applicability']} />
+      <RecordList key={query.view || 'all'} type="law_change" preFilter={v ? (r) => v.filter(r, today) : undefined} defaultSort={v?.sort || 'updatedAt'} defaultDir={v?.dir || 'desc'} mapRecord={v?.map ? (r) => v.map(r, today) : undefined} colLabels={v?.labels} columns={['title', 'lawId', 'changeType', 'promulgatedAt', 'effectiveAt', 'applicability']} />
     </div>
   );
 }

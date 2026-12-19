@@ -143,13 +143,13 @@ function BulkModal({ type, ids, onClose }) {
  * 공통 목록 컴포넌트
  * props: type, preFilter(rec)=>bool, columns(필드 key 배열), extraTools, newDefaults, kanbanField, title 등
  */
-export default function RecordList({ type, preFilter, columns, extraTools, newDefaults, kanbanField, kanbanOptions, cardExtra, defaultSort = 'updatedAt', allowImport = true, hideFilters = [], emptyText }) {
+export default function RecordList({ type, preFilter, columns, extraTools, newDefaults, kanbanField, kanbanOptions, cardExtra, defaultSort = 'updatedAt', defaultDir = 'desc', mapRecord, colLabels = {}, allowImport = true, hideFilters = [], emptyText }) {
   const store = useStore();
   const { query } = useRoute();
   const ent = ENTITIES[type];
   const viewKey = `si:view:${type}`;
   const [view, setView] = useState(() => localStorage.getItem(viewKey) || (window.innerWidth < 720 ? 'card' : 'table'));
-  const [sort, setSort] = useState({ key: defaultSort, dir: 'desc' });
+  const [sort, setSort] = useState({ key: defaultSort, dir: defaultDir });
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(20);
   const [sel, setSel] = useState(new Set());
@@ -169,6 +169,7 @@ export default function RecordList({ type, preFilter, columns, extraTools, newDe
     arr = arr.filter((r) => specialMatch(r, query, today));
     for (const f of filterFields) if (query[f.key]) arr = arr.filter((r) => fieldMatch(r, f.key, query[f.key], store));
     if (q) arr = arr.filter((r) => matchQuery(recordText(r, store.filesOf(r.id).map((x) => x.original_name).join(' ')), q));
+    if (mapRecord) arr = arr.map(mapRecord);
     const dir = sort.dir === 'asc' ? 1 : -1;
     const val = (r) => {
       if (sort.key === 'updatedAt' || sort.key === 'createdAt') return r[sort.key];
@@ -178,7 +179,7 @@ export default function RecordList({ type, preFilter, columns, extraTools, newDe
       const v = r.data[sort.key]; return Array.isArray(v) ? v.join(',') : v ?? '';
     };
     return [...arr].sort((a, b) => { const x = val(a); const y = val(b); if (x === y) return b.id - a.id; if (x === '' || x == null) return 1; if (y === '' || y == null) return -1; return x > y ? dir : -dir; });
-  }, [store, type, query, q, sort, preFilter]); // eslint-disable-line
+  }, [store, type, query, q, sort, preFilter, mapRecord]); // eslint-disable-line
 
   const pageRows = filtered.slice((page - 1) * size, page * size);
   const allSel = pageRows.length > 0 && pageRows.every((r) => sel.has(r.id));
@@ -276,7 +277,7 @@ export default function RecordList({ type, preFilter, columns, extraTools, newDe
               <th className="chk"><input type="checkbox" checked={allSel} onChange={() => setSel((s) => { const n = new Set(s); if (allSel) pageRows.forEach((r) => n.delete(r.id)); else pageRows.forEach((r) => n.add(r.id)); return n; })} aria-label="전체 선택" /></th>
               {hasFav && <th style={{ width: 30 }} />}
               <th className="sortable" onClick={() => setSort((s) => ({ key: 'title', dir: s.key === 'title' && s.dir === 'asc' ? 'desc' : 'asc' }))}>{ENTITIES[type].fields.find((f) => f.key === ent.titleKey)?.label || '제목'} {sort.key === 'title' ? (sort.dir === 'asc' ? '▲' : '▼') : ''}</th>
-              {cols.filter((f) => f.key !== ent.titleKey).map((f) => <th key={f.key} className="sortable" onClick={() => setSort((s) => ({ key: f.key, dir: s.key === f.key && s.dir === 'desc' ? 'asc' : 'desc' }))}>{f.label} {sort.key === f.key ? (sort.dir === 'asc' ? '▲' : '▼') : ''}</th>)}
+              {cols.filter((f) => f.key !== ent.titleKey).map((f) => <th key={f.key} className="sortable" onClick={() => setSort((s) => ({ key: f.key, dir: s.key === f.key && s.dir === 'desc' ? 'asc' : 'desc' }))}>{colLabels[f.key] || f.label} {sort.key === f.key ? (sort.dir === 'asc' ? '▲' : '▼') : ''}</th>)}
               <th className="sortable hide-sm" onClick={() => setSort((s) => ({ key: 'updatedAt', dir: s.key === 'updatedAt' && s.dir === 'desc' ? 'asc' : 'desc' }))}>수정일 {sort.key === 'updatedAt' ? (sort.dir === 'asc' ? '▲' : '▼') : ''}</th>
             </tr></thead>
             <tbody>
