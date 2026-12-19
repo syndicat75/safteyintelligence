@@ -33,7 +33,14 @@ async function drf(path, params) {
     e.needsSetup = /인증|OC|등록|IP|도메인/.test(msg);
     throw e;
   }
-  return JSON.parse(text);
+  const j = JSON.parse(text);
+  // 인증 실패도 HTTP 200 + JSON({ result, msg })으로 온다 — "법령 없음"으로 오인하지 않도록 설정 오류로 처리
+  if (j && !Array.isArray(j) && typeof j.result === 'string' && Object.keys(j).every((k) => ['result', 'msg'].includes(k))) {
+    const e = new Error(`국가법령정보센터 API 인증 실패: ${j.result} ${j.msg || ''}`.trim() + ' (open.law.go.kr → OPEN API 신청 정보에서 OC와 서버 IP/도메인 등록을 확인하세요)');
+    e.needsSetup = true;
+    throw e;
+  }
+  return j;
 }
 
 const norm = (x) => String(x || '').replace(/\s+/g, '');
@@ -177,7 +184,7 @@ export async function lawAdapter(src, ctx) {
   if (!env('lawOc')) { const e = new Error('LAW_API_OC 환경변수가 설정되지 않았습니다. 국가법령정보 공동활용(open.law.go.kr) → OPEN API 신청 후 OC 값을 등록하세요.'); e.needsSetup = true; throw e; }
   const laws = allRecords({ type: 'law' }).filter((r) => r.data.track).sort((a, b) => a.id - b.id);
   const startAfter = Number(ctx.cursor?.after) || 0;
-  const items = []; const notes = []; let last = startAfter; let done = true;
+  const items = []; const notes = []; let last = startAfter; let done = true; let checked = 0; let found = 0;
   for (const law of laws.filter((l) => l.id > startAfter)) {
     if (ctx.timeLeft() < 45000) { done = false; break; }
     try {
@@ -186,14 +193,18 @@ export async function lawAdapter(src, ctx) {
           items.push({ externalId: `law:${latest.id}:${latest.mst}`, url: chg.data.url, title: chg.data.title, category: '법령 변경', postedAt: latest.promulgatedAt, promulgatedAt: latest.promulgatedAt, effectiveAt: latest.effectiveAt, body: `${diff.summary}\n변경 조문: ${diff.articles}`.slice(0, 4000), attachments: [], extra: { lawChangeId: chg.id, lawId: rec.id } });
         },
       });
+      checked++; if (r.status !== 'notfound') found++;
       notes.push(`${law.data.name}: ${r.status === 'baseline' ? '기준본 저장' : r.status === 'unchanged' ? '변경 없음' : r.status === 'changed' ? `변경 감지(${r.summary})` : r.message}`);
       await commit();
     } catch (e) {
       if (e.needsSetup) throw e;
+      checked++;
       notes.push(`${law.data.name}: 오류 ${e.message}`);
     }
     last = law.id;
   }
+  // 확인한 법령을 하나도 찾지 못했으면 성공으로 기록하지 않는다(인증·주소 문제일 가능성)
+  if (checked >= 2 && found === 0) throw new Error(`추적 법령 ${checked}건을 모두 확인하지 못했습니다: ${notes.join(' / ')}`.slice(0, 1500));
   return { items, done, cursor: done ? null : { after: last }, note: notes.join(' / '), ignoreSince: true };
 }
 
