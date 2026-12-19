@@ -10,6 +10,7 @@ import { fdb } from '../firebase.js';
 import { allRecords, getRecord, createRecord, updateRecord, link, commit, now, getSettings } from '../store.js';
 import { OPT, DEFAULT_TAXONOMY, sanitize } from '../../shared/schema.js';
 import { aiStatus } from '../ai.js';
+import { industriesFromText } from './keywords.js';
 
 export const AUTO_DRAFT = '자동 반영(검토 전 초안)';
 export const CONFIRMED = '정식 등록(담당자 확인)';
@@ -132,7 +133,6 @@ const ACC_RULES = [
   ['맞음', /맞음|맞아|낙하물|비래/], ['무너짐', /무너짐|무너져|붕괴/], ['화재', /화재/], ['폭발', /폭발/], ['질식', /질식/], ['감전', /감전/],
   ['넘어짐', /넘어짐|미끄러/], ['절단·베임', /절단|베임/], ['이상온도 접촉', /화상|고온물|이상온도/],
 ];
-const IND_WORDS = { 레미콘: ['레미콘', '믹서트럭', '배처플랜트', '레디믹스트'], 석산: ['석산', '채석', '쇄석', '골재 채취', '토석 채취', '발파'], 아스콘: ['아스콘', '아스팔트 플랜트', '아스팔트 혼합'] };
 
 export function accidentTypeFromText(text) {
   const hits = ACC_RULES.filter(([, re]) => re.test(text)).map(([t]) => t);
@@ -146,7 +146,7 @@ export function incidentDataOf(inb, ai = currentAi(inb)) {
   const text = `${d.title || ''}\n${d.summary || ''}\n${Object.values(raw).join('\n')}`;
   const tax = getSettings().taxonomy || DEFAULT_TAXONOMY;
   const equipment = [...new Set(Object.values(tax).flat().filter((w) => w.length >= 2 && text.includes(w)))].slice(0, 8);
-  const industries = Object.entries(IND_WORDS).filter(([, ws]) => ws.some((w) => text.includes(w))).map(([k]) => k);
+  const industries = industriesFromText(text, { weak: false });
   const accAi = OPT.accidentTypes.includes(x.accidentType) && x.accidentType !== '기타' ? x.accidentType : '';
   const causes = clean(x.causes);
   const review = (v) => (v === true ? '검토 필요' : v === false ? '불필요' : U);

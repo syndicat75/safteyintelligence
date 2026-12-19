@@ -21,6 +21,7 @@ import { safeFetch, extractMeta } from './netguard.js';
 import { seedDemo, deleteDemo, seedBase } from './seed.js';
 import { webConfig, envReport, env, adminCredentials } from './env.js';
 import { deployRules } from './rules.js';
+import { reclassifyPreview, reclassifyApply } from './reclassify.js';
 import { usageCtx, flushUsage, usageReport, pendingUsage } from './usage.js';
 import { stateField } from './store.js';
 import { registerImpactRoutes } from './impact.js';
@@ -655,6 +656,11 @@ app.get('/api/admin/usage', requireAdmin, wrap(async (req, res) => {
   const sm = snap.exists ? snap.data() : null;
   const ai = await aiUsage().catch(() => null);
   res.json({ days, ai, cost: getSettings().costConfig || {}, pending: pendingUsage(), snapshot: sm && { rev: sm.rev, chunks: sm.chunks, bytes: sm.bytes, records: sm.records, at: sm.at }, stamp: stateStamp() });
+}));
+// 재해사례 업종 재분류: preview(변경 없음) → 관리자가 고른 id만 apply
+app.post('/api/admin/reclassify-industries', requireAdmin, wrap(async (req, res) => {
+  if (req.body?.apply) return res.json(await reclassifyApply(req.body.ids, req.user.uid));
+  res.json(await reclassifyPreview());
 }));
 app.post('/api/admin/deploy-rules', requireAdmin, wrap(async (req, res) => { res.json(await deployRules()); }));
 app.get('/api/admin/diagnostics', requireAdmin, wrap(async (req, res) => {

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useStore, useRoute, setQuery } from '../store.jsx';
+import { useStore, useRoute, setQuery, navigate } from '../store.jsx';
 import { api } from '../api.js';
 import { changePassword, uploadTo, storageUrl, linkGoogle, signInProviders } from '../firebase.js';
 import { ENTITIES, titleOf, fmtDateTime, download, kstToday, OPT, ROLE_LABEL } from '../util.js';
@@ -180,7 +180,50 @@ function DataMgmt() {
       <div className="card card-b"><h3>백업 및 복원</h3><p className="small muted">전체 업무 데이터(자료·연결·이력·보고서·수집 기록·설정·사용자 목록)를 JSON 파일로 백업합니다. 백업 파일은 Firebase Storage에도 보관됩니다. '첨부파일 포함'은 파일 본문까지 포함하므로 용량이 커질 수 있습니다.</p>
         <div className="row"><button className="btn" disabled={busy} onClick={() => backup(false)}>백업 다운로드</button><button className="btn" disabled={busy} onClick={() => backup(true)}>백업 다운로드(첨부파일 포함)</button>
           <label className="btn danger">백업 파일로 복원<input type="file" accept=".json" hidden onChange={(e) => restore(e.target.files[0])} /></label></div></div>
+      <Reclassify />
       <div className="card card-b"><h3>전체 데이터 내보내기</h3><p className="small muted">자료 유형별 엑셀 파일로 모두 내보냅니다.</p><button className="btn" disabled={busy} onClick={exportAll}>전체 엑셀 내보내기</button></div>
+    </div>
+  );
+}
+
+// 재해사례 업종 재분류: 미리보기(변경 없음) → 관리자가 확인·선택한 자료만 적용
+function Reclassify() {
+  const store = useStore();
+  const [res, setRes] = useState(null);
+  const [sel, setSel] = useState(new Set());
+  const [busy, setBusy] = useState(false);
+  async function preview() {
+    setBusy(true);
+    try { const r = await api.post('/api/admin/reclassify-industries', {}); setRes(r); setSel(new Set(r.candidates.map((c) => c.id))); } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
+  }
+  async function apply() {
+    if (!sel.size) return;
+    if (!(await store.confirm(`선택한 재해사례 ${sel.size}건의 발생 업종을 미리보기 내용대로 바꿉니다. 변경 이력이 남으며 각 자료에서 다시 수정할 수 있습니다. 계속할까요?`, { ok: '업종 재분류 적용' }))) return;
+    setBusy(true);
+    try { const r = await api.post('/api/admin/reclassify-industries', { apply: true, ids: [...sel] }); await store.reload(); store.toast(`${r.applied}건을 재분류했습니다.${r.skipped.length ? ` (${r.skipped.length}건 제외)` : ''}`); setRes(null); } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
+  }
+  const toggle = (id) => setSel((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n; });
+  const row = (c, skip) => (
+    <tr key={c.id}>
+      <td>{!skip && <input type="checkbox" checked={sel.has(c.id)} onChange={() => toggle(c.id)} />}</td>
+      <td><a href={`/${ENTITIES.incident.path}/${c.id}`} onClick={(e) => { e.preventDefault(); navigate(`/${ENTITIES.incident.path}/${c.id}`); }} className="clamp2">{c.title}</a><div className="small muted">{c.code}</div></td>
+      <td className="small nowrap">{c.from.join(', ')} → <b>{c.to.join(', ')}</b>{c.priorityTo !== c.priorityFrom && <div>중요도 {c.priorityFrom} → {c.priorityTo}</div>}</td>
+      <td className="small">{skip ? c.skipReason : c.reason}</td>
+    </tr>
+  );
+  return (
+    <div className="card card-b"><h3>재해사례 업종 재분류</h3>
+      <p className="small muted">예전 키워드 규칙이 '콘크리트·골재·발파·아스팔트' 같은 일반 단어만 보고 건설공사 사고를 레미콘·석산·아스콘으로 분류한 자료를 찾습니다. 미리보기는 아무것도 바꾸지 않으며, 확인 후 선택한 자료만 적용됩니다. 담당자가 확인(정식 등록)했거나 직접 수정한 자료는 대상에서 제외됩니다.</p>
+      <div className="row"><button className="btn" disabled={busy} onClick={preview}>대상 미리보기</button>{res && <button className="btn primary" disabled={busy || !sel.size} onClick={apply}>선택 {sel.size}건 적용</button>}</div>
+      {res && (
+        <div className="mt-16">
+          <div className="small mb-8">재해사례 {res.total}건 중 재분류 대상 {res.candidates.length}건 · 제외 {res.skipped.length}건</div>
+          {(res.candidates.length + res.skipped.length) > 0 && (
+            <div className="table-wrap"><table className="tbl"><thead><tr><th /><th>재해사례</th><th>발생 업종 변경</th><th>사유</th></tr></thead>
+              <tbody>{res.candidates.map((c) => row(c, false))}{res.skipped.map((c) => row(c, true))}</tbody></table></div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

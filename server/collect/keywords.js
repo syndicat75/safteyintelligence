@@ -21,11 +21,28 @@ export function defaultKeywords() {
   return DEFAULT_KEYWORD_GROUPS.flatMap((g) => g.words.map((w) => ({ word: w, group: g.group, priority: g.priority })));
 }
 
-const INDUSTRY_WORDS = {
-  레미콘: ['레미콘', '믹서트럭', '콘크리트', '배처플랜트', 'B/P', '사일로', '시멘트'],
-  석산: ['석산', '채석', '골재', '천공', '발파', '파쇄', '크러셔', '쇄석', '토석'],
-  아스콘: ['아스콘', '아스팔트', '가열설비', '건조설비', '건조기', '버너'],
+const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ');
+const has = (hay, w) => hay.includes(norm(w));
+
+// 업종 판정: 업종을 특정하는 '강한 단어'와, 건설공사 등에도 흔히 쓰이는 '일반 단어'를 나눈다.
+// 일반 단어(콘크리트·골재·발파·아스팔트 등)는 건설공사 맥락(공사장·아파트·시공·타설 등)이 보이면 업종 근거로 쓰지 않는다.
+const INDUSTRY_STRONG = {
+  레미콘: ['레미콘', '믹서트럭', '배처플랜트', '레디믹스트'],
+  석산: ['석산', '채석', '쇄석', '골재 채취', '골재채취', '토석 채취', '토석채취', '골재 생산', '골재 선별'],
+  아스콘: ['아스콘', '아스팔트 플랜트', '아스팔트 혼합', '아스팔트혼합'],
 };
+const INDUSTRY_WEAK = {
+  레미콘: ['콘크리트', 'B/P', '사일로', '시멘트'],
+  석산: ['골재', '천공', '발파', '파쇄', '크러셔', '토석'],
+  아스콘: ['아스팔트', '가열설비', '건조설비', '건조기', '버너'],
+};
+export const CONSTRUCTION_CONTEXT = /건설(?!\s*기계)|공사\s*(장|현장|중)|포장\s*공사|건축|아파트|시공|신축|재건축|재개발|빌딩|교량|터널|도로\s*공사|타설|거푸집|비계|철거|리모델링/;
+export function industriesFromText(text, { weak = true } = {}) {
+  const all = norm(text);
+  const construction = CONSTRUCTION_CONTEXT.test(String(text || ''));
+  return Object.keys(INDUSTRY_STRONG).filter((k) => INDUSTRY_STRONG[k].some((w) => has(all, w))
+    || (weak && !construction && INDUSTRY_WEAK[k].some((w) => has(all, w))));
+}
 const WORKAREA_WORDS = {
   '법령 준수': ['법', '시행령', '시행규칙', '고시', '개정', '공포', '입법예고', '행정예고'],
   위험성평가: ['위험성평가', '정기평가', '수시평가'],
@@ -40,8 +57,6 @@ const WORKAREA_WORDS = {
 // 키워드가 없어도 산업안전보건 관련성이 있는 자료를 놓치지 않기 위한 일반 단어
 const SAFETY_WORDS = ['안전', '보건', '재해', '사고', '위험', '예방', '산재', '근로자', '사업장', '감독', '점검', '중대', '질병', '작업'];
 
-const norm = (s) => String(s || '').toLowerCase().replace(/\s+/g, ' ');
-const has = (hay, w) => hay.includes(norm(w));
 
 // item: { title, body } / settings: { keywords:[{word,priority}], excludeKeywords:[] } / sourceKeywords: []
 export function classify(item, settings = {}, sourceKeywords = []) {
@@ -60,7 +75,7 @@ export function classify(item, settings = {}, sourceKeywords = []) {
       score += (Number(k.priority) || 1) * (inTitle ? 2 : 1);
     }
   }
-  const industries = Object.entries(INDUSTRY_WORDS).filter(([, ws]) => ws.some((w) => has(all, w))).map(([k]) => k);
+  const industries = industriesFromText(`${item.title || ''} ${item.body || item.summary || ''}`);
   const workAreas = Object.entries(WORKAREA_WORDS).filter(([, ws]) => ws.some((w) => has(title, w))).map(([k]) => k);
   const safetyHits = SAFETY_WORDS.filter((w) => has(all, w)).length;
   let relevance = '미분류';

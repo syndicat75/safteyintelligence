@@ -1309,3 +1309,39 @@ test('2-G 시나리오 1(법령 개정 → 업종·사업장 영향 → 검토 �
   assert.ok(u1.days.length >= 1 && u1.days.at(-1).reads > 0, JSON.stringify(u1.days)); // 계측값이 실제로 저장됨
   assert.equal(today(u1).fullLoads, today(u0).fullLoads);
 });
+
+test('재해사례 업종 재분류: 건설공사 맥락의 일반 단어는 업종 근거 아님, 미리보기 무변경, 담당자 수정 자료 제외, 선택 적용·이력', async () => {
+  const { classify, industriesFromText } = await import('../server/collect/keywords.js');
+  assert.deepEqual(industriesFromText('양산 아파트 공사장 콘크리트 타설 중 사망사고'), []);
+  assert.deepEqual(industriesFromText('터널 발파 작업 중 사고'), []);
+  assert.deepEqual(industriesFromText('레미콘 공장 믹서트럭 끼임 사망'), ['레미콘']);
+  assert.deepEqual(industriesFromText('골재 선별장 컨베이어 끼임'), ['석산']);
+  assert.notEqual(classify({ title: '현대건설 아파트 공사장 콘크리트 붕괴 사망' }).priority, '긴급');
+  const draft = '자동 반영(검토 전 초안)';
+  const mk = async (title, industries, extra = {}) => (await call('POST', '/api/records', { type: 'incident', force: true, data: { title, industries, priority: '긴급', draftState: draft, ...extra } })).body.record;
+  const A = await mk('[시험] 아파트 공사장 콘크리트 타설 중 붕괴 사망', ['레미콘']);
+  const B = await mk('[시험] 레미콘 공장 믹서트럭 끼임 사망', ['레미콘']);
+  const C = await mk('[시험] 교량 공사 현장 골재 운반 중 깔림 사망', ['석산', '공통']);
+  const D = await mk('[시험] 신축 공사장 아스팔트 롤러 사고', ['아스콘']);
+  assert.equal((await call('PATCH', `/api/records/${D.id}`, { data: { memo: '담당자 확인 중' } })).status, 200);
+  const pv = (await call('POST', '/api/admin/reclassify-industries', {})).body;
+  const ids = pv.candidates.map((c) => c.id);
+  assert.ok(ids.includes(A.id) && ids.includes(C.id) && !ids.includes(B.id) && !ids.includes(D.id));
+  assert.ok(pv.skipped.some((s) => s.id === D.id));
+  const a = pv.candidates.find((c) => c.id === A.id);
+  assert.deepEqual(a.to, ['공통']); assert.equal(a.priorityTo, '중요');
+  assert.deepEqual(pv.candidates.find((c) => c.id === C.id).to, ['공통']);
+  // 미리보기는 바꾸지 않음
+  let recs = (await call('GET', '/api/bootstrap')).body.records;
+  assert.deepEqual(recs.find((r) => r.id === A.id).data.industries, ['레미콘']);
+  // 사이트 사용자 등 비관리자 금지는 requireAdmin, 선택한 id만 적용
+  const ap = (await call('POST', '/api/admin/reclassify-industries', { apply: true, ids: [A.id, B.id, D.id] })).body;
+  assert.equal(ap.applied, 1);
+  recs = (await call('GET', '/api/bootstrap')).body.records;
+  assert.deepEqual(recs.find((r) => r.id === A.id).data.industries, ['공통']);
+  assert.equal(recs.find((r) => r.id === A.id).data.priority, '중요');
+  assert.deepEqual(recs.find((r) => r.id === C.id).data.industries, ['석산', '공통']); // 선택 안 함 → 그대로
+  assert.deepEqual(recs.find((r) => r.id === D.id).data.industries, ['아스콘']); // 담당자 수정 이력 → 제외
+  const h = (await call('GET', `/api/records/${A.id}/history`)).body;
+  assert.ok(JSON.stringify(h).includes('reclassify-industry'));
+});
