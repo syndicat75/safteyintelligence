@@ -109,7 +109,7 @@ export default function Dashboard() {
           <option value="auto">자동 (실제 데이터 등록 시 예시 제외)</option><option value="real">실제 데이터만</option><option value="all">예시 포함 전체</option><option value="demo">예시 데이터만</option>
         </select>
       </PageHead>
-      {!store.hasReal && store.records.some((r) => r.demo) && <div className="notice demo mb-16">현재 화면은 <b>예시(DEMO) 데이터</b>로 구성되어 있습니다. 실제 정보를 등록하면 예시 데이터는 집계에서 자동으로 제외되며, 환경설정에서 일괄 삭제할 수 있습니다.</div>}
+      {!store.hasReal && store.records.some((r) => r.demo) && <div className="notice demo mb-16"><div>현재 화면은 <b>예시(DEMO) 데이터</b>로 구성되어 있습니다. 실제 정보를 등록하면 예시 데이터는 집계에서 자동으로 제외되며, 환경설정에서 일괄 삭제할 수 있습니다.</div></div>}
 
       <DashTop />
       {!store.isSiteUser && <MonitorDashboard />}

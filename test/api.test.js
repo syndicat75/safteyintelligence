@@ -1249,3 +1249,62 @@ test('2-F 사용량·비용: 단가 미입력이면 추정하지 않음, 입력�
   assert.equal(c.currency, 'USD'); assert.equal(c.fsReadPer100k, '0.06'); assert.equal(c.fsWritePer100k, ''); assert.equal(c.aiInPer1M, ''); assert.ok(!('bogus' in c));
   await call('PUT', '/api/settings', { costConfig: {} }); // 원복
 });
+
+test('2-G 시나리오 1(법령 개정 → 업종·사업장 영향 → 검토 → 배정 → 제출 → 승인 → 대시보드) · 시나리오 5(반복 조회 시 AI·전체 조회 없음)', { timeout: 120000 }, async () => {
+  const { kpiItems, kpiValue, sitePerformance, lawSchedule } = await import('../shared/dashboard.js');
+  const X = (await call('POST', '/api/records', { type: 'site', data: { name: '2G 레미콘 X', industry: '레미콘', equipment: ['벨트컨베이어'] } })).body.record;
+  const Y = (await call('POST', '/api/records', { type: 'site', data: { name: '2G 레미콘 Y', industry: '레미콘' } })).body.record; // 설비 미등록
+  const chg = (await call('POST', '/api/records', { type: 'law_change', force: true, data: { title: '[시험] 컨베이어 방호장치 기준 개정', lawStatus: '공포(시행 예정)', priority: '긴급', industries: ['레미콘'], articles: '제192조', before: '컨베이어에 덮개를 설치하여야 한다.', after: '벨트컨베이어의 풀리·롤러 말림점에 방호덮개와 비상정지장치를 설치하여야 한다.', effectiveAt: ymd(20) } })).body.record;
+  // 영향 분석(규칙): 설비 미등록 사업장은 비해당으로 처리하지 않음
+  const im = (await call('GET', `/api/impact/${chg.id}`)).body;
+  const ids = im.rule.groups.flatMap((g) => g.siteIds);
+  assert.ok(ids.includes(X.id) && ids.includes(Y.id));
+  assert.ok(JSON.stringify(im.rule).includes('보유 여부 확인 필요'));
+  // 검토 절차
+  for (const [step, extra] of [['본사 담당자 검토', {}], ['적용 여부 결정', { decision: '적용' }], ['대상 사업장 선정', { siteIds: [X.id, Y.id] }]]) {
+    const r = await call('POST', `/api/law-changes/${chg.id}/workflow`, { step, note: step, ...extra });
+    assert.equal(r.status, 200, `${step} ${JSON.stringify(r.body)}`);
+  }
+  const task = (await call('POST', `/api/records/${chg.id}/derive`, { kind: 'task' })).body.record;
+  assert.equal(task.data.workKind, '법령 개정 대응');
+  assert.equal((await call('POST', `/api/law-changes/${chg.id}/workflow`, { step: '후속조치 등록', note: task.code })).status, 200);
+  const asg = (await call('POST', `/api/tasks/${task.id}/assign`, { mode: 'manual', siteIds: [X.id, Y.id] })).body;
+  assert.equal(asg.created.length, 2);
+  const kids = (await call('GET', '/api/bootstrap')).body.records.filter((r) => Number(r.data.parentTask) === task.id);
+  const kid = (s) => kids.find((k) => Number(k.data.site) === s.id);
+  assert.equal((await call('POST', '/api/users', { email: 'site.x@example.com', name: 'X담당', password: 'sitex1234', role: 'site', siteIds: [X.id] })).status, 200);
+  const sx = await signIn('site.x@example.com', 'sitex1234');
+  assert.equal((await call('POST', `/api/tasks/${kid(X).id}/flow`, { to: '접수' }, { as: sx })).status, 200);
+  assert.equal((await call('POST', `/api/tasks/${kid(X).id}/flow`, { to: '조치결과 제출', result: '방호덮개·비상정지장치 설치 완료' }, { as: sx })).status, 200);
+  assert.equal((await call('POST', `/api/tasks/${kid(X).id}/flow`, { to: '최종 완료', note: '현장 사진 확인' })).status, 200);
+  assert.equal((await call('POST', `/api/tasks/${kid(Y).id}/flow`, { to: '해당 없음 검토', note: '벨트컨베이어 없음 확인' })).status, 200);
+  assert.equal((await call('POST', `/api/tasks/${kid(Y).id}/flow`, { to: '해당 없음 승인' })).status, 200);
+  for (const step of ['사업장 조치결과 확인', '본사 검증', '최종 완료']) assert.equal((await call('POST', `/api/law-changes/${chg.id}/workflow`, { step, note: step })).status, 200);
+  // 대시보드·보고서 반영(화면과 같은 집계 함수)
+  const recs = (await call('GET', '/api/bootstrap')).body.records;
+  const L = (t) => recs.filter((r) => r.type === t && !r.deletedAt);
+  const fin = recs.find((r) => r.id === chg.id);
+  assert.equal(fin.data.responseDone, true); assert.equal(fin.data.finalDecision, '적용');
+  assert.ok(kpiItems('effective30', L).some((r) => r.id === chg.id));
+  const mine = (t) => L(t).filter((r) => Number(r.data.parentTask) === task.id);
+  assert.equal(kpiValue('siteRate', mine('task')).v, 100); // 완료 1 ÷ (2 − 해당 없음 승인 1)
+  const perf = sitePerformance(L).find((p) => p.site.id === X.id);
+  assert.equal(perf.rate, 100);
+  assert.ok(lawSchedule(L).some((r) => r.rec.id === chg.id && r.bucket === '30일 이내'));
+  assert.ok(!kpiItems('openTasks', L).some((r) => r.id === task.id)); // 공통 업무는 사업장 업무로 집계
+  const mo = (await call('POST', `/api/records/${chg.id}/derive`, { kind: 'monthly' })).body;
+  assert.ok(mo.source.data.reportMonths.length === 1);
+
+  // 시나리오 5: 같은 자료 반복 조회 → AI 호출·전체 조회 증가 없음
+  const u0 = (await call('GET', '/api/admin/usage')).body;
+  const today = (u) => u.days.at(-1) || { fullLoads: 0 };
+  for (let i = 0; i < 3; i++) {
+    assert.equal((await call('GET', `/api/impact/${chg.id}`)).status, 200);
+    assert.equal((await call('GET', `/api/law-changes/${chg.id}/review`)).status, 200);
+    assert.equal((await call('GET', `/api/records/${chg.id}/derived`)).status, 200);
+    await call('GET', '/api/bootstrap');
+  }
+  const u1 = (await call('GET', '/api/admin/usage')).body;
+  assert.equal(u1.ai?.today?.calls || 0, u0.ai?.today?.calls || 0);
+  assert.equal(today(u1).fullLoads, today(u0).fullLoads);
+});
