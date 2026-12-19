@@ -1074,3 +1074,73 @@ test('2-B 당사 영향 분석: 규칙 비교(조회 시 AI 없음)·개인정�
     assert.equal(after.data.review.decision, '해당 없음');
   } finally { p3.kill(); }
 });
+
+test('2-C 법령 적용 검토 절차(단계 기록·담당자 결정 보존·재검토 표시)·사내 영향표·재해사례 활용(중복 방지)', async () => {
+  const doc = (await call('POST', '/api/records', { type: 'regdoc', data: { title: '위험성평가 실시규정', docNo: 'SR-RA-01', docKind: '위험성평가 실시규정', articleRefs: ['제36조'] } })).body.record;
+  const chg = (await call('POST', '/api/records', { type: 'law_change', force: true, data: { title: '[시험] 위험성평가 조문 개정', articles: '제36조', lawStatus: '입법예고', after: '사업주는 위험성평가를 실시하고 작업절차를 정하여 교육하여야 한다.', effectiveAt: ymd(90) } })).body.record;
+  let v = (await call('GET', `/api/law-changes/${chg.id}/review`)).body;
+  assert.equal(v.rows.length, 17);
+  const row = (k) => v.rows.find((r) => r.kind === k);
+  assert.equal(row('위험성평가 실시규정').suggested, '일부 변경 검토'); // 조문 일치 — '변경 필요'로 단정하지 않음
+  assert.equal(row('작업절차서').suggested, '관련 문서 미등록');
+  assert.equal(row('안전보건 예산').suggested, '영향 없음');
+  assert.ok(!v.rows.some((r) => r.suggested === '변경 필요'));
+  assert.ok(v.preNotice);
+  assert.equal(v.stepIdx, -1);
+  // 단계 건너뛰기 불가, 결정 값 필수
+  assert.equal((await call('POST', `/api/law-changes/${chg.id}/workflow`, { step: '적용 여부 결정', decision: '적용' })).status, 400);
+  assert.equal((await call('POST', `/api/law-changes/${chg.id}/workflow`, { step: '본사 담당자 검토', note: 'AI 분석 없이 검토 시작' })).status, 200);
+  assert.equal((await call('POST', `/api/law-changes/${chg.id}/workflow`, { step: '적용 여부 결정' })).status, 400);
+  let w = await call('POST', `/api/law-changes/${chg.id}/workflow`, { step: '적용 여부 결정', decision: '일부 적용', note: 'AI 판단과 달리 일부만 적용', basis: '입법예고문' });
+  assert.equal(w.status, 200, JSON.stringify(w.body));
+  assert.equal(w.body.record.data.finalDecision, '일부 적용');
+  const last = w.body.workflow.log.at(-1);
+  assert.equal(last.from, '본사 담당자 검토'); assert.equal(last.to, '적용 여부 결정');
+  assert.ok(last.preliminary && last.by && last.at); // 예고 단계 결정은 잠정으로 기록
+  // 담당자 사내 영향 판단은 별도 저장
+  assert.equal((await call('PUT', `/api/law-changes/${chg.id}/doc-impact`, { kind: '위험성평가 실시규정', state: '변경 필요', note: '문서 대조 결과' })).status, 200);
+  assert.equal((await call('PUT', `/api/law-changes/${chg.id}/doc-impact`, { kind: '없는 항목', state: '변경 필요' })).status, 400);
+  // 원문 변경 → 기존 결정 보존 + 재검토 필요
+  await call('PATCH', `/api/records/${chg.id}`, { data: { after: '사업주는 위험성평가를 실시하고 결과를 기록·보존하여야 한다.' } });
+  v = (await call('GET', `/api/law-changes/${chg.id}/review`)).body;
+  assert.ok(v.recheck);
+  assert.equal(v.workflow.step, '적용 여부 결정');
+  assert.equal(v.rows.find((r) => r.kind === '위험성평가 실시규정').decided.state, '변경 필요');
+  const cur = (await call('GET', '/api/bootstrap')).body.records.find((r) => r.id === chg.id);
+  assert.equal(cur.data.finalDecision, '일부 적용');
+  const hist = (await call('GET', `/api/records/${chg.id}/history`)).body.history || [];
+  assert.ok(JSON.stringify(hist).includes('검토 단계'));
+  assert.ok(doc.id);
+
+  // 재해사례 활용: 원본 연결 + 중복 생성 방지 + 초안은 미확인
+  const inc = (await call('POST', '/api/records', { type: 'incident', force: true, data: { title: '[시험] 컨베이어 정비 중 끼임', overview: '협력업체 작업자가 벨트 컨베이어 정비 중 풀리에 끼임', causeStatus: '조사 중', industries: ['레미콘'] } })).body.record;
+  const dv = (await call('GET', `/api/records/${inc.id}/derived`)).body;
+  assert.ok(dv.similar.some((c) => c.key === 'conveyor') && dv.similar.some((c) => c.key === 'contractor'));
+  assert.equal(dv.kinds.length, 8);
+  const ck = await call('POST', `/api/records/${inc.id}/derive`, { kind: 'checklist' });
+  assert.equal(ck.status, 200, JSON.stringify(ck.body));
+  assert.equal(ck.body.record.type, 'checklist');
+  assert.ok(ck.body.record.data.items.length > 0 && ck.body.record.data.items.every((i) => i.result === '미확인'));
+  assert.equal(ck.body.record.data.origin.id, inc.id);
+  const ck2 = await call('POST', `/api/records/${inc.id}/derive`, { kind: 'checklist' });
+  assert.ok(ck2.body.duplicate); assert.equal(ck2.body.record.id, ck.body.record.id);
+  const ra = (await call('POST', `/api/records/${inc.id}/derive`, { kind: 'ra' })).body.record;
+  assert.equal(ra.type, 'ra'); assert.match(ra.data.content, /자동 산정하지 않음/);
+  const sp = (await call('POST', `/api/records/${inc.id}/derive`, { kind: 'inspect' })).body.record;
+  assert.equal(sp.data.workKind, '특별 안전점검'); assert.ok(sp.data.subtasks.length > 0);
+  const ed = (await call('POST', `/api/records/${inc.id}/derive`, { kind: 'edu' })).body.record;
+  assert.equal(ed.data.status, '주제 발굴'); // 교육 완료로 처리하지 않음
+  const m1 = (await call('POST', `/api/records/${inc.id}/derive`, { kind: 'monthly' })).body;
+  const m2 = (await call('POST', `/api/records/${inc.id}/derive`, { kind: 'monthly' })).body;
+  assert.ok(!m1.duplicate && m2.duplicate);
+  assert.equal(m2.source.data.reportMonths.length, 1);
+  assert.equal((await call('POST', `/api/records/${inc.id}/derive`, { kind: 'tbm' })).status, 200);
+  assert.equal((await call('POST', `/api/records/${chg.id}/derive`, { kind: 'tbm' })).status, 400); // 법령 변경에는 TBM 없음
+  const links = (await call('GET', '/api/bootstrap')).body.links;
+  assert.ok(links.some(([a, b]) => (a === inc.id && b === ra.id) || (b === inc.id && a === ra.id)));
+  const dv2 = (await call('GET', `/api/records/${inc.id}/derived`)).body.derived;
+  assert.equal(dv2.checklist.length, 1); assert.equal(dv2.ra.length, 1);
+  // 후속 보도자료 연결
+  const f = (await call('POST', '/api/records', { type: 'incident', force: true, data: { title: '[시험] 컨베이어 끼임 후속 발표', parentIncident: inc.id, causeStatus: '확정' } })).body.record;
+  assert.equal(f.data.parentIncident, inc.id);
+});

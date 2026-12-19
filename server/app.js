@@ -23,6 +23,7 @@ import { FIRESTORE_RULES, STORAGE_RULES } from './rules.js';
 import { usageCtx, flushUsage, usageReport, pendingUsage } from './usage.js';
 import { stateField } from './store.js';
 import { registerImpactRoutes } from './impact.js';
+import { registerReviewRoutes } from './review.js';
 import { registerBaseRoutes, propagateRename, prepareImportRow, importDuplicates, MASTER_TYPES } from './base.js';
 
 const app = express();
@@ -485,6 +486,7 @@ app.post('/api/fetch-url', requireEditor, wrap(async (req, res) => {
 registerCollectRoutes(app, { wrap, requireEditor, requireAdmin });
 registerBaseRoutes(app, { wrap, requireEditor, requireAdmin });
 registerImpactRoutes(app, { wrap, requireEditor, requireAdmin });
+registerReviewRoutes(app, { wrap, requireEditor, requireAdmin });
 app.get('/api/collect/logs', wrap(async (req, res) => {
   res.json({ logs: await collectLogs(req.query.sourceId ? Number(req.query.sourceId) : null) });
 }));

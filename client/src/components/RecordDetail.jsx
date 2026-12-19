@@ -1,6 +1,7 @@
 import { SiteHoldings, SiteLegal, SiteRelated, SiteReview, SiteImpacts, MasterRelations } from '../pages/Base.jsx';
 import React, { useEffect, useState } from 'react';
 import ImpactPanel from './ImpactPanel.jsx';
+import { LawReviewPanel, IncidentUsePanel } from './ReviewPanels.jsx';
 import { ENTITIES, OPT, titleOf, fmtDate, fmtDateTime, isOverdue, taskProgress, checklistRate, kstToday, dday, entityPath } from '../util.js';
 import { useStore, navigate, useRoute, setQuery } from '../store.jsx';
 import { api } from '../api.js';
@@ -281,6 +282,8 @@ export default function RecordDetail({ id }) {
     ...(rec.type === 'checklist' ? [{ key: 'info', label: '기본정보' }] : []),
     ...(hasAnalysis ? [{ key: 'analysis', label: rec.type === 'law_change' ? '개정 비교·분석' : '분석내용' }] : []),
     ...(['info', 'law_change', 'incident'].includes(rec.type) ? [{ key: 'impact', label: '당사 영향 분석' }] : []),
+    ...(rec.type === 'law_change' ? [{ key: 'apply', label: '당사 적용 검토' }] : []),
+    ...(rec.type === 'incident' ? [{ key: 'use', label: '유사사고·활용' }] : []),
     ...(['law_change', 'law'].includes(rec.type) ? [{ key: 'versions', label: '버전 이력' }] : []),
     ...(rec.type === 'site' ? [{ key: 'holdings', label: '보유설비·공정' }, { key: 'legal', label: '법정관리 대상' }, { key: 'laws', label: '관련 법령' }, { key: 'incidents', label: '관련 사고사례' }, { key: 'review', label: '검토 필요사항' }, { key: 'impacts', label: '영향 분석 이력' }] : []),
     ...(rec.type !== 'task' ? [{ key: 'tasks', label: '관련 업무', count: tasks.length }] : []),
@@ -384,11 +387,15 @@ export default function RecordDetail({ id }) {
           {tab === 'basic' && (rec.type === 'checklist' ? <ChecklistRunner rec={rec} /> : <InfoBlock rec={rec} fields={rec.type === 'task' ? basicFields.filter((f) => f.type !== 'subtasks') : basicFields} />)}
           {tab === 'info' && <InfoBlock rec={rec} fields={basicFields} />}
           {tab === 'analysis' && <>
-            {rec.type === 'law_change' && <div className="mb-16"><DiffView before={rec.data.before} after={rec.data.after} /></div>}
+            {rec.type === 'law_change' && <div className="mb-16"><h3 className="mb-8">공식 원문 — 개정 전후 조문</h3>
+              {rec.data.before || rec.data.after ? <DiffView before={rec.data.before} after={rec.data.after} /> : <div className="notice warn">개정 전후 원문 비교 불가 — {rec.data.compareNote || (rec.data.compareState && rec.data.compareState !== '비교 완료' ? rec.data.compareState : '개정 전·후 조문 원문이 등록되지 않았습니다')}. 국가법령정보센터 신구법 비교에서 확인하세요.</div>}</div>}
+            {rec.type === 'law_change' && <h3 className="mb-8">해설·분석 <span className="small muted">(AI 표시가 있는 내용은 검토 전 초안 — 원문과 대조 필요)</span></h3>}
             <InfoBlock rec={rec} fields={analysisFields} />
           </>}
           {tab === 'versions' && <LawVersions rec={rec} />}
           {tab === 'impact' && <ImpactPanel rec={rec} />}
+          {tab === 'apply' && <LawReviewPanel rec={rec} />}
+          {tab === 'use' && <IncidentUsePanel rec={rec} onImpactTab={() => setTab('impact')} />}
           {tab === 'holdings' && <SiteHoldings site={rec} />}
           {tab === 'legal' && <SiteLegal site={rec} />}
           {tab === 'laws' && <SiteRelated site={rec} types={['law_change']} title="관련 법령 변경사항" empty="등록된 공정·설비·위험요인과 일치하는 법령 변경사항이 없습니다." />}
