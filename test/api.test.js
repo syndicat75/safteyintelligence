@@ -131,6 +131,8 @@ const feedServer = http.createServer((req, res) => {
       { '재해구분(제목)': '레미콘 믹서트럭 세척 중 끼임', '재해발생 개요(내용)': '드럼 세척 중 회전부에 끼임', '재해발생 원인': '운전 정지 미실시', '재해예방 대책': '정비 시 기동장치 잠금' },
       { '재해구분(제목)': '사무실 계단 넘어짐', '재해발생 개요(내용)': '계단 이동 중 넘어짐', '재해발생 원인': '바닥 미끄러움', '재해예방 대책': '미끄럼 방지' },
       { '재해구분(제목)': '골재 컨베이어 벨트 협착', '재해발생 개요(내용)': '벨트 청소 중 협착', '재해발생 원인': '방호덮개 미설치', '재해예방 대책': '방호덮개 설치' },
+      { '재해구분(제목)': '레미콘 믹서트럭 세척 중 끼임', '재해발생 개요(내용)': '슈트 정비 중 끼임', '재해발생 원인': '잠금 미실시', '재해예방 대책': 'LOTO' }, // 제목이 같은 다른 사례
+      { '재해구분(제목)': '레미콘 믹서트럭 세척 중 끼임', '재해발생 개요(내용)': '드럼 세척 중 회전부에 끼임', '재해발생 원인': '운전 정지 미실시', '재해예방 대책': '정비 시 기동장치 잠금' }, // 완전히 같은 행
     ];
     const page = Number(q.get('page')); const per = Number(q.get('perPage'));
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -548,17 +550,21 @@ test('공공데이터포털 Open API 수집: 인증키는 서버에서만 사용
   const sid = c.body.record.id;
   const t = await call('POST', `/api/sources/${sid}/test`, {});
   assert.equal(t.body.ok, true, JSON.stringify(t.body));
-  assert.equal(t.body.count, 2);
+  assert.equal(t.body.count, 3);
   assert.ok(!JSON.stringify(t.body).includes('test-dg-key'));
   const r = await call('POST', `/api/sources/${sid}/collect`, {});
   assert.equal(r.body.ok, true, JSON.stringify(r.body));
   const inbox = (await call('GET', '/api/bootstrap')).body.records.filter((x) => x.type === 'inbox' && x.data.sourceId === sid);
-  assert.deepEqual(inbox.map((x) => x.data.title).sort(), ['골재 컨베이어 벨트 협착', '레미콘 믹서트럭 세척 중 끼임']);
+  // 제목이 같은 다른 사례는 따로 저장(첫 행은 제목 그대로 식별), 완전히 같은 행은 1건만
+  assert.deepEqual(inbox.map((x) => x.data.title).sort(), ['골재 컨베이어 벨트 협착', '레미콘 믹서트럭 세척 중 끼임', '레미콘 믹서트럭 세척 중 끼임']);
+  assert.deepEqual(inbox.map((x) => x.data.externalId).sort(), ['골재 컨베이어 벨트 협착', '레미콘 믹서트럭 세척 중 끼임', '레미콘 믹서트럭 세척 중 끼임#2']);
+  const again = await call('POST', `/api/sources/${sid}/collect`, {});
+  assert.equal(again.body.changed, 0, JSON.stringify(again.body)); // 매번 "변경"으로 잡히지 않음
   assert.ok(inbox.every((x) => x.data.category === '재해사례'));
   assert.ok(!JSON.stringify(inbox).includes('test-dg-key'));
   // 재수집 시 중복 없음
   await call('POST', `/api/sources/${sid}/collect`, {});
-  assert.equal((await call('GET', '/api/bootstrap')).body.records.filter((x) => x.type === 'inbox' && x.data.sourceId === sid).length, 2);
+  assert.equal((await call('GET', '/api/bootstrap')).body.records.filter((x) => x.type === 'inbox' && x.data.sourceId === sid).length, 3);
 });
 
 test('KS 고시(관보) 형식: response.items.item 해석, 고정 안내 주소로 전체 저장, 저장 확인 시 자동화 상태 자동 갱신', async () => {

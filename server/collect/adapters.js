@@ -223,6 +223,15 @@ async function dataGoKr(src, ctx) {
   if (set && ctx.timeLeft() < 40000) break;
   }
   if (latestOnly) done = true;
+  // 같은 응답 안에서 식별값이 겹치는 서로 다른 행(예: 제목이 같은 재해사례)은 두 번째부터 "#2"… 를 붙여 따로 저장 — 첫 행은 기존 식별값 유지(이미 저장된 자료와 중복 방지), 내용까지 같으면 버림
+  const seenExt = new Map();
+  for (let i = 0; i < items.length; i++) {
+    const k = items[i].externalId; if (!k) continue;
+    const prev = seenExt.get(k);
+    if (!prev) { seenExt.set(k, { n: 1, bodies: new Set([items[i].body]) }); continue; }
+    if (prev.bodies.has(items[i].body)) { items.splice(i--, 1); continue; }
+    prev.n += 1; prev.bodies.add(items[i].body); items[i] = { ...items[i], externalId: `${k}#${prev.n}` };
+  }
   const kws = (cfg.filterKeywords || []).map((k) => String(k).toLowerCase());
   const fresh = items.filter((i) => i.title).filter((i) => !i.postedAt || !ctx.since || i.postedAt >= ctx.since || cfg.ignoreSince)
     .filter((i) => !kws.length || kws.some((k) => `${i.title}\n${i.body}`.toLowerCase().includes(k)))
