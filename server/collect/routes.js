@@ -440,6 +440,9 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
         ['본문ID', 'https://www.law.go.kr/DRF/lawService.do', 'target=law&type=XML&ID=001766', null],
         ['HTML', 'https://www.law.go.kr/DRF/lawSearch.do', 'target=law&type=HTML&query=산업안전보건법', null],
         ['eflaw', 'https://www.law.go.kr/DRF/lawSearch.do', 'target=eflaw&type=XML&query=산업안전보건법', null],
+        ['Referer-saftey', 'https://www.law.go.kr/DRF/lawSearch.do', 'target=law&type=XML&query=산업안전보건법', { 'User-Agent': 'SafetyIntelligence/1.0', Referer: 'https://safteyintelligence.vercel.app/' }],
+        ['Referer-safety', 'https://www.law.go.kr/DRF/lawSearch.do', 'target=law&type=XML&query=산업안전보건법', { 'User-Agent': 'SafetyIntelligence/1.0', Referer: 'https://safetyintelligence.vercel.app/' }],
+        ['본문+Referer', 'https://www.law.go.kr/DRF/lawService.do', 'target=law&type=XML&ID=001766', { 'User-Agent': 'SafetyIntelligence/1.0', Referer: 'https://safteyintelligence.vercel.app/' }],
         ['OC뒤', 'https://www.law.go.kr/DRF/lawSearch.do', 'target=law&type=XML&query=산업안전보건법&OC=__OC__', null],
       ];
       for (const [name, base, q, hdr] of V) {
@@ -451,9 +454,12 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
         } catch (e) { variants.push({ name, error: String(e.message).split(oc).join('***').slice(0, 200) }); }
       }
     }
+    // 운영 서버의 외부 접속 IP(법령정보센터 등록 확인용 — 공개 IP 확인 서비스에는 아무 정보도 보내지 않음)
+    let egressIp = null;
+    if (req.body?.variants) { try { egressIp = (await (await fetch('https://api.ipify.org?format=json', { signal: AbortSignal.timeout(8000) })).json()).ip; } catch { egressIp = '확인 실패'; } }
     // 관리자가 입력한 OC와 서버 환경변수가 같은지(참/거짓)만 반환 — 값은 반환하지 않음
     const expect = typeof req.body?.expectOc === 'string' ? req.body.expectOc.trim() : '';
-    res.json({ ok: true, shape, ocMatchesExpected: expect ? expect === oc : undefined, out, variants });
+    res.json({ ok: true, shape, ocMatchesExpected: expect ? expect === oc : undefined, out, variants, egressIp });
   }));
   app.post('/api/collect/setup', requireAdmin, wrap(async (req, res) => { res.json(await ensureCollectSetup({ force: true })); }));
 }
