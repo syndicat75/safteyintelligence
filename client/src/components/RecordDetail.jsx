@@ -1,3 +1,4 @@
+import { SiteHoldings, SiteLegal, SiteRelated, SiteReview, SiteImpacts, MasterRelations } from '../pages/Base.jsx';
 import React, { useEffect, useState } from 'react';
 import { ENTITIES, OPT, titleOf, fmtDate, fmtDateTime, isOverdue, taskProgress, checklistRate, kstToday, dday, entityPath } from '../util.js';
 import { useStore, navigate, useRoute, setQuery } from '../store.jsx';
@@ -279,6 +280,7 @@ export default function RecordDetail({ id }) {
     ...(rec.type === 'checklist' ? [{ key: 'info', label: '기본정보' }] : []),
     ...(hasAnalysis ? [{ key: 'analysis', label: rec.type === 'law_change' ? '개정 비교·분석' : '분석내용' }] : []),
     ...(['law_change', 'law'].includes(rec.type) ? [{ key: 'versions', label: '버전 이력' }] : []),
+    ...(rec.type === 'site' ? [{ key: 'holdings', label: '보유설비·공정' }, { key: 'legal', label: '법정관리 대상' }, { key: 'laws', label: '관련 법령' }, { key: 'incidents', label: '관련 사고사례' }, { key: 'review', label: '검토 필요사항' }, { key: 'impacts', label: '영향 분석 이력' }] : []),
     ...(rec.type !== 'task' ? [{ key: 'tasks', label: '관련 업무', count: tasks.length }] : []),
     ...(rec.type !== 'content' ? [{ key: 'contents', label: '콘텐츠', count: contents.length }] : []),
     { key: 'links', label: '연결 자료', count: all.length },
@@ -363,6 +365,7 @@ export default function RecordDetail({ id }) {
       <SuggestionsPanel rec={rec} />
       {rec.type === 'cert' && <CertPanel rec={rec} />}
       {rec.type === 'source' && <SourcePanel rec={rec} />}
+      {['process', 'equipment', 'hazard', 'chemical'].includes(rec.type) && <MasterRelations rec={rec} />}
       {rec.type === 'task' && (
         <div className="card card-b mb-16">
           <div className="row between"><b>진행률</b>{rec.data.dueAt && <span className="small">완료 예정 {fmtDate(rec.data.dueAt)} <Badge cls={overdue ? 'red' : 'gray'}>{dday(rec.data.dueAt)}</Badge></span>}</div>
@@ -383,6 +386,12 @@ export default function RecordDetail({ id }) {
             <InfoBlock rec={rec} fields={analysisFields} />
           </>}
           {tab === 'versions' && <LawVersions rec={rec} />}
+          {tab === 'holdings' && <SiteHoldings site={rec} />}
+          {tab === 'legal' && <SiteLegal site={rec} />}
+          {tab === 'laws' && <SiteRelated site={rec} types={['law_change']} title="관련 법령 변경사항" empty="등록된 공정·설비·위험요인과 일치하는 법령 변경사항이 없습니다." />}
+          {tab === 'incidents' && <SiteRelated site={rec} types={['incident']} title="유사 사고사례" />}
+          {tab === 'review' && <SiteReview site={rec} />}
+          {tab === 'impacts' && <SiteImpacts site={rec} />}
           {tab === 'tasks' && <>{store.canEdit && <div className="row mb-8"><button className="btn sm primary" onClick={newTask}>+ 후속조치 업무 등록</button><button className="btn sm" onClick={() => setModal('link-task')}>기존 업무 연결</button></div>}<LinkedList rec={rec} type="task" emptyText="연결된 업무·후속조치가 없습니다." /></>}
           {tab === 'contents' && <>{store.canEdit && <div className="row mb-8"><button className="btn sm primary" onClick={newContent}>+ 콘텐츠 제작 과제 등록</button><button className="btn sm" onClick={() => setModal('link-content')}>기존 콘텐츠 연결</button></div>}<LinkedList rec={rec} type="content" emptyText="연결된 콘텐츠 제작 과제가 없습니다. 하나의 정보로 교육자료·포스터·웹툰·TBM 등 여러 콘텐츠를 만들 수 있습니다." /></>}
           {tab === 'links' && <>{store.canEdit && <div className="row mb-8"><button className="btn sm" onClick={() => setModal('link')}>+ 관련 자료 연결</button></div>}<LinkedList rec={rec} /></>}

@@ -938,3 +938,62 @@ test('법령 1년 이력 소급 수집·개정 전후 비교·비교 불가 표�
     assert.ok(!JSON.stringify(an.body).includes('test-gem-key'));
   } finally { p2.kill(); }
 });
+
+test('2-A 기준정보: 기본 목록(멱등)·사업장·법정관리 대상(담당자 결정)·이름 변경 반영·엑셀 검증/수정', async () => {
+  await call('POST', '/api/base/seed-masters', {});
+  const again = await call('POST', '/api/base/seed-masters', {});
+  assert.equal(again.status, 200, JSON.stringify(again.body));
+  assert.deepEqual(again.body.created, { process: 0, equipment: 0, hazard: 0 }); // 두 번째는 아무것도 만들지 않음
+  let b = (await call('GET', '/api/bootstrap')).body;
+  const eq = (n) => b.records.find((r) => r.type === 'equipment' && r.data.name === n);
+  assert.deepEqual(eq('로더').data.industries.sort(), ['레미콘', '석산', '아스콘'].sort()); // 업종 간 같은 이름은 1건
+  assert.ok(eq('벨트컨베이어').data.builtin && eq('벨트컨베이어').data.keywords.includes('컨베이어'));
+  assert.equal(b.records.filter((r) => r.type === 'hazard').length, 24);
+  assert.equal(b.records.filter((r) => r.type === 'site' && !r.demo).length, 0); // 사업장은 자동 생성하지 않음
+
+  const s = await call('POST', '/api/records', { type: 'site', data: { name: '시험 레미콘 공장', industry: '레미콘', workers: 60, equipment: ['벨트컨베이어'], mgrSafety: '홍길동' } });
+  assert.equal(s.status, 200, JSON.stringify(s.body));
+  const site = s.body.record;
+  assert.match(site.code, /^SITE-/);
+  let lg = (await call('GET', '/api/base/legal')).body.sites.find((x) => x.id === site.id).rows;
+  const row = (n) => lg.find((r) => r.item === n);
+  assert.equal(lg.length, 19);
+  assert.equal(row('안전관리자').status, '미등록'); // 시스템이 자동 확정하지 않음
+  assert.match(row('안전관리자').hint, /60명/);
+  assert.match(row('안전검사').hint, /벨트컨베이어/);
+  assert.ok(row('작업환경측정').missing.includes('유해·위험요인')); // 미등록 → 비해당으로 보지 않음
+  assert.equal((await call('PUT', `/api/sites/${site.id}/legal`, { item: '안전관리자', status: '자동' })).status, 400);
+  assert.equal((await call('PUT', `/api/sites/${site.id}/legal`, { item: '안전관리자', status: '해당', note: '별표 3 확인' })).status, 200);
+  lg = (await call('GET', '/api/base/legal')).body.sites.find((x) => x.id === site.id).rows;
+  assert.equal(row('안전관리자').status, '해당');
+  const hist = (await call('GET', `/api/records/${site.id}/history`)).body;
+  assert.ok(JSON.stringify(hist).includes('법정관리 대상: 안전관리자'), JSON.stringify(hist).slice(0, 300));
+
+  // 기준정보 이름 변경 → 사업장 보유설비 값도 변경
+  const e1 = eq('벨트컨베이어');
+  assert.equal((await call('PATCH', `/api/records/${e1.id}`, { data: { name: '벨트컨베이어(개명)' } })).status, 200);
+  b = (await call('GET', '/api/bootstrap')).body;
+  assert.deepEqual(b.records.find((r) => r.id === site.id).data.equipment, ['벨트컨베이어(개명)']);
+  await call('PATCH', `/api/records/${e1.id}`, { data: { name: '벨트컨베이어' } });
+
+  // 엑셀(CSV) 가져오기: 행별 검증 → 오류 행 제외, 관리번호로 수정, 신규 등록
+  const csv = ['관리번호,사업장명,업종,상시근로자 수,주요 보유설비', `,시험 레미콘 공장,레미콘,10,`, `${site.code},시험 레미콘 공장,레미콘,70,벨트컨베이어;없는설비`, ',신규 석산,석산,abc,', ',신규 아스콘,아스콘공장,5,', ',신규 석산2,석산,30,로더', ',신규 석산2,석산,31,'].join('\n');
+  const fd = new FormData(); fd.append('type', 'site'); fd.append('file', new Blob([csv], { type: 'text/csv' }), 'sites.csv');
+  const pr = await (await fetch(BASE + '/api/import/parse', { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: fd })).json();
+  assert.deepEqual(pr.rows.map((r) => r.action), ['error', 'update', 'error', 'error', 'create', 'error'], JSON.stringify(pr.rows.map((r) => r.errors)));
+  assert.match(pr.rows[0].errors.join(), /중복/);
+  assert.match(pr.rows[1].warnings.join(), /없는설비/);
+  assert.match(pr.rows[2].errors.join(), /숫자/);
+  assert.match(pr.rows[3].errors.join(), /허용되지 않는 값/);
+  assert.match(pr.rows[5].errors.join(), /파일 안에/);
+  const up = await call('POST', '/api/records/bulk-upsert', { type: 'site', rows: pr.rows.filter((r) => r.action !== 'error').map((r) => ({ data: r.data, id: r.id })) });
+  assert.deepEqual([up.body.created, up.body.updated], [1, 1], JSON.stringify(up.body));
+  b = (await call('GET', '/api/bootstrap')).body;
+  const s2 = b.records.find((r) => r.id === site.id);
+  assert.equal(s2.data.workers, 70);
+  assert.deepEqual(s2.data.equipment, ['벨트컨베이어']);
+  assert.equal(s2.data.legal['안전관리자'].status, '해당'); // 엑셀 수정이 담당자 결정을 지우지 않음
+  // 동일 사업장 재등록 시도는 거부(중복)
+  const dup = await call('POST', '/api/records/bulk-upsert', { type: 'site', rows: [{ data: { name: '신규 석산2', industry: '석산' } }] });
+  assert.deepEqual([dup.body.created, dup.body.skipped.length], [0, 1]);
+});

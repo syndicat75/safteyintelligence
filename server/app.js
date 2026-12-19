@@ -22,6 +22,7 @@ import { webConfig, envReport, env, adminCredentials } from './env.js';
 import { FIRESTORE_RULES, STORAGE_RULES } from './rules.js';
 import { usageCtx, flushUsage, usageReport, pendingUsage } from './usage.js';
 import { stateField } from './store.js';
+import { registerBaseRoutes, propagateRename, prepareImportRow, importDuplicates, MASTER_TYPES } from './base.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -245,7 +246,11 @@ app.post('/api/records/bulk-create', requireEditor, wrap(async (req, res) => {
 }));
 
 app.patch('/api/records/:id', requireEditor, wrap(async (req, res) => {
+  const before = getRecord(req.params.id);
+  const oldName = before?.data?.name;
   const rec = updateRecord(req.params.id, req.body?.data || {}, { userId: req.user.uid });
+  // 기준정보(공정·설비·위험요인 등) 이름 변경 시 사업장 등에서 선택한 값도 함께 바꾼다
+  if (MASTER_TYPES.includes(rec.type) && oldName && rec.data.name !== oldName) propagateRename(rec.type, oldName, rec.data.name, req.user.uid);
   await commit();
   res.json({ record: getRecord(rec.id) });
 }));
@@ -426,8 +431,42 @@ app.post('/api/import/parse', requireEditor, memUpload.single('file'), wrap(asyn
   if (!ENTITIES[type] || !req.file) return res.status(400).json({ error: '파일과 유형을 확인하세요.' });
   const name = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
   if (!/\.(xlsx|csv)$/i.test(name)) return res.status(400).json({ error: 'xlsx 또는 csv 파일만 가져올 수 있습니다.' });
-  const { rows, unknown } = await parseImport(type, req.file.buffer, name);
-  res.json({ rows: rows.map((r) => ({ data: r, duplicates: DUP_TYPES.has(type) ? findDuplicates(type, r) : [] })), unknown });
+  const { rows, unknown, codes } = await parseImport(type, req.file.buffer, name);
+  const seen = new Map();
+  res.json({
+    rows: rows.map((r, i) => {
+      const p = prepareImportRow(type, r, codes[i], seen);
+      if (DUP_TYPES.has(type) && !p.id) p.duplicates = findDuplicates(type, p.data);
+      return p;
+    }),
+    unknown,
+  });
+}));
+// 엑셀 일괄 등록·수정: id가 있으면 해당 자료 수정(관리번호 기준), 없으면 신규 등록. 오류 행은 서버에서 다시 검증해 제외.
+app.post('/api/records/bulk-upsert', requireEditor, wrap(async (req, res) => {
+  const { type, rows = [], skipDuplicates = true } = req.body || {};
+  if (!RECORD_TYPES.includes(type) || ENTITIES[type].hiddenType) return res.status(400).json({ error: '알 수 없는 데이터 유형입니다.' });
+  if (rows.length > 2000) return res.status(400).json({ error: '한 번에 2,000행까지 가져올 수 있습니다.' });
+  const created = []; const updated = []; const skipped = []; const errors = [];
+  for (let i = 0; i < rows.length; i++) {
+    const { data = {}, id } = rows[i] || {};
+    try {
+      if (id) {
+        const cur = getRecord(id);
+        if (!cur || cur.type !== type || cur.deletedAt) { errors.push(`${i + 1}행: 수정 대상(관리번호)을 찾을 수 없습니다.`); continue; }
+        const oldName = cur.data.name;
+        const r = updateRecord(id, data, { userId: req.user.uid, action: 'import-update' });
+        if (MASTER_TYPES.includes(type) && oldName && r.data.name !== oldName) propagateRename(type, oldName, r.data.name, req.user.uid);
+        updated.push(id);
+      } else {
+        const dup = DUP_TYPES.has(type) ? findDuplicates(type, data) : importDuplicates(type, data);
+        if (dup.length && (skipDuplicates || type === 'site')) { skipped.push(i + 1); continue; }
+        created.push((await createRecord(type, data, { userId: req.user.uid })).id);
+      }
+    } catch (e) { errors.push(`${i + 1}행: ${e.message}`); }
+  }
+  await commit();
+  res.json({ created: created.length, updated: updated.length, skipped, errors });
 }));
 
 // ───────── URL 정보 가져오기 ─────────
@@ -443,6 +482,7 @@ app.post('/api/fetch-url', requireEditor, wrap(async (req, res) => {
 
 // ───────── 자동 정보 모니터링(수집·AI 분석·수집함) ─────────
 registerCollectRoutes(app, { wrap, requireEditor, requireAdmin });
+registerBaseRoutes(app, { wrap, requireEditor, requireAdmin });
 app.get('/api/collect/logs', wrap(async (req, res) => {
   res.json({ logs: await collectLogs(req.query.sourceId ? Number(req.query.sourceId) : null) });
 }));

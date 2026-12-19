@@ -30,6 +30,7 @@ export function fieldMatch(rec, key, val, store) {
   if (!f) return true;
   const v = rec.data[key];
   if (f.type === 'bool') return val === '1' ? !!v : !v;
+  if (f.type === 'sites') return (v || []).map(String).includes(String(val));
   if (Array.isArray(v)) return v.includes(val);
   if (f.type === 'site' || f.type === 'user' || f.type === 'ref') return String(v || '') === String(val);
   return (v || '') === val;
@@ -42,7 +43,13 @@ export function CellValue({ rec, f, q }) {
     case 'select':
       if (!v) return <span className="muted">-</span>;
       return <Badge v={v} />;
-    case 'multi': case 'tags': case 'taxonomy':
+    case 'sites': {
+      const names = (v || []).map((id) => store.get(id)?.data.name).filter(Boolean);
+      return names.length ? <span className="row" style={{ gap: 3 }}>{names.slice(0, 3).map((x) => <span key={x} className="badge outline">{x}</span>)}{names.length > 3 && <span className="small muted">+{names.length - 3}</span>}</span> : <span className="muted">{f.key === 'sites' && rec.type === 'regdoc' ? '전사 공통' : '-'}</span>;
+    }
+    case 'users': { const names = (v || []).map((id) => store.userName(id) || '(알 수 없는 계정)'); return names.length ? names.join(', ') : <span className="muted">-</span>; }
+    case 'multi': case 'tags': case 'taxonomy': case 'mref':
+      if (f.type === 'mref' && !(v || []).length) return <span className="muted">미등록</span>;
       return <span className="row" style={{ gap: 3 }}>{(v || []).slice(0, 3).map((x) => <span key={x} className="badge outline">{x}</span>)}{(v || []).length > 3 && <span className="small muted">+{v.length - 3}</span>}</span>;
     case 'date': {
       const warn = rec.type === 'task' && f.key === 'dueAt' && isOverdue(rec);
@@ -79,8 +86,9 @@ function ImportModal({ type, onClose }) {
   async function commit() {
     setBusy(true);
     try {
-      const r = await api.post('/api/records/bulk-create', { type, rows: rows.map((x) => x.data), skipDuplicates: skip });
-      store.toast(`${r.created}건 등록${r.skipped.length ? `, 중복 ${r.skipped.length}건 제외` : ''}${r.errors.length ? `, 오류 ${r.errors.length}건` : ''}`, r.errors.length ? 'warn' : 'ok');
+      const ok = rows.filter((x) => x.action !== 'error');
+      const r = await api.post('/api/records/bulk-upsert', { type, rows: ok.map((x) => ({ data: x.data, id: x.id || undefined })), skipDuplicates: skip });
+      store.toast(`${r.created}건 등록${r.updated ? `, ${r.updated}건 수정` : ''}${r.skipped.length ? `, 중복 ${r.skipped.length}건 제외` : ''}${r.errors.length ? `, 오류 ${r.errors.length}건` : ''}${rows.length - ok.length ? `, 검증 오류로 ${rows.length - ok.length}행 제외` : ''}`, r.errors.length ? 'warn' : 'ok');
       if (r.errors.length) await store.confirm(r.errors.join('\n'), { title: '등록되지 않은 행' });
       await store.sync();
       onClose();
@@ -89,17 +97,20 @@ function ImportModal({ type, onClose }) {
   const tk = ENTITIES[type].titleKey;
   return (
     <Modal title={`${ENTITIES[type].label} 엑셀 일괄 등록`} onClose={onClose} size="lg"
-      footer={rows && <><label className="check" style={{ marginRight: 'auto' }}><input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} /> 중복 의심 행은 제외</label><button className="btn" onClick={onClose}>취소</button><button className="btn primary" disabled={busy || !rows.length} onClick={commit}>{rows.length}건 등록</button></>}>
+      footer={rows && <><label className="check" style={{ marginRight: 'auto' }}><input type="checkbox" checked={skip} onChange={(e) => setSkip(e.target.checked)} /> 중복 의심 행은 제외</label><button className="btn" onClick={onClose}>취소</button><button className="btn primary" disabled={busy || !rows.some((x) => x.action !== 'error')} onClick={commit}>{rows.filter((x) => x.action === 'create').length}건 등록 · {rows.filter((x) => x.action === 'update').length}건 수정</button></>}>
       <ol style={{ paddingLeft: 18, marginTop: 0 }}>
-        <li><button className="btn sm" onClick={async () => download(await api.blob('GET', `/api/import/template?type=${type}`), `${ENTITIES[type].label}_등록양식.xlsx`)}>등록 양식 다운로드</button> — 첫 행의 항목명을 유지하고 작성하세요. (내보내기 파일도 그대로 가져올 수 있습니다)</li>
+        <li><button className="btn sm" onClick={async () => download(await api.blob('GET', `/api/import/template?type=${type}`), `${ENTITIES[type].label}_등록양식.xlsx`)}>등록 양식 다운로드</button> — 첫 행의 항목명을 유지하고 작성하세요. '관리번호' 열을 비우면 신규 등록, 기존 관리번호를 넣으면 해당 자료를 수정합니다. (내보내기 파일도 그대로 가져올 수 있습니다)</li>
         <li className="mt-8">작성한 xlsx 또는 csv 파일 선택: <input type="file" accept=".xlsx,.csv" onChange={(e) => e.target.files[0] && parse(e.target.files[0])} /></li>
       </ol>
       {busy && <p className="muted">처리 중…</p>}
       {unknown.length > 0 && <div className="notice warn mb-8">인식하지 못한 열(무시됨): {unknown.join(', ')}</div>}
       {rows && (
         <div className="table-wrap card" style={{ maxHeight: 380 }}>
-          <table className="tbl compact"><thead><tr><th>#</th><th>제목</th><th>항목 수</th><th>중복 검사</th></tr></thead>
-            <tbody>{rows.map((r, i) => <tr key={i}><td>{i + 1}</td><td>{r.data[tk] || <span style={{ color: 'var(--red)' }}>제목 없음(등록 불가)</span>}</td><td>{Object.keys(r.data).length}</td><td>{r.duplicates.length ? <Badge cls="orange">{r.duplicates[0].reason}: {r.duplicates[0].code}</Badge> : <Badge cls="green">신규</Badge>}</td></tr>)}</tbody></table>
+          <table className="tbl compact"><thead><tr><th>#</th><th>{ENTITIES[type].fields.find((f) => f.key === tk)?.label || '제목'}</th><th>처리</th><th>중복 검사</th><th>검증 결과</th></tr></thead>
+            <tbody>{rows.map((r, i) => <tr key={i} style={r.action === 'error' ? { background: 'var(--red-bg, #fdecec)' } : undefined}><td>{i + 1}</td><td>{r.data[tk] || <span style={{ color: 'var(--red)' }}>미입력</span>}</td>
+              <td>{r.action === 'error' ? <Badge cls="red">오류 — 제외</Badge> : r.action === 'update' ? <Badge cls="blue">수정(관리번호)</Badge> : <Badge cls="green">신규</Badge>}</td>
+              <td>{r.duplicates?.length ? <Badge cls="orange">{r.duplicates[0].reason}: {r.duplicates[0].code}</Badge> : <span className="muted small">없음</span>}</td>
+              <td className="small">{(r.errors || []).map((e) => <div key={e} style={{ color: 'var(--red)' }}>{e}</div>)}{(r.warnings || []).map((e) => <div key={e} style={{ color: 'var(--orange)' }}>{e}</div>)}{!(r.errors || []).length && !(r.warnings || []).length && <span className="muted">정상</span>}</td></tr>)}</tbody></table>
         </div>
       )}
     </Modal>
@@ -108,13 +119,13 @@ function ImportModal({ type, onClose }) {
 
 function BulkModal({ type, ids, onClose }) {
   const store = useStore();
-  const fields = ENTITIES[type].fields.filter((f) => ['select', 'multi', 'taxonomy', 'tags', 'bool', 'user', 'date'].includes(f.type) && !f.hidden && !f.optionsBy);
+  const fields = ENTITIES[type].fields.filter((f) => ['select', 'multi', 'taxonomy', 'tags', 'bool', 'user', 'date', 'mref'].includes(f.type) && !f.hidden && !f.optionsBy);
   const [key, setKey] = useState(fields[0]?.key);
   const [val, setVal] = useState('');
   const [mode, setMode] = useState('set');
   const f = fields.find((x) => x.key === key);
-  const isArr = ['multi', 'taxonomy', 'tags'].includes(f?.type);
-  const opts = f?.type === 'taxonomy' ? [...new Set(Object.values(store.taxonomy).flat())] : typeof f?.options === 'string' ? OPT[f.options] : [];
+  const isArr = ['multi', 'taxonomy', 'tags', 'mref'].includes(f?.type);
+  const opts = f?.type === 'mref' ? store.list(f.refType).map((r) => r.data.name) : f?.type === 'taxonomy' ? [...new Set(Object.values(store.taxonomy).flat())] : typeof f?.options === 'string' ? OPT[f.options] : [];
   async function apply() {
     let v = val;
     if (f.type === 'bool') v = val === '1';
@@ -231,7 +242,8 @@ export default function RecordList({ type, preFilter, columns, extraTools, newDe
             else if (f.type === 'taxonomy') opts = [...new Set(Object.values(store.taxonomy).flat())].map((o) => [o, o]);
             else if (f.type === 'bool') opts = [['1', '예'], ['0', '아니오']];
             else if (f.type === 'user') opts = store.users.map((u) => [String(u.id), u.name]);
-            else if (f.type === 'site') opts = store.sites.map((s) => [String(s.id), s.data.name]);
+            else if (f.type === 'site' || f.type === 'sites') opts = store.list('site').map((s) => [String(s.id), s.data.name]);
+            else if (f.type === 'mref') opts = store.list(f.refType).map((r) => [r.data.name, r.data.name]);
             else if (f.type === 'source' || f.type === 'text') opts = [...new Set(store.list(type).map((r) => r.data[f.key]).filter(Boolean))].sort().map((o) => [o, o]);
             return (
               <select key={f.key} className="input" value={query[f.key] || ''} onChange={(e) => setQuery({ [f.key]: e.target.value })} aria-label={f.label}>

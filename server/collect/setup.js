@@ -6,7 +6,8 @@ import { fdb } from '../firebase.js';
 import { allRecords, createRecord, updateRecord, commit, now } from '../store.js';
 
 import { refreshLawStages } from './laws.js';
-const VERSION = 14;
+import { seedMasters } from '../base.js';
+const VERSION = 15;
 const LAW_METHOD = '공식 Open API(국가법령정보센터)';
 const SEED_MEMO = 'RSS/Atom 피드 주소는 기관에서 공식 제공 여부를 확인한 후 입력하세요.';
 const ADMIN_RULES = new Set(['사업장 위험성평가에 관한 지침']);
@@ -356,6 +357,8 @@ export async function ensureCollectSetup({ force = false } = {}) {
   }
   // 14) (v14) 자동 초안 법령 변경사항의 시행 단계를 조문별 시행일 기준으로 다시 계산(일부 시행 구분)
   if ((cur.version || 0) < 14) { const n = refreshLawStages(); if (n) done.push(`시행 단계 재계산: ${n}건`); }
+  // 15) (v15) 2단계 기준정보: 업종별 공정·설비·공통 위험요인 "선택 목록" 등록(사업장·담당자는 만들지 않음, 같은 이름이 있으면 건너뜀)
+  if ((cur.version || 0) < 15) { const c = await seedMasters(); const n = c.process + c.equipment + c.hazard; if (n) done.push(`기준정보 기본 목록 등록: 공정 ${c.process}·설비 ${c.equipment}·위험요인 ${c.hazard}건`); }
   await commit();
   await ref.set({ version: VERSION, at: now(), done }, { merge: true });
   applied = VERSION;

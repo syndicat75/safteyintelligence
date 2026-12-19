@@ -9,6 +9,8 @@ function cellValue(rec, f) {
   const v = rec.data[f.key];
   if (v === undefined || v === null) return '';
   if (f.type === 'bool') return v ? 'Y' : 'N';
+  if (f.type === 'sites') return (v || []).map((id) => getRecord(id)?.data?.name).filter(Boolean).join(', ');
+  if (f.type === 'users') return (v || []).map((id) => cachedUsers().find((x) => x.uid === id)?.name).filter(Boolean).join(', ');
   if (Array.isArray(v)) return v.join(', ');
   if (f.type === 'ref') { const r = getRecord(v); return r ? `${r.code} ${titleOf(r)}` : ''; }
   if (f.type === 'user') { const u = cachedUsers().find((x) => x.uid === v); return u?.name || ''; }
@@ -56,12 +58,13 @@ export async function templateFor(type) {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('등록양식');
   const fields = ENTITIES[type].fields.filter((f) => !EXCLUDE.has(f.type) && !f.hidden);
-  ws.columns = fields.map((f) => ({ header: f.label + (f.required ? ' *' : ''), key: f.key, width: f.type === 'textarea' ? 40 : 18 }));
+  ws.columns = [{ header: '관리번호', key: '_code', width: 18 }, ...fields.map((f) => ({ header: f.label + (f.required ? ' *' : ''), key: f.key, width: f.type === 'textarea' ? 40 : 18 }))];
   ws.getRow(1).font = { bold: true };
   const guide = wb.addWorksheet('작성안내');
   guide.columns = [{ header: '항목', width: 24 }, { header: '작성 방법', width: 80 }];
+  guide.addRow(['관리번호', '비워 두면 신규 등록. 기존 관리번호(예: SITE-2026-0001)를 넣으면 해당 자료를 수정합니다.']);
   for (const f of fields) {
-    let how = { date: 'YYYY-MM-DD 형식', multi: '여러 값은 쉼표(,)로 구분', tags: '쉼표(,)로 구분', bool: 'Y 또는 N', url: 'https:// 로 시작하는 주소' }[f.type] || '자유 입력';
+    let how = { date: 'YYYY-MM-DD 형식', multi: '여러 값은 쉼표(,)로 구분', tags: '쉼표(,)로 구분', bool: 'Y 또는 N', url: 'https:// 로 시작하는 주소', number: '숫자', mref: '기준정보에 등록된 이름을 쉼표(,)로 구분', sites: '등록된 사업장명을 쉼표(,)로 구분', users: '사용자 이름 또는 이메일을 쉼표(,)로 구분' }[f.type] || '자유 입력';
     if (f.options && typeof f.options === 'string') how += ` / 허용값: ${(await import('../shared/schema.js')).OPT[f.options].join(', ')}`;
     guide.addRow([f.label, how]);
   }
@@ -127,16 +130,17 @@ export async function parseTable(buffer, filename = '') {
 // 업로드 파일을 해석하여 스키마 필드 키로 매핑된 행 배열을 반환
 export async function parseImport(type, buffer, filename) {
   const table = await readTable(buffer, filename);
-  if (!table.length) return { rows: [], unknown: [] };
+  if (!table.length) return { rows: [], unknown: [], codes: [] };
   const header = table[0].map((h) => String(h).replace(/\s*\*$/, '').trim());
   const byLabel = new Map(ENTITIES[type].fields.map((f) => [f.label, f]));
   const map = header.map((h) => byLabel.get(h) || ENTITIES[type].fields.find((f) => f.key === h) || null);
   const unknown = header.filter((h, i) => h && !map[i] && h !== '관리번호' && h !== '예시자료' && h !== '등록일시' && h !== '수정일시');
-  const rows = [];
+  const codeCol = header.indexOf('관리번호');
+  const rows = []; const codes = [];
   for (const line of table.slice(1)) {
     const d = {};
     map.forEach((f, i) => { if (f && line[i] !== '' && line[i] != null) d[f.key] = typeof line[i] === 'string' ? line[i].trim() : line[i]; });
-    if (Object.keys(d).length) rows.push(d);
+    if (Object.keys(d).length) { rows.push(d); codes.push(codeCol >= 0 ? String(line[codeCol] ?? '').trim() : ''); }
   }
-  return { rows, unknown };
+  return { rows, unknown, codes };
 }

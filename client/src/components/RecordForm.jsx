@@ -15,7 +15,7 @@ function defaultsFor(type) {
   const d = {};
   for (const f of ENTITIES[type].fields) {
     if (f.default !== undefined) d[f.key] = f.default === '@today' ? kstToday() : f.default;
-    else if (['multi', 'tags', 'taxonomy', 'subtasks', 'checkitems'].includes(f.type)) d[f.key] = [];
+    else if (['multi', 'tags', 'taxonomy', 'subtasks', 'checkitems', 'mref', 'sites', 'users'].includes(f.type)) d[f.key] = [];
     else if (f.type === 'bool') d[f.key] = false;
     else d[f.key] = '';
   }
@@ -46,6 +46,20 @@ export function FieldInput({ f, value, onChange, data, store }) {
     case 'source': return <><input className="input" list="dl-sources" value={value || ''} onChange={(e) => onChange(e.target.value)} /><datalist id="dl-sources">{store.list('source').map((s) => <option key={s.id} value={s.data.name} />)}</datalist></>;
     case 'ref': return <select className="input" value={value || ''} onChange={(e) => onChange(e.target.value || '')}><option value="">선택 안 함</option>{store.list(f.refType).filter((r) => !(r.type === 'checklist' && r.data.isTemplate)).map((r) => <option key={r.id} value={r.id}>{r.demo ? '[DEMO] ' : ''}{titleOf(r)}</option>)}</select>;
     case 'subtasks': return <SubtaskEditor value={value || []} onChange={onChange} />;
+    case 'mref': {
+      const list = store.list(f.refType).filter((r) => r.data.active !== false).map((r) => r.data.name).sort((a, b) => a.localeCompare(b, 'ko'));
+      const missing = (value || []).filter((v) => !list.includes(v));
+      return <div>{list.length ? <MultiPick options={[...list, ...missing]} value={value || []} onChange={onChange} /> : <div className="help">등록된 {ENTITIES[f.refType].label} 기준정보가 없습니다. 먼저 '당사 안전보건 기준정보'에서 등록하세요.</div>}</div>;
+    }
+    case 'sites': {
+      const sites = store.list('site');
+      const byId = new Map(sites.map((s) => [String(s.id), s.data.name]));
+      return sites.length ? <MultiPick options={sites.map((s) => s.data.name)} value={(value || []).map((id) => byId.get(String(id))).filter(Boolean)} onChange={(names) => onChange(names.map((n) => sites.find((s) => s.data.name === n)?.id).filter(Boolean))} /> : <div className="help">등록된 사업장이 없습니다.</div>;
+    }
+    case 'users': {
+      const us = store.users.filter((u) => u.active);
+      return us.length ? <MultiPick options={us.map((u) => u.name)} value={(value || []).map((id) => us.find((u) => u.id === id)?.name || id)} onChange={(names) => onChange(names.map((n) => us.find((u) => u.name === n)?.id || n))} /> : <div className="help">선택할 수 있는 사용자가 없습니다(관리자만 사용자 목록을 볼 수 있습니다).</div>;
+    }
     default: return <input className="input" value={value || ''} onChange={(e) => onChange(e.target.value)} />;
   }
 }

@@ -296,7 +296,7 @@ export async function createRecord(type, data, { userId = null, demo = false, at
   return rec;
 }
 
-export function updateRecord(id, patch, { userId = null, action = 'update', extra } = {}) {
+export function updateRecord(id, patch, { userId = null, action = 'update', extra, noHistory = false } = {}) {
   const rec = C.records.get(Number(id));
   if (!rec || rec.deletedAt) { const e = new Error('대상 자료를 찾을 수 없습니다.'); e.status = 404; throw e; }
   const cleanPatch = sanitize(rec.type, patch);
@@ -312,7 +312,7 @@ export function updateRecord(id, patch, { userId = null, action = 'update', extr
   const updated = { ...rec, data: next, updatedAt: now(), updatedBy: userId };
   C.records.set(rec.id, updated);
   uow().records.add(rec.id); uncommitted.set(`r:${rec.id}`, Date.now());
-  addHistory(rec.id, userId, action, changes);
+  if (!noHistory) addHistory(rec.id, userId, action, changes);
   return updated;
 }
 
