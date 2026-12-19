@@ -1,6 +1,6 @@
 // 백그라운드 작업: 알림 생성, RSS/Atom 자동 수집
 import crypto from 'node:crypto';
-import { now, getSettings, allRecords, cachedUsers } from './store.js';
+import { now, getSettings, allRecords, cachedUsers, bumpState } from './store.js';
 import { fdb } from './firebase.js';
 import { kstToday, daysBetween, titleOf, isOverdue, ENTITIES } from '../shared/schema.js';
 
@@ -28,6 +28,7 @@ async function flushNotifications(pending, sentKeys) {
   for (const [k, d] of Object.entries(sentKeys)) if (d < cutoff) delete sentKeys[k];
   writer.set(fdb().doc('meta/notify'), { keys: sentKeys, lastRunAt: now() });
   await writer.close();
+  await bumpState('notifyRev').catch(() => {});
 }
 export async function notifyOnce(kind, title, body, link, key) {
   const snap = await fdb().doc('meta/notify').get();

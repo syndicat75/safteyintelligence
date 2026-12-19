@@ -89,10 +89,16 @@ export function StoreProvider({ children, onUnauthorized }) {
 
   useEffect(() => { load(); loadNotifications(); }, [load, loadNotifications]);
 
-  // 주기적 동기화 (화면이 보일 때 10초 간격, 탭으로 돌아오면 즉시)
+  // 주기적 동기화 (화면이 보일 때 30초 간격, 탭으로 돌아오면 즉시 — 단 직전 동기화 5초 이내면 생략)
+  // 비활성 탭은 동기화하지 않는다(Firestore 읽기 비용 절감). 자기 변경은 저장 직후 바로 동기화된다.
+  const lastTick = useRef(0);
   useEffect(() => {
-    const tick = () => { if (document.visibilityState === 'visible' && stampRef.current) sync().catch(() => {}); };
-    const t = setInterval(tick, 10000);
+    const tick = () => {
+      if (document.visibilityState !== 'visible' || !stampRef.current || Date.now() - lastTick.current < 5000) return;
+      lastTick.current = Date.now();
+      sync().catch(() => {});
+    };
+    const t = setInterval(tick, 30000);
     document.addEventListener('visibilitychange', tick);
     window.addEventListener('focus', tick);
     return () => { clearInterval(t); document.removeEventListener('visibilitychange', tick); window.removeEventListener('focus', tick); };

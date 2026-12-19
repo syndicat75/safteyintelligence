@@ -3,8 +3,10 @@
 // - 요청 하나에서 발생한 쓰기는 모아 두었다가 commit() 시 하나의 트랜잭션으로 저장한다(관리번호도 이때 확정).
 // - 서버 내부 디스크에는 아무것도 저장하지 않는다.
 import crypto from 'node:crypto';
+import zlib from 'node:zlib';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { fdb } from './firebase.js';
+import { countFullLoad } from './usage.js';
 import { ENTITIES, sanitize, validate } from '../shared/schema.js';
 
 export const now = () => new Date().toISOString();
@@ -34,8 +36,11 @@ const C = {
   loaded: false, rev: -1, epoch: null, state: {},
   records: new Map(), links: new Map(), files: new Map(),
   settings: null, settingsRev: -1, users: null, usersRev: -1,
+  syncedAt: 0, snapRev: -1, sinceSnap: 0, needSnap: false,
 };
 let syncing = null;
+// 아직 저장(commit)되지 않은 변경 키 — 스냅샷에 미확정 데이터가 섞이지 않도록 확인
+const uncommitted = new Map(); // key -> 변경 시각(ms)
 
 const clean = (obj) => obj;
 
@@ -45,6 +50,7 @@ async function fullLoad() {
   C.records = new Map(r.docs.map((d) => [Number(d.id), clean(d.data())]));
   C.links = new Map(l.docs.map((d) => [d.id, d.data()]));
   C.files = new Map(f.docs.map((d) => [Number(d.id), d.data()]));
+  countFullLoad('store-full-load');
 }
 
 async function deltaLoad(since) {
@@ -57,17 +63,68 @@ async function deltaLoad(since) {
   for (const d of r.docs) C.records.set(Number(d.id), clean(d.data()));
   for (const d of l.docs) C.links.set(d.id, d.data());
   for (const d of f.docs) C.files.set(Number(d.id), d.data());
+  return r.size + l.size + f.size;
+}
+
+// ───────── 스냅샷 (서버리스 콜드 스타트 비용 절감) ─────────
+// 전체 records·links·files를 압축해 meta/snap_N 문서(각 900KB 이하)에 저장해 두고,
+// 새 인스턴스는 스냅샷 문서 몇 건 + 그 이후 변경분만 읽는다(컬렉션 전체 읽기 대신).
+const SNAP_CHUNK = 900 * 1024;
+const SNAP_META = () => fdb().doc('meta/snap');
+const snapRef = (i) => fdb().doc(`meta/snap_${i}`);
+async function loadSnapshot(epoch) {
+  const m = await SNAP_META().get();
+  if (!m.exists) return null;
+  const meta = m.data();
+  if (!meta.chunks || meta.epoch !== epoch) return null;
+  const docs = await fdb().getAll(...Array.from({ length: meta.chunks }, (_, i) => snapRef(i)));
+  if (docs.some((d) => !d.exists || d.data().sid !== meta.sid)) return null;
+  const buf = Buffer.concat(docs.map((d) => Buffer.from(d.data().b)));
+  const j = JSON.parse(zlib.gunzipSync(buf).toString('utf8'));
+  return { rev: meta.rev, ...j };
+}
+export async function saveSnapshot() {
+  // 5분 넘게 저장되지 않은 변경(오류로 중단된 요청)이 있으면 캐시를 버리고 다음 요청에서 다시 읽는다
+  if ([...uncommitted.values()].some((t) => Date.now() - t > 300000)) { uncommitted.clear(); invalidate(); return { skipped: true }; }
+  if (uncommitted.size || !C.loaded) return { skipped: true };
+  const rev = C.rev; const epoch = C.epoch;
+  const payload = { records: [...C.records.values()], links: [...C.links.entries()], files: [...C.files.values()] };
+  const gz = zlib.gzipSync(Buffer.from(JSON.stringify(payload)));
+  const sid = crypto.randomBytes(6).toString('hex');
+  const n = Math.ceil(gz.length / SNAP_CHUNK);
+  const batch = fdb().batch();
+  for (let i = 0; i < n; i++) batch.set(snapRef(i), { sid, b: gz.subarray(i * SNAP_CHUNK, (i + 1) * SNAP_CHUNK) });
+  batch.set(SNAP_META(), { sid, rev, epoch, chunks: n, bytes: gz.length, records: payload.records.length, at: now() });
+  await batch.commit();
+  C.snapRev = rev; C.sinceSnap = 0; C.needSnap = false;
+  return { rev, chunks: n, bytes: gz.length };
+}
+async function coldLoad(epoch) {
+  let snap = null;
+  try { snap = await loadSnapshot(epoch); } catch (e) { console.error('snapshot load failed', e.message); }
+  if (snap) {
+    C.records = new Map(snap.records.map((r) => [r.id, r]));
+    C.links = new Map(snap.links);
+    C.files = new Map(snap.files.map((f) => [f.id, f]));
+    const n = await deltaLoad(snap.rev);
+    C.snapRev = snap.rev; C.sinceSnap = n; C.needSnap = n > 300;
+    return;
+  }
+  await fullLoad();
+  C.needSnap = true;
 }
 
 // 요청 시작 시 호출: 다른 인스턴스·사용자의 변경을 반영 (meta/state 1건 읽기, 변경 시에만 추가 읽기)
-export function sync() {
+// maxAgeMs: 같은 인스턴스에서 직전 동기화 후 이 시간 이내이면 다시 확인하지 않는다(조회 요청 전용).
+export function sync({ maxAgeMs = 0 } = {}) {
   if (syncing) return syncing;
+  if (maxAgeMs && C.loaded && Date.now() - C.syncedAt < maxAgeMs) return Promise.resolve();
   syncing = (async () => {
     const snap = await STATE().get();
     const st = snap.exists ? snap.data() : {};
     const rev = st.rev || 0; const epoch = st.epoch || 'e0';
-    if (!C.loaded || epoch !== C.epoch) { await fullLoad(); C.loaded = true; }
-    else if (rev !== C.rev) await deltaLoad(C.rev);
+    if (!C.loaded || epoch !== C.epoch) { C.epoch = epoch; await coldLoad(epoch); C.loaded = true; }
+    else if (rev !== C.rev) { C.sinceSnap += await deltaLoad(C.rev); if (C.sinceSnap > 300) C.needSnap = true; }
     C.rev = rev; C.epoch = epoch; C.state = st;
     if (C.settings === null || (st.settingsRev || 0) !== C.settingsRev) {
       const s = await fdb().doc('settings/app').get();
@@ -79,11 +136,14 @@ export function sync() {
       C.users = u.docs.map((d) => ({ uid: d.id, ...d.data() }));
       C.usersRev = st.usersRev || 0;
     }
+    C.syncedAt = Date.now();
+    if (C.needSnap) await saveSnapshot().catch((e) => console.error('snapshot save failed', e.message));
   })().finally(() => { syncing = null; });
   return syncing;
 }
+export const stateField = (k) => C.state?.[k];
 export const stateStamp = () => ({ rev: C.rev, epoch: C.epoch, settingsRev: C.state.settingsRev || 0, usersRev: C.state.usersRev || 0, reportsRev: C.state.reportsRev || 0 });
-export function invalidate() { C.loaded = false; C.settings = null; C.users = null; }
+export function invalidate() { C.loaded = false; C.settings = null; C.users = null; C.syncedAt = 0; }
 
 // ───────── 요청 단위 쓰기 묶음 (Unit of Work) ─────────
 const als = new AsyncLocalStorage();
@@ -108,6 +168,7 @@ export async function commit() {
   if (!u) return;
   const recIds = [...u.records]; const linkKeys = [...u.links]; const fileIds = [...u.files]; const hist = u.history.splice(0);
   u.records.clear(); u.links.clear(); u.files.clear();
+  const keys = [...recIds.map((id) => `r:${id}`), ...linkKeys.map((k) => `l:${k}`), ...fileIds.map((id) => `f:${id}`)];
   const ops = [
     ...recIds.map((id) => ({ k: 'r', id })), ...linkKeys.map((key) => ({ k: 'l', key })),
     ...fileIds.map((id) => ({ k: 'f', id })), ...hist.map((h) => ({ k: 'h', h })),
@@ -154,6 +215,8 @@ export async function commit() {
   } catch (e) {
     invalidate(); // 캐시가 저장 실패분을 포함하므로 다음 요청에서 전체 재적재
     throw e;
+  } finally {
+    for (const k of keys) uncommitted.delete(k);
   }
 }
 export async function runInUow(fn) {
@@ -228,7 +291,7 @@ export async function createRecord(type, data, { userId = null, demo = false, at
   const rec = { id, type, code: `${prefix}----`, data: cleanData, demo: !!demo, createdAt: t, updatedAt: t, createdBy: userId, updatedBy: userId, deletedAt: null, deletedBy: null };
   C.records.set(id, rec);
   const u = uow();
-  u.records.add(id); u.newCodes.set(id, prefix);
+  u.records.add(id); u.newCodes.set(id, prefix); uncommitted.set(`r:${id}`, Date.now());
   addHistory(id, userId, 'create', null);
   return rec;
 }
@@ -248,7 +311,7 @@ export function updateRecord(id, patch, { userId = null, action = 'update', extr
   if (!changes.length && !extra) return rec;
   const updated = { ...rec, data: next, updatedAt: now(), updatedBy: userId };
   C.records.set(rec.id, updated);
-  uow().records.add(rec.id);
+  uow().records.add(rec.id); uncommitted.set(`r:${rec.id}`, Date.now());
   addHistory(rec.id, userId, action, changes);
   return updated;
 }
@@ -268,7 +331,7 @@ export function softDelete(id, userId) {
   if (!rec || rec.deletedAt) return null;
   const upd = { ...rec, deletedAt: now(), deletedBy: userId };
   C.records.set(rec.id, upd);
-  uow().records.add(rec.id);
+  uow().records.add(rec.id); uncommitted.set(`r:${rec.id}`, Date.now());
   addHistory(rec.id, userId, 'delete', null);
   return upd;
 }
@@ -277,7 +340,7 @@ export function restore(id, userId) {
   if (!rec || !rec.deletedAt) return null;
   const upd = { ...rec, deletedAt: null, deletedBy: null };
   C.records.set(rec.id, upd);
-  uow().records.add(rec.id);
+  uow().records.add(rec.id); uncommitted.set(`r:${rec.id}`, Date.now());
   addHistory(rec.id, userId, 'restore', null);
   return upd;
 }
@@ -334,7 +397,7 @@ export function link(a, b) {
   const cur = C.links.get(key);
   if (cur && !cur.deleted) return;
   C.links.set(key, { a: x, b: y, created_at: now(), deleted: false });
-  uow().links.add(key);
+  uow().links.add(key); uncommitted.set(`l:${key}`, Date.now());
 }
 export function unlink(a, b) {
   a = Number(a); b = Number(b);
@@ -343,7 +406,7 @@ export function unlink(a, b) {
   const cur = C.links.get(key);
   if (!cur || cur.deleted) return;
   C.links.set(key, { ...cur, deleted: true });
-  uow().links.add(key);
+  uow().links.add(key); uncommitted.set(`l:${key}`, Date.now());
 }
 export function allLinks() {
   const out = [];
@@ -354,14 +417,14 @@ export function allLinks() {
 // ───────── 첨부파일 메타데이터 (본문은 Firebase Storage) ─────────
 export function putFile(meta) {
   C.files.set(meta.id, { ...meta, deleted: false });
-  uow().files.add(meta.id);
+  uow().files.add(meta.id); uncommitted.set(`f:${meta.id}`, Date.now());
 }
 export function getFile(id) { const f = C.files.get(Number(id)); return f && !f.deleted ? f : null; }
 export function markFileDeleted(id) {
   const f = C.files.get(Number(id));
   if (!f) return;
   C.files.set(f.id, { ...f, deleted: true });
-  uow().files.add(f.id);
+  uow().files.add(f.id); uncommitted.set(`f:${f.id}`, Date.now());
 }
 export function allFilesMeta() {
   const out = [];

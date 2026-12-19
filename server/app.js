@@ -20,6 +20,8 @@ import { safeFetch, extractMeta } from './netguard.js';
 import { seedDemo, deleteDemo, seedBase } from './seed.js';
 import { webConfig, envReport, env, adminCredentials } from './env.js';
 import { FIRESTORE_RULES, STORAGE_RULES } from './rules.js';
+import { usageCtx, flushUsage, usageReport, pendingUsage } from './usage.js';
+import { stateField } from './store.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -75,9 +77,11 @@ app.get('/api/config', (req, res) => {
 });
 
 // ───────── 요청 단위: 쓰기 묶음 + 캐시 동기화 + 인증 ─────────
-app.use('/api', (req, res, next) => withUow(() => next()));
+app.use('/api', (req, res, next) => usageCtx.run({ feature: `${req.method} ${req.path.split('?')[0]}` }, () => withUow(() => next())));
 app.use('/api', wrap(async (req, res, next) => {
-  await sync();
+  // 조회 요청은 같은 인스턴스에서 2초 이내 재확인 생략(meta/state 반복 읽기 절감). 변경 요청은 항상 최신 상태 확인.
+  await sync({ maxAgeMs: req.method === 'GET' ? 2000 : 0 });
+  await flushUsage(fdb); // 1분에 한 번만 저장
   const u = await authenticate(req);
   if (u?.blocked) { req.blocked = u; } else if (u) req.user = u;
   next();
@@ -102,6 +106,7 @@ app.get('/api/cron/daily', wrap(async (req, res) => {
     if (!allowed) return res.status(429).json({ error: 'already ran recently' });
   }
   const r = await dailyJob({ totalMs: 280000 });
+  await flushUsage(fdb, { force: true });
   res.json({ ok: true, at: now(), ...r });
 }));
 
@@ -168,9 +173,20 @@ app.get('/api/records/sync', wrap(async (req, res) => {
   const since = Number(req.query.since);
   const full = req.query.epoch !== stamp.epoch || !Number.isFinite(since);
   const ch = full ? { records: allRecords({ includeDeleted: true }) } : changesSince(since);
-  const unread = await fdb().collection(`users/${req.user.uid}/notifications`).where('read_at', '==', null).count().get().then((s) => s.data().count).catch(() => null);
+  const unread = await unreadCount(req.user.uid);
   res.json({ full, stamp, records: ch.records, links: allLinks(), files: allFilesMeta(), collect: await collectStatusAll(), unread });
 }));
+
+// 미읽음 알림 수: 사용자별 60초 캐시(알림 생성 시 notifyRev 변경으로 즉시 갱신)
+const unreadCache = new Map();
+async function unreadCount(uid, { fresh = false } = {}) {
+  const rev = stateField('notifyRev') || 0;
+  const c = unreadCache.get(uid);
+  if (!fresh && c && c.rev === rev && Date.now() - c.at < 60000) return c.n;
+  const n = await fdb().collection(`users/${uid}/notifications`).where('read_at', '==', null).count().get().then((s) => s.data().count).catch(() => null);
+  unreadCache.set(uid, { rev, at: Date.now(), n });
+  return n;
+}
 
 // ───────── 중복 감지 ─────────
 const norm = (s) => String(s || '').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
@@ -436,6 +452,7 @@ const notifCol = (uid) => fdb().collection(`users/${uid}/notifications`);
 app.get('/api/notifications', wrap(async (req, res) => {
   const snap = await notifCol(req.user.uid).orderBy('created_at', 'desc').limit(300).get();
   const rows = snap.docs.map((d) => ({ ...d.data(), id: d.id }));
+  unreadCache.delete(req.user.uid);
   res.json({ notifications: rows, unread: rows.filter((r) => !r.read_at).length });
 }));
 app.post('/api/notifications/read-all', wrap(async (req, res) => {
@@ -443,15 +460,18 @@ app.post('/api/notifications/read-all', wrap(async (req, res) => {
   const w = fdb().bulkWriter(); const t = now();
   for (const d of snap.docs) w.update(d.ref, { read_at: t });
   await w.close();
+  unreadCache.delete(req.user.uid);
   res.json({ ok: true });
 }));
 app.post('/api/notifications/refresh', wrap(async (req, res) => { res.json({ created: await runNotifier({ force: true }) }); }));
 app.post('/api/notifications/:id/read', wrap(async (req, res) => {
   await notifCol(req.user.uid).doc(String(req.params.id)).update({ read_at: now() }).catch(() => {});
+  unreadCache.delete(req.user.uid);
   res.json({ ok: true });
 }));
 app.post('/api/notifications/:id/unread', wrap(async (req, res) => {
   await notifCol(req.user.uid).doc(String(req.params.id)).update({ read_at: null }).catch(() => {});
+  unreadCache.delete(req.user.uid);
   res.json({ ok: true });
 }));
 
@@ -570,6 +590,13 @@ async function deployRules() {
   try { await frules().releaseStorageRulesetFromSource(STORAGE_RULES, firebaseStatus().bucket); out.storage = 'ok'; } catch (e) { out.storage = `실패: ${e.message}`; }
   return out;
 }
+// 사용량 모니터링: Firestore(앱 내부 계측 추정값)·AI 사용량·설정 기준 (조회 시 문서 2~3건만 읽음)
+app.get('/api/admin/usage', requireAdmin, wrap(async (req, res) => {
+  await flushUsage(fdb, { force: true });
+  const [days, snap] = await Promise.all([usageReport(fdb, 14), fdb().doc('meta/snap').get()]);
+  const sm = snap.exists ? snap.data() : null;
+  res.json({ days, pending: pendingUsage(), snapshot: sm && { rev: sm.rev, chunks: sm.chunks, bytes: sm.bytes, records: sm.records, at: sm.at }, stamp: stateStamp() });
+}));
 app.post('/api/admin/deploy-rules', requireAdmin, wrap(async (req, res) => { res.json(await deployRules()); }));
 app.get('/api/admin/diagnostics', requireAdmin, wrap(async (req, res) => {
   const signIn = await ensureAuthConfig();

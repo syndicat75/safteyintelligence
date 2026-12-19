@@ -138,7 +138,8 @@ async function runGemini(system, userText, opts = {}) {
   const c = r.candidates?.[0] || {};
   if (['SAFETY', 'RECITATION', 'BLOCKLIST', 'PROHIBITED_CONTENT', 'SPII'].includes(c.finishReason)) { const e = new Error(`AI가 이 요청에 대한 답변을 중단했습니다(사유: ${c.finishReason}). 자료 내용을 확인해 주세요.`); e.status = 422; e.expose = true; throw e; }
   const output = (c.content?.parts || []).filter((x) => !x.thought).map((x) => x.text || '').join('').trim();
-  return { output, model: r.modelVersion || model, truncated: c.finishReason === 'MAX_TOKENS' };
+  const um = r.usageMetadata || {};
+  return { output, model: r.modelVersion || model, truncated: c.finishReason === 'MAX_TOKENS', tokens: { in: um.promptTokenCount || 0, out: (um.candidatesTokenCount || 0) + (um.thoughtsTokenCount || 0) } };
 }
 
 // ───────── OpenAI (Gemini 키가 없을 때만) ─────────
@@ -204,13 +205,15 @@ export function maskPII(text) {
 }
 
 // 사용량 기록 (일별·월별 호출 수). meta/ai_usage
-export async function recordAiUsage({ ok, kind = 'manual', model = '', quota = false }) {
+export async function recordAiUsage({ ok, kind = 'manual', model = '', quota = false, tokens = null, reused = 0 }) {
   try {
     const { fdb } = await import('./firebase.js');
     const { FieldValue } = await import('firebase-admin/firestore');
     const d = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
     const patch = { [`days.${d}.calls`]: FieldValue.increment(1), [`days.${d}.${kind}`]: FieldValue.increment(1), [`months.${d.slice(0, 7)}.calls`]: FieldValue.increment(1), lastAt: new Date().toISOString(), lastModel: model || null };
     if (!ok) patch[`days.${d}.fail`] = FieldValue.increment(1);
+    if (tokens?.in) patch[`days.${d}.tokensIn`] = FieldValue.increment(tokens.in);
+    if (tokens?.out) patch[`days.${d}.tokensOut`] = FieldValue.increment(tokens.out);
     if (quota) { patch.quotaHitAt = new Date().toISOString(); patch.blockedUntil = new Date(Date.now() + 3 * 3600 * 1000).toISOString(); }
     await fdb().doc('meta/ai_usage').update(patch).catch(async (e) => {
       if (e.code !== 5 && !/NOT_FOUND|No document/i.test(e.message)) throw e;
@@ -218,6 +221,15 @@ export async function recordAiUsage({ ok, kind = 'manual', model = '', quota = f
       await fdb().doc('meta/ai_usage').update(patch);
     });
   } catch (e) { console.error('ai usage record failed', e.message); }
+}
+// 기존 분석 결과 재사용 건수(AI 호출 없이 처리) 기록
+export async function recordAiReuse(n) {
+  try {
+    const { fdb } = await import('./firebase.js');
+    const { FieldValue } = await import('firebase-admin/firestore');
+    const d = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+    await fdb().doc('meta/ai_usage').update({ [`days.${d}.reused`]: FieldValue.increment(n) });
+  } catch (e) { console.error('ai reuse record failed', e.message); }
 }
 export async function runGeminiJson(system, userText, { allow, budgetMs } = {}) {
   if (provider() !== 'gemini') { const e = new Error('자동 분석은 Gemini API(GEMINI_API_KEY)만 사용합니다.'); e.status = 503; throw e; }
@@ -282,7 +294,7 @@ export async function runAi({ task, recordId, question, extraText }) {
 
   let out;
   try { out = provider() === 'gemini' ? await runGemini(SYSTEM, maskPII(userText)) : await runOpenai(SYSTEM, maskPII(userText)); } catch (e) { await recordAiUsage({ ok: false, kind: 'manual', quota: !!e.quota }); throw e; }
-  await recordAiUsage({ ok: true, kind: 'manual', model: out.model });
+  await recordAiUsage({ ok: true, kind: 'manual', model: out.model, tokens: out.tokens });
   if (!out.output) { const e = new Error('AI 응답이 비어 있습니다. 잠시 후 다시 시도하세요.'); e.status = 502; e.expose = true; throw e; }
   const { output, model } = out;
   return { title: `${def.label}${target ? ` — ${titleOf(target)}` : ''}`.slice(0, 200), task, output, model, basis: [...new Set(basis)].join(', '), truncated: out.truncated };

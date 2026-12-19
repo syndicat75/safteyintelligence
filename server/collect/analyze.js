@@ -6,7 +6,7 @@
 // - 분석 결과는 '검토 전 AI 초안'으로만 저장한다(법적 의무·확정 사실로 처리하지 않음).
 import { fdb } from '../firebase.js';
 import { allRecords, getRecord, updateRecord, getSettings, commit, now } from '../store.js';
-import { aiStatus, runGeminiJson, recordAiUsage, maskPII } from '../ai.js';
+import { aiStatus, runGeminiJson, recordAiUsage, recordAiReuse, maskPII } from '../ai.js';
 import { getBody } from './runner.js';
 import { kstToday } from '../../shared/schema.js';
 import { reflectInbox } from './reflect.js';
@@ -89,7 +89,7 @@ export async function analyzeInbox(rec, { budgetMs } = {}) {
     followups: (j.followups || []).slice(0, 7).filter((x) => x && x.title), eduTopics: (j.eduTopics || []).slice(0, 6).map(String),
     contentTopics: (j.contentTopics || []).slice(0, 6).filter((x) => x && x.topic), evidence: (j.evidence || []).slice(0, 6).filter((x) => x && x.quote),
     incident: isIncident && j.incident && typeof j.incident === 'object' ? j.incident : null,
-    sourceUrl: rec.data.url || '', model: out.model, at: now(), contentHash: rec.data.contentHash || null, reviewed: false,
+    sourceUrl: rec.data.url || '', model: out.model, tokens: out.tokens, at: now(), contentHash: rec.data.contentHash || null, reviewed: false,
   };
   // 근거 문장이 원문에 실제로 있는지 확인(없으면 표시)
   const flat = body.replace(/\s+/g, '');
@@ -144,7 +144,7 @@ export async function analyzeLawChange(chg, { budgetMs } = {}) {
     industryImpact: j.industryImpact && typeof j.industryImpact === 'object' ? j.industryImpact : {},
     raImpact: String(j.raImpact || ''), certImpact: String(j.certImpact || ''), ruleChange: String(j.ruleChange || ''), formChange: String(j.formChange || ''), eduNeed: String(j.eduNeed || ''),
     actions: (j.actions || []).slice(0, 10).map(String), followups: (j.followups || []).slice(0, 6).filter((x) => x && x.title), contentTopics: (j.contentTopics || []).slice(0, 4).filter((x) => x && x.topic),
-    raNeed: oneOf(j.raNeed, ['필요', '검토 필요', '불필요'], '검토 필요'), model: out.model, at: now(),
+    raNeed: oneOf(j.raNeed, ['필요', '검토 필요', '불필요'], '검토 필요'), model: out.model, tokens: out.tokens, at: now(),
   };
 }
 
@@ -193,7 +193,7 @@ async function processLawQueue({ remaining, started, budgetMs }) {
     used++;
     try {
       const r = await analyzeLawChange(chg, { budgetMs: callMs });
-      await recordAiUsage({ ok: true, kind: 'auto', model: r.model });
+      await recordAiUsage({ ok: true, kind: 'auto', model: r.model, tokens: r.tokens });
       updateRecord(chg.id, lawAiPatch(chg, r), { action: 'ai-auto', extra: { lawAi: r, aiSuggestions: lawSuggestions(r, chg), aiError: null } });
       analyzed++;
     } catch (e) {
@@ -271,7 +271,7 @@ async function processAiQueueInner({ budgetMs = 120000, max = null } = {}) {
       remaining--;
       if (s.status === 'fulfilled') {
         const result = s.value;
-        await recordAiUsage({ ok: true, kind: 'auto', model: result.model });
+        await recordAiUsage({ ok: true, kind: 'auto', model: result.model, tokens: result.tokens });
         const patch = { aiStatus: '완료' };
         // AI 판단은 참고값으로 별도 저장하고, 규칙 기반 중요도보다 높으면 중요 후보로 표시
         if ((PRI[result.importance] || 0) >= 3 && !rec.data.important) patch.important = true;
@@ -293,6 +293,7 @@ async function processAiQueueInner({ budgetMs = 120000, max = null } = {}) {
     await commit();
   }
   await commit();
+  if (reused) await recordAiReuse(reused);
   await fdb().doc('meta/ai_queue').set({ lastRunAt: now(), analyzed, reused, failed, stoppedBy, waiting: allRecords({ type: 'inbox' }).filter((r) => r.data.aiStatus === '대기').length }, { merge: true });
   return { analyzed, reused, failed, stoppedBy };
 }

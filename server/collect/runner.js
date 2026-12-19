@@ -2,7 +2,7 @@
 // 중복 실행 방지(잠금), 제한적 재시도, 수집 이력 기록, 중복 등록 방지와 기존 자료 변경 감지.
 import crypto from 'node:crypto';
 import { fdb } from '../firebase.js';
-import { now, getSettings, allRecords, createRecord, updateRecord, getRecord, commit } from '../store.js';
+import { now, getSettings, allRecords, createRecord, updateRecord, getRecord, commit, bumpState, stateField } from '../store.js';
 import { kstToday } from '../../shared/schema.js';
 import { ADAPTERS } from './adapters.js';
 import { lawAdapter } from './laws.js';
@@ -50,9 +50,19 @@ export function backfillStart(src) {
 
 // ───────── 상태·이력 ─────────
 const statusRef = (id) => fdb().doc(`collect_status/${id}`);
-export async function collectStatusAll() {
+// 수집 상태는 수집 실행이 끝날 때만 바뀌므로 메모리에 캐시하고, meta/state.collectRev가 바뀌었거나 10분이 지나면 다시 읽는다.
+// (화면 동기화마다 collect_status 컬렉션 전체를 읽던 비용을 줄임)
+let statusCache = null;
+async function statusMap() {
+  const rev = stateField('collectRev') || 0;
+  if (statusCache && statusCache.rev === rev && Date.now() - statusCache.at < 600000) return statusCache.map;
   const snap = await fdb().collection('collect_status').get();
-  const m = new Map(snap.docs.map((d) => [Number(d.id), d.data()]));
+  statusCache = { rev, at: Date.now(), map: new Map(snap.docs.map((d) => [Number(d.id), d.data()])) };
+  return statusCache.map;
+}
+async function statusChanged() { statusCache = null; await bumpState('collectRev').catch(() => {}); }
+export async function collectStatusAll() {
+  const m = await statusMap();
   return allRecords({ type: 'source' }).map((r) => {
     const st = m.get(r.id) || {};
     return { id: r.id, lastSuccessAt: null, lastAttemptAt: null, lastOk: null, lastMessage: '', ...st, cursor: st.cursor ? true : false, nextRunAt: nextRunAt(r, st), auto: isAutoMethod(r.data.method) };
@@ -272,6 +282,7 @@ export async function runCollection({ sourceIds = null, budgetMs = 200000, recol
     return { results, pending, elapsedMs: Date.now() - started };
   } finally {
     await releaseLock(owner);
+    await statusChanged();
   }
 }
 
@@ -285,4 +296,5 @@ export async function requestRecollect(sourceId) {
   const src = getRecord(sourceId);
   if (!src || src.type !== 'source') throw Object.assign(new Error('수집처를 찾을 수 없습니다.'), { status: 404 });
   await statusRef(sourceId).set({ cursor: null }, { merge: true });
+  await statusChanged();
 }

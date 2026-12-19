@@ -5,6 +5,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { getStorage } from 'firebase-admin/storage';
 import { getSecurityRules } from 'firebase-admin/security-rules';
 import { adminCredentials, storageBucketName } from './env.js';
+import { instrumentFirestore } from './usage.js';
 
 let app = null;
 export function firebaseStatus() {
@@ -28,6 +29,7 @@ export function fbApp() {
   }
   const db = getFirestore(app);
   db.settings({ ignoreUndefinedProperties: true });
+  instrumentFirestore(); // 앱 내부 사용량 계측(추정값)
   return app;
 }
 export const fdb = () => getFirestore(fbApp());

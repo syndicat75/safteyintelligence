@@ -1,6 +1,6 @@
 // 자동 정보 모니터링 API: 수집 실행·상태, AI 분석 대기열, 자동 정보 수집함 일괄 처리·후속 업무 생성
 import { fdb } from '../firebase.js';
-import { now, getSettings, allRecords, getRecord, createRecord, updateRecord, link, commit } from '../store.js';
+import { now, getSettings, allRecords, getRecord, createRecord, updateRecord, link, commit , saveSnapshot } from '../store.js';
 import { kstToday } from '../../shared/schema.js';
 import { env } from '../env.js';
 import { aiStatus, recordAiUsage } from '../ai.js';
@@ -57,7 +57,8 @@ export async function dailyJob({ totalMs = 270000 } = {}) {
   const ai = left > 70000 ? await processAiQueue({ budgetMs: left - 15000 }).catch((e) => ({ error: e.message })) : { stoppedBy: '시간 부족 — 다음 실행에서 분석' };
   await nb.flush();
   const notified = await runNotifier({ force: true });
-  return { collect, lawStages, reflected, ai, notified };
+  const snapshot = await saveSnapshot().catch((e) => ({ error: e.message })); // 다음 콜드 스타트가 컬렉션 전체 대신 스냅샷을 읽도록 갱신
+  return { collect, lawStages, reflected, ai, notified, snapshot };
 }
 
 function acceptInbox(inb, userId, override = {}) {
@@ -216,7 +217,7 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
     if (usage.blockedUntil && usage.blockedUntil > now()) return res.status(429).json({ error: `무료 사용량 초과로 ${usage.blockedUntil.slice(0, 16).replace('T', ' ')}(UTC)까지 분석을 쉬고 있습니다.` });
     try {
       const result = await analyzeInbox(inb);
-      await recordAiUsage({ ok: true, kind: 'manual', model: result.model });
+      await recordAiUsage({ ok: true, kind: 'manual', model: result.model, tokens: result.tokens });
       const rec = updateRecord(inb.id, { aiStatus: '완료' }, { userId: req.user.uid, action: 'ai-manual', extra: { ai: result, aiError: null } });
       await reflectInbox(rec).catch((e) => console.error('reflect', e.message));
       await commit();
@@ -354,7 +355,7 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
     if (!aiStatus().enabled) return res.status(503).json({ error: 'AI가 연동되지 않았습니다(GEMINI_API_KEY 미설정).' });
     try {
       const r = await analyzeLawChange(chg);
-      await recordAiUsage({ ok: true, kind: 'manual', model: r.model });
+      await recordAiUsage({ ok: true, kind: 'manual', model: r.model, tokens: r.tokens });
       const rec = updateRecord(chg.id, lawAiPatch(chg, r), { userId: req.user.uid, action: 'ai-manual', extra: { lawAi: r, aiSuggestions: lawSuggestions(r, chg), aiError: null } });
       await commit();
       res.json({ record: rec });
