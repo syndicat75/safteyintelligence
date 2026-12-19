@@ -4,7 +4,9 @@
 import { fauth, fdb, fbApp } from './firebase.js';
 import { cachedUsers, publicUser, now, bumpState } from './store.js';
 
-export const ROLES = ['admin', 'user', 'viewer'];
+// admin=최고관리자, user=본사 안전보건 담당자, site=사업장 담당자(허용 사업장만), viewer=일반 열람자
+export const ROLES = ['admin', 'user', 'site', 'viewer'];
+const cleanSiteIds = (v) => (Array.isArray(v) ? [...new Set(v.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 200) : []);
 
 export function checkPasswordPolicy(pw) {
   if (typeof pw !== 'string' || pw.length < 8) return '비밀번호는 8자 이상이어야 합니다.';
@@ -33,6 +35,7 @@ export const requireAuth = (req, res, next) => (req.user ? next() : res.status(4
 export const requireEditor = (req, res, next) => {
   if (!req.user) return res.status(401).json({ error: '로그인이 필요합니다.' });
   if (req.user.role === 'viewer') return res.status(403).json({ error: '조회 전용 사용자는 변경할 수 없습니다.' });
+  if (req.user.role === 'site') return res.status(403).json({ error: '사업장 담당자는 배정된 업무의 조치결과만 등록할 수 있습니다.' });
   next();
 };
 export const requireAdmin = (req, res, next) => {
@@ -77,7 +80,7 @@ export async function isSetupDone() {
   return s.exists && !!s.data().done;
 }
 
-export async function createUser({ email, name, password, role = 'user' }) {
+export async function createUser({ email, name, password, role = 'user', siteIds }) {
   if (!EMAIL_RE.test(email || '')) { const e = new Error('올바른 이메일 주소를 입력하세요.'); e.status = 400; throw e; }
   if (!ROLES.includes(role)) { const e = new Error('권한 값 오류'); e.status = 400; throw e; }
   const pe = checkPasswordPolicy(password); if (pe) { const e = new Error(pe); e.status = 400; throw e; }
@@ -91,7 +94,7 @@ export async function createUser({ email, name, password, role = 'user' }) {
     if (cachedUsers().some((x) => x.uid === user.uid)) { const err = new Error('이미 등록된 이메일입니다.'); err.status = 400; throw err; }
     await fauth().updateUser(user.uid, { password, displayName: user.displayName || name || email, disabled: false, emailVerified: true });
   }
-  await fdb().doc(`users/${user.uid}`).set({ email, name: name || user.displayName || email, role, active: true, createdAt: now() });
+  await fdb().doc(`users/${user.uid}`).set({ email, name: name || user.displayName || email, role, active: true, createdAt: now(), ...(role === 'site' ? { siteIds: cleanSiteIds(siteIds) } : {}) });
   await fdb().doc(`signup_requests/${user.uid}`).delete().catch(() => {});
   await setClaims(user.uid, role, true);
   await bumpState('usersRev');
@@ -134,7 +137,7 @@ export async function rejectSignupRequest(uid) {
   if (!cachedUsers().some((u) => u.uid === uid)) await fauth().deleteUser(uid).catch(() => {});
 }
 
-export async function updateUser(uid, { name, role, active, password }, actor) {
+export async function updateUser(uid, { name, role, active, password, siteIds }, actor) {
   const ref = fdb().doc(`users/${uid}`);
   const snap = await ref.get();
   if (!snap.exists) { const e = new Error('사용자가 없습니다.'); e.status = 404; throw e; }
@@ -144,6 +147,7 @@ export async function updateUser(uid, { name, role, active, password }, actor) {
   if (name) patch.name = String(name).slice(0, 60);
   if (role && ROLES.includes(role)) patch.role = role;
   if (active !== undefined) patch.active = !!active;
+  if (siteIds !== undefined) patch.siteIds = cleanSiteIds(siteIds);
   if (password) {
     const pe = checkPasswordPolicy(password); if (pe) { const e = new Error(pe); e.status = 400; throw e; }
     await fauth().updateUser(uid, { password });

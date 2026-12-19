@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useStore, useRoute, setQuery } from '../store.jsx';
 import { api } from '../api.js';
 import { changePassword, uploadTo, storageUrl, linkGoogle, signInProviders } from '../firebase.js';
-import { ENTITIES, titleOf, fmtDateTime, download, kstToday, OPT } from '../util.js';
+import { ENTITIES, titleOf, fmtDateTime, download, kstToday, OPT, ROLE_LABEL } from '../util.js';
 import { PageHead, Tabs, Badge, Empty, DemoBadge, Modal } from '../components/ui.jsx';
 import RecordList from '../components/RecordList.jsx';
 import { MonitorSettings, EnvStatus, useCollectStatus } from './Monitor.jsx';
@@ -93,12 +93,15 @@ function Users() {
     if (!(await store.confirm(`${r.email}의 가입 요청을 거절할까요?\n이 Google 계정의 로그인 정보도 Firebase에서 삭제됩니다.`, { ok: '거절' }))) return;
     try { const x = await api.del(`/api/users/requests/${r.id}`); setReqs(x.requests); store.toast('거절했습니다.'); } catch (e) { store.toast(e.message, 'error'); }
   }
-  const ROLE = { admin: '관리자', user: '일반 사용자', viewer: '조회 전용' };
+  const ROLE = ROLE_LABEL;
+  const sites = store.list('site').filter((s) => !s.demo);
+  const SitePick = ({ value = [], onChange }) => sites.length ? <div className="multi">{sites.map((s) => { const on = value.includes(s.id); return <span key={s.id} role="checkbox" aria-checked={on} tabIndex={0} className={`opt ${on ? 'on' : ''}`} onClick={() => onChange(on ? value.filter((x) => x !== s.id) : [...value, s.id])}>{s.data.name}</span>; })}</div> : <div className="small muted">등록된 사업장이 없습니다 — 기준정보 &gt; 사업장 관리에서 먼저 등록하세요.</div>;
+  const [scopeEdit, setScopeEdit] = useState(null);
   async function patch(id, data) { try { const r = await api.patch(`/api/users/${id}`, data); setUsers(r.users); store.reload(); store.toast('변경되었습니다.'); } catch (e) { store.toast(e.message, 'error'); } }
   async function create() { try { const r = await api.post('/api/users', form); setUsers(r.users); setForm(null); store.reload(); store.toast('사용자가 추가되었습니다.'); } catch (e) { store.toast(e.message, 'error'); } }
   return (
     <div>
-      <div className="notice info mb-16">관리자: 전체 기능 + 환경설정·사용자·백업·예시 데이터 관리 / 일반 사용자: 자료 등록·수정·삭제 / 조회 전용: 열람만 가능</div>
+      <div className="notice info mb-16">최고관리자: 전체 기능 + 환경설정·사용자·백업·최종 승인 취소 / 본사 안전보건 담당자: 자료 등록·수정, 업무 배정·조치결과 확인·보완 요청 / 사업장 담당자: 허용된 사업장의 정보·배정 업무만 조회하고 조치결과·증빙 제출 / 일반 열람자: 열람만 가능 (권한은 서버에서도 검증)</div>
       {reqs.length > 0 && (
         <div className="card card-b mb-16">
           <h3>Google 로그인 가입 요청 <Badge cls="orange">{reqs.length}</Badge></h3>
@@ -115,13 +118,20 @@ function Users() {
       <table className="tbl"><thead><tr><th>이메일(로그인 ID)</th><th>이름</th><th>권한</th><th>상태</th><th className="hide-sm">최근 로그인</th><th /></tr></thead>
         <tbody>{users.map((u) => (
           <tr key={u.id}><td>{u.username}</td><td>{u.name}</td>
-            <td><select className="input sm" style={{ width: 'auto' }} value={u.role} disabled={u.id === store.user.id} onChange={(e) => patch(u.id, { role: e.target.value })}>{Object.entries(ROLE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></td>
+            <td><select className="input sm" style={{ width: 'auto' }} value={u.role} disabled={u.id === store.user.id} onChange={(e) => patch(u.id, { role: e.target.value })}>{Object.entries(ROLE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+              {u.role === 'site' && <div className="small mt-8">담당 사업장: {(u.siteIds || []).map((id) => sites.find((s) => s.id === id)?.data.name).filter(Boolean).join(', ') || <span className="muted">미지정(아무 사업장도 볼 수 없음)</span>} <button className="btn xs" onClick={() => setScopeEdit({ id: u.id, name: u.name, siteIds: u.siteIds || [] })}>지정</button></div>}</td>
             <td>{u.active ? <Badge cls="green">사용</Badge> : <Badge cls="gray">중지</Badge>}</td><td className="hide-sm small">{fmtDateTime(u.lastLogin)}</td>
             <td className="nowrap">{u.id !== store.user.id && <button className="btn xs" onClick={() => patch(u.id, { active: !u.active })}>{u.active ? '사용 중지' : '사용 재개'}</button>} <button className="btn xs" onClick={() => { const p = window.prompt(`${u.name}의 새 비밀번호 (영문+숫자 8자 이상)`); if (p) patch(u.id, { password: p }); }}>비밀번호 초기화</button></td></tr>))}</tbody></table>
       {form && (
         <Modal title="사용자 추가" size="sm" onClose={() => setForm(null)} footer={<><button className="btn" onClick={() => setForm(null)}>취소</button><button className="btn primary" onClick={create}>추가</button></>}>
           {[['email', '이메일 (로그인 ID)'], ['name', '이름'], ['password', '초기 비밀번호 (영문+숫자 8자 이상)']].map(([k, l]) => <div key={k} className="mb-16"><label className="label">{l}</label><input className="input" type={k === 'password' ? 'password' : k === 'email' ? 'email' : 'text'} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} autoComplete="new-password" /></div>)}
           <label className="label">권한</label><select className="input" value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>{Object.entries(ROLE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+          {form.role === 'site' && <div className="mt-16"><label className="label">담당 사업장 (이 사업장의 정보·업무만 볼 수 있음)</label><SitePick value={form.siteIds || []} onChange={(v) => setForm({ ...form, siteIds: v })} /></div>}
+        </Modal>
+      )}
+      {scopeEdit && (
+        <Modal title={`${scopeEdit.name} — 담당 사업장`} size="sm" onClose={() => setScopeEdit(null)} footer={<><button className="btn" onClick={() => setScopeEdit(null)}>취소</button><button className="btn primary" onClick={async () => { await patch(scopeEdit.id, { siteIds: scopeEdit.siteIds }); setScopeEdit(null); }}>저장</button></>}>
+          <SitePick value={scopeEdit.siteIds} onChange={(v) => setScopeEdit({ ...scopeEdit, siteIds: v })} />
         </Modal>
       )}
     </div>
@@ -267,7 +277,7 @@ function Account() {
   }
   return (
     <div style={{ maxWidth: 420 }}>
-      <p>{store.user.name} ({store.user.username}) · {store.user.role === 'admin' ? '관리자' : store.user.role === 'viewer' ? '조회 전용' : '일반 사용자'}</p>
+      <p>{store.user.name} ({store.user.username}) · {ROLE_LABEL[store.user.role] || store.user.role}</p>
       <h3>로그인 방법</h3>
       <div className="row mb-16" style={{ gap: 6 }}>
         {hasPassword && <Badge cls="blue">이메일·비밀번호</Badge>}

@@ -132,7 +132,7 @@ export function StoreProvider({ children, onUnauthorized }) {
     const user = boot.user;
     return {
       boot, user, settings, records, byType, files, collect, unread, scope, scopeSetting, hasReal, toasts,
-      canEdit: user.role !== 'viewer', isAdmin: user.role === 'admin',
+      canEdit: user.role === 'admin' || user.role === 'user', isAdmin: user.role === 'admin', isSiteUser: user.role === 'site',
       users: boot.users, userName: (id) => userMap.get(id)?.name || '',
       get: (id) => recMap.get(Number(id)),
       list: (type) => byType[type] || [],

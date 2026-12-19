@@ -1,0 +1,69 @@
+// 2-D — 사업장 담당자(site) 자료 접근 범위. 화면에서 버튼을 숨기는 것과 별개로 서버에서 검증한다.
+// - 사업장 담당자는 허용된 사업장(users/{uid}.siteIds)의 사업장 정보·배정 업무만 본다.
+// - 공개 수집 정보(법령·변경사항·재해사례·정보)와 공정·설비·위험요인 목록은 열람 가능.
+// - 그 밖의 내부 자료(사내 문서·협력업체·회사정보·영향 분석·보고서·수집함 등)는 볼 수 없다.
+// - API는 허용 목록 방식: 목록에 없는 API는 사업장 담당자에게 403.
+import { getRecord, cachedUsers } from './store.js';
+
+const PUBLIC_TYPES = new Set(['info', 'law', 'law_change', 'incident', 'process', 'equipment', 'hazard', 'chemical', 'event']);
+const SITE_SCOPED = new Set(['task', 'ra', 'checklist']); // data.site 로 범위 판단
+
+export const isSiteUser = (u) => u?.role === 'site';
+export function scopeOf(u) {
+  const me = cachedUsers().find((x) => x.uid === u?.uid);
+  return new Set((me?.siteIds || []).map(Number));
+}
+
+export function canSee(u, rec, scope = scopeOf(u)) {
+  if (!rec) return false;
+  if (!isSiteUser(u)) return true;
+  if (rec.type === 'site') return scope.has(rec.id);
+  if (SITE_SCOPED.has(rec.type)) return !!rec.data?.site && scope.has(Number(rec.data.site));
+  if (PUBLIC_TYPES.has(rec.type)) return rec.data?.draftState !== '자동 반영(검토 전 초안)'; // 승인된 정보만
+  return false;
+}
+
+// 사업장 담당자가 조치결과를 등록할 수 있는 자료: 자기 사업장에 배정된 개별 업무
+export function canActOnTask(u, rec) {
+  if (!rec || rec.type !== 'task' || rec.deletedAt) return false;
+  if (!isSiteUser(u)) return u?.role === 'admin' || u?.role === 'user';
+  return !!rec.data.parentTask && scopeOf(u).has(Number(rec.data.site));
+}
+
+export function filterForUser(u, { records, links, files }) {
+  if (!isSiteUser(u)) return { records, links, files };
+  const scope = scopeOf(u);
+  const vis = new Set();
+  const outR = records.filter((r) => { const ok = canSee(u, r, scope); if (ok) vis.add(r.id); return ok; });
+  return {
+    records: outR,
+    links: links ? links.filter(([a, b]) => vis.has(a) && vis.has(b)) : links,
+    files: files ? files.filter((f) => f.record_id && vis.has(Number(f.record_id))) : files,
+  };
+}
+
+// 허용 목록(메서드 경로 정규식). :id 가 있는 경로는 각 라우트에서 canSee/canActOnTask로 다시 확인.
+const SITE_ALLOW = [
+  ['GET', /^\/api\/(health|config|auth\/state|bootstrap|records\/sync|notifications|saved-searches)$/],
+  ['POST', /^\/api\/(notifications\/(read-all|refresh|\d+\/(read|unread)|[\w-]+\/(read|unread))|saved-searches)$/],
+  ['DELETE', /^\/api\/saved-searches\/[\w-]+$/],
+  ['GET', /^\/api\/records\/\d+\/history$/],
+  ['GET', /^\/api\/files\/\d+\/url$/],
+  ['POST', /^\/api\/files\/(prepare|commit)$/],
+  ['GET', /^\/api\/tasks\/\d+\/progress$/],
+  ['POST', /^\/api\/tasks\/\d+\/flow$/],
+  ['GET', /^\/api\/sites\/\d+\/tasks$/],
+];
+export function siteGuard(req, res, next) {
+  if (!isSiteUser(req.user)) return next();
+  const p = req.path.startsWith('/api') ? req.path : `/api${req.path}`;
+  if (SITE_ALLOW.some(([m, re]) => m === req.method && re.test(p))) return next();
+  return res.status(403).json({ error: '사업장 담당자 권한으로는 사용할 수 없는 기능입니다.' });
+}
+
+// 단일 자료 접근 확인(조회 라우트에서 사용)
+export function ensureVisible(req, res, id) {
+  const r = getRecord(id);
+  if (!r || !canSee(req.user, r)) { res.status(404).json({ error: '자료를 찾을 수 없습니다.' }); return null; }
+  return r;
+}

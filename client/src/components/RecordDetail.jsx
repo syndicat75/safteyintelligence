@@ -2,6 +2,7 @@ import { SiteHoldings, SiteLegal, SiteRelated, SiteReview, SiteImpacts, MasterRe
 import React, { useEffect, useState } from 'react';
 import ImpactPanel from './ImpactPanel.jsx';
 import { LawReviewPanel, IncidentUsePanel } from './ReviewPanels.jsx';
+import TaskFlow from './TaskFlow.jsx';
 import { ENTITIES, OPT, titleOf, fmtDate, fmtDateTime, isOverdue, taskProgress, checklistRate, kstToday, dday, entityPath } from '../util.js';
 import { useStore, navigate, useRoute, setQuery } from '../store.jsx';
 import { api } from '../api.js';
@@ -352,7 +353,7 @@ export default function RecordDetail({ id }) {
 
       {store.canEdit && (QUICK_STATUS[rec.type] || FOLLOWUP_FROM.includes(rec.type)) && (
         <div className="card card-b mb-16 row" style={{ gap: 12 }}>
-          {(QUICK_STATUS[rec.type] || []).map((k) => {
+          {(QUICK_STATUS[rec.type] || []).filter((k) => !(rec.type === 'task' && k === 'status' && rec.data.flow)).map((k) => {
             const f = ent.fields.find((x) => x.key === k);
             return <label key={k} className="row small" style={{ gap: 6 }}><b>{f.label}</b><select className="input sm" style={{ width: 'auto' }} value={rec.data[k] || ''} onChange={(e) => patch({ [k]: e.target.value, ...(k === 'reviewStatus' && e.target.value === '검토 완료' && !rec.data.reviewedAt ? { reviewedAt: kstToday() } : {}), ...(rec.type === 'task' && e.target.value === '완료' && !rec.data.doneAt ? { doneAt: kstToday() } : {}) })}><option value="">-</option>{OPT[f.options].map((o) => <option key={o}>{o}</option>)}</select></label>;
           })}
@@ -379,6 +380,7 @@ export default function RecordDetail({ id }) {
             {store.canEdit ? <TaskSubtasks rec={rec} /> : (rec.data.subtasks || []).map((s, i) => <div key={i}>{s.done ? '☑' : '☐'} {s.text}</div>)}</div>
         </div>
       )}
+      {rec.type === 'task' && <TaskFlow rec={rec} />}
       {rec.type === 'ai' && <AiResult rec={rec} target={store.get(rec.data.targetId)} />}
 
       <div className="card">

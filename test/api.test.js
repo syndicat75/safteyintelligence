@@ -1144,3 +1144,92 @@ test('2-C 법령 적용 검토 절차(단계 기록·담당자 결정 보존·�
   const f = (await call('POST', '/api/records', { type: 'incident', force: true, data: { title: '[시험] 컨베이어 끼임 후속 발표', parentIncident: inc.id, causeStatus: '확정' } })).body.record;
   assert.equal(f.data.parentIncident, inc.id);
 });
+
+test('2-D 사업장 업무: 배정 미리보기·중복 방지·사업장 권한 범위(서버 검증)·이행 절차·이행률·공통 수정 반영·대상 알림', { timeout: 120000 }, async () => {
+  const mk = async (name, industry, equipment = []) => (await call('POST', '/api/records', { type: 'site', data: { name, industry, equipment } })).body.record;
+  const A = await mk('2D 레미콘 A', '레미콘', ['벨트컨베이어']); const B = await mk('2D 석산 B', '석산'); const C = await mk('2D 레미콘 C', '레미콘');
+  const parent = (await call('POST', '/api/records', { type: 'task', force: true, data: { title: '[시험] 컨베이어 방호덮개 일제 점검', workKind: '특별 안전점검', dueAt: ymd(10), details: '방호덮개 설치 상태 확인' } })).body.record;
+  const eqPv = (await call('POST', `/api/tasks/${parent.id}/assign`, { mode: 'equipment', equipment: '벨트컨베이어', preview: true })).body;
+  assert.ok(eqPv.sites.some((s) => s.id === A.id) && !eqPv.sites.some((s) => s.id === C.id)); // 미등록 설비 사업장은 자동 포함하지 않음
+  const pv = (await call('POST', `/api/tasks/${parent.id}/assign`, { mode: 'manual', siteIds: [A.id, B.id, C.id], preview: true })).body;
+  assert.equal(pv.sites.length, 3); assert.equal(pv.create, 3);
+  let b0 = (await call('GET', '/api/bootstrap')).body.records.filter((r) => Number(r.data.parentTask) === parent.id);
+  assert.equal(b0.length, 0); // 미리보기는 만들지 않음
+  const as1 = (await call('POST', `/api/tasks/${parent.id}/assign`, { mode: 'manual', siteIds: [A.id, B.id, C.id] })).body;
+  assert.equal(as1.created.length, 3);
+  const as2 = (await call('POST', `/api/tasks/${parent.id}/assign`, { mode: 'manual', siteIds: [A.id, B.id, C.id] })).body;
+  assert.equal(as2.created.length, 0); assert.equal(as2.skipped, 3); // 중복 실행해도 1건씩
+  const kids = (await call('GET', '/api/bootstrap')).body.records.filter((r) => Number(r.data.parentTask) === parent.id);
+  const kid = (s) => kids.find((k) => Number(k.data.site) === s.id);
+  assert.equal(kids.length, 3); assert.ok(kids.every((k) => k.data.flow === '조치 요청'));
+  let pg = (await call('GET', `/api/tasks/${parent.id}/progress`)).body.stats;
+  assert.equal(pg.total, 3); assert.equal(pg.rate, 0);
+
+  // 사업장 담당자(A만)
+  assert.equal((await call('POST', '/api/users', { email: 'site.a@example.com', name: '현장담당', password: 'sitea1234', role: 'site', siteIds: [A.id] })).status, 200);
+  const st = await signIn('site.a@example.com', 'sitea1234');
+  const as = (m, u, b) => call(m, u, b, { as: st });
+  const sb = (await as('GET', '/api/bootstrap')).body;
+  assert.equal(sb.user.role, 'site');
+  assert.deepEqual(sb.records.filter((r) => r.type === 'site').map((r) => r.id), [A.id]);
+  assert.deepEqual(sb.records.filter((r) => r.type === 'task').map((r) => r.id), [kid(A).id]); // 공통 업무·다른 사업장 업무는 보이지 않음
+  assert.ok(!sb.records.some((r) => ['regdoc', 'impact', 'inbox', 'company', 'contractor'].includes(r.type)));
+  assert.ok(sb.records.some((r) => r.type === 'law_change') || sb.records.some((r) => r.type === 'info'));
+  assert.equal((await as('GET', `/api/records/${kid(B).id}/history`)).status, 404);
+  assert.equal((await as('POST', '/api/records', { type: 'info', data: { title: 'x' } })).status, 403);
+  assert.equal((await as('PATCH', `/api/records/${kid(A).id}`, { data: { title: 'x' } })).status, 403);
+  assert.equal((await as('POST', '/api/export', { type: 'site' })).status, 403);
+  assert.equal((await as('GET', `/api/impact/${parent.id}`)).status, 403);
+  assert.equal((await as('GET', '/api/reports')).status, 403);
+  assert.equal((await as('POST', `/api/tasks/${kid(B).id}/flow`, { to: '접수' })).status, 404);
+  assert.equal((await as('POST', '/api/files/prepare', { recordId: kid(B).id, files: [{ name: 'a.jpg', size: 10 }] })).status, 403);
+  assert.equal((await as('POST', '/api/files/prepare', { recordId: kid(A).id, files: [{ name: 'a.jpg', size: 10 }] })).status, 200);
+  const sync = (await as('GET', '/api/records/sync?since=0&epoch=x')).body;
+  assert.ok(!sync.records.some((r) => r.id === kid(B).id || r.id === parent.id));
+
+  // 이행 절차
+  assert.equal((await as('POST', `/api/tasks/${kid(A).id}/flow`, { to: '최종 완료' })).status, 403);
+  assert.equal((await as('POST', `/api/tasks/${kid(A).id}/flow`, { to: '접수' })).status, 200);
+  assert.equal((await as('POST', `/api/tasks/${kid(A).id}/flow`, { to: '조치결과 제출', result: '' })).status, 400);
+  let f = await as('POST', `/api/tasks/${kid(A).id}/flow`, { to: '조치결과 제출', result: '방호덮개 2개소 보강' });
+  assert.equal(f.status, 200, JSON.stringify(f.body));
+  assert.equal(f.body.record.data.flow, '조치결과 제출'); // 제출만으로 최종 완료되지 않음
+  assert.equal((await call('POST', `/api/tasks/${kid(A).id}/flow`, { to: '보완 요청' })).status, 400);
+  assert.equal((await call('POST', `/api/tasks/${kid(A).id}/flow`, { to: '보완 요청', note: '조치 후 사진 첨부 필요' })).status, 200);
+  f = await as('POST', `/api/tasks/${kid(A).id}/flow`, { to: '조치결과 제출', result: '방호덮개 2개소 보강, 사진 첨부' });
+  assert.equal(f.status, 200);
+  f = await call('POST', `/api/tasks/${kid(A).id}/flow`, { to: '최종 완료', note: '확인' });
+  assert.equal(f.body.record.data.flow, '최종 완료'); assert.ok(f.body.record.data.finalBy && f.body.record.data.finalAt);
+  const subs = f.body.record.data.flowLog.filter((l) => l.to === '조치결과 제출');
+  assert.equal(subs.length, 2); assert.equal(subs[0].result, '방호덮개 2개소 보강'); // 보완 전 제출 내용 보존
+  // 상태는 PATCH로 바꿀 수 없음
+  await call('PATCH', `/api/records/${kid(B).id}`, { data: { flow: '최종 완료' } });
+  assert.equal((await call('GET', '/api/bootstrap')).body.records.find((r) => r.id === kid(B).id).data.flow, '조치 요청');
+  assert.equal((await call('POST', `/api/tasks/${kid(C).id}/flow`, { to: '해당 없음 검토', note: '컨베이어 없음(현장 확인)' })).status, 200);
+  assert.equal((await call('POST', `/api/tasks/${kid(C).id}/flow`, { to: '해당 없음 승인' })).status, 200);
+  assert.equal((await call('POST', `/api/tasks/${kid(B).id}/flow`, { to: '해당 없음 검토', note: '확인 중' })).status, 200);
+  pg = (await call('GET', `/api/tasks/${parent.id}/progress`)).body.stats;
+  assert.equal(pg.done, 1); assert.equal(pg.naApproved, 1); assert.equal(pg.naReview, 1);
+  assert.equal(pg.denom, 2); assert.equal(pg.rate, 50); // 해당 없음 검토는 분모에 남김
+  assert.equal((await call('POST', `/api/tasks/${parent.id}/flow`, { to: '취소' })).status, 400); // 공통 업무 상태는 집계
+
+  // 공통 수정 반영: 사업장에서 바꾼 기한은 유지
+  await call('PATCH', `/api/records/${kid(B).id}`, { data: { dueAt: ymd(20) } });
+  await call('PATCH', `/api/records/${parent.id}`, { data: { title: '[시험] 컨베이어 방호덮개 점검(수정)', dueAt: ymd(15) } });
+  const after = (await call('GET', '/api/bootstrap')).body.records;
+  const g = (id) => after.find((r) => r.id === id);
+  assert.equal(g(kid(B).id).data.dueAt, ymd(20));
+  assert.equal(g(kid(C).id).data.dueAt, ymd(15));
+  assert.match(g(kid(A).id).data.title, /\(수정\) — 2D 레미콘 A/);
+  assert.equal(g(kid(A).id).data.result, '방호덮개 2개소 보강, 사진 첨부'); // 공통 수정이 이행기록을 덮어쓰지 않음
+
+  // 알림: 배정 알림은 해당 사업장 담당자에게만
+  await new Promise((r) => setTimeout(r, 300));
+  const nA = (await as('GET', '/api/notifications')).body.notifications;
+  assert.ok(nA.some((n) => n.title === '보완 요청' && n.link === `/tasks/${kid(A).id}`)); // 배정 알림은 사용자 등록 전이라 대상 없음
+  assert.ok(!nA.some((n) => n.link === `/tasks/${kid(B).id}`));
+  assert.ok(nA.some((n) => n.title === '최종 완료'));
+  const xl = await call('GET', `/api/tasks/${parent.id}/export`, null, { raw: true });
+  assert.equal(xl.status, 200);
+  assert.equal((await as('GET', `/api/tasks/${parent.id}/export`)).status, 403);
+});

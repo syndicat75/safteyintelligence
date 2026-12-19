@@ -9,7 +9,7 @@ import {
   link, unlink, allLinks, allFilesMeta, putFile, getFile, markFileDeleted, addHistory, historyOf, DEFAULT_SETTINGS,
   sync, withUow, commit, allocId, stateStamp, changesSince, cachedUsers, publicUser, bumpState, newEpoch,
 } from './store.js';
-import { fdb, fbucket, frules, firebaseStatus } from './firebase.js';
+import { fdb, fbucket, firebaseStatus } from './firebase.js';
 import { authenticate, requireAuth, requireEditor, requireAdmin, setupFirstAdmin, isSetupDone, createUser, updateUser, touchLogin, ensureAuthConfig, recordSignupRequest, listSignupRequests, approveSignupRequest, rejectSignupRequest } from './users.js';
 import { ENTITIES, RECORD_TYPES, titleOf, DEFAULT_TAXONOMY } from '../shared/schema.js';
 import { exportRecords, parseImport, templateFor } from './xlsx.js';
@@ -19,11 +19,13 @@ import { aiStatus, runAi, AI_TASKS } from './ai.js';
 import { safeFetch, extractMeta } from './netguard.js';
 import { seedDemo, deleteDemo, seedBase } from './seed.js';
 import { webConfig, envReport, env, adminCredentials } from './env.js';
-import { FIRESTORE_RULES, STORAGE_RULES } from './rules.js';
+import { deployRules } from './rules.js';
 import { usageCtx, flushUsage, usageReport, pendingUsage } from './usage.js';
 import { stateField } from './store.js';
 import { registerImpactRoutes } from './impact.js';
 import { registerReviewRoutes } from './review.js';
+import { registerTaskRoutes, propagateParent } from './tasks.js';
+import { siteGuard, filterForUser, canSee, canActOnTask, isSiteUser } from './access.js';
 import { registerBaseRoutes, propagateRename, prepareImportRow, importDuplicates, MASTER_TYPES } from './base.js';
 
 const app = express();
@@ -89,6 +91,7 @@ app.use('/api', wrap(async (req, res, next) => {
   if (u?.blocked) { req.blocked = u; } else if (u) req.user = u;
   next();
 }));
+app.use('/api', siteGuard); // 사업장 담당자: 허용 목록 외 API 차단
 
 // ───────── 정기 작업 (Vercel Cron) ─────────
 app.get('/api/cron/daily', wrap(async (req, res) => {
@@ -157,12 +160,10 @@ app.get('/api/bootstrap', wrap(async (req, res) => {
     user: req.user,
     users: usersForClient(),
     settings: { ...s, taxonomy: s.taxonomy || DEFAULT_TAXONOMY },
-    records: allRecords(),
-    links: allLinks(),
-    files: allFilesMeta(),
-    collect,
+    ...filterForUser(req.user, { records: allRecords(), links: allLinks(), files: allFilesMeta() }),
+    collect: isSiteUser(req.user) ? {} : collect,
     savedSearches: saved,
-    reports,
+    reports: isSiteUser(req.user) ? [] : reports,
     ai: aiStatus(),
     aiTasks: Object.fromEntries(Object.entries(AI_TASKS).map(([k, v]) => [k, v.label])),
     stamp: stateStamp(),
@@ -177,7 +178,8 @@ app.get('/api/records/sync', wrap(async (req, res) => {
   const full = req.query.epoch !== stamp.epoch || !Number.isFinite(since);
   const ch = full ? { records: allRecords({ includeDeleted: true }) } : changesSince(since);
   const unread = await unreadCount(req.user.uid);
-  res.json({ full, stamp, records: ch.records, links: allLinks(), files: allFilesMeta(), collect: await collectStatusAll(), unread });
+  const site = isSiteUser(req.user);
+  res.json({ full, stamp, ...filterForUser(req.user, { records: ch.records, links: allLinks(), files: allFilesMeta() }), collect: site ? {} : await collectStatusAll(), unread });
 }));
 
 // 미읽음 알림 수: 사용자별 60초 캐시(알림 생성 시 notifyRev 변경으로 즉시 갱신)
@@ -250,7 +252,11 @@ app.post('/api/records/bulk-create', requireEditor, wrap(async (req, res) => {
 app.patch('/api/records/:id', requireEditor, wrap(async (req, res) => {
   const before = getRecord(req.params.id);
   const oldName = before?.data?.name;
-  const rec = updateRecord(req.params.id, req.body?.data || {}, { userId: req.user.uid });
+  const body = { ...(req.body?.data || {}) };
+  // 사업장 이행 절차 중인 업무의 상태·최종 확인은 절차 API(/api/tasks/:id/flow)로만 바꾼다
+  if (before?.type === 'task' && before.data.flow) { delete body.flow; delete body.finalBy; delete body.finalAt; }
+  const rec = updateRecord(req.params.id, body, { userId: req.user.uid });
+  if (rec.type === 'task') propagateParent(before, rec, req.user.uid);
   // 기준정보(공정·설비·위험요인 등) 이름 변경 시 사업장 등에서 선택한 값도 함께 바꾼다
   if (MASTER_TYPES.includes(rec.type) && oldName && rec.data.name !== oldName) propagateRename(rec.type, oldName, rec.data.name, req.user.uid);
   await commit();
@@ -268,7 +274,9 @@ app.post('/api/records/bulk-update', requireEditor, wrap(async (req, res) => {
       p = {};
       for (const [k, v] of Object.entries(patch)) p[k] = [...new Set([...(rec.data[k] || []), ...(Array.isArray(v) ? v : [v])])];
     }
-    updateRecord(id, p, { userId: req.user.uid, action: 'bulk-update' }); n++;
+    if (rec.type === 'task' && rec.data.flow) { p = { ...p }; delete p.flow; delete p.finalBy; delete p.finalAt; }
+    const upd = updateRecord(id, p, { userId: req.user.uid, action: 'bulk-update' }); n++;
+    if (rec.type === 'task') propagateParent(rec, upd, req.user.uid);
   }
   await commit();
   res.json({ updated: n });
@@ -307,6 +315,7 @@ app.post('/api/records/bulk-delete', requireEditor, wrap(async (req, res) => {
 }));
 
 app.get('/api/records/:id/history', wrap(async (req, res) => {
+  if (!canSee(req.user, getRecord(req.params.id))) return res.status(404).json({ error: '자료를 찾을 수 없습니다.' });
   const names = new Map(cachedUsers().map((u) => [u.uid, u.name]));
   const rows = await historyOf(req.params.id);
   res.json({ history: rows.map((r) => ({ ...r, user_name: names.get(r.user_id) || '' })) });
@@ -355,7 +364,12 @@ app.delete('/api/trash', requireAdmin, wrap(async (req, res) => {
 // ───────── 첨부파일 (Firebase Storage) ─────────
 // 1) prepare: 서버가 파일 ID와 저장 경로를 발급 → 2) 브라우저가 Storage에 직접 업로드(보안 규칙 적용)
 // → 3) commit: 서버가 Storage에 실제로 올라간 것을 확인한 뒤 메타데이터 등록
-app.post('/api/files/prepare', requireEditor, wrap(async (req, res) => {
+// 첨부: 본사(관리자·담당자) 또는 사업장 담당자(자기 사업장 업무의 증빙·사진만)
+const fileWriter = (req, res, next) => {
+  if (isSiteUser(req.user)) return canActOnTask(req.user, getRecord(req.body?.recordId)) ? next() : res.status(403).json({ error: '배정된 사업장 업무에만 증빙자료를 첨부할 수 있습니다.' });
+  return requireEditor(req, res, next);
+};
+app.post('/api/files/prepare', fileWriter, wrap(async (req, res) => {
   const { recordId, files = [] } = req.body || {};
   if (recordId && !getRecord(recordId)) return res.status(404).json({ error: '대상 자료가 없습니다.' });
   const out = [];
@@ -368,7 +382,7 @@ app.post('/api/files/prepare', requireEditor, wrap(async (req, res) => {
   }
   res.json({ files: out });
 }));
-app.post('/api/files/commit', requireEditor, wrap(async (req, res) => {
+app.post('/api/files/commit', fileWriter, wrap(async (req, res) => {
   const { recordId, files = [] } = req.body || {};
   const rid = Number(recordId) || null;
   const saved = [];
@@ -396,7 +410,7 @@ async function signedUrl(path, { filename, inline } = {}) {
 }
 app.get('/api/files/:id/url', wrap(async (req, res) => {
   const f = getFile(req.params.id);
-  if (!f) return res.status(404).json({ error: '파일이 없습니다.' });
+  if (!f || (isSiteUser(req.user) && !canSee(req.user, getRecord(f.record_id)))) return res.status(404).json({ error: '파일이 없습니다.' });
   res.json({ url: await signedUrl(f.storage_path, { filename: f.original_name, inline: !!req.query.inline }), path: f.storage_path });
 }));
 app.delete('/api/files/:id', requireEditor, wrap(async (req, res) => {
@@ -487,6 +501,7 @@ registerCollectRoutes(app, { wrap, requireEditor, requireAdmin });
 registerBaseRoutes(app, { wrap, requireEditor, requireAdmin });
 registerImpactRoutes(app, { wrap, requireEditor, requireAdmin });
 registerReviewRoutes(app, { wrap, requireEditor, requireAdmin });
+registerTaskRoutes(app, { wrap, requireEditor, requireAdmin });
 app.get('/api/collect/logs', wrap(async (req, res) => {
   res.json({ logs: await collectLogs(req.query.sourceId ? Number(req.query.sourceId) : null) });
 }));
@@ -546,8 +561,8 @@ app.put('/api/settings', requireAdmin, wrap(async (req, res) => {
 // ───────── 사용자 관리 (Firebase Authentication) ─────────
 app.get('/api/users', requireAdmin, (req, res) => res.json({ users: cachedUsers().map(publicUser) }));
 app.post('/api/users', requireAdmin, wrap(async (req, res) => {
-  const { email, username, name, password, role = 'user' } = req.body || {};
-  await createUser({ email: String(email || username || '').trim(), name, password, role });
+  const { email, username, name, password, role = 'user', siteIds } = req.body || {};
+  await createUser({ email: String(email || username || '').trim(), name, password, role, siteIds });
   await sync();
   res.json({ users: cachedUsers().map(publicUser) });
 }));
@@ -627,13 +642,6 @@ app.post('/api/admin/restore', requireAdmin, wrap(async (req, res) => {
 }));
 
 // 보안 규칙 배포 + 이메일/비밀번호 로그인 사용 설정 (서비스 계정 권한 필요)
-async function deployRules() {
-  if (process.env.FIRESTORE_EMULATOR_HOST) return { skipped: 'emulator' };
-  const out = {};
-  try { await frules().releaseFirestoreRulesetFromSource(FIRESTORE_RULES); out.firestore = 'ok'; } catch (e) { out.firestore = `실패: ${e.message}`; }
-  try { await frules().releaseStorageRulesetFromSource(STORAGE_RULES, firebaseStatus().bucket); out.storage = 'ok'; } catch (e) { out.storage = `실패: ${e.message}`; }
-  return out;
-}
 // 사용량 모니터링: Firestore(앱 내부 계측 추정값)·AI 사용량·설정 기준 (조회 시 문서 2~3건만 읽음)
 app.get('/api/admin/usage', requireAdmin, wrap(async (req, res) => {
   await flushUsage(fdb, { force: true });

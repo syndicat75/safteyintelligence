@@ -3,7 +3,7 @@ import { StoreProvider, useStore, useRoute, navigate } from './store.jsx';
 import { api } from './api.js';
 import { initFirebase, onAuth, logout as fbLogout } from './firebase.js';
 import { MENU } from '@shared/schema.js';
-import { ENTITIES, fmtDateTime } from './util.js';
+import { ENTITIES, fmtDateTime, ROLE_LABEL } from './util.js';
 import { Icon, ConfirmHost, Toasts, Spinner, Badge } from './components/ui.jsx';
 import { FormHost } from './components/RecordForm.jsx';
 import RecordDetail from './components/RecordDetail.jsx';
@@ -191,7 +191,7 @@ function UserMenu({ onLogout }) {
   const [open, setOpen] = useState(false);
   const ref = useRef(null);
   useOutside(ref, useCallback(() => setOpen(false), []));
-  const ROLE = { admin: '관리자', user: '일반 사용자', viewer: '조회 전용' };
+  const ROLE = ROLE_LABEL;
   return (
     <div ref={ref} style={{ position: 'relative' }}>
       <button className="icon-btn" style={{ width: 'auto', padding: '0 10px', gap: 6, display: 'inline-flex', alignItems: 'center' }} onClick={() => setOpen(!open)} aria-label="사용자 메뉴"><Icon name="user" /><span className="hide-sm small">{store.user.name}</span></button>

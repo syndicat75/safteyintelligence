@@ -1,6 +1,6 @@
-import { ENTITIES, OPT, kstToday, daysBetween, titleOf, isOverdue, taskProgress, checklistRate } from '@shared/schema.js';
+import { ENTITIES, OPT, kstToday, daysBetween, titleOf, isOverdue, taskProgress, checklistRate, taskStats, ROLE_LABEL, FLOW_CLOSED } from '@shared/schema.js';
 
-export { kstToday, daysBetween, titleOf, isOverdue, taskProgress, checklistRate };
+export { kstToday, daysBetween, titleOf, isOverdue, taskProgress, checklistRate, taskStats, ROLE_LABEL, FLOW_CLOSED };
 
 const KST = 'Asia/Seoul';
 export function fmtDate(v) {

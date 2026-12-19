@@ -358,17 +358,34 @@ export const ENTITIES = {
       F('taskType', '업무 유형', 'select', { options: 'taskTypes', group: '기본정보', list: true, filter: true }),
       F('workKind', '업무 구분', 'select', { options: 'workKinds', group: '기본정보', filter: true }),
       F('priority', '중요도', 'select', { options: 'priority', group: '기본정보', list: true, filter: true, default: '일반' }),
+      F('urgency', '긴급도', 'select', { options: 'urgency', group: '기본정보', filter: true }),
+      F('cause', '업무 발생 원인', 'text', { group: '기본정보', wide: true }),
       F('assignee', '업무 담당자', 'user', { group: '기본정보', list: true, filter: true }),
+      F('reqDept', '요청부서', 'text', { group: '요청·담당' }),
+      F('requester', '요청자', 'user', { group: '요청·담당' }),
+      F('ownerDept', '담당부서', 'text', { group: '요청·담당' }),
       F('relatedLaw', '관련 법령', 'text', { group: '분류' }),
       F('industries', '관련 업종', 'multi', { options: 'industries', group: '분류', filter: true }),
       F('site', '관련 사업장', 'site', { group: '분류', filter: true }),
+      F('processes', '관련 공정', 'mref', { refType: 'process', group: '분류' }),
+      F('equipmentRefs', '관련 설비', 'mref', { refType: 'equipment', group: '분류' }),
+      F('parentTask', '공통 업무', 'ref', { refType: 'task', group: '분류', hidden: true }),
+      F('requestedAt', '요청일', 'date', { group: '일정' }),
       F('startAt', '시작일', 'date', { group: '일정' }),
       F('dueAt', '완료 예정일', 'date', { group: '일정', list: true }),
-      F('doneAt', '완료일', 'date', { group: '일정' }),
+      F('internalDue', '내부 준비기한', 'date', { group: '일정' }),
+      F('legalDue', '법정기한', 'date', { group: '일정' }),
+      F('doneAt', '실제 완료일', 'date', { group: '일정' }),
+      F('flow', '이행 상태(본사·사업장)', 'select', { options: 'workFlow', group: '진행', list: true, filter: true, help: '사업장 배정 업무의 진행상태. 상태 변경은 업무 상세의 이행 절차 버튼으로 기록됩니다.' }),
       F('status', '진행상태', 'select', { options: 'taskStatus', group: '진행', list: true, filter: true, default: '미착수' }),
+      F('details', '세부 조치내용', 'textarea', { group: '진행', wide: true }),
+      F('needDocs', '제출 필요자료', 'textarea', { group: '진행', wide: true, help: '조치 전·후 사진, 증빙자료 등 — 첨부자료 탭에 등록' }),
       F('progress', '진행률(%)', 'number', { group: '진행', min: 0, max: 100, list: true }),
       F('subtasks', '세부 업무 체크리스트', 'subtasks', { group: '진행', wide: true }),
-      F('result', '처리 결과', 'textarea', { group: '진행', wide: true }),
+      F('result', '조치결과', 'textarea', { group: '진행', wide: true }),
+      F('reviewNote', '본사 검토 의견', 'textarea', { group: '본사 확인', wide: true }),
+      F('finalBy', '최종 확인자', 'user', { group: '본사 확인' }),
+      F('finalAt', '최종 확인일', 'date', { group: '본사 확인' }),
       F('memo', '메모', 'textarea', { group: '진행', wide: true }),
     ],
   },
@@ -734,7 +751,7 @@ export function checklistRate(items = []) {
 
 // 업무 진행률: 세부 업무가 있으면 자동 계산, 완료 상태이면 100
 export function taskProgress(d = {}) {
-  if (d.status === '완료') return 100;
+  if (d.status === '완료' || d.flow === '최종 완료') return 100;
   const st = d.subtasks || [];
   if (st.length) return Math.round((st.filter((s) => s.done).length / st.length) * 100);
   return Number(d.progress) || 0;
@@ -757,7 +774,27 @@ export function daysBetween(a, b) {
 export function isOverdue(rec, today = kstToday()) {
   if (rec.type !== 'task') return false;
   const d = rec.data;
-  return !!d.dueAt && d.status !== '완료' && d.status !== '보류' && d.dueAt < today;
+  if (!d.dueAt || d.dueAt >= today) return false;
+  if (d.flow) return !FLOW_CLOSED.includes(d.flow) && d.flow !== '초안';
+  return d.status !== '완료' && d.status !== '보류';
+}
+// 사업장 이행 상태 중 종료(기한 초과 판단 제외) 상태
+export const ROLE_LABEL = { admin: '최고관리자', user: '본사 안전보건 담당자', site: '사업장 담당자', viewer: '일반 열람자' };
+export const FLOW_CLOSED = ['최종 완료', '해당 없음 승인', '취소'];
+
+// 업무별 사업장 이행현황. 이행률 = 최종 완료 ÷ (대상 − 해당 없음 승인 − 취소) × 100.
+// '해당 없음 검토' 중인 사업장은 분모에서 빼지 않는다. 분모 0 → rate null('대상 없음').
+export function taskStats(children, today = kstToday()) {
+  const c = (f) => children.filter((r) => r.data.flow === f).length;
+  const total = children.length;
+  const excluded = c('해당 없음 승인') + c('취소');
+  const done = c('최종 완료');
+  const denom = total - excluded;
+  return {
+    total, notAccepted: c('조치 요청') + c('초안'), accepted: c('접수'), inProgress: c('조치 진행 중'), submitted: c('조치결과 제출'), reviewing: c('본사 검토 중'),
+    supplement: c('보완 요청'), done, naReview: c('해당 없음 검토'), naApproved: c('해당 없음 승인'), canceled: c('취소'),
+    overdue: children.filter((r) => isOverdue(r, today)).length, denom, rate: denom > 0 ? Math.round((done / denom) * 1000) / 10 : null,
+  };
 }
 
 // 데이터 정규화: 스키마 기준으로 허용된 키만 남기고 타입을 맞춘다.

@@ -1,3 +1,4 @@
+import { frules, firebaseStatus } from './firebase.js';
 // Firebase 보안 규칙 (단일 원본). `npm run rules:write` 로 firestore.rules / storage.rules 파일을 생성하며,
 // 관리자는 환경설정 → 외부 연동 상태에서 서버(서비스 계정)를 통해 규칙을 배포할 수 있다.
 //
@@ -9,6 +10,7 @@
 //   활성 사용자만 열람할 수 있다. 덮어쓰기와 브라우저에서의 삭제는 금지(삭제는 서버가 처리)한다.
 // - 백업 파일(backups/)은 관리자만 읽고 올릴 수 있다.
 
+// 사업장 담당자(site)도 업로드 가능 — 서버가 자기 사업장 업무에만 업로드 경로를 발급한다.
 export const FIRESTORE_RULES = `rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -45,7 +47,7 @@ export const STORAGE_RULES = `rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
     function active() { return request.auth != null && request.auth.token.active == true; }
-    function editor() { return active() && request.auth.token.role in ['admin', 'user']; }
+    function editor() { return active() && request.auth.token.role in ['admin', 'user', 'site']; }
     function isAdmin() { return active() && request.auth.token.role == 'admin'; }
 
     match /{allPaths=**} {
@@ -70,3 +72,12 @@ service firebase.storage {
   }
 }
 `;
+
+// 서버(서비스 계정)로 규칙 배포. 에뮬레이터에서는 건너뜀.
+export async function deployRules() {
+  if (process.env.FIRESTORE_EMULATOR_HOST) return { skipped: 'emulator' };
+  const out = {};
+  try { await frules().releaseFirestoreRulesetFromSource(FIRESTORE_RULES); out.firestore = 'ok'; } catch (e) { out.firestore = `실패: ${e.message}`; }
+  try { await frules().releaseStorageRulesetFromSource(STORAGE_RULES, firebaseStatus().bucket); out.storage = 'ok'; } catch (e) { out.storage = `실패: ${e.message}`; }
+  return out;
+}

@@ -1,4 +1,5 @@
 // 자동 정보 모니터링 기본 설정(한 번만 적용, 버전 관리). 사용자가 수정한 값은 덮어쓰지 않는다.
+import { deployRules } from '../rules.js';
 // - 기본 법령 7건: 국가법령정보센터 자동 추적 켜기
 // - 국가법령정보센터 수집처: 공식 Open API 방식으로 전환
 // - 공식 RSS·공개 조회·Open API 수집처 추가(검증 상태를 메모에 기록)
@@ -7,7 +8,7 @@ import { allRecords, createRecord, updateRecord, commit, now } from '../store.js
 
 import { refreshLawStages } from './laws.js';
 import { seedMasters } from '../base.js';
-const VERSION = 15;
+const VERSION = 16;
 const LAW_METHOD = '공식 Open API(국가법령정보센터)';
 const SEED_MEMO = 'RSS/Atom 피드 주소는 기관에서 공식 제공 여부를 확인한 후 입력하세요.';
 const ADMIN_RULES = new Set(['사업장 위험성평가에 관한 지침']);
@@ -360,6 +361,7 @@ export async function ensureCollectSetup({ force = false } = {}) {
   // 15) (v15) 2단계 기준정보: 업종별 공정·설비·공통 위험요인 "선택 목록" 등록(사업장·담당자는 만들지 않음, 같은 이름이 있으면 건너뜀)
   if ((cur.version || 0) < 15) { const c = await seedMasters(); const n = c.process + c.equipment + c.hazard; if (n) done.push(`기준정보 기본 목록 등록: 공정 ${c.process}·설비 ${c.equipment}·위험요인 ${c.hazard}건`); }
   await commit();
+  if ((cur.version || 0) < 16) { const r = await deployRules().catch((e) => ({ error: e.message })); done.push(`보안 규칙 재배포(사업장 담당자 첨부 허용): ${JSON.stringify(r)}`); }
   await ref.set({ version: VERSION, at: now(), done }, { merge: true });
   applied = VERSION;
   return { ok: true, done };

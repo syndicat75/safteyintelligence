@@ -2,7 +2,7 @@ rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
     function active() { return request.auth != null && request.auth.token.active == true; }
-    function editor() { return active() && request.auth.token.role in ['admin', 'user']; }
+    function editor() { return active() && request.auth.token.role in ['admin', 'user', 'site']; }
     function isAdmin() { return active() && request.auth.token.role == 'admin'; }
 
     match /{allPaths=**} {

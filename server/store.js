@@ -439,5 +439,5 @@ export function allFilesMeta() {
 // ───────── users (Firestore users/{uid}) ─────────
 export function cachedUsers() { return C.users || []; }
 export function publicUser(u) {
-  return u && { id: u.uid, username: u.email, email: u.email, name: u.name, role: u.role, active: u.active !== false, createdAt: u.createdAt || null, lastLogin: u.lastLogin || null };
+  return u && { id: u.uid, username: u.email, email: u.email, name: u.name, role: u.role, siteIds: Array.isArray(u.siteIds) ? u.siteIds : [], active: u.active !== false, createdAt: u.createdAt || null, lastLogin: u.lastLogin || null };
 }

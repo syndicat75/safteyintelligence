@@ -48,7 +48,7 @@ export function Attachments({ rec }) {
   }
   return (
     <div>
-      {store.canEdit && (
+      {(store.canEdit || (store.isSiteUser && rec.type === 'task' && rec.data.parentTask)) && (
         <label className="card" style={{ display: 'block', padding: 18, textAlign: 'center', borderStyle: 'dashed', cursor: 'pointer', background: drag ? 'var(--primary-soft)' : undefined }}
           onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={(e) => { e.preventDefault(); setDrag(false); upload(e.dataTransfer.files); }}>
           <input type="file" multiple hidden onChange={(e) => upload(e.target.files)} accept=".pdf,.ppt,.pptx,.doc,.docx,.xls,.xlsx,.csv,.hwp,.hwpx,.png,.jpg,.jpeg,.gif,.webp,.bmp,.txt,.zip" />
