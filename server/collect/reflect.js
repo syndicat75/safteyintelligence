@@ -66,6 +66,13 @@ const clean = (v) => {
   if (!s || /^(확인 필요|미상|없음|해당 없음|미기재|null|undefined|-)$/.test(s) || /^원문에\s.*(미기재|없음)/.test(s)) return '';
   return s;
 };
+// 원문 필드가 HTML(게시판 본문)인 경우 글자만 남긴다
+const ENT = { nbsp: ' ', amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'" };
+export const stripHtml = (v) => (/<[a-z/!][^>]*>/i.test(String(v || ''))
+  ? String(v).replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<!--[\s\S]*?-->/g, ' ').replace(/<br\s*\/?>|<\/(p|div|li|tr|h\d)>/gi, '\n').replace(/<\/t[dh]>/gi, ' ').replace(/<[^>]+>/g, '')
+    .replace(/&(nbsp|amp|lt|gt|quot|apos|#39);/g, (m, k) => ENT[k]).replace(/&#(\d+);/g, (m, n) => String.fromCharCode(Number(n)))
+    .replace(/[ \t\u00a0]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{2,}/g, '\n').trim()
+  : v);
 const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(String(v || ''));
 const list = (arr) => (Array.isArray(arr) ? arr.map((x) => String(x).trim()).filter(Boolean) : []);
 
@@ -112,7 +119,7 @@ export function infoDataOf(inb, ai = currentAi(inb)) {
     title: d.title, url: d.url || '', postedAt: d.publishedAt || '', collectedAt: d.collectedAt || '', effectiveAt: d.effectiveAt || '',
     infoTypes: infoTypesOf(inb, ai), priority: ai?.importance && OPT.priority.includes(ai.importance) ? ai.importance : d.priority || '일반',
     sourceOrg: d.sourceOrg || src?.data.name || '', industries: industriesOf(inb, ai), workAreas: d.workAreas || [], tags: d.tags || [],
-    content: [d.summary || '', d.attachments ? `[첨부자료]\n${d.attachments}` : ''].filter(Boolean).join('\n\n'),
+    content: [stripHtml(d.summary || ''), d.attachments ? `[첨부자료]\n${d.attachments}` : ''].filter(Boolean).join('\n\n'),
     summary: ai?.summary ? `[AI 요약 — 검토 전 초안]\n${ai.summary}` : '',
     analysis: aiAnalysisText(ai, d.url),
     legalNature: '확인 필요', applicability: '추가 검토 필요', reviewStatus: '신규 등록', draftState: AUTO_DRAFT,
@@ -134,7 +141,7 @@ export function accidentTypeFromText(text) {
 
 export function incidentDataOf(inb, ai = currentAi(inb)) {
   const d = inb.data;
-  const raw = d.raw && typeof d.raw === 'object' ? d.raw : {};
+  const raw = Object.fromEntries(Object.entries(d.raw && typeof d.raw === 'object' ? d.raw : {}).map(([k, v]) => [k, typeof v === 'string' ? stripHtml(v) : v]));
   const x = (ai?.incident && typeof ai.incident === 'object') ? ai.incident : {};
   const text = `${d.title || ''}\n${d.summary || ''}\n${Object.values(raw).join('\n')}`;
   const tax = getSettings().taxonomy || DEFAULT_TAXONOMY;
@@ -152,7 +159,7 @@ export function incidentDataOf(inb, ai = currentAi(inb)) {
     industries, industryText: clean(x.industry) || clean(raw.business) || clean(raw.cateSeNm) || U,
     process: clean(x.process) || proc || U, work: clean(x.work) || clean(raw.situation) || U,
     equipment, equipmentText: clean(x.equipment) || clean(raw.orgtNm) || U,
-    overview: clean(x.overview) || clean(raw.disasterOverview) || clean(raw.contents) || clean(raw.keyword) || clean(d.summary) || U,
+    overview: clean(x.overview) || clean(raw.disasterOverview) || clean(raw.contents) || clean(raw.keyword) || clean(stripHtml(d.summary)) || U,
     causeStatus: causes && ['확정', '추정', '조사 중'].includes(x.causeStatus) ? x.causeStatus : U,
     directCause: causes || (clean(raw.disasterFactor) ? `[원문 재해유발요인] ${clean(raw.disasterFactor)}` : U),
     mgmtCause: U,
