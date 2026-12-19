@@ -5,7 +5,7 @@
 import { fdb } from '../firebase.js';
 import { allRecords, createRecord, updateRecord, commit, now } from '../store.js';
 
-const VERSION = 9;
+const VERSION = 10;
 const LAW_METHOD = '공식 Open API(국가법령정보센터)';
 const SEED_MEMO = 'RSS/Atom 피드 주소는 기관에서 공식 제공 여부를 확인한 후 입력하세요.';
 const ADMIN_RULES = new Set(['사업장 위험성평가에 관한 지침']);
@@ -302,6 +302,13 @@ export async function ensureCollectSetup({ force = false } = {}) {
         done.push(`자동화 검증 결과 기록: ${s.data.name} → ${LAW_V9.automation}`);
       }
     }
+  }
+  // 10) (v10) 기관 바로가기(수동) 항목의 옛 안내 메모 교체 — setup이 넣은 문구 그대로일 때만
+  const OLD_ORG_MEMO = '공식 RSS·Open API가 확인되지 않아 수동 관리합니다(추가 설정 필요). 공식 피드나 수집이 허용된 공개 게시판 주소가 확인되면 수집 방식과 수집 주소를 입력하세요.';
+  for (const s of allRecords({ type: 'source' })) {
+    if ((s.data.method || '수동') !== '수동' || ![OLD_ORG_MEMO, SEED_MEMO].includes(s.data.memo) || !ORG_AUTOMATION[s.data.name]) continue;
+    updateRecord(s.id, { memo: '기관 바로가기 항목(수동). 자동 수집 여부와 근거는 "자동화 검증" 메모를 참고하세요.' }, { action: 'collect-setup' });
+    done.push(`안내 메모 갱신: ${s.data.name}`);
   }
   await commit();
   await ref.set({ version: VERSION, at: now(), done }, { merge: true });
