@@ -5,7 +5,7 @@
 import { fdb } from '../firebase.js';
 import { allRecords, createRecord, updateRecord, commit, now } from '../store.js';
 
-const VERSION = 8;
+const VERSION = 9;
 const LAW_METHOD = '공식 Open API(국가법령정보센터)';
 const SEED_MEMO = 'RSS/Atom 피드 주소는 기관에서 공식 제공 여부를 확인한 후 입력하세요.';
 const ADMIN_RULES = new Set(['사업장 위험성평가에 관한 지침']);
@@ -130,6 +130,25 @@ const KEY_AUTOMATION = {
   'datagokr-kosha-news': '운영 수집·저장 확인', 'datagokr-kosha-disaster': '운영 수집·저장 확인', 'datagokr-kosha-guide': '운영 수집·저장 확인',
   'datagokr-fatal': '연결 확인(운영 저장 확인 전)', 'datagokr-mfg-file': '추가 설정 필요', 'naver-news': '미확인',
 };
+
+// (v9) 2026-12-19 운영 서버(서울 리전) 수집·저장 테스트 결과 — setup이 기록한 값 그대로일 때만 갱신(사용자가 바꾼 값은 유지)
+const PROD_VERIFIED = '운영 서버 2026-12-19 수집·저장 확인';
+const V9_SOURCE_UPDATES = {
+  'kosha-oshri-report': { from: '연결 확인(운영 저장 확인 전)', automation: '운영 수집·저장 확인', add: `${PROD_VERIFIED}: 최신 30건 저장(전체 2,365건), 재실행 시 신규 0·변경 0(중복 제거 확인).` },
+  'kosha-edu-material': { from: '연결 확인(운영 저장 확인 전)', automation: '운영 수집·저장 확인', add: `${PROD_VERIFIED}: 최근 90일 등록분 20건 저장(전체 612건, 외국어 번역본 51건 제외), 재실행 시 신규 0·변경 0.` },
+  'kras-data': { from: '연결 확인(운영 저장 확인 전)', automation: '운영 수집·저장 확인', add: `${PROD_VERIFIED}: 최근 1년 등록분 9건 저장(전체 54건), 재실행 시 신규 0·변경 0. kras.kosha.or.kr는 운영 서버(서울)에서도 접속 거부(ECONNREFUSED) — 포털로 통합된 것으로 판단.` },
+  'kosha-ra-best': { from: '연결 확인(운영 저장 확인 전)', automation: '운영 수집·저장 확인', add: `${PROD_VERIFIED}: 2024-01-01 이후 등록분 31건 저장(전체 183건), 재실행 시 신규 0·변경 0.` },
+  'kosha-guide-notice': { from: '연결 확인(운영 저장 확인 전)', automation: '운영 수집·저장 확인', add: `${PROD_VERIFIED}: 최근 1년 등록분 8건 저장(전체 13건), 재실행 시 신규 0·변경 0.` },
+  'kosha-critical-issue': { from: '연결 확인(운영 저장 확인 전)', automation: '운영 수집·저장 확인', add: `${PROD_VERIFIED}: 2022-01-01 이후 등록분 5건 저장(전체 10건), 재실행 시 신규 0·변경 0.` },
+  'kats-ks-notice': { from: '미확인', automation: '추가 설정 필요', add: '운영 서버 2026-12-19 연결 테스트: 공공데이터포털 응답 "SERVICE_KEY_IS_NOT_REGISTERED_ERROR(등록되지 않은 서비스키)". 필요한 조치: 공공데이터포털에서 15109174 "행정안전부_관보_국가표준 제·개정(기술표준원)" 활용신청(기존 인증키 그대로 사용) → 승인 후 이 수집처를 "사용"으로 전환하고 "수집 테스트"로 확인. www.standard.go.kr의 KS 고시 목록(공개 HTML)은 저작권정책상 DB 정보 무단 복제·세부화면 링크가 금지되어 자동 수집하지 않음.' },
+};
+const V9_ORG_UPDATES = {
+  한국산업안전보건공단: { from: '연결 확인(운영 저장 확인 전)', automation: '운영 수집·저장 확인', add: `${PROD_VERIFIED}: 교재/교안·위험성평가 우수사례·KOSHA GUIDE 공지·중대사고 이슈리포트 수집처 모두 운영 저장 및 중복 제거 확인.` },
+  산업안전보건연구원: { from: '연결 확인(운영 저장 확인 전)', automation: '운영 수집·저장 확인', add: `${PROD_VERIFIED}: 연구보고서 30건 저장, 재실행 시 중복 0.` },
+  '위험성평가 지원시스템(KRAS)': { from: '연결 확인(운영 저장 확인 전)', automation: '운영 수집·저장 확인', add: `${PROD_VERIFIED}: KRAS 위험성평가 자료실 9건 저장. 인정·재인정 심사기준은 고시 "사업장 위험성평가에 관한 지침"(법령·지침 자동 추적 대상, 국가법령정보센터 Open API)과 KRAS 자료실의 제도 안내로 확인 — 법령 API는 현재 OC 설정 확인 필요. kras.kosha.or.kr는 운영 서버(서울)에서도 접속 거부(ECONNREFUSED)되어 별도 감시 불가.` },
+  e나라표준인증: { from: '미확인', automation: '추가 설정 필요', automationNote: '확인 결과(2026-12-19, 운영 서버): ① RSS 없음 ② 공식 Open API는 공공데이터포털 15109174 "행정안전부_관보_국가표준 제·개정(기술표준원)"(이용허락범위 제한 없음) — "국가표준(KS) 제·개정 고시 — 관보" 수집처로 등록했으나 현재 인증키가 이 API에 활용신청되지 않아 "등록되지 않은 서비스키" 응답 → 활용신청 후 사용 전환 필요 ③ www.standard.go.kr KS 고시 목록은 공개 HTML이지만 저작권정책(DB 정보 무단 복제·세부화면 링크 금지)으로 자동 수집하지 않음. 이 항목은 기관 바로가기용으로 수동 유지.' },
+};
+const LAW_V9 = { automation: '추가 설정 필요', automationNote: '운영 서버 2026-12-19 확인: LAW_API_OC는 전달되지만 국가법령정보센터가 "필수입력요소 검증에 실패하였습니다(필수 입력값이 존재하지 않습니다)"를 반환(임의 OC·예시 OC는 "사용자 정보 검증 실패"로 다르게 응답). open.law.go.kr 마이페이지에서 OPEN API 신청 승인 상태, 신청 API 종류(법령·행정규칙 목록/본문 조회), 서버 IP·도메인 등록을 확인해야 합니다. 이전에는 이 응답을 "법령을 찾지 못함"으로 잘못 표시하던 문제를 수정해 이제 수집 실패(설정 필요)로 표시됩니다.' };
 
 export const DEFAULT_SOURCES = [
   {
@@ -269,6 +288,20 @@ export async function ensureCollectSetup({ force = false } = {}) {
     if (org) { updateRecord(s.id, org, { action: 'collect-setup' }); done.push(`자동화 검증 결과 기록: ${s.data.name}`); continue; }
     const st = KEY_AUTOMATION[s.data.setupKey];
     if (st) updateRecord(s.id, { automation: st }, { action: 'collect-setup' });
+  }
+  // 9) (v9) 운영 수집·저장 테스트 결과 반영(setup이 기록한 상태 그대로일 때만)
+  if ((cur.version || 0) < 9) {
+    for (const s of allRecords({ type: 'source' })) {
+      const u = V9_SOURCE_UPDATES[s.data.setupKey] || ((s.data.method || '수동') === '수동' ? V9_ORG_UPDATES[s.data.name] : null);
+      if (u && (s.data.automation || '미확인') === u.from) {
+        updateRecord(s.id, { automation: u.automation, automationNote: u.automationNote || [s.data.automationNote, u.add].filter(Boolean).join('\n') }, { action: 'collect-setup' });
+        done.push(`자동화 검증 결과 갱신: ${s.data.name} → ${u.automation}`);
+      }
+      if (s.data.method === LAW_METHOD && !s.data.automation) {
+        updateRecord(s.id, LAW_V9, { action: 'collect-setup' });
+        done.push(`자동화 검증 결과 기록: ${s.data.name} → ${LAW_V9.automation}`);
+      }
+    }
   }
   await commit();
   await ref.set({ version: VERSION, at: now(), done }, { merge: true });

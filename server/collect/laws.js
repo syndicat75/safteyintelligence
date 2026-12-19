@@ -36,7 +36,8 @@ async function drf(path, params) {
   const j = JSON.parse(text);
   // 인증 실패도 HTTP 200 + JSON({ result, msg })으로 온다 — "법령 없음"으로 오인하지 않도록 설정 오류로 처리
   if (j && !Array.isArray(j) && typeof j.result === 'string' && Object.keys(j).every((k) => ['result', 'msg'].includes(k))) {
-    const e = new Error(`국가법령정보센터 API 인증 실패: ${j.result} ${j.msg || ''}`.trim() + ' (open.law.go.kr → OPEN API 신청 정보에서 OC와 서버 IP/도메인 등록을 확인하세요)');
+    const hint = /필수/.test(j.result) ? ' (OC는 전달되었으나 필수 입력값 오류가 반환됨: open.law.go.kr 마이페이지에서 OPEN API 신청 승인 상태, 신청한 API 종류(법령·행정규칙 목록/본문), 서버 IP·도메인 등록을 확인하세요)' : ' (open.law.go.kr → OPEN API 신청 정보에서 OC와 서버 IP/도메인 등록을 확인하세요)';
+    const e = new Error(`국가법령정보센터 API 오류: ${j.result} ${j.msg || ''}`.trim() + hint);
     e.needsSetup = true;
     throw e;
   }
