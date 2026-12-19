@@ -174,7 +174,7 @@ export function lawSuggestions(r, chg) {
   const out = [];
   // 공포일·시행일은 국가법령정보센터 API 값만 사용(AI가 정하지 않음)
   const cd = chg?.data || {};
-  if (/^\d{4}-\d{2}-\d{2}$/.test(cd.effectiveAt || '') && cd.effectiveAt >= kstToday()) out.push({ kind: 'event', title: `[시행일] ${cd.title || ''}`.slice(0, 200), date: cd.effectiveAt, eventKind: '법령 시행일', reason: '시행일: 국가법령정보센터 공식 API 값' });
+  for (const dt of [...new Set([...(cd.effectiveDates || []), cd.effectiveAt])].filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x || '') && x >= kstToday()).sort().slice(0, 3)) out.push({ kind: 'event', title: `[시행일] ${cd.title || ''}`.slice(0, 200), date: dt, eventKind: '법령 시행일', reason: '시행일: 국가법령정보센터 공식 API 값' });
   for (const f of r.followups || []) out.push({ kind: 'task', title: String(f.title).slice(0, 200), taskType: OPT_TASK.includes(f.type) ? f.type : '법령 적용 검토', priority: ['긴급', '중요', '일반', '참고'].includes(f.priority) ? f.priority : '중요' });
   for (const c of r.contentTopics || []) out.push({ kind: 'content', title: String(c.topic).slice(0, 200), type: c.type || 'TBM' });
   if (['필요', '검토 필요'].includes(r.raNeed)) out.push({ kind: 'ra', title: '위험성평가 반영 검토', reason: String(r.raImpact || '').slice(0, 300), raType: '' });

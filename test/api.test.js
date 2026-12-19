@@ -47,7 +47,8 @@ function drfMock(req, res) {
     if (t === 'law') return res.end(JSON.stringify({ LawSearch: { law: name === '산업안전보건법' ? [lawRow(LAWV[2]), { ...lawRow(LAWV[2]), 법령명한글: '산업안전보건법 시행령', 법령일련번호: '5000' }] : [] } }));
     if (t === 'eflaw') {
       if (name !== '산업안전보건법') return res.end(JSON.stringify({ LawSearch: { law: [] } }));
-      const list = q.get('nw') === '2' ? LAWV.filter((v) => v.upcoming) : LAWV.filter((v) => !v.upcoming);
+      // 1003은 조문별 시행일이 달라 시행일마다 한 줄씩(현행 + 시행 예정) 나온다
+      const list = q.get('nw') === '2' ? [...LAWV.filter((v) => v.upcoming), { ...LAWV[2], eff: ymd(120), cur: false }] : LAWV.filter((v) => !v.upcoming);
       return res.end(JSON.stringify({ LawSearch: { law: list.map(lawRow).reverse() } }));
     }
     if (t === 'admrul') {
@@ -798,6 +799,9 @@ test('법령 1년 이력 소급 수집·개정 전후 비교·비교 불가 표�
     assert.match(c3.annexChanges, /새로 추가된 부칙 1건/); assert.match(c3.annexChanges, /경과조치/);
     assert.match(c3.annexChanges, /변경: \[별표 1\] 유해·위험 기계/); assert.match(c3.annexChanges, /신설: \[서식 3\] 위험성평가 결과 기록부/);
     assert.equal(c3.lawStatus, '시행 중'); assert.equal(c3.priority, '긴급'); // 위험성평가 관련 조문 변경
+    // 조문별 시행일: 최초 시행일을 시행일로, 나머지 시행 예정일은 함께 기록
+    assert.equal(c3.effectiveAt, ymd(-30)); assert.deepEqual(c3.effectiveDates, [ymd(-30), ymd(120)]);
+    assert.match(c3.keyChanges, new RegExp(`${ymd(120)} 시행 예정 조문 있음`));
     assert.equal(c3.draftState, AUTO);
     assert.match(c3.url, /lsInfoP\.do\?lsiSeq=1003$/);
     assert.match(c3.basisArticles, /lsiSeq=1003/);

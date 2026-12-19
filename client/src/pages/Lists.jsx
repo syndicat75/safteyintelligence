@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useStore, useRoute, navigate } from '../store.jsx';
 import { api } from '../api.js';
-import { OPT, titleOf, fmtDate, fmtDateTime, kstToday, checklistRate, taskProgress, dday } from '../util.js';
+import { nextEffective, OPT, titleOf, fmtDate, fmtDateTime, kstToday, checklistRate, taskProgress, dday } from '../util.js';
 import { SourcesMonitor } from './Monitor.jsx';
 import RecordList from '../components/RecordList.jsx';
 import { PageHead, Badge, Progress, Link, Empty, DemoBadge } from '../components/ui.jsx';
@@ -68,7 +68,7 @@ export function IncidentsPage() {
 }
 
 const CHANGE_VIEWS = {
-  upcoming: { title: '시행 예정 사항', desc: '시행일이 오늘 이후인 변경사항 (가까운 순)', filter: (r, today) => r.data.effectiveAt && r.data.effectiveAt >= today, sort: 'effectiveAt' },
+  upcoming: { title: '시행 예정 사항', desc: '시행일(조문별 시행일 포함)이 오늘 이후인 변경사항 (가까운 순)', filter: (r, today) => !!nextEffective(r, today), sort: 'effectiveAt' },
   review: { title: '사내 적용 검토', desc: '검토가 완료되지 않았거나 적용 여부 판단이 필요한 변경사항', filter: (r) => r.data.reviewStatus !== '검토 완료' || r.data.applicability === '추가 검토 필요' },
   response: { title: '대응 필요 사항', desc: '대응이 필요하지만 아직 완료되지 않은 변경사항', filter: (r) => r.data.responseNeeded && !r.data.responseDone },
 };

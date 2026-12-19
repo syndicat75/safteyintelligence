@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { useStore, navigate } from '../store.jsx';
-import { titleOf, fmtDate, kstToday, kstDate, weekStart, isOverdue, checklistRate, dday, daysBetween, entityPath, prevYm, OPT } from '../util.js';
+import { nextEffective, titleOf, fmtDate, kstToday, kstDate, weekStart, isOverdue, checklistRate, dday, daysBetween, entityPath, prevYm, OPT } from '../util.js';
 import { Badge, DemoBadge, Empty, PageHead, Progress } from '../components/ui.jsx';
 import { GroupedBars, StackBar } from '../components/Charts.jsx';
 import { MonitorDashboard } from './Monitor.jsx';
@@ -65,7 +65,7 @@ export default function Dashboard() {
         month: info.filter((r) => kstDate(r.createdAt).startsWith(ym)).length,
         unreviewed: info.filter((r) => ['신규 등록', '검토 예정'].includes(r.data.reviewStatus)).length,
         important: info.filter((r) => ['긴급', '중요'].includes(r.data.priority)).length,
-        upcoming: changes.filter((r) => r.data.effectiveAt && r.data.effectiveAt >= today).length,
+        upcoming: changes.filter((r) => nextEffective(r, today)).length,
         open: openTasks.length,
         overdue: tasks.filter((t) => isOverdue(t, today)).length,
         content: contentActive.length,

@@ -84,7 +84,14 @@ export async function findCurrent(name, target) {
 // 법령: lawSearch target=law(현행), target=eflaw nw=1(연혁)·nw=2(시행 예정) / 행정규칙: target=admrul(현행·연혁 구분 항목 포함)
 export async function listVersions(name, target) {
   const out = new Map();
-  const add = (v) => { if (v?.mst && !out.has(v.mst)) out.set(v.mst, v); };
+  // 같은 버전(법령일련번호)이 시행일별로 여러 번 나오면(조문별 시행일이 다른 개정) 시행일을 모두 모은다
+  const add = (v) => {
+    if (!v?.mst) return;
+    const ex = out.get(v.mst);
+    if (!ex) { out.set(v.mst, { ...v, effectiveDates: v.effectiveAt ? [v.effectiveAt] : [] }); return; }
+    if (v.effectiveAt && !ex.effectiveDates.includes(v.effectiveAt)) ex.effectiveDates.push(v.effectiveAt);
+    if (v.current) ex.current = true;
+  };
   if (target === '행정규칙') {
     for (const nw of [undefined, 2]) {
       try {
@@ -101,6 +108,7 @@ export async function listVersions(name, target) {
       } catch (e) { if (e.needsSetup) throw e; }
     }
   }
+  for (const v of out.values()) { v.effectiveDates.sort(); if (v.effectiveDates.length) v.effectiveAt = v.effectiveDates[0]; } // 시행일 = 최초 시행일, 나머지는 effectiveDates
   return [...out.values()].sort((a, b) => String(b.promulgatedAt).localeCompare(String(a.promulgatedAt)) || Number(b.mst) - Number(a.mst));
 }
 
@@ -226,7 +234,17 @@ const existingChange = (lawId, mst) => allRecords({ type: 'law_change' }).find((
 // 개정 1건(직전 버전과 비교) → 법령·제도 변경사항 레코드. 직전 버전을 확보하지 못하면 "비교 불가"로 표시(전체 신설로 표시하지 않음)
 async function buildChange(rec, v, prevV, { target, currentMst, backfill = false } = {}) {
   const dup = existingChange(rec.id, v.mst);
-  if (dup) return { chg: dup, created: false };
+  if (dup) {
+    // 이미 등록된 자동 초안: 공식 시행일 목록이 달라졌으면 시행일·단계만 바로잡는다(담당자가 확정한 자료는 그대로)
+    const dates = (v.effectiveDates || []).filter(Boolean);
+    if (dup.data.draftState === AUTO_DRAFT && dates.length && JSON.stringify(dup.data.effectiveDates || []) !== JSON.stringify(dates)) {
+      const line = dates.length > 1 ? `시행일(공식 API, 조문별): ${dates.join(', ')}${dates.some((x) => x > kstToday()) ? ` — ${dates.filter((x) => x > kstToday()).join(', ')} 시행 예정 조문 있음(부칙에서 조문 확인)` : ''}` : '';
+      const kc = String(dup.data.keyChanges || '').split('\n').filter((l) => !l.startsWith('시행일(공식 API')).join('\n');
+      const bi = String(dup.data.basisArticles || '').split('\n').filter((l) => !l.startsWith('시행일(공식 API')).join('\n');
+      return { chg: updateRecord(dup.id, { effectiveAt: dates[0], lawStatus: stageOf({ ...v, effectiveAt: dates[0] }, currentMst), keyChanges: line ? `${kc}\n${line}` : kc, basisArticles: line ? `${bi}\n${line}` : bi }, { action: 'auto-law', extra: { effectiveDates: dates } }), created: false, corrected: true };
+    }
+    return { chg: dup, created: false };
+  }
   const name = rec.data.name;
   const next = await versionBody(rec, v);
   let prev = null; let prevError = '';
@@ -236,7 +254,9 @@ async function buildChange(rec, v, prevV, { target, currentMst, backfill = false
   const annex = comparable ? diffAnnex(prev, next) : null;
   const unit = target === '행정규칙' ? '발령' : '공포';
   const changeType = CHANGE_TYPES.find((t) => String(v.changeType).includes(t)) || (target === '행정규칙' ? '고시·지침 개정' : '기타');
-  const verLine = `대상 버전: ${unit}일 ${v.promulgatedAt || '미확인'}${v.promulgationNo ? ` 제${v.promulgationNo}호` : ''} · 시행일 ${v.effectiveAt || '미확인'} · 일련번호 ${v.mst}${prevV ? `\n직전 버전: ${unit}일 ${prevV.promulgatedAt || '미확인'}${prevV.promulgationNo ? ` 제${prevV.promulgationNo}호` : ''} · 일련번호 ${prevV.mst}` : '\n직전 버전: 국가법령정보센터 목록에서 찾지 못함'}`;
+  const dates = (v.effectiveDates || []).filter(Boolean);
+  const dateLine = dates.length > 1 ? `\n시행일(공식 API, 조문별): ${dates.join(', ')}${dates.some((x) => x > kstToday()) ? ` — ${dates.filter((x) => x > kstToday()).join(', ')} 시행 예정 조문 있음(부칙에서 조문 확인)` : ''}` : '';
+  const verLine = `대상 버전: ${unit}일 ${v.promulgatedAt || '미확인'}${v.promulgationNo ? ` 제${v.promulgationNo}호` : ''} · 시행일 ${v.effectiveAt || '미확인'} · 일련번호 ${v.mst}${dateLine}${prevV ? `\n직전 버전: ${unit}일 ${prevV.promulgatedAt || '미확인'}${prevV.promulgationNo ? ` 제${prevV.promulgationNo}호` : ''} · 일련번호 ${prevV.mst}` : '\n직전 버전: 국가법령정보센터 목록에서 찾지 못함'}`;
   const notes = comparable
     ? [`[자동 비교 결과 — 국가법령정보센터 공식 원문 기준] ${diff.summary}`, diff.raRelated.length ? `위험성평가 관련 조문 변경: ${diff.raRelated.join(', ')} → 위험성평가 절차서·인정/재인정심사 영향 검토 필요` : '', verLine]
     : [`[비교 불가] 직전 버전 원문을 확보하지 못해 개정 전후 조문 비교를 하지 않았습니다(전체 조문을 신설로 표시하지 않음).${prevError ? ` 사유: ${prevError}` : prevV ? '' : ' 사유: 직전 버전 미확인'} 국가법령정보센터 신구법 비교에서 확인하세요.`, verLine];
@@ -252,7 +272,7 @@ async function buildChange(rec, v, prevV, { target, currentMst, backfill = false
     industries: ['공통'], applicability: '추가 검토 필요', reviewStatus: '신규 등록', responseNeeded: true, url: versionUrl(target, name, v.mst),
     basisArticles: `공식 원문(이 버전): ${versionUrl(target, name, v.mst)}\n현행 본문: ${lawViewUrl(target, name)}\n${verLine}${comparable && diff.articles ? `\n변경 조문: ${diff.articles}` : ''}`,
     draftState: AUTO_DRAFT, aiStatus: aiOn ? '대기' : '미대상',
-  }, { extra: { auto: true, lawMst: v.mst, prevMst: prevV?.mst || null, backfill } });
+  }, { extra: { auto: true, lawMst: v.mst, prevMst: prevV?.mst || null, backfill, effectiveDates: dates } });
   link(chg.id, rec.id);
   return { chg, created: true, diff, comparable };
 }
@@ -295,7 +315,7 @@ export async function backfillLawHistory(rec, { days = 365, timeLeft = () => 120
     const idx = versions.findIndex((x) => x.mst === v.mst);
     const prevV = versions[idx + 1] || null; // 목록에서 바로 이전(더 오래된) 버전
     const r = await buildChange(rec, v, prevV, { target, currentMst, backfill: true });
-    if (!r.created) { out.existing++; continue; }
+    if (!r.created) { out.existing++; if (r.corrected) out.corrected = (out.corrected || 0) + 1; continue; }
     out.created++;
     if (!r.comparable) out.compareUnavailable++;
     if (onChange) await onChange(rec, r.chg, v, r.diff || { summary: '비교 불가(직전 버전 미확보)', articles: '' });

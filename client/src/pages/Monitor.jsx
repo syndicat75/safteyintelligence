@@ -3,7 +3,7 @@ import { methodType, AutomationBadge } from '../components/sourceMeta.jsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useStore, useRoute, navigate, setQuery } from '../store.jsx';
 import { api } from '../api.js';
-import { fmtDate, fmtDateTime, kstToday, kstDate, addDays, weekStart, daysBetween, dday, entityPath, OPT } from '../util.js';
+import { nextEffective, fmtDate, fmtDateTime, kstToday, kstDate, addDays, weekStart, daysBetween, dday, entityPath, OPT } from '../util.js';
 import { Badge, Empty, PageHead, Spinner, Tabs, Link, Modal, TagInput } from '../components/ui.jsx';
 import { HistoryPanel, LinkedList } from '../components/Panels.jsx';
 
@@ -473,7 +473,7 @@ export function computeBriefing(store, from, to, today) {
   const imp = periodInbox.filter((r) => r.data.important || (PRI[r.data.priority] || 0) >= 3 || (PRI[r.data.ai?.importance] || 0) >= 3).sort(byPri);
   const lawInbox = periodInbox.filter((r) => LAW_CATS.includes(r.data.category));
   const lawChanges = store.list('law_change').filter((r) => kstDate(r.createdAt) >= from && kstDate(r.createdAt) <= to);
-  const upcoming = store.list('law_change').filter((r) => r.data.effectiveAt && r.data.effectiveAt > today && daysBetween(today, r.data.effectiveAt) <= 90).sort((a, b) => a.data.effectiveAt.localeCompare(b.data.effectiveAt));
+  const upcoming = store.list('law_change').map((r) => ({ r, d: nextEffective(r, addDays(today, 1)) })).filter((x) => x.d && daysBetween(today, x.d) <= 90).sort((a, b) => a.d.localeCompare(b.d)).map((x) => ({ ...x.r, data: { ...x.r.data, effectiveAt: x.d } }));
   const incidents = periodInbox.filter((r) => r.data.category === '재해사례').sort(byPri);
   const ra = periodInbox.filter((r) => (r.data.workAreas || []).includes('위험성평가') || ['필요', '검토 필요'].includes(r.data.ai?.riskAssessment?.need));
   const cert = periodInbox.filter((r) => (r.data.workAreas || []).includes('인정·재인정심사') || ['있음', '검토 필요'].includes(r.data.ai?.certImpact?.impact));
