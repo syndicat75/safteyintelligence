@@ -5,7 +5,7 @@
 import { fdb } from '../firebase.js';
 import { allRecords, createRecord, updateRecord, commit, now } from '../store.js';
 
-const VERSION = 10;
+const VERSION = 11;
 const LAW_METHOD = '공식 Open API(국가법령정보센터)';
 const SEED_MEMO = 'RSS/Atom 피드 주소는 기관에서 공식 제공 여부를 확인한 후 입력하세요.';
 const ADMIN_RULES = new Set(['사업장 위험성평가에 관한 지침']);
@@ -149,6 +149,11 @@ const V9_ORG_UPDATES = {
   e나라표준인증: { from: '미확인', automation: '추가 설정 필요', automationNote: '확인 결과(2026-12-19, 운영 서버): ① RSS 없음 ② 공식 Open API는 공공데이터포털 15109174 "행정안전부_관보_국가표준 제·개정(기술표준원)"(이용허락범위 제한 없음) — "국가표준(KS) 제·개정 고시 — 관보" 수집처로 등록했으나 현재 인증키가 이 API에 활용신청되지 않아 "등록되지 않은 서비스키" 응답 → 활용신청 후 사용 전환 필요 ③ www.standard.go.kr KS 고시 목록은 공개 HTML이지만 저작권정책(DB 정보 무단 복제·세부화면 링크 금지)으로 자동 수집하지 않음. 이 항목은 기관 바로가기용으로 수동 유지.' },
 };
 const LAW_V9 = { automation: '추가 설정 필요', automationNote: '운영 서버 2026-12-19 확인: LAW_API_OC는 전달되지만 국가법령정보센터가 "필수입력요소 검증에 실패하였습니다(필수 입력값이 존재하지 않습니다)"를 반환(임의 OC·예시 OC는 "사용자 정보 검증 실패"로 다르게 응답). open.law.go.kr 마이페이지에서 OPEN API 신청 승인 상태, 신청 API 종류(법령·행정규칙 목록/본문 조회), 서버 IP·도메인 등록을 확인해야 합니다. 이전에는 이 응답을 "법령을 찾지 못함"으로 잘못 표시하던 문제를 수정해 이제 수집 실패(설정 필요)로 표시됩니다.' };
+
+// (v11) 2026-12-19 Referer(등록 도메인) 전송 수정 후 운영 서버 수집·저장 확인 — v9가 기록한 값 그대로일 때만 갱신
+const LAW_V11 = { automation: '운영 수집·저장 확인', automationNote: '운영 서버 2026-12-19 수집·저장 확인: 국가법령정보센터는 요청의 Referer(등록 도메인 safteyintelligence.vercel.app)로 사용자를 검증합니다. Referer를 보내도록 수정한 뒤 법령 목록·본문 조회 정상 — 최근 1년 개정 이력 13건(산업안전보건법 4, 시행령 3, 시행규칙 5, 사업장 위험성평가에 관한 지침 1) 저장·비교 완료, 재실행 시 중복 0. (이전 기록: OC는 전달되지만 "필수입력요소 검증에 실패" 응답 — 원인은 Referer 누락이었음)' };
+const KRAS_LAW_OLD = '법령 API는 현재 OC 설정 확인 필요';
+const KRAS_LAW_NEW = '법령 API는 2026-12-19 운영 수집 확인';
 
 export const DEFAULT_SOURCES = [
   {
@@ -309,6 +314,18 @@ export async function ensureCollectSetup({ force = false } = {}) {
     if ((s.data.method || '수동') !== '수동' || ![OLD_ORG_MEMO, SEED_MEMO].includes(s.data.memo) || !ORG_AUTOMATION[s.data.name]) continue;
     updateRecord(s.id, { memo: '기관 바로가기 항목(수동). 자동 수집 여부와 근거는 "자동화 검증" 메모를 참고하세요.' }, { action: 'collect-setup' });
     done.push(`안내 메모 갱신: ${s.data.name}`);
+  }
+  // 11) (v11) 국가법령정보센터 연결 확인 결과 반영
+  if ((cur.version || 0) < 11) {
+    for (const s of allRecords({ type: 'source' })) {
+      if (s.data.method === LAW_METHOD && s.data.automation === LAW_V9.automation && s.data.automationNote === LAW_V9.automationNote) {
+        updateRecord(s.id, LAW_V11, { action: 'collect-setup' });
+        done.push(`자동화 검증 결과 갱신: ${s.data.name} → ${LAW_V11.automation}`);
+      } else if (typeof s.data.automationNote === 'string' && s.data.automationNote.includes(KRAS_LAW_OLD)) {
+        updateRecord(s.id, { automationNote: s.data.automationNote.replace(KRAS_LAW_OLD, KRAS_LAW_NEW) }, { action: 'collect-setup' });
+        done.push(`자동화 검증 메모 갱신: ${s.data.name}`);
+      }
+    }
   }
   await commit();
   await ref.set({ version: VERSION, at: now(), done }, { merge: true });
