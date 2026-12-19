@@ -27,6 +27,13 @@ const s = (v) => (v == null ? '' : typeof v === 'object' ? (v.content ?? v['#tex
 
 function hide(msg, oc) { return oc ? String(msg).split(oc).join('***') : String(msg); }
 
+// 국가법령정보센터는 OPEN API 신청 시 등록한 도메인을 Referer로 확인한다(운영 서버 확인: Referer 없으면 '필수입력요소/사용자 정보 검증 실패').
+// 도메인을 바꾸면 open.law.go.kr 등록 도메인과 LAW_API_REFERER를 함께 바꾼다
+function lawReferer() {
+  const v = String(process.env.LAW_API_REFERER || '').trim();
+  if (/^https?:\/\//.test(v)) return v;
+  return 'https://safteyintelligence.vercel.app/'; // open.law.go.kr에 등록된 운영 도메인(운영 서버에서 확인)
+}
 async function drf(path, params) {
   const oc = env('lawOc');
   if (!oc) { const e = new Error('LAW_API_OC 환경변수가 설정되지 않았습니다. 국가법령정보 공동활용(open.law.go.kr)에서 OPEN API 사용 신청 후 발급된 OC 값을 Vercel 환경변수에 등록하세요.'); e.needsSetup = true; throw e; }
@@ -35,7 +42,7 @@ async function drf(path, params) {
   u.searchParams.set('type', 'JSON');
   for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== '') u.searchParams.set(k, String(v));
   let r;
-  try { r = await politeFetch(u.toString(), { timeoutMs: 30000, maxBytes: 20 * 1024 * 1024 }); } catch (e) { throw new Error(hide(e.message, oc)); }
+  try { r = await politeFetch(u.toString(), { timeoutMs: 30000, maxBytes: 20 * 1024 * 1024, headers: { Referer: lawReferer() } }); } catch (e) { throw new Error(hide(e.message, oc)); }
   const text = hide(r.text, oc);
   if (!r.ok) throw new Error(`국가법령정보센터 API HTTP ${r.status}`);
   if (!/^\s*[{[]/.test(text)) {

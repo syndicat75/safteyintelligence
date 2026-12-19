@@ -425,7 +425,7 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
         // 리다이렉트 여부 확인(주소의 경로만 기록, 쿼리·OC는 기록하지 않음)
         const first = await fetch(u.toString(), { redirect: 'manual', headers: { 'User-Agent': 'SafetyIntelligence/1.0 (+information monitoring)' } });
         const hop = { status: first.status, location: first.headers.get('location') ? new URL(first.headers.get('location'), u).pathname : null, setCookie: !!first.headers.get('set-cookie') };
-        const r = await safeFetch(u.toString(), { timeoutMs: 20000, maxBytes: 200000 });
+        const r = await safeFetch(u.toString(), { timeoutMs: 20000, maxBytes: 200000, headers: { Referer: 'https://safteyintelligence.vercel.app/' } });
         out.push({ q, hop, status: r.status, finalPath: new URL(r.url).pathname, text: r.text.split(oc).join('***').split(encodeURIComponent(oc)).join('***').slice(0, 600) });
       } catch (e) { out.push({ q, error: String(e.message).split(oc).join('***') }); }
     }
