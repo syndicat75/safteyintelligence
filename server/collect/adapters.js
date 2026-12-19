@@ -150,12 +150,15 @@ function mapRow(row, map = {}) {
   const attachments = (map.attachments || []).flatMap((a) => (a.fromHtml ? htmlUrls(row[a.field]) : [String(row[a.field] ?? '').trim()]).map((url, i, all) => ({ name: all.length > 1 ? `${a.name || a.field} ${i + 1}` : a.name || a.field, url }))).filter((a) => /^https?:\/\//i.test(a.url));
   let url = String(pick('url')).trim().split(/,(?=https?:\/\/)/)[0]; // 여러 주소가 쉼표로 이어진 경우 첫 주소
   if (!/^https?:\/\//i.test(url)) url = map.urlFromAttachment && attachments[0] ? attachments[0].url : '';
+  // fixedUrl: 원문 상세 주소 대신 고정 안내 주소 사용(예: 상세 화면 링크가 금지된 사이트) — 여러 자료가 같은 주소를 쓰므로 sharedUrl
+  if (map.fixedUrl) url = map.fixedUrl;
   const postedAt = toKstDate(pick('postedAt')) || (map.postedAtFromId ? dateFromId(row[map.postedAtFromId]) : '');
   const occurredAt = toKstDate(pick('occurredAt')) || (map.occurredFromTitle ? monthDayDate(row[map.occurredFromTitle], postedAt) : '');
   return {
     externalId: String(pick('externalId') || ''), url, title: clean(pick('title')).slice(0, 300), postedAt, occurredAt,
     body: Object.entries(map.bodyFields ? Object.fromEntries(map.bodyFields.map((k) => [k, row[k]])) : row).map(([k, v]) => [k, typeof v === 'object' || v == null ? '' : clean(v)]).filter(([, v]) => v !== '').map(([k, v]) => `${labels[k] || k}: ${v}`).join('\n').slice(0, 8000),
-    attachments, extra: { raw: Object.fromEntries(Object.entries(row).filter(([, v]) => typeof v !== 'object').map(([k, v]) => [k, String(v).slice(0, 1000)]).slice(0, 40)) },
+    ...(map.fixedUrl ? { sharedUrl: true } : {}),
+    attachments, extra: { raw: Object.fromEntries(Object.entries(row).filter(([k, v]) => typeof v !== 'object' && !(map.rawExclude || []).includes(k)).map(([k, v]) => [k, String(v).slice(0, 1000)]).slice(0, 40)) },
   };
 }
 // 공공데이터포털 응답은 { response: { header, body } } 또는 { header, body } 형태 — 설정이 없으면 두 위치를 모두 확인
@@ -223,7 +226,7 @@ async function dataGoKr(src, ctx) {
   const kws = (cfg.filterKeywords || []).map((k) => String(k).toLowerCase());
   const fresh = items.filter((i) => i.title).filter((i) => !i.postedAt || !ctx.since || i.postedAt >= ctx.since || cfg.ignoreSince)
     .filter((i) => !kws.length || kws.some((k) => `${i.title}\n${i.body}`.toLowerCase().includes(k)))
-    .map((i) => ({ ...i, title: cfg.titlePrefix ? `${cfg.titlePrefix} ${i.title}`.slice(0, 300) : i.title, ...(cfg.category && !i.category ? { category: cfg.category } : {}) }));
+    .map((i) => ({ ...i, ...(cfg.bodyNote ? { body: `${i.body}\n${cfg.bodyNote}`.slice(0, 8000) } : {}), title: cfg.titlePrefix ? `${cfg.titlePrefix} ${i.title}`.slice(0, 300) : i.title, ...(cfg.category && !i.category ? { category: cfg.category } : {}) }));
   return { items: fresh, done, cursor: done ? null : { page }, rawSample, emptyBody: items.length ? null : emptyBody, note: `응답 ${items.length}건(${pages}쪽)${total != null ? ` / 전체 ${total}건` : ''}${fresh.length !== items.length ? ` · 저장 대상 ${fresh.length}건` : ''}` };
 }
 

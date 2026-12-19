@@ -89,6 +89,11 @@ const feedServer = http.createServer((req, res) => {
   if (req.url === '/feed.xml') { res.writeHead(200, { 'Content-Type': 'application/rss+xml; charset=utf-8' }); return res.end(feedXml); }
   if (req.url === '/page.html') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end('<html><head><title>석산 발파작업 안전수칙 안내</title><meta name="description" content="발파 작업 전 대피 확인"></head><body><p>발파 작업 시 경계원 배치</p></body></html>'); }
   if (req.url.startsWith('/kosha-err')) { res.writeHead(200, { 'Content-Type': 'application/xml' }); return res.end('<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>SERVICE ERROR</errMsg><returnAuthMsg>SERVICE_KEY_IS_NOT_REGISTERED_ERROR</returnAuthMsg><returnReasonCode>30</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>'); }
+  if (req.url.startsWith('/kats')) { // 관보 국가표준 제·개정 API 형식(response.items.item, body 없음) 모의 응답
+    const rows = [1, 2, 3].map((n) => ({ cntntSeqNo: `I00${n}`, cntntSj: `국가기술표준원고시제2026-05${n}호(한국산업표준 개정)`, hopePblictDt: '2026.12.18', cmplatSeNm: '고시', pblcnInstNm: '산업통상부', basisLawNm: '산업표준화법 제5조 1항', crtnYn: '아니오', rvsnRsnMainCn: '', detailPath: `https://standard.go.kr/x?n=${n},https://standard.go.kr/x?n=${n}` }));
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    return res.end(JSON.stringify({ response: { pageNo: '1', resultCode: '0', pageSize: '100', totalCount: String(rows.length), items: { item: rows } } }));
+  }
   if (req.url.startsWith('/kosha-news')) { // 공공데이터포털 사고사망 게시판(news_api02) 명세 형식 모의 응답
     const q = new URL(req.url, 'http://x').searchParams;
     if (q.get('serviceKey') !== 'test-dg-key') { res.writeHead(200, { 'Content-Type': 'application/xml' }); return res.end('<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>SERVICE ERROR</errMsg><returnAuthMsg>SERVICE_KEY_IS_NOT_REGISTERED_ERROR</returnAuthMsg><returnReasonCode>30</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>'); }
@@ -554,6 +559,31 @@ test('공공데이터포털 Open API 수집: 인증키는 서버에서만 사용
   // 재수집 시 중복 없음
   await call('POST', `/api/sources/${sid}/collect`, {});
   assert.equal((await call('GET', '/api/bootstrap')).body.records.filter((x) => x.type === 'inbox' && x.data.sourceId === sid).length, 2);
+});
+
+test('KS 고시(관보) 형식: response.items.item 해석, 고정 안내 주소로 전체 저장, 저장 확인 시 자동화 상태 자동 갱신', async () => {
+  const org = await call('POST', '/api/records', { type: 'source', data: { name: '테스트표준기관', method: '수동', automation: '연결 확인(운영 저장 확인 전)' } });
+  const fixed = 'https://www.data.go.kr/data/15109174/openapi.do';
+  const cfg = { org: '국가기술표준원', category: 'KS 표준', titlePrefix: '[KS 제·개정]', params: { type: '1' }, pageSizeParam: 'pageSize', itemsPath: 'response.items.item', totalPath: 'response.totalCount', ignoreSince: true, bodyNote: '※ 고시 번호로 확인',
+    map: { externalId: 'cntntSeqNo', title: 'cntntSj', postedAt: 'hopePblictDt', fixedUrl: fixed, rawExclude: ['detailPath'], bodyFields: ['cntntSj', 'basisLawNm'] } };
+  const c = await call('POST', '/api/records', { type: 'source', data: { name: '테스트 KS 고시', category: '테스트표준기관', method: '공식 Open API(공공데이터포털)', feedUrl: `http://127.0.0.1:${FEED_PORT}/kats`, active: true, automation: '연결 확인(운영 저장 확인 전)', collectConfig: JSON.stringify(cfg) } });
+  const sid = c.body.record.id;
+  const t = await call('POST', `/api/sources/${sid}/test`, {});
+  assert.equal(t.body.count, 3, JSON.stringify(t.body));
+  // 테스트(저장 없음)로는 상태가 바뀌지 않음
+  assert.equal((await call('GET', '/api/bootstrap')).body.records.find((x) => x.id === sid).data.automation, '연결 확인(운영 저장 확인 전)');
+  const r = await call('POST', `/api/sources/${sid}/collect`, {});
+  assert.equal(r.body.added, 3, JSON.stringify(r.body)); // 같은 주소를 써도 고시별로 따로 저장
+  const recs = (await call('GET', '/api/bootstrap')).body.records;
+  const inbox = recs.filter((x) => x.type === 'inbox' && x.data.sourceId === sid);
+  assert.equal(inbox.length, 3);
+  assert.ok(inbox.every((x) => x.data.url === fixed && !JSON.stringify(x.data).includes('standard.go.kr/x')));
+  assert.ok(inbox.every((x) => x.data.title.startsWith('[KS 제·개정]')));
+  assert.equal(recs.find((x) => x.id === sid).data.automation, '운영 수집·저장 확인');
+  assert.match(recs.find((x) => x.id === sid).data.automationNote, /실제 수집에서 3건 저장됨/);
+  assert.equal(recs.find((x) => x.id === org.body.record.id).data.automation, '운영 수집·저장 확인');
+  await call('POST', `/api/sources/${sid}/collect`, {});
+  assert.equal((await call('GET', '/api/bootstrap')).body.records.filter((x) => x.type === 'inbox' && x.data.sourceId === sid).length, 3);
 });
 
 test('공공데이터포털 최신순 게시판(날짜 없음): 최신 쪽만 확인, 번호로 중복 방지, 첨부 링크, 인증 오류 표시', async () => {

@@ -175,6 +175,17 @@ export function structureCheck(st, r) {
 }
 
 // ───────── 수집처 1건 실행 ─────────
+// 실제 수집 실행에서 새 자료가 저장되면 "연결 확인(운영 저장 확인 전)" 상태를 "운영 수집·저장 확인"으로 올린다(시스템이 확인한 사실만 기록).
+// 같은 이름의 기관 바로가기(수동) 항목도 같은 상태일 때만 함께 갱신. 다른 상태(사용자가 바꾼 값 포함)는 건드리지 않는다.
+const PENDING = '연결 확인(운영 저장 확인 전)';
+function promoteVerified(src, added, at) {
+  const day = String(at).slice(0, 10);
+  const note = (n) => `운영 서버 ${day} 자동 확인: 실제 수집에서 ${n}건 저장됨 → "운영 수집·저장 확인"으로 갱신.`;
+  const cur = getRecord(src.id);
+  if (cur?.data.automation === PENDING) updateRecord(src.id, { automation: '운영 수집·저장 확인', automationNote: [cur.data.automationNote, note(added)].filter(Boolean).join('\n') }, { action: 'collect-verify' });
+  const org = allRecords({ type: 'source' }).find((o) => (o.data.method || '수동') === '수동' && o.data.name === src.data.category && o.data.automation === PENDING);
+  if (org) updateRecord(org.id, { automation: '운영 수집·저장 확인', automationNote: [org.data.automationNote, `${note(added)} (수집처: ${src.data.name})`].filter(Boolean).join('\n') }, { action: 'collect-verify' });
+}
 async function runSource(src, { timeLeft, recollect = false, notify }) {
   const adapter = adapterFor(src.data.method);
   const at = now();
@@ -191,7 +202,7 @@ async function runSource(src, { timeLeft, recollect = false, notify }) {
   const isNewIdx = indexes();
   const ctx = {
     since, cursor: recollect ? null : st.cursor || null, timeLeft,
-    isNew: (it) => !isNewIdx.byHash.get(sha1(`${src.id}|${String(it.externalId || it.url || it.title).slice(0, 500)}`)) && !(it.url && isNewIdx.byUrl.get(normUrl(it.url))),
+    isNew: (it) => !isNewIdx.byHash.get(sha1(`${src.id}|${String(it.externalId || it.url || it.title).slice(0, 500)}`)) && !(it.url && !it.sharedUrl && isNewIdx.byUrl.get(normUrl(it.url))),
   };
   let lastErr = null;
   for (let attempt = 1; attempt <= 2; attempt++) {
@@ -201,6 +212,7 @@ async function runSource(src, { timeLeft, recollect = false, notify }) {
         onNew: async (rec, c) => { if (c.important) await notify('collect', '자동 수집: 중요 정보', rec.data.title, `/inbox/${rec.id}`, `inb:${rec.id}`); },
         onChanged: async (rec) => { await notify('collect', '자동 수집: 기존 자료 변경 감지', rec.data.title, `/inbox/${rec.id}`, `chg:${rec.id}:${rec.data.contentHash}`); },
       });
+      if (saved.added > 0) promoteVerified(src, saved.added, at);
       await commit();
       const struct = structureCheck(st, r);
       const msg = `${r.note || ''}${r.done === false ? ' · 남은 작업은 다음 실행에서 이어서 처리' : ''}${struct.alert ? ` · ⚠ ${struct.alert}` : ''}`.trim();
