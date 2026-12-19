@@ -1126,10 +1126,14 @@ test('2-C 법령 적용 검토 절차(단계 기록·담당자 결정 보존·�
   assert.ok(ck2.body.duplicate); assert.equal(ck2.body.record.id, ck.body.record.id);
   const ra = (await call('POST', `/api/records/${inc.id}/derive`, { kind: 'ra' })).body.record;
   assert.equal(ra.type, 'ra'); assert.match(ra.data.content, /자동 산정하지 않음/);
+  for (const k of ['검토 사유', '관련 원문', '대상 사업장', '공정', '설비', '유해·위험요인', '예상 재해 형태', '기존 안전대책 확인사항', '추가 감소대책 후보', '수시위험성평가 필요성', '근로자 참여', '담당자', '검토 기한']) assert.ok(ra.data.content.includes(`■ ${k}:`), k);
+  assert.match(ra.data.content, /가정하지 않음/);
+  assert.ok(ck.body.record.data.items.every((i) => i.criteria === '' && /확인 방법/.test(i.memo) && i.fix && i.evidence)); // 기준은 임의 생성하지 않음
   const sp = (await call('POST', `/api/records/${inc.id}/derive`, { kind: 'inspect' })).body.record;
   assert.equal(sp.data.workKind, '특별 안전점검'); assert.ok(sp.data.subtasks.length > 0);
   const ed = (await call('POST', `/api/records/${inc.id}/derive`, { kind: 'edu' })).body.record;
   assert.equal(ed.data.status, '주제 발굴'); // 교육 완료로 처리하지 않음
+  assert.match(ed.data.purpose, /교육 필요성/); assert.match(ed.data.review, /권장 시기/); assert.ok(ed.data.audience);
   const m1 = (await call('POST', `/api/records/${inc.id}/derive`, { kind: 'monthly' })).body;
   const m2 = (await call('POST', `/api/records/${inc.id}/derive`, { kind: 'monthly' })).body;
   assert.ok(!m1.duplicate && m2.duplicate);

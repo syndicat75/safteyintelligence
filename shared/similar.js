@@ -78,13 +78,16 @@ export function incidentText(rec) {
 }
 
 // 체크리스트 초안 항목(점수·결과 없음 — 결과는 모두 "미확인")
-export function checklistDraftItems(rec) {
-  const cands = similarCandidates(incidentText(rec));
+export function checklistDraftItems(rec, text) {
+  const cands = similarCandidates(text || incidentText(rec));
   const items = [];
   const seen = new Set();
-  for (const c of cands) for (const name of [...c.site, ...c.tech.map((x) => `${x} 설치·작동 상태`), ...c.admin.map((x) => `${x} 운영 여부`)]) {
+  for (const c of cands) for (const [name, how] of [...c.site.map((x) => [x, '현장 확인(작업 관찰·면담)']), ...c.tech.map((x) => [`${x} 설치·작동 상태`, '현장 육안 확인·작동 시험']), ...c.admin.map((x) => [`${x} 운영 여부`, '문서 확인·담당자 면담'])]) {
     if (seen.has(name)) continue; seen.add(name);
-    items.push({ name, criteria: '', basis: `유사 재해사례 ${rec.code} 기반 검토 후보(${c.label})`, refs: rec.code, result: '미확인', reviewFlag: true });
+    // 기준·주기는 사내 기준·관련 법령 확인 후 담당자가 정한다(임의 기준 생성 금지) — 결과는 모두 '미확인'
+    items.push({ name, criteria: '', basis: `${rec.code} 기반 검토 후보(${c.label}) — 근거 법령·기준은 담당자 확인 필요`, refs: rec.code, result: '미확인', reviewFlag: true,
+      evidence: '점검 사진·점검표(후보)', fix: '미흡 시 작업 전 개선 또는 작업 중지 검토, 후속조치 업무 등록(후보)',
+      memo: `대상 설비·작업: ${c.label} · 확인 방법: ${how} · 권장 주기: 담당자 결정(예: 작업 전/정기 점검 시)` });
   }
   return items;
 }

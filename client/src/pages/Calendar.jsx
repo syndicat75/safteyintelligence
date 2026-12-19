@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useStore, navigate, useRoute, setQuery } from '../store.jsx';
-import { effectiveDatesOf, titleOf, fmtDate, kstToday, addDays, weekStart, entityPath, dday, isOverdue } from '../util.js';
+import { effectiveDatesOf, titleOf, fmtDate, kstToday, addDays, weekStart, entityPath, dday, isOverdue, FLOW_CLOSED } from '../util.js';
 import { PageHead, Empty, DemoBadge, Link } from '../components/ui.jsx';
 
 // 일정 유형별 색상 (구분 가능한 색상 + 텍스트 라벨 병기)
@@ -8,6 +8,7 @@ export const KIND_COLOR = {
   '법령 공포일': '#6a4ce2', '법령 시행일': '#c8282e', '신규 제도 적용일': '#e24d8b', '정기위험성평가': '#00a888', '수시위험성평가': '#008a17',
   '인정·재인정심사': '#257de0', '인정 유효기간 만료': '#f47230', '후속조치 완료 예정': '#12284a', '콘텐츠 제작': '#d28e05', '정기교육 자료 제작': '#a27100',
   '월간 보고서 작성': '#5f6b7c', '기타 안전보건 일정': '#8592a5',
+  '사내 적용 준비기한': '#7a3fb0', '특별점검': '#b3261e', '교육 준비': '#8a6d00', '사업장 조치결과 제출기한': '#0b6e99', '법정 기한': '#9c1c4b',
 };
 
 // 각 자료에 입력된 날짜를 캘린더 일정으로 자동 변환 (중복 등록 불필요)
@@ -16,7 +17,24 @@ export function buildEvents(store) {
   const add = (rec, date, kind, label) => { if (date) ev.push({ key: `${rec.id}:${kind}:${date}`, date, kind, title: label || titleOf(rec), rec }); };
   for (const r of store.list('law_change')) { add(r, r.data.promulgatedAt, '법령 공포일'); { const ds = effectiveDatesOf(r); for (const d of ds) add(r, d, '법령 시행일', ds.length > 1 ? `${titleOf(r)} (조문별 시행일 ${ds.indexOf(d) + 1}/${ds.length})` : undefined); } add(r, r.data.companyApplyAt, '신규 제도 적용일', `[사내 적용] ${titleOf(r)}`); }
   for (const r of store.list('info')) { add(r, r.data.effectiveAt, '법령 시행일', `[시행] ${titleOf(r)}`); add(r, r.data.applyAt, '신규 제도 적용일'); if (r.data.followupNeeded && r.data.followupStatus !== '완료') add(r, r.data.followupDue, '후속조치 완료 예정'); }
-  for (const r of store.list('task')) if (r.data.status !== '완료') add(r, r.data.dueAt, '후속조치 완료 예정');
+  // 업무: 원본 업무의 기한을 그대로 일정으로 표시(별도 일정 등록 없음 → 중복 없음, 원본 변경 시 자동 반영)
+  const tasks = store.list('task');
+  const parents = new Set(tasks.map((t) => Number(t.data.parentTask)).filter(Boolean));
+  const open = (t) => (t.data.flow ? !FLOW_CLOSED.includes(t.data.flow) : !['완료', '보류'].includes(t.data.status));
+  for (const r of tasks) {
+    if (!open(r)) continue;
+    const kind = r.data.workKind === '특별 안전점검' ? '특별점검' : r.data.workKind === '안전보건교육' ? '교육 준비' : r.data.workKind === '인정·재인정 심사 준비' ? '인정·재인정심사' : /위험성평가/.test(r.data.workKind || '') ? '수시위험성평가' : '후속조치 완료 예정';
+    if (parents.has(r.id)) {
+      const kids = tasks.filter((k) => Number(k.data.parentTask) === r.id);
+      const left = kids.filter(open).length;
+      if (left) add(r, r.data.dueAt, '사업장 조치결과 제출기한', `[사업장 제출 ${left}/${kids.length}곳 미완료] ${titleOf(r)}`);
+    } else if (r.data.parentTask) {
+      const p = store.get(r.data.parentTask);
+      if (!p || p.data.dueAt !== r.data.dueAt) add(r, r.data.dueAt, '사업장 조치결과 제출기한'); // 공통 기한과 같으면 공통 업무 일정 하나로 표시
+    } else add(r, r.data.dueAt, kind);
+    if (r.data.internalDue && r.data.internalDue !== r.data.dueAt) add(r, r.data.internalDue, '사내 적용 준비기한', `[사내 준비] ${titleOf(r)}`);
+    if (r.data.legalDue) add(r, r.data.legalDue, '법정 기한', `[법정 기한] ${titleOf(r)}`);
+  }
   for (const r of store.list('content')) if (!['배포 완료', '보류'].includes(r.data.status)) { const k = r.data.contentType === '정기 안전보건교육' ? '정기교육 자료 제작' : '콘텐츠 제작'; add(r, r.data.planAt, k, `[제작 시작] ${titleOf(r)}`); add(r, r.data.dueAt, k); }
   for (const r of store.list('cert')) { add(r, r.data.auditAt, '인정·재인정심사', `[심사] ${titleOf(r)}`); add(r, r.data.validUntil, '인정 유효기간 만료', `[유효기간 만료] ${titleOf(r)}`); }
   for (const r of store.list('ra')) add(r, r.data.dueAt, r.data.section === '수시위험성평가' ? '수시위험성평가' : r.data.section === '우수사업장 인정·재인정' ? '인정·재인정심사' : '정기위험성평가');

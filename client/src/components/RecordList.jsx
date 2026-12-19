@@ -171,7 +171,11 @@ export default function RecordList({ type, preFilter, columns, extraTools, newDe
   useEffect(() => localStorage.setItem(viewKey, view), [view, viewKey]);
 
   const filterFields = ent.fields.filter((f) => f.filter && !hideFilters.includes(f.key));
-  const cols = (columns || ent.fields.filter((f) => f.list).map((f) => f.key)).map((k) => ent.fields.find((f) => f.key === k)).filter(Boolean);
+  const allCols = (columns || ent.fields.filter((f) => f.list).map((f) => f.key)).map((k) => ent.fields.find((f) => f.key === k)).filter(Boolean);
+  const colKey = `si:cols:${type}`;
+  const [hiddenCols, setHiddenCols] = useState(() => { try { return new Set(JSON.parse(localStorage.getItem(colKey) || '[]')); } catch { return new Set(); } });
+  const toggleCol = (k) => setHiddenCols((h) => { const n = new Set(h); n.has(k) ? n.delete(k) : n.add(k); localStorage.setItem(colKey, JSON.stringify([...n])); return n; });
+  const cols = allCols.filter((f) => f.key === ent.titleKey || !hiddenCols.has(f.key));
 
   const filtered = useMemo(() => {
     const today = kstToday();
@@ -224,6 +228,7 @@ export default function RecordList({ type, preFilter, columns, extraTools, newDe
         <div className="btn-group">
           <button className={`btn sm ${view === 'table' ? 'on' : ''}`} onClick={() => setView('table')}>목록</button>
           <button className={`btn sm ${view === 'card' ? 'on' : ''}`} onClick={() => setView('card')}>카드</button>
+          {view === 'table' && <details className="coltoggle"><summary className="btn sm" title="표시할 열 선택">열{hiddenCols.size ? ` (${allCols.length - hiddenCols.size}/${allCols.length})` : ''}</summary><div className="coltoggle-menu">{allCols.filter((f) => f.key !== ent.titleKey).map((f) => <label key={f.key} className="check small"><input type="checkbox" checked={!hiddenCols.has(f.key)} onChange={() => toggleCol(f.key)} /> {colLabels[f.key] || f.label}</label>)}</div></details>}
           {kanbanField && <button className={`btn sm ${view === 'kanban' ? 'on' : ''}`} onClick={() => setView('kanban')}>칸반</button>}
         </div>
         <div className="btn-group">

@@ -4,6 +4,8 @@ import { api } from '../api.js';
 import { effectiveDatesOf, titleOf, fmtDate, fmtDateTime, kstToday, kstDate, prevYm, nextYm, isOverdue, checklistRate, taskProgress, download } from '../util.js';
 import { PageHead, Empty, Badge, Spinner } from '../components/ui.jsx';
 import { markdownToPlain } from '../components/Markdown.jsx';
+import { FLOW_CLOSED } from '../util.js';
+import { sitePerformance } from '@shared/dashboard.js';
 
 const SECTION_TITLES = [
   '월간 업무 총괄', '주요 안전보건 이슈', '신규 수집 정보 현황', '법령 및 제도 변경사항', '중대재해 및 주요 산업재해 사례', '업종별 주요 안전보건 정보',
@@ -30,14 +32,24 @@ export function generateReport(store, ym, { excludeReported = true, logs = [] } 
     const linkedChanged = store.linked(rec.id).some((x) => x.updatedAt > at);
     return rec.updatedAt <= at && !linkedChanged;
   };
+  const flagged = (r) => (r.data.reportMonths || []).includes(ym); // '월간보고서 반영'으로 지정한 자료는 항상 포함
   const newInfo = info.filter((r) => inMonth(created(r), ym));
   const prevInfo = info.filter((r) => inMonth(created(r), pm));
-  const activeInfo = info.filter((r) => (inMonth(created(r), ym) || inMonth(updated(r), ym)) && !isStale(r));
-  const monthChanges = changes.filter((r) => (inMonth(created(r), ym) || inMonth(updated(r), ym) || effectiveDatesOf(r).some((d) => inMonth(d, ym)) || inMonth(r.data.promulgatedAt, ym)) && !isStale(r));
-  const monthInc = inc.filter((r) => (inMonth(created(r), ym) || inMonth(updated(r), ym)) && !isStale(r));
-  const doneTasks = tasks.filter((t) => t.data.status === '완료' && inMonth(t.data.doneAt || updated(t), ym));
-  const prevDone = tasks.filter((t) => t.data.status === '완료' && inMonth(t.data.doneAt || updated(t), pm));
-  const openTasks = tasks.filter((t) => !['완료'].includes(t.data.status) && created(t) <= endOfMonth);
+  const activeInfo = info.filter((r) => flagged(r) || ((inMonth(created(r), ym) || inMonth(updated(r), ym)) && !isStale(r)));
+  const monthChanges = changes.filter((r) => flagged(r) || ((inMonth(created(r), ym) || inMonth(updated(r), ym) || effectiveDatesOf(r).some((d) => inMonth(d, ym)) || inMonth(r.data.promulgatedAt, ym)) && !isStale(r)));
+  const monthInc = inc.filter((r) => flagged(r) || ((inMonth(created(r), ym) || inMonth(updated(r), ym) || inMonth(r.data.occurredAt, ym) || inMonth(r.data.disclosedAt, ym)) && !isStale(r)));
+  // 중복 집계 방지: 자료 1건은 한 가지 구분에만 집계(우선순위 순)
+  const lawClass = (r) => (effectiveDatesOf(r).some((d) => inMonth(d, ym)) ? '해당 월 시행' : inMonth(r.data.promulgatedAt, ym) ? '해당 월 공포' : inMonth(created(r), ym) ? ((r.data.promulgatedAt || '9999') < `${ym}-01` ? '과거 공포분 소급 등록' : '신규 등록(공포 전·예고)') : flagged(r) ? '보고 지정' : '내용 갱신');
+  const incClass = (r) => (inMonth(r.data.occurredAt, ym) ? '해당 월 발생' : inMonth(r.data.disclosedAt, ym) ? '해당 월 공개(과거 발생)' : inMonth(created(r), ym) ? (r.data.occurredAt ? '과거 사고 수집(소급 등록)' : '수집(발생일 미확인)') : flagged(r) ? '보고 지정' : '정보 갱신');
+  const incUnits = monthInc.filter((r) => !monthInc.some((x) => Number(x.data.parentIncident) === r.id)); // 동일 사고 선행 자료 제외
+  const countBy = (list, f) => { const m = {}; for (const r of list) m[f(r)] = (m[f(r)] || 0) + 1; return Object.entries(m); };
+  const parentIds = new Set(tasks.map((t) => Number(t.data.parentTask)).filter(Boolean));
+  const units = tasks.filter((t) => !parentIds.has(t.id)); // 공통 업무는 사업장별 업무로 집계(중복 방지)
+  const isDone = (t) => (t.data.flow ? t.data.flow === '최종 완료' : t.data.status === '완료');
+  const doneAt = (t) => (t.data.flow ? t.data.finalAt || t.data.doneAt || updated(t) : t.data.doneAt || updated(t));
+  const doneTasks = units.filter((t) => isDone(t) && inMonth(doneAt(t), ym));
+  const prevDone = units.filter((t) => isDone(t) && inMonth(doneAt(t), pm));
+  const openTasks = units.filter((t) => (t.data.flow ? !FLOW_CLOSED.includes(t.data.flow) && t.data.flow !== '초안' : !['완료', '보류'].includes(t.data.status)) && created(t) <= endOfMonth);
   const delayed = openTasks.filter((t) => t.data.dueAt && t.data.dueAt <= endOfMonth && t.data.dueAt < kstToday());
   const held = tasks.filter((t) => t.data.status === '보류' && inMonth(updated(t), ym));
   const doneContents = contents.filter((c) => ['제작 완료', '배포 완료'].includes(c.data.status) && inMonth(updated(c), ym));
@@ -45,7 +57,7 @@ export function generateReport(store, ym, { excludeReported = true, logs = [] } 
   const monthRa = ra.filter((r) => inMonth(created(r), ym) || inMonth(updated(r), ym) || inMonth(r.data.dueAt, ym));
   const important = activeInfo.filter((r) => ['긴급', '중요'].includes(r.data.priority));
   const nextItems = [
-    ...tasks.filter((t) => t.data.status !== '완료' && inMonth(t.data.dueAt, nm)).map((t) => ['업무', titleOf(t), fmtDate(t.data.dueAt), t.data.status]),
+    ...units.filter((t) => !isDone(t) && !FLOW_CLOSED.includes(t.data.flow) && inMonth(t.data.dueAt, nm)).map((t) => ['업무', titleOf(t), fmtDate(t.data.dueAt), t.data.flow || t.data.status]),
     ...changes.flatMap((c) => effectiveDatesOf(c).filter((d) => inMonth(d, nm)).map((d) => ['법령 시행', titleOf(c), fmtDate(d), c.data.applicability || ''])),
     ...contents.filter((c) => inMonth(c.data.dueAt, nm)).map((c) => ['콘텐츠', titleOf(c), fmtDate(c.data.dueAt), c.data.status]),
     ...certs.filter((c) => inMonth(c.data.auditAt, nm)).map((c) => ['인정·재인정심사', titleOf(c), fmtDate(c.data.auditAt), c.data.status]),
@@ -54,21 +66,23 @@ export function generateReport(store, ym, { excludeReported = true, logs = [] } 
   const reportedIdsAuto = [];
   const sections = SECTION_TITLES.map((title, i) => ({ no: i + 1, title, text: '', tables: [] }));
   const S = (n) => sections[n - 1];
-  S(1).text = `• 신규 수집 정보 ${newInfo.length}건 (전월 대비 ${pct(newInfo.length, prevInfo.length)})\n• 법령·제도 변경사항 ${monthChanges.length}건, 산업재해 사례 ${monthInc.length}건\n• 후속조치 완료 ${doneTasks.length}건 (전월 대비 ${pct(doneTasks.length, prevDone.length)}), 미완료 ${openTasks.length}건(지연 ${delayed.length}건)\n• 콘텐츠 제작 완료 ${doneContents.length}건 (전월 대비 ${pct(doneContents.length, prevContents.length)})`;
+  S(1).text = `• 신규 수집 정보 ${newInfo.length}건 (전월 대비 ${pct(newInfo.length, prevInfo.length)})\n• 법령·제도 변경사항 ${monthChanges.length}건 (${countBy(monthChanges, lawClass).map(([k, n]) => `${k} ${n}`).join(', ') || '없음'})\n• 산업재해 사례 ${incUnits.length}건 (${countBy(incUnits, incClass).map(([k, n]) => `${k} ${n}`).join(', ') || '없음'})\n• 후속조치 완료 ${doneTasks.length}건 (전월 대비 ${pct(doneTasks.length, prevDone.length)}), 미완료 ${openTasks.length}건(지연 ${delayed.length}건)\n• 콘텐츠 제작 완료 ${doneContents.length}건 (전월 대비 ${pct(doneContents.length, prevContents.length)})`;
   S(1).tables = [{ columns: ['구분', '당월', '전월', '증감'], rows: [['신규 수집 정보', newInfo.length, prevInfo.length, pct(newInfo.length, prevInfo.length)], ['완료 업무', doneTasks.length, prevDone.length, pct(doneTasks.length, prevDone.length)], ['콘텐츠 제작 완료', doneContents.length, prevContents.length, pct(doneContents.length, prevContents.length)]] }];
   S(2).tables = [{ columns: ['중요도', '제목', '검토상태', '당사 적용'], rows: important.map((r) => [r.data.priority, D(r) + titleOf(r), r.data.reviewStatus, r.data.applicability || '']) }];
   if (!important.length) S(2).text = '당월 긴급·중요 등급 정보 없음';
   const byType = {}; for (const r of newInfo) for (const t of r.data.infoTypes?.length ? r.data.infoTypes : ['미분류']) byType[t] = (byType[t] || 0) + 1;
   S(3).tables = [{ columns: ['정보 유형', '건수'], rows: Object.entries(byType) }, { columns: ['관리번호', '제목', '출처', '검토상태'], rows: activeInfo.map((r) => [r.code, D(r) + titleOf(r), r.data.sourceOrg || '', r.data.reviewStatus]) }];
-  S(4).tables = [{ columns: ['변경사항', '개정 유형', '공포일', '시행일', '당사 적용', '대응'], rows: monthChanges.map((r) => [D(r) + titleOf(r), r.data.changeType || '', fmtDate(r.data.promulgatedAt), effectiveDatesOf(r).map(fmtDate).join(', ') || '-', r.data.applicability || '', r.data.responseNeeded ? (r.data.responseDone ? '대응 완료' : '대응 필요') : '-']) }];
-  S(5).tables = [{ columns: ['사고명', '발생일', '재해 유형', '업종', '원인'], rows: monthInc.map((r) => [D(r) + titleOf(r), fmtDate(r.data.occurredAt), r.data.accidentType || '', (r.data.industries || []).join(', '), r.data.causeStatus || '']) }];
-  S(6).tables = [{ columns: ['업종', '신규 정보', '재해 사례', '관련 콘텐츠'], rows: ['레미콘', '석산', '아스콘', '공통'].map((ind) => [ind, newInfo.filter((r) => (r.data.industries || []).includes(ind)).length, monthInc.filter((r) => (r.data.industries || []).includes(ind)).length, contents.filter((c) => (c.data.industries || []).includes(ind) && inMonth(updated(c), ym)).length]) }];
+  S(4).tables = [{ columns: ['구분', '변경사항', '개정 유형', '공포일', '시행일', '당사 적용', '대응'], rows: monthChanges.map((r) => [lawClass(r), D(r) + titleOf(r), r.data.changeType || '', fmtDate(r.data.promulgatedAt), effectiveDatesOf(r).map(fmtDate).join(', ') || '-', r.data.applicability || '', r.data.responseNeeded ? (r.data.responseDone ? '대응 완료' : '대응 필요') : '-']) }];
+  S(5).text = '※ 구분: 해당 월 발생 / 해당 월 공개(과거 발생) / 과거 사고 수집(소급 등록) — 한 사례는 한 구분에만 집계합니다. 동일 사고의 선행 자료(속보 등)는 후속 자료로 연결되어 별도 사고로 세지 않습니다.';
+  S(5).tables = [{ columns: ['구분', '사고명', '발생일', '공개일', '재해 유형', '업종', '원인'], rows: incUnits.map((r) => [incClass(r), D(r) + titleOf(r), fmtDate(r.data.occurredAt) || '미확인', fmtDate(r.data.disclosedAt) || '-', r.data.accidentType || '', (r.data.industries || []).join(', '), r.data.causeStatus || '']) }];
+  S(6).tables = [{ columns: ['업종', '신규 정보', '재해 사례', '관련 콘텐츠'], rows: ['레미콘', '석산', '아스콘', '공통'].map((ind) => [ind, newInfo.filter((r) => (r.data.industries || []).includes(ind)).length, incUnits.filter((r) => (r.data.industries || []).includes(ind)).length, contents.filter((c) => (c.data.industries || []).includes(ind) && inMonth(updated(c), ym)).length]) }];
   S(7).tables = [{ columns: ['구분', '세부 항목', '제목', '예정일'], rows: monthRa.map((r) => [r.data.section, r.data.topic || '', D(r) + titleOf(r), fmtDate(r.data.dueAt)]) }];
   S(8).tables = [{ columns: ['사업장', '구분', '진행 상태', '심사 예정일', '내부 준비율', '공식 심사점수'], rows: certs.map((c) => { const ch = store.get(c.data.checklistId); const rate = ch ? checklistRate(ch.data.items) : null; return [D(c) + (store.get(c.data.site)?.data.name || titleOf(c)), c.data.kind || '', c.data.status || '', fmtDate(c.data.auditAt), rate === null ? '-' : `${rate}%`, c.data.officialScore || '미통보']; }) }];
   S(8).text = '※ 내부 준비율은 체크리스트 완료 기준이며 공식 심사점수와 다릅니다.';
-  S(9).tables = [{ columns: ['업무명', '유형', '담당자', '완료일', '처리 결과'], rows: doneTasks.map((t) => [D(t) + titleOf(t), t.data.taskType || '', store.userName(t.data.assignee), fmtDate(t.data.doneAt), t.data.result || '']) }];
+  S(9).tables = [{ columns: ['업무명', '유형', '담당자', '완료일', '처리 결과'], rows: doneTasks.map((t) => [D(t) + titleOf(t), t.data.workKind || t.data.taskType || '', store.userName(t.data.assignee), fmtDate(doneAt(t)), t.data.result || '']) }];
+  { const perf = sitePerformance((t) => store.scoped(t)); if (perf.length) { S(9).tables.push({ columns: ['사업장(작성 시점 기준)', '배정', '완료', '진행 중', '기한 초과', '보완 필요', '이행률'], rows: perf.map((p) => [p.site.data.name, p.assigned, p.done, p.inProgress, p.overdue, p.supplement, p.rate === null ? '대상 없음' : `${p.rate}%`]) }); S(9).text = '※ 사업장별 이행 현황은 순위·평가가 아니며 사업장명 순으로 표시합니다.'; } }
   S(10).tables = [{ columns: ['콘텐츠', '유형', '상태', '게시 URL'], rows: doneContents.map((c) => [D(c) + titleOf(c), c.data.contentType || '', c.data.status, c.data.publishUrl || '']) }];
-  S(11).tables = [{ columns: ['업무명', '담당자', '완료 예정일', '상태', '진행률', '지연'], rows: openTasks.map((t) => [D(t) + titleOf(t), store.userName(t.data.assignee), fmtDate(t.data.dueAt), t.data.status, `${taskProgress(t.data)}%`, isOverdue(t) ? '기한 초과' : '']) }];
+  S(11).tables = [{ columns: ['업무명', '담당자', '완료 예정일', '상태', '진행률', '지연'], rows: openTasks.map((t) => [D(t) + titleOf(t), store.userName(t.data.assignee), fmtDate(t.data.dueAt), t.data.flow || t.data.status, `${taskProgress(t.data)}%`, isOverdue(t) ? '기한 초과' : '']) }];
   S(12).tables = [{ columns: ['업무명', '상태', '사유(메모)'], rows: held.map((t) => [D(t) + titleOf(t), t.data.status, t.data.memo || '사유 입력 필요']) }];
   S(12).text = held.length ? '' : '보류 처리된 업무 없음. 미수행 사유가 있으면 직접 기재하세요.';
   // ───── 자동 정보 모니터링(자동 수집함) 집계: 정식 등록 전 자료 포함, 이미 보고된 자료는 변경이 없으면 제외 ─────

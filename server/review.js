@@ -5,7 +5,7 @@
 // - 사내 문서를 실제로 읽지 않았으므로 "위반·미흡"으로 단정하지 않는다(규칙 기반 후보는 "추가 확인 필요"까지만).
 // - 파생 자료(위험성평가 검토·업무·체크리스트 초안 등)는 원본과 연결하고, 같은 원본·같은 종류는 중복 생성하지 않는다.
 import { OPT, titleOf, kstToday } from '../shared/schema.js';
-import { hash } from '../shared/match.js';
+import { hash, findMasters, textOf } from '../shared/match.js';
 import { computeImpact } from '../shared/impact.js';
 import { similarCandidates, incidentText, checklistDraftItems } from '../shared/similar.js';
 import { allRecords, getRecord, createRecord, updateRecord, addHistory, link, commit, now } from './store.js';
@@ -135,15 +135,32 @@ export async function deriveRecord(source, kind, userId, { month } = {}) {
   }
   const exists = allRecords({ type: def.type }).find((r) => r.data?.origin?.id === source.id && r.data.origin.kind === kind);
   if (exists) return { duplicate: true, record: exists };
-  const cands = source.type === 'incident' ? similarCandidates(incidentText(source)) : [];
+  const srcText = source.type === 'incident' ? incidentText(source) : `${textOf(source)} ${d.after || ''} ${d.keyChanges || ''}`;
+  const cands = similarCandidates(srcText);
+  const masters = findMasters(srcText, [...allRecords({ type: 'process' }), ...allRecords({ type: 'equipment' }), ...allRecords({ type: 'hazard' })]);
+  const mNames = (t) => masters.filter((m) => m.type === t).map((m) => m.name);
+  const imp = allRecords({ type: 'impact' }).find((r) => r.data.targetId === source.id);
+  const siteIds = [...new Set([...(d.targetSites || []), ...(imp?.data.siteIds || [])].map(Number))];
+  const siteNames = siteIds.map((i) => getRecord(i)).filter((r) => r && !r.deletedAt).map((r) => r.data.name);
+  const reason = source.type === 'incident' ? '동종·유사 업종 재해사례 발생' : source.type === 'law_change' ? `법령 변경(${d.changeType || '개정'}) — 시행 ${d.effectiveAt || '미정'}` : '신규 안전보건 정보';
+  const prepDue = /^\d{4}-\d{2}-\d{2}$/.test(d.companyApplyAt || '') ? d.companyApplyAt : '';
   const candText = (key) => [...new Set(cands.flatMap((c) => c[key]))];
   const origin = { id: source.id, code: source.code, type: source.type, kind, at: now() };
   const common = { industries: (d.industries || []).filter((i) => OPT.industries.includes(i)), priority: OPT.priority.includes(d.priority) ? d.priority : '일반' };
   let type = def.type; let data;
   if (kind === 'ra') {
-    data = { title: `[검토] ${title}`.slice(0, 200), section: '수시위험성평가', ...common, reviewFlag: true,
-      content: [basis, '위험성평가 반영 여부를 검토하기 위한 등록입니다. 위험성 수준(빈도·강도)과 감소대책은 담당자가 현장 확인 후 결정합니다(자동 산정하지 않음).',
-        candText('ra').length ? `검토 후보 작업: ${candText('ra').join(', ')}` : ''].filter(Boolean).join('\n') };
+    const line = (k, v) => `■ ${k}: ${v || '담당자 확인 필요'}`;
+    data = { title: `[검토] ${title}`.slice(0, 200), section: '수시위험성평가', ...common, reviewFlag: true, url: d.url || '', dueAt: prepDue,
+      content: [
+        '위험성평가 검토 초안(자동 작성) — 위험성 수준(빈도·강도)은 자동 산정하지 않음 — 담당자가 현장 확인 후 결정합니다.',
+        line('검토 사유', reason), line('관련 원문', `${basis}${d.url ? ` (${d.url})` : ''}`),
+        line('대상 사업장', siteNames.length ? `${siteNames.join(', ')} (영향 분석·대상 사업장 기준 후보)` : ''),
+        line('공정', mNames('process').join(', ') || d.process), line('설비', mNames('equipment').join(', ') || d.equipmentText),
+        line('유해·위험요인', [...new Set([...mNames('hazard'), d.accidentType].filter(Boolean))].join(', ')),
+        line('예상 재해 형태', d.accidentType), line('기존 안전대책 확인사항', '현장에서 현재 대책의 설치·운영 여부를 확인(기존 대책이 있다고 가정하지 않음)'),
+        line('추가 감소대책 후보', [...candText('tech'), ...candText('admin')].join(', ')), line('수시위험성평가 필요성', `담당자 판단${candText('ra').length ? ` — 검토 후보 작업: ${candText('ra').join(', ')}` : ''}`),
+        line('근로자 참여', '해당 작업 근로자 의견 청취·참여 방법 지정 필요'), line('담당자', '지정 필요'), line('검토 기한', prepDue ? `${prepDue} (사내 적용 준비기한)` : ''),
+      ].join('\n') };
   } else if (kind === 'inspect' || kind === 'task') {
     data = { title: `${kind === 'inspect' ? '[특별점검]' : '[후속조치]'} ${title}`.slice(0, 200), ...common, status: '미착수', startAt: kstToday(),
       taskType: source.type === 'law_change' ? '법령 적용 검토' : '현장 적용 검토',
@@ -152,15 +169,21 @@ export async function deriveRecord(source, kind, userId, { month } = {}) {
       memo: [basis, kind === 'inspect' && candText('site').length ? `현장 확인 후보: ${candText('site').join(', ')}` : ''].filter(Boolean).join('\n'),
       subtasks: kind === 'inspect' ? candText('site').slice(0, 15).map((text) => ({ text, done: false })) : [] };
   } else if (kind === 'checklist') {
-    const items = source.type === 'incident' ? checklistDraftItems(source) : [];
+    const items = checklistDraftItems(source, srcText);
     data = { title: `[초안] ${title} 관련 점검`.slice(0, 200), ctype: source.type === 'law_change' ? '신규 법령 적용 검토' : '기타', isTemplate: false,
-      memo: `${basis}\n자동 생성 초안 — 확정 체크리스트가 아니며 담당자 검토 후 항목을 수정하세요. 결과는 모두 '미확인'.`, items };
+      memo: `${basis}\n자동 생성 초안 — 확정 체크리스트가 아니며(기존 확정 체크리스트를 덮어쓰지 않음) 담당자 검토 후 항목·기준·주기를 정하세요. 결과는 모두 '미확인'.${items.length ? '' : '\n규칙상 점검 후보 항목을 찾지 못했습니다 — 항목을 직접 추가하세요.'}`, items };
   } else if (kind === 'tbm' || kind === 'edu') {
-    data = { title: `${kind === 'tbm' ? '[TBM 초안]' : '[교육 주제]'} ${title}`.slice(0, 200), contentType: kind === 'tbm' ? 'TBM 자료' : '정기 안전보건교육', status: '주제 발굴', ...common,
-      purpose: source.type === 'incident' ? `유사 재해 예방: ${d.accidentType || ''}`.trim() : '법령 변경사항 안내·교육',
-      message: kind === 'tbm' && candText('edu').length ? `작업 전 확인 후보: ${[...candText('tech'), ...candText('admin')].slice(0, 6).join(', ')}` : '',
-      laws: source.type === 'law_change' ? d.articles || '' : '',
-      review: '자동 생성 주제 — 제작·교육 완료로 처리되지 않음. 담당자 검토 후 진행' };
+    const eduType = kind === 'tbm' ? 'TBM 자료' : source.type === 'law_change' ? '법령 개정 안내교육' : source.type === 'incident' ? '사고사례 공유교육' : '정기 안전보건교육';
+    const ctype = OPT.contentTypes?.includes(eduType) ? eduType : kind === 'tbm' ? 'TBM 자료' : '정기 안전보건교육';
+    data = { title: `${kind === 'tbm' ? '[TBM 초안]' : '[교육 주제]'} ${title}`.slice(0, 200), contentType: ctype, status: '주제 발굴', ...common,
+      purpose: [`교육 유형 후보: ${eduType}`, `교육 필요성: ${reason}`, source.type === 'incident' ? `유사 재해 예방(${d.accidentType || '재해형태 확인 필요'})` : '변경 내용 안내 및 현장 적용'].join('\n'),
+      audience: [mNames('process').length ? `${mNames('process').join(', ')} 작업자` : '', '관리감독자'].filter(Boolean).join(', ') + ' (후보)',
+      message: [`관련 공정·설비: ${[...mNames('process'), ...mNames('equipment')].join(', ') || '담당자 확인'}`,
+        (kind === 'tbm' ? [...candText('tech'), ...candText('admin')] : candText('edu')).length ? `핵심 내용 후보: ${(kind === 'tbm' ? [...candText('tech'), ...candText('admin')] : candText('edu')).slice(0, 6).join(', ')}` : '',
+        source.type === 'incident' ? `관련 사고사례: ${source.code} ${title}` : ''].filter(Boolean).join('\n'),
+      laws: source.type === 'law_change' ? `${getRecord(d.lawId)?.data.name || ''} ${d.articles || ''}`.trim() : '',
+      planAt: '', dueAt: prepDue,
+      review: `자동 생성 주제 — 제작·교육 완료로 처리되지 않음. 권장 시기: ${prepDue ? `${prepDue} 이전(사내 적용 준비기한)` : '담당자 결정'}. 담당자 검토 후 진행` };
   }
   const rec = await createRecord(type, data, { userId, demo: !!source.demo, extra: { origin } });
   link(rec.id, source.id);

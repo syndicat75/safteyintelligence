@@ -8,6 +8,7 @@ import { Icon, ConfirmHost, Toasts, Spinner, Badge } from './components/ui.jsx';
 import { FormHost } from './components/RecordForm.jsx';
 import RecordDetail from './components/RecordDetail.jsx';
 import Dashboard from './pages/Dashboard.jsx';
+import { KpiListPage } from './pages/DashTop.jsx';
 import * as L from './pages/Lists.jsx';
 import ComparePage from './pages/Compare.jsx';
 import IndustryPage from './pages/Industry.jsx';
@@ -59,6 +60,8 @@ function Router() {
   if (LIST_ROUTES[p]) { const C = LIST_ROUTES[p]; return <C key={p} />; }
   let m = p.match(/^\/reports\/(\d+)$/);
   if (m) return <ReportsPage key={p} id={Number(m[1])} />;
+  m = p.match(/^\/dash\/([a-zA-Z0-9]+)$/);
+  if (m) return <KpiListPage key={p} kpi={m[1]} />;
   m = p.match(/^\/industry\/([^/]+)$/);
   if (m && !/^\d+$/.test(m[1])) return <IndustryPage key={p} industry={m[1]} />;
   m = p.match(/^\/inbox\/(\d+)$/);
