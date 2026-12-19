@@ -1317,16 +1317,22 @@ test('재해사례 업종 재분류: 건설공사 맥락의 일반 단어는 업
   assert.deepEqual(industriesFromText('레미콘 공장 믹서트럭 끼임 사망'), ['레미콘']);
   assert.deepEqual(industriesFromText('골재 선별장 컨베이어 끼임'), ['석산']);
   assert.notEqual(classify({ title: '현대건설 아파트 공사장 콘크리트 붕괴 사망' }).priority, '긴급');
+  // 건설공사 기사 본문의 '레미콘 차량' 언급만으로는 레미콘 아님, 레미콘공장 현장이면 인정
+  assert.deepEqual(classify({ title: '양산 아파트 공사장 사망사고', body: '아파트 현장에서 레미콘 차량이 유도자를 치어' }).industries, ['공통']);
+  assert.deepEqual(industriesFromText('Silo 해체 작업 중 추락 ○○레미콘공장 신축현장에서', { title: 'Silo 해체 작업 중 추락' }), ['레미콘']);
+  assert.deepEqual(industriesFromText('레미콘 차량 공사장 사고', { title: '레미콘 차량 공사장 사고' }), ['레미콘']);
   const draft = '자동 반영(검토 전 초안)';
   const mk = async (title, industries, extra = {}) => (await call('POST', '/api/records', { type: 'incident', force: true, data: { title, industries, priority: '긴급', draftState: draft, ...extra } })).body.record;
   const A = await mk('[시험] 아파트 공사장 콘크리트 타설 중 붕괴 사망', ['레미콘']);
   const B = await mk('[시험] 레미콘 공장 믹서트럭 끼임 사망', ['레미콘']);
   const C = await mk('[시험] 교량 공사 현장 골재 운반 중 깔림 사망', ['석산', '공통']);
   const D = await mk('[시험] 신축 공사장 아스팔트 롤러 사고', ['아스콘']);
+  const E = await mk('[시험] 아파트 공사장 사망사고 수사', ['레미콘'], { overview: '콘크리트 타설을 마친 레미콘 차량이 동선을 벗어나 유도자를 치었다' });
+  const F = await mk('[시험] Silo 해체 작업 중 추락', ['레미콘'], { overview: '○○레미콘공장 신축현장에서 시멘트 Silo 해체 중' });
   assert.equal((await call('PATCH', `/api/records/${D.id}`, { data: { memo: '담당자 확인 중' } })).status, 200);
   const pv = (await call('POST', '/api/admin/reclassify-industries', {})).body;
   const ids = pv.candidates.map((c) => c.id);
-  assert.ok(ids.includes(A.id) && ids.includes(C.id) && !ids.includes(B.id) && !ids.includes(D.id));
+  assert.ok(ids.includes(A.id) && ids.includes(C.id) && ids.includes(E.id) && !ids.includes(B.id) && !ids.includes(D.id) && !ids.includes(F.id));
   assert.ok(pv.skipped.some((s) => s.id === D.id));
   const a = pv.candidates.find((c) => c.id === A.id);
   assert.deepEqual(a.to, ['공통']); assert.equal(a.priorityTo, '중요');

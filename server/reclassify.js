@@ -19,7 +19,7 @@ export function proposeIndustries(rec) {
   const curMain = cur.filter((i) => MAIN.includes(i));
   if (!curMain.length) return null;
   const text = textOf(d);
-  const found = industriesFromText(text);
+  const found = industriesFromText(text, { title: d.title || '' });
   const keep = curMain.filter((i) => found.includes(i));
   if (keep.length === curMain.length) return null;
   const rest = cur.filter((i) => !MAIN.includes(i));
@@ -27,7 +27,7 @@ export function proposeIndustries(rec) {
   const to = next.length ? next : ['공통'];
   const m = String(text).match(CONSTRUCTION_CONTEXT);
   const removed = curMain.filter((i) => !keep.includes(i));
-  const reason = m ? `건설공사 맥락('${m[0]}') — 업종 특정 단어 없이 일반 단어로만 분류됨` : '업종을 특정하는 단어가 없음';
+  const reason = m ? `건설공사 맥락('${m[0]}') — 제목에 업종 단어 없이 본문 언급·일반 단어로만 분류됨` : '업종을 특정하는 단어가 없음';
   const priTo = d.priority === '긴급' && !keep.length ? '중요' : d.priority;
   return { from: cur, to, removed, reason, priorityFrom: d.priority || '', priorityTo: priTo || '' };
 }

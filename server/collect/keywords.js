@@ -31,16 +31,26 @@ const INDUSTRY_STRONG = {
   석산: ['석산', '채석', '쇄석', '골재 채취', '골재채취', '토석 채취', '토석채취', '골재 생산', '골재 선별'],
   아스콘: ['아스콘', '아스팔트 플랜트', '아스팔트 혼합', '아스팔트혼합'],
 };
+// 사고 장소 자체가 업종 사업장임을 나타내는 표현: 건설공사 맥락이어도 본문 어디서든 인정
+const INDUSTRY_SITE = {
+  레미콘: ['레미콘공장', '레미콘 공장', '레미콘 제조', '레미콘제조'],
+  석산: ['채석장', '석산'],
+  아스콘: ['아스콘공장', '아스콘 공장', '아스콘 제조', '아스콘제조'],
+};
 const INDUSTRY_WEAK = {
   레미콘: ['콘크리트', 'B/P', '사일로', '시멘트'],
   석산: ['골재', '천공', '발파', '파쇄', '크러셔', '토석'],
   아스콘: ['아스팔트', '가열설비', '건조설비', '건조기', '버너'],
 };
 export const CONSTRUCTION_CONTEXT = /건설(?!\s*기계)|공사\s*(장|현장|중)|포장\s*공사|건축|아파트|시공|신축|재건축|재개발|빌딩|교량|터널|도로\s*공사|타설|거푸집|비계|철거|리모델링/;
-export function industriesFromText(text, { weak = true } = {}) {
+// title을 주면: 건설공사 맥락에서는 강한 단어도 제목에 있을 때만 인정한다
+// (예: 아파트 공사장 사고 기사 본문의 '레미콘 차량' 언급만으로 레미콘 업종으로 보지 않음)
+export function industriesFromText(text, { weak = true, title } = {}) {
   const all = norm(text);
   const construction = CONSTRUCTION_CONTEXT.test(String(text || ''));
-  return Object.keys(INDUSTRY_STRONG).filter((k) => INDUSTRY_STRONG[k].some((w) => has(all, w))
+  const t = title === undefined ? null : norm(title);
+  const strongOk = (k) => INDUSTRY_STRONG[k].some((w) => (t !== null && construction ? has(t, w) : has(all, w)));
+  return Object.keys(INDUSTRY_STRONG).filter((k) => strongOk(k) || INDUSTRY_SITE[k].some((w) => has(all, w))
     || (weak && !construction && INDUSTRY_WEAK[k].some((w) => has(all, w))));
 }
 const WORKAREA_WORDS = {
@@ -75,7 +85,7 @@ export function classify(item, settings = {}, sourceKeywords = []) {
       score += (Number(k.priority) || 1) * (inTitle ? 2 : 1);
     }
   }
-  const industries = industriesFromText(`${item.title || ''} ${item.body || item.summary || ''}`);
+  const industries = industriesFromText(`${item.title || ''} ${item.body || item.summary || ''}`, { title: item.title || '' });
   const workAreas = Object.entries(WORKAREA_WORDS).filter(([, ws]) => ws.some((w) => has(title, w))).map(([k]) => k);
   const safetyHits = SAFETY_WORDS.filter((w) => has(all, w)).length;
   let relevance = '미분류';

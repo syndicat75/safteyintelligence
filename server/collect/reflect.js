@@ -146,7 +146,7 @@ export function incidentDataOf(inb, ai = currentAi(inb)) {
   const text = `${d.title || ''}\n${d.summary || ''}\n${Object.values(raw).join('\n')}`;
   const tax = getSettings().taxonomy || DEFAULT_TAXONOMY;
   const equipment = [...new Set(Object.values(tax).flat().filter((w) => w.length >= 2 && text.includes(w)))].slice(0, 8);
-  const industries = industriesFromText(text, { weak: false });
+  const industries = industriesFromText(text, { weak: false, title: d.title || '' });
   const accAi = OPT.accidentTypes.includes(x.accidentType) && x.accidentType !== '기타' ? x.accidentType : '';
   const causes = clean(x.causes);
   const review = (v) => (v === true ? '검토 필요' : v === false ? '불필요' : U);
