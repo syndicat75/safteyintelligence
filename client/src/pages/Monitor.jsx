@@ -595,6 +595,23 @@ export function MonitorDashboard() {
 }
 
 // ───────── 수집처 상태 ─────────
+// 기관 바로가기(수동) 행: 같은 기관(수집처 분류 = 기관명)으로 등록된 자동 수집처를 묶어 실제 상태를 보여 준다(별도 수집은 하지 않음 — 중복 방지)
+function orgLinks(src, sources, stMap) {
+  if ((src.data.method || '수동') !== '수동') return null;
+  const linked = sources.filter((x) => x.id !== src.id && x.data.category === src.data.name && stMap.get(x.id)?.auto);
+  if (!linked.length) return null;
+  const rows = linked.map((x) => ({ src: x, s: stMap.get(x.id) }));
+  const on = rows.filter((r) => r.src.data.active);
+  const lastSuccessAt = on.map((r) => r.s?.lastSuccessAt).filter(Boolean).sort().pop() || '';
+  return { rows, on, lastSuccessAt, ok: on.filter((r) => r.s?.lastOk === true).length, fail: on.filter((r) => r.s?.lastOk === false && !r.s?.needsSetup).length, setup: on.filter((r) => r.s?.needsSetup).length, newCount: on.reduce((n, r) => n + (r.s?.lastNew || 0), 0), changed: on.reduce((n, r) => n + (r.s?.lastChanged || 0), 0) };
+}
+function orgBadge(g) {
+  if (!g.on.length) return <Badge cls="gray">연결 수집처 모두 사용 안 함</Badge>;
+  if (g.fail) return <Badge cls="red">일부 실패 {g.fail}/{g.on.length}</Badge>;
+  if (g.setup) return <Badge cls="orange">일부 추가 설정 필요 {g.setup}/{g.on.length}</Badge>;
+  if (g.ok === g.on.length) return <Badge cls="green">정상 {g.ok}/{g.on.length}</Badge>;
+  return <Badge cls="blue">정상 {g.ok}/{g.on.length} · 대기 {g.on.length - g.ok}</Badge>;
+}
 function connBadge(src, s) {
   if (!src.data.active) return <Badge cls="gray">사용 안 함</Badge>;
   if (!s?.auto) return <Badge cls="gray">{src.data.method === '수동 URL 등록' ? '수동 등록' : '수동 관리'}</Badge>;
@@ -627,12 +644,44 @@ export function SourceStatusTable({ st, compact, onChanged }) {
     } catch (e) { store.toast(e.message, 'error'); }
     setBusy(null);
   }
+  async function runOrg(src, g) {
+    setBusy(`org:${src.id}`);
+    try {
+      const r = await api.post('/api/collect/run', { sourceIds: g.on.map((x) => x.src.id) });
+      if (r.busy) { store.toast(r.message, 'error'); setBusy(null); return; }
+      const res = r.results || [];
+      const added = res.reduce((n, x) => n + (x.added || 0), 0); const errs = res.filter((x) => x.error).length;
+      store.toast(`${src.data.name}: 연결 수집처 ${g.on.length}곳 수집${res.length ? ` · 신규 ${added}건${errs ? ` · 실패 ${errs}곳` : ''}` : ''}`, errs ? 'error' : 'ok');
+      await store.sync(); onChanged?.();
+    } catch (e) { store.toast(e.message, 'error'); }
+    setBusy(null);
+  }
   return (
     <>
       <table className="tbl compact">
         <thead><tr><th>수집처</th><th className="hide-sm">수집 방식</th>{!compact && <th className="hide-sm">자동화 검증</th>}<th>연결 상태</th><th className="hide-sm">마지막 성공</th>{!compact && <th className="hide-sm">다음 예정</th>}<th className="hide-sm">최근 결과</th>{!compact && store.canEdit && <th />}</tr></thead>
         <tbody>{sources.filter((s) => !compact || s.data.active).map((src) => {
           const s = stMap.get(src.id);
+          const g = orgLinks(src, sources, stMap);
+          if (g) return (
+            <tr key={src.id}>
+              <td><Link to={`/sources/${src.id}`}><b>{src.data.name}</b></Link><div className="small muted">기관 통합 행 — 아래 연결 수집처에서 자동 수집</div></td>
+              <td className="hide-sm small"><Badge cls="green">기관 자동 수집 {g.on.length}곳</Badge><div className="muted">{[...new Set(g.rows.map((r) => methodType(r.src.data.method).label))].join(' · ')}{g.rows.length > g.on.length ? ` · 사용 안 함 ${g.rows.length - g.on.length}곳` : ''}</div></td>
+              {!compact && <td className="hide-sm small"><AutomationBadge src={src} />{src.data.automationNote && <div className="muted" style={{ maxWidth: 260 }}>{String(src.data.automationNote).slice(0, 90)}{String(src.data.automationNote).length > 90 ? '…' : ''}</div>}</td>}
+              <td>{orgBadge(g)}</td>
+              <td className="hide-sm small nowrap">{g.lastSuccessAt ? fmtDateTime(g.lastSuccessAt) : '-'}</td>
+              {!compact && <td className="hide-sm small nowrap">{g.on.map((r) => r.s?.nextRunAt).filter(Boolean).sort()[0] ? fmtDateTime(g.on.map((r) => r.s?.nextRunAt).filter(Boolean).sort()[0]) : '-'}</td>}
+              <td className="hide-sm small" style={{ maxWidth: 380 }}>
+                <div>최근 신규 {g.newCount} · 변경 {g.changed} (연결 수집처 합계)</div>
+                {!compact && <ul className="muted" style={{ margin: '4px 0 0', paddingLeft: 16 }}>{g.rows.map(({ src: x, s: xs }) => <li key={x.id}><Link to={`/sources/${x.id}`}>{x.data.name}</Link> — {!x.data.active ? '사용 안 함' : xs?.needsSetup ? '추가 설정 필요' : xs?.lastOk === true ? `정상(신규 ${xs.lastNew ?? 0})` : xs?.lastOk === false ? `실패: ${String(xs.lastMessage || '').slice(0, 60)}` : '아직 실행되지 않음'}</li>)}</ul>}
+              </td>
+              {!compact && store.canEdit && (
+                <td className="nowrap" style={{ textAlign: 'right' }}>
+                  <button className="btn xs" disabled={!!busy || !g.on.length} onClick={() => runOrg(src, g)} title="이 기관의 사용 중인 연결 수집처를 모두 즉시 수집">{busy === `org:${src.id}` ? <Spinner /> : '기관 전체 수집'}</button>
+                </td>
+              )}
+            </tr>
+          );
           return (
             <tr key={src.id}>
               <td><Link to={`/sources/${src.id}`}><b>{src.data.name}</b></Link>{!compact && src.data.historyRange && <div className="small muted">과거 자료: {src.data.historyRange}</div>}</td>
