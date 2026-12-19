@@ -6,12 +6,14 @@ import { env } from '../env.js';
 import { aiStatus, recordAiUsage } from '../ai.js';
 import { safeFetch, extractMeta } from '../netguard.js';
 import { runCollection, collectStatusAll, collectMeta, requestRecollect, getBody, saveItems, isAutoMethod, adapterFor, CRON_DESC } from './runner.js';
-import { processAiQueue, analyzeInbox, aiUsage, DEFAULT_AI_LIMIT } from './analyze.js';
+import { processAiQueue, analyzeInbox, aiUsage, DEFAULT_AI_LIMIT, analyzeLawChange, lawAiPatch, lawSuggestions } from './analyze.js';
+import { backfillLawHistory } from './laws.js';
 import { defaultKeywords, DEFAULT_KEYWORD_GROUPS } from './keywords.js';
 import { htmlToText } from './net.js';
 import { toKstDate } from './adapters.js';
 import { notifyBatch, runNotifier } from '../jobs.js';
 import { ensureCollectSetup } from './setup.js';
+import { reflectInbox, reflectAll, reflectRuns, confirmDraft, ensureReflected, AUTO_DRAFT } from './reflect.js';
 
 export const MANUAL_URL_METHOD = '수동 URL 등록';
 const PROBE_DOMAINS = ['moel.go.kr', 'law.go.kr', 'kosha.or.kr', 'data.go.kr', 'odcloud.kr', 'korea.kr', 'standard.go.kr', 'kats.go.kr'];
@@ -47,11 +49,12 @@ export async function dailyJob({ totalMs = 270000 } = {}) {
   const nb = await notifyBatch();
   const collect = await runCollection({ trigger: 'cron', budgetMs: Math.min(190000, totalMs - 60000), notify: nb.notify });
   await commit();
+  const reflected = await ensureReflected({ budgetMs: 25000 }).catch((e) => ({ error: e.message }));
   const left = totalMs - (Date.now() - started);
   const ai = left > 70000 ? await processAiQueue({ budgetMs: left - 15000 }).catch((e) => ({ error: e.message })) : { stoppedBy: '시간 부족 — 다음 실행에서 분석' };
   await nb.flush();
   const notified = await runNotifier({ force: true });
-  return { collect, ai, notified };
+  return { collect, reflected, ai, notified };
 }
 
 function acceptInbox(inb, userId, override = {}) {
@@ -70,7 +73,14 @@ function acceptInbox(inb, userId, override = {}) {
 }
 
 async function formalRegister(inb, userId, override) {
-  if (inb.data.infoId && getRecord(inb.data.infoId) && !getRecord(inb.data.infoId).deletedAt) return getRecord(inb.data.infoId);
+  // 자동 반영된 초안(정보 또는 재해사례)이 있으면 새로 만들지 않고 "정식 등록(담당자 확인)"으로 확정
+  const linked = [inb.data.infoId, inb.data.incidentId].map((id) => (id ? getRecord(id) : null)).find((r) => r && !r.deletedAt);
+  if (linked) {
+    const rec = linked.data.draftState === AUTO_DRAFT ? confirmDraft(linked, userId) : linked;
+    if (override && Object.keys(override).length) updateRecord(rec.id, override, { userId });
+    if (inb.data.status !== '정식 등록') updateRecord(inb.id, { status: '정식 등록' }, { userId });
+    return getRecord(rec.id);
+  }
   const rec = await createRecord('info', acceptInbox(inb, userId, override), { userId });
   const src = inb.data.sourceId ? getRecord(inb.data.sourceId) : null;
   if (src) link(rec.id, src.id);
@@ -105,6 +115,8 @@ async function createFromInbox(inb, kind, userId, body = {}) {
       title: String(topic).slice(0, 200), contentType: ctype, status: '주제 발굴', priority: pri, industries: inb.data.industries || [],
       purpose: `자동 수집 자료 기반 콘텐츠 제작${ref}`, message: ai.summary ? `${ai.summary}\n(AI 요약 — 검토 전)` : inb.data.summary,
     }, { userId });
+  } else if (kind === 'incident' && inb.data.incidentId && getRecord(inb.data.incidentId) && !getRecord(inb.data.incidentId).deletedAt) {
+    rec = confirmDraft(getRecord(inb.data.incidentId), userId); // 자동 구조화된 재해사례 초안을 확정(중복 생성 방지)
   } else if (kind === 'incident') {
     const x = ai.incident || {};
     rec = await createRecord('incident', {
@@ -125,6 +137,30 @@ async function createFromInbox(inb, kind, userId, body = {}) {
   updateRecord(inb.id, inb.data.status === '검토 대기' ? { status: '검토 완료' } : {}, { userId, action: 'inbox-create', extra: { created } });
   return rec;
 }
+
+// AI 추천 과제 → 실제 업무·콘텐츠·위험성평가 자료(담당자 확정 시에만)
+async function createSuggested(rec, sg, userId, body = {}) {
+  const title = String(body.title || sg.title || '').slice(0, 200);
+  const srcTitle = rec.data.title || rec.data.name || '';
+  const ref = `\n\n[근거 자료] ${rec.code} ${srcTitle}${rec.data.url ? `\n${rec.data.url}` : ''}\n(AI 추천 과제를 담당자가 확정)`;
+  const industries = rec.data.industries || [];
+  const pri = PRI_OK.includes(body.priority) ? body.priority : PRI_OK.includes(sg.priority) ? sg.priority : rec.data.priority || '일반';
+  if (sg.kind === 'task') {
+    return createRecord('task', { title: title || `[검토] ${srcTitle}`.slice(0, 200), taskType: sg.taskType || '추가 정보 조사', priority: pri, industries, status: '미착수', startAt: kstToday(), relatedLaw: rec.type === 'law_change' ? srcTitle.slice(0, 200) : '', dueAt: body.dueAt || '', memo: `${sg.reason || ''}${ref}`.trim() }, { userId });
+  }
+  if (sg.kind === 'content') {
+    const ctype = { 웹툰: '안전보건 웹툰', 포스터: '안전보건 포스터', TBM: 'TBM 자료', 카드뉴스: '카드뉴스', 교육: '정기 안전보건교육' }[sg.type] || (OPT_CONTENT.includes(sg.type) ? sg.type : 'TBM 자료');
+    return createRecord('content', { title: title || srcTitle.slice(0, 200), contentType: ctype, status: '주제 발굴', priority: pri, industries, purpose: `법령·정보 변경사항 기반 콘텐츠${ref}`, laws: rec.type === 'law_change' ? srcTitle.slice(0, 200) : '' }, { userId });
+  }
+  if (sg.kind === 'ra') {
+    return createRecord('ra', { title: `[위험성평가 반영 검토] ${srcTitle}`.slice(0, 200), section: sg.raType === '정기' ? '정기위험성평가' : sg.raType === '수시' ? '수시위험성평가' : '위험성평가 제도 및 지침', topic: sg.raType ? '' : '지침 개정사항', priority: pri, year: Number(kstToday().slice(0, 4)), industries, reviewFlag: true, url: rec.data.url || '', content: `${sg.reason || ''}${ref}`.trim() }, { userId });
+  }
+  if (sg.kind === 'event' && /^\d{4}-\d{2}-\d{2}$/.test(sg.date || '')) {
+    return createRecord('event', { title: title || srcTitle.slice(0, 200), kind: sg.eventKind || '기타 안전보건 일정', date: sg.date, memo: ref.trim() }, { userId });
+  }
+  const e = new Error('지원하지 않는 추천 유형입니다.'); e.status = 400; throw e;
+}
+const OPT_CONTENT = ['정기 안전보건교육', '채용 시 안전보건교육', '작업내용 변경 시 교육', '특별안전보건교육', '안전보건 웹툰', '안전보건 포스터', 'TBM 자료', '카드뉴스', '전자책', '홈페이지 게시용 콘텐츠'];
 
 export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }) {
   app.get('/api/collect/status', wrap(async (req, res) => {
@@ -179,6 +215,7 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
       const result = await analyzeInbox(inb);
       await recordAiUsage({ ok: true, kind: 'manual', model: result.model });
       const rec = updateRecord(inb.id, { aiStatus: '완료' }, { userId: req.user.uid, action: 'ai-manual', extra: { ai: result, aiError: null } });
+      await reflectInbox(rec).catch((e) => console.error('reflect', e.message));
       await commit();
       res.json({ record: rec });
     } catch (e) {
@@ -216,6 +253,7 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
       else if (action === 'queue') updateRecord(id, { aiStatus: '대기' }, { userId: u, extra: { aiTries: 0 } });
       else if (action === 'accept') { const r = await formalRegister(inb, u); out.created.push(r.id); }
       else return res.status(400).json({ error: '지원하지 않는 작업입니다.' });
+      if (['pending', 'relevance', 'category', 'priority'].includes(action)) await reflectInbox(getRecord(id), { userId: u }).catch((e) => console.error('reflect', e.message));
       out.updated++;
     }
     await commit();
@@ -284,6 +322,95 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
 
   // 키워드·AI 설정 기본값 복원용
   app.get('/api/collect/keywords/defaults', (req, res) => res.json({ groups: DEFAULT_KEYWORD_GROUPS, keywords: defaultKeywords() }));
+  // 법령 최근 1년 제·개정 이력 소급 수집(추적 대상 법령, 시간 예산 안에서 나눠 처리)
+  app.post('/api/laws/backfill', requireEditor, wrap(async (req, res) => {
+    const started = Date.now();
+    const timeLeft = () => 230000 - (Date.now() - started);
+    const ids = Array.isArray(req.body?.lawIds) ? req.body.lawIds.map(Number) : null;
+    const laws = allRecords({ type: 'law' }).filter((r) => r.data.track && (!ids || ids.includes(r.id)) && (req.body?.force || !r.data.historyBackfilledAt)).sort((a, b) => a.id - b.id);
+    const results = []; const pending = [];
+    for (const law of laws) {
+      if (timeLeft() < 60000) { pending.push(law.id); continue; }
+      try {
+        const r = await backfillLawHistory(law, { days: Math.min(Number(req.body?.days) || 365, 730), timeLeft });
+        results.push({ id: law.id, name: law.data.name, ...r });
+        if (r.done === false) pending.push(law.id);
+      } catch (e) {
+        results.push({ id: law.id, name: law.data.name, error: e.message, needsSetup: !!e.needsSetup });
+        if (e.needsSetup) break;
+      }
+      await commit();
+    }
+    await commit();
+    await fdb().collection('law_backfill_runs').add({ at: now(), by: req.user.uid, results, pending }).catch(() => {});
+    res.json({ results, pending });
+  }));
+  app.post('/api/law-changes/:id/analyze', requireEditor, wrap(async (req, res) => {
+    const chg = getRecord(req.params.id);
+    if (!chg || chg.type !== 'law_change') return res.status(404).json({ error: '변경사항이 없습니다.' });
+    if (!aiStatus().enabled) return res.status(503).json({ error: 'AI가 연동되지 않았습니다(GEMINI_API_KEY 미설정).' });
+    try {
+      const r = await analyzeLawChange(chg);
+      await recordAiUsage({ ok: true, kind: 'manual', model: r.model });
+      const rec = updateRecord(chg.id, lawAiPatch(chg, r), { userId: req.user.uid, action: 'ai-manual', extra: { lawAi: r, aiSuggestions: lawSuggestions(r, chg), aiError: null } });
+      await commit();
+      res.json({ record: rec });
+    } catch (e) {
+      await recordAiUsage({ ok: false, kind: 'manual', quota: !!e.quota });
+      res.status(e.quota ? 429 : e.status && e.status < 600 ? e.status : 502).json({ error: e.quota ? 'Gemini 무료 사용량을 초과했습니다. 유료 모델로 자동 전환하지 않습니다.' : e.message });
+    }
+  }));
+
+  // 기존 수집 자료 소급 반영(재분류·메뉴 반영·AI 결과 연동·미분석 자료 대기열 등록·중복 확인·이력) — 시간 예산 안에서 나눠 처리
+  app.post('/api/collect/reflect-all', requireEditor, wrap(async (req, res) => {
+    const r = await reflectAll({ budgetMs: 200000, userId: req.user.uid, cursor: Number(req.body?.cursor) || 0, queueAi: req.body?.queueAi !== false });
+    res.json(r);
+  }));
+  app.get('/api/collect/reflect-runs', wrap(async (req, res) => {
+    const m = await fdb().doc('meta/reflect').get();
+    res.json({ meta: m.exists ? m.data() : {}, runs: await reflectRuns(30) });
+  }));
+  app.post('/api/inbox/:id/reflect', requireEditor, wrap(async (req, res) => {
+    const inb = getRecord(req.params.id);
+    if (!inb || inb.type !== 'inbox') return res.status(404).json({ error: '수집 자료가 없습니다.' });
+    const r = await reflectInbox(inb, { userId: req.user.uid });
+    await commit();
+    res.json(r);
+  }));
+  // 자동 반영 초안 → 정식 등록(담당자 확인)
+  app.post('/api/records/:id/confirm-draft', requireEditor, wrap(async (req, res) => {
+    const rec = getRecord(req.params.id);
+    if (!rec || rec.deletedAt) return res.status(404).json({ error: '자료가 없습니다.' });
+    const out = confirmDraft(rec, req.user.uid);
+    const inb = rec.data.autoFrom ? getRecord(rec.data.autoFrom) : null;
+    if (inb && !inb.deletedAt && inb.data.status !== '정식 등록') updateRecord(inb.id, { status: '정식 등록' }, { userId: req.user.uid });
+    await commit();
+    res.json({ record: out });
+  }));
+  // AI 추천 과제 확정: 담당자가 선택한 추천만 업무·콘텐츠·위험성평가 검토 과제로 등록
+  app.post('/api/records/:id/suggestions/:idx/accept', requireEditor, wrap(async (req, res) => {
+    const rec = getRecord(req.params.id);
+    const idx = Number(req.params.idx);
+    const sg = rec?.data.aiSuggestions?.[idx];
+    if (!rec || rec.deletedAt || !sg) return res.status(404).json({ error: '추천 과제가 없습니다.' });
+    if (sg.acceptedId && getRecord(sg.acceptedId) && !getRecord(sg.acceptedId).deletedAt) return res.json({ record: getRecord(sg.acceptedId), already: true });
+    const created = await createSuggested(rec, sg, req.user.uid, req.body || {});
+    link(created.id, rec.id);
+    const list = rec.data.aiSuggestions.map((x, i) => (i === idx ? { ...x, acceptedId: created.id, acceptedAt: now() } : x));
+    updateRecord(rec.id, {}, { userId: req.user.uid, action: 'suggestion-accepted', extra: { aiSuggestions: list } });
+    await commit();
+    res.json({ record: created });
+  }));
+  app.post('/api/records/:id/suggestions/:idx/dismiss', requireEditor, wrap(async (req, res) => {
+    const rec = getRecord(req.params.id);
+    const idx = Number(req.params.idx);
+    if (!rec?.data.aiSuggestions?.[idx]) return res.status(404).json({ error: '추천 과제가 없습니다.' });
+    const list = rec.data.aiSuggestions.map((x, i) => (i === idx ? { ...x, dismissedAt: now() } : x));
+    updateRecord(rec.id, {}, { userId: req.user.uid, action: 'suggestion-dismissed', extra: { aiSuggestions: list } });
+    await commit();
+    res.json({ ok: true });
+  }));
+
   // 관리자 진단: 국가법령정보센터 OPEN API 응답 원문(OC는 *** 처리)과 OC 형식 특징만 확인 — OC 값·길이는 반환하지 않는다
   app.post('/api/collect/law-diag', requireAdmin, wrap(async (req, res) => {
     const oc = env('lawOc');

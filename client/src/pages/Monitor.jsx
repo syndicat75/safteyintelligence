@@ -125,6 +125,64 @@ function AddUrlModal({ onClose }) {
   );
 }
 
+// ───────── 기존 수집 자료 소급 분류·메뉴 반영 ─────────
+const RK = [['created', '신규 초안'], ['updated', '초안 갱신'], ['linked', '기존 자료 연결'], ['unchanged', '변경 없음'], ['stale', '원문 변경 표시'], ['skipped', '미반영'], ['queued', 'AI 대기열 등록'], ['failed', '실패']];
+function ReflectPanel({ onDone }) {
+  const store = useStore();
+  const [busy, setBusy] = useState(false);
+  const [prog, setProg] = useState(null);
+  const [hist, setHist] = useState(null);
+  const [open, setOpen] = useState(false);
+  const load = useCallback(async () => { try { setHist(await api.get('/api/collect/reflect-runs')); } catch { setHist({ runs: [], meta: {} }); } }, []);
+  useEffect(() => { load(); }, [load]);
+  async function run() {
+    if (!window.confirm('수집함의 모든 자료를 다시 분류해 02 메뉴(전체 정보·법령·고시·정책·공지·재해사례·기술지침·AI·위험성평가)에 "검토 전 초안"으로 반영합니다.\n이미 연결된 자료는 중복 생성하지 않고, 담당자가 수정·정식 등록한 자료는 덮어쓰지 않습니다. 진행할까요?')) return;
+    setBusy(true);
+    const sum = {}; let cursor = 0; let rounds = 0;
+    try {
+      do {
+        const r = await api.post('/api/collect/reflect-all', { cursor });
+        for (const [k] of RK) sum[k] = (sum[k] || 0) + (r[k] || 0);
+        sum.info = (sum.info || 0) + (r.info || 0); sum.incident = (sum.incident || 0) + (r.incident || 0);
+        setProg({ ...sum, done: !r.cursor });
+        cursor = r.cursor; rounds++;
+      } while (cursor && rounds < 20);
+      await store.sync(); await load(); onDone?.();
+      store.toast(`소급 반영 완료 — 정보 ${sum.info || 0}건·재해사례 ${sum.incident || 0}건 반영/연결`);
+    } catch (e) { store.toast(e.message, 'error'); }
+    setBusy(false);
+  }
+  const last = hist?.meta?.lastRun;
+  return (
+    <div className="card">
+      <div className="card-h"><h2>수집 자료 → 02 메뉴 자동 반영</h2>
+        <div className="row">
+          <button className="btn sm" onClick={() => setOpen(!open)}>{open ? '이력 닫기' : `실행 이력${hist?.runs?.length ? ` (${hist.runs.length})` : ''}`}</button>
+          {store.canEdit && <button className="btn sm primary" disabled={busy} onClick={run}>{busy ? <><Spinner /> 반영 중…</> : '기존 수집 자료 소급 반영'}</button>}
+        </div>
+      </div>
+      <div className="card-b small">
+        <div className="muted">새로 수집되거나 AI 분석이 끝난 자료는 자동으로 분류되어 해당 메뉴에 <b>“자동 반영(검토 전 초안)”</b>으로 표시됩니다. 원문·수집 상태·분석 이력은 이 수집함에 그대로 남고, 같은 자료는 여러 메뉴에 보이더라도 원본 레코드와 관리번호는 하나입니다. 담당자가 “검토 완료 — 정식 등록”을 눌러야 확정 자료가 됩니다.</div>
+        {prog && <div className="mt-8">{prog.done ? '완료' : <><Spinner /> 진행 중</>} — {RK.map(([k, l]) => `${l} ${prog[k] || 0}`).join(' · ')}</div>}
+        {!prog && last && <div className="mt-8">마지막 실행 {fmtDateTime(last.at)}{hist.meta.doneAt ? '' : ' (일부 진행 — 다음 정기 작업에서 이어서 처리)'} — {RK.map(([k, l]) => `${l} ${last[k] || 0}`).join(' · ')}</div>}
+        {open && (hist?.runs?.length ? (
+          <table className="tbl mt-8"><thead><tr><th>실행 시각</th><th>범위</th><th>결과</th><th>오류</th></tr></thead>
+            <tbody>{hist.runs.map((r) => <tr key={r.id}><td className="nowrap">{fmtDateTime(r.at)}{r.by ? '' : ' (정기)'}</td><td className="nowrap">{r.cursorFrom}→{r.cursorTo}{r.done ? '' : ' (계속)'}</td><td>{RK.filter(([k]) => r[k]).map(([k, l]) => `${l} ${r[k]}`).join(' · ') || '-'}</td><td>{r.errors?.length ? r.errors.map((e) => `#${e.id}: ${e.error}`).join(' / ') : '-'}</td></tr>)}</tbody></table>
+        ) : <div className="muted mt-8">실행 이력이 없습니다.</div>)}
+      </div>
+    </div>
+  );
+}
+
+function ReflectCell({ r }) {
+  const store = useStore();
+  const id = r.data.infoId || r.data.incidentId;
+  const t = id && store.get(id);
+  if (t && !t.deletedAt) return <Link className="btn xs" to={entityPath(t)} title={r.data.reflect?.state || ''}>{t.type === 'incident' ? '재해사례' : '정보'}{t.data.draftState === '자동 반영(검토 전 초안)' ? '(초안)' : ''}</Link>;
+  if (r.data.reflect?.state === '미반영') return <span className="small muted" title={r.data.reflect.reason || ''}>미반영</span>;
+  return null;
+}
+
 export function InboxPage() {
   const store = useStore();
   const { query } = useRoute();
@@ -160,7 +218,7 @@ export function InboxPage() {
 
   return (
     <div>
-      <PageHead crumb="02. 산업안전보건 정보 모니터링" title="자동 정보 수집함" desc="공식 RSS·Open API·공개 게시판에서 자동 수집한 자료입니다. 키워드로 1차 분류하고 AI가 분석 초안을 만들지만, 담당자 검토 전에는 확정 정보가 아닙니다. 정식 등록한 자료만 산업안전보건 정보로 관리됩니다.">
+      <PageHead crumb="02. 산업안전보건 정보 모니터링" title="자동 정보 수집함" desc="공식 RSS·Open API·공개 게시판에서 자동 수집한 자료입니다. 수집 즉시 분류되어 02 메뉴에 '검토 전 초안'으로 반영되고, AI 분석 초안이 함께 연결됩니다. 담당자가 검토 후 정식 등록해야 확정 정보가 됩니다.">
         {store.canEdit && <button className="btn primary" disabled={!!busy} onClick={runAll}>{busy === 'collect' ? <><Spinner /> 수집 중…</> : '지금 전체 수집'}</button>}
         {store.canEdit && st?.ai?.enabled && <button className="btn" disabled={!!busy} onClick={() => runAi(5)} title="대기 중인 자료를 중요도 순으로 최대 5건 분석">{busy === 'ai' ? <><Spinner /> 분석 중…</> : 'AI 분석 실행(5건)'}</button>}
         {store.canEdit && <button className="btn" onClick={() => setAddUrl(true)}>URL로 추가</button>}
@@ -168,6 +226,7 @@ export function InboxPage() {
         <Link className="btn" to="/sources">수집처 관리</Link>
       </PageHead>
       <StatusLine st={st} />
+      <ReflectPanel />
       <div className="card">
         <Tabs tabs={TABS.map((x) => ({ key: x.key, label: x.label, count: counts[x.key] }))} value={tab} onChange={(k) => { setSel(new Set()); setLimit(100); setQuery({ tab: k }); }} />
         <div className="toolbar">
@@ -211,7 +270,7 @@ export function InboxPage() {
                 <td className="nowrap" style={{ textAlign: 'right' }}>
                   {r.data.url && <a className="btn xs" href={r.data.url} target="_blank" rel="noopener noreferrer">원문</a>}{' '}
                   {store.canEdit && isPendingReview(r) && <><button className="btn xs" onClick={() => bulk('review', null, [r.id])}>검토 완료</button> <button className="btn xs" onClick={() => bulk('exclude', null, [r.id])}>제외</button></>}
-                  {r.data.infoId && <Link className="btn xs" to={`/info/${r.data.infoId}`}>등록 정보</Link>}
+                  <ReflectCell r={r} />
                 </td>
               </tr>))}</tbody>
           </table>

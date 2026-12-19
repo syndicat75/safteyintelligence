@@ -9,6 +9,7 @@ import { lawAdapter } from './laws.js';
 import { classify, guessCategory } from './keywords.js';
 import { parseConfig } from './net.js';
 import { aiStatus } from '../ai.js';
+import { reflectInbox } from './reflect.js';
 
 export const LAW_METHOD = '공식 Open API(국가법령정보센터)';
 export const adapterFor = (method) => (method === LAW_METHOD ? lawAdapter : ADAPTERS[method]);
@@ -103,9 +104,11 @@ export async function saveItems(src, items, { onNew, onChanged } = {}) {
     const externalId = String(it.externalId || it.url || it.title).slice(0, 500);
     const hash = sha1(`${src.id}|${externalId}`);
     const contentHash = contentHashOf(it);
-    const prev = idx.byHash.get(hash) || idx.byExt.get(`${src.id}|${externalId}`) || (it.url ? idx.byUrl.get(normUrl(it.url)) : null);
+    // sharedUrl: 여러 자료가 같은 주소를 쓰는 경우(예: 법령 본문 페이지) — 주소로 같은 자료를 판단하지 않는다
+    const byUrl = it.url && !it.sharedUrl;
+    const prev = idx.byHash.get(hash) || idx.byExt.get(`${src.id}|${externalId}`) || (byUrl ? idx.byUrl.get(normUrl(it.url)) : null);
     if (!prev) {
-      if (it.url && idx.infoUrls.has(normUrl(it.url))) { skipped++; continue; } // 이미 정식 등록된 원문
+      if (byUrl && idx.infoUrls.has(normUrl(it.url))) { skipped++; continue; } // 이미 정식 등록된 원문
       const c = classify({ title: it.title, body: it.body }, settings, src.data.keywords || []);
       const category = it.category || guessCategory(it, cfg.category);
       const rec = await createRecord('inbox', {
@@ -116,8 +119,10 @@ export async function saveItems(src, items, { onNew, onChanged } = {}) {
         relevance: c.relevance, status: '검토 대기', aiStatus: aiOn && c.relevance !== '낮음' && !it.extra?.imageOnly && !it.extra?.titleOnly ? '대기' : '미대상', important: c.important, changed: false,
       }, { extra: { hash, sig: contentHash, contentHash, externalId, score: c.score, firstSeenAt: now(), changeCount: 0, ...(it.extra || {}) } });
       await saveBody(rec.id, it.body);
-      idx.byHash.set(hash, rec); if (it.url) idx.byUrl.set(normUrl(it.url), rec);
+      idx.byHash.set(hash, rec); if (byUrl) idx.byUrl.set(normUrl(it.url), rec);
       added++;
+      // 수집 즉시 정보 유형을 분류해 모니터링 메뉴에 초안으로 반영(실패해도 수집 결과는 유지)
+      try { await reflectInbox(rec); } catch (e) { console.error('reflect', rec.id, e.message); }
       if (onNew) await onNew(rec, c);
       continue;
     }
@@ -134,6 +139,7 @@ export async function saveItems(src, items, { onNew, onChanged } = {}) {
     const upd = updateRecord(prev.id, patch, { action: 'source-changed', extra: { sig: contentHash, contentHash, changeCount: (prev.data.changeCount || 0) + 1, lastChangedAt: now() } });
     await saveBody(prev.id, it.body);
     changed++;
+    try { await reflectInbox(upd, { sourceChanged: true }); } catch (e) { console.error('reflect', upd.id, e.message); }
     if (onChanged) await onChanged(upd);
   }
   return { added, changed, skipped };

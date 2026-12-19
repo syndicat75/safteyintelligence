@@ -105,6 +105,95 @@ function SourcePanel({ rec }) {
   );
 }
 
+const AUTO_DRAFT = '자동 반영(검토 전 초안)';
+const SUG_LABEL = { task: '후속조치 업무', content: '콘텐츠 제작 과제', ra: '위험성평가 반영 검토', event: '캘린더 일정' };
+
+// 자동 반영 초안 안내 + 담당자 확인(정식 등록) + 원문 변경 재확인
+function DraftPanel({ rec }) {
+  const store = useStore();
+  const draft = rec.data.draftState === AUTO_DRAFT;
+  if (!draft && !rec.data.sourceStale) return null;
+  async function confirm() {
+    try { const r = await api.post(`/api/records/${rec.id}/confirm-draft`, {}); store.patchRecord(r.record); await store.sync(); store.toast('정식 등록(담당자 확인)으로 변경했습니다.'); } catch (e) { store.toast(e.message, 'error'); }
+  }
+  async function clearStale() {
+    try { const r = await api.patch(`/api/records/${rec.id}`, { data: { sourceStale: false } }); store.patchRecord(r.record); store.toast('재확인 완료로 표시했습니다.'); } catch (e) { store.toast(e.message, 'error'); }
+  }
+  return (
+    <>
+      {draft && <div className="notice warn mb-16 row" style={{ gap: 12 }}>
+        <div className="grow"><b>자동 반영(검토 전 초안)</b> — 자동 수집 자료를 분류해 이 메뉴에 반영한 초안입니다. AI 요약·분석과 재해사례 항목은 원문과 대조해 확인한 후 정식 등록하세요. "미확인"은 원문에 해당 내용이 없다는 뜻입니다.{rec.data.autoFrom ? <> 수집 원본: <Link to={`/inbox/${rec.data.autoFrom}`}>자동 정보 수집함 자료</Link></> : null}</div>
+        {store.canEdit && <button className="btn sm primary" onClick={confirm}>검토 완료 — 정식 등록</button>}
+      </div>}
+      {rec.data.sourceStale && <div className="notice danger mb-16 row" style={{ gap: 12 }}>
+        <div className="grow"><b>원문 변경 — 재확인 필요</b> — 이 자료를 등록·수정한 뒤 원문이 바뀌었습니다. 담당자가 수정한 내용은 덮어쓰지 않았습니다.{rec.data.autoFrom ? <> 변경 내용: <Link to={`/inbox/${rec.data.autoFrom}?tab=history`}>수집 자료 변경이력</Link></> : null}</div>
+        {store.canEdit && <button className="btn sm" onClick={clearStale}>재확인 완료</button>}
+      </div>}
+    </>
+  );
+}
+
+// AI 추천 과제: 담당자가 확정해야 실제 업무·콘텐츠·위험성평가 자료로 등록된다
+function SuggestionsPanel({ rec }) {
+  const store = useStore();
+  const list = (rec.data.aiSuggestions || []).map((x, i) => ({ ...x, i })).filter((x) => !x.dismissedAt);
+  if (!list.length) return null;
+  async function accept(x) {
+    try { const r = await api.post(`/api/records/${rec.id}/suggestions/${x.i}/accept`, {}); await store.sync(); store.toast(`${SUG_LABEL[x.kind] || '과제'}로 확정 등록했습니다: ${r.record.code}`); } catch (e) { store.toast(e.message, 'error'); }
+  }
+  async function dismiss(x) {
+    try { await api.post(`/api/records/${rec.id}/suggestions/${x.i}/dismiss`, {}); await store.sync([rec.id]); } catch (e) { store.toast(e.message, 'error'); }
+  }
+  return (
+    <div className="card mb-16">
+      <div className="card-h"><h2>AI 추천 과제 <span className="small muted">(담당자 확인 후 확정 — 확정 전에는 업무·콘텐츠 목록에 등록되지 않음)</span></h2></div>
+      <div className="card-b tight"><table className="tbl compact"><tbody>{list.map((x) => {
+        const done = x.acceptedId ? store.get(x.acceptedId) : null;
+        return <tr key={x.i}><td className="nowrap"><Badge cls="indigo">AI 추천</Badge> <span className="badge outline">{SUG_LABEL[x.kind] || x.kind}</span></td><td>{x.title}{x.taskType ? <span className="small muted"> · {x.taskType}</span> : ''}{x.reason ? <div className="small muted">{x.reason}</div> : null}</td>
+          <td className="nowrap">{done ? <Link to={`/${ENTITIES[done.type].path}/${done.id}`}>확정됨 {done.code}</Link> : store.canEdit && <><button className="btn xs primary" onClick={() => accept(x)}>확정</button> <button className="btn xs ghost" onClick={() => dismiss(x)}>제외</button></>}</td></tr>;
+      })}</tbody></table></div>
+    </div>
+  );
+}
+
+function LawChangeAiBar({ rec }) {
+  const store = useStore();
+  const [busy, setBusy] = useState(false);
+  async function run() {
+    setBusy(true);
+    try { const r = await api.post(`/api/law-changes/${rec.id}/analyze`, {}); store.patchRecord(r.record); await store.sync([rec.id]); store.toast('AI 법령 개정 분석 초안을 반영했습니다(검토 전).'); } catch (e) { store.toast(e.message, 'error'); }
+    setBusy(false);
+  }
+  const cs = rec.data.compareState;
+  return (
+    <div className="card card-b mb-16 row" style={{ gap: 10, flexWrap: 'wrap' }}>
+      <b>조문 비교</b>{cs ? <Badge cls={cs === '비교 완료' ? 'green' : 'orange'}>{cs}</Badge> : <span className="small muted">수동 등록</span>}
+      <b>AI 분석</b><Badge cls={rec.data.aiStatus === '완료' ? 'green' : rec.data.aiStatus === '실패' ? 'red' : 'gray'}>{rec.data.aiStatus === '완료' ? `완료(검토 전 초안)${rec.data.lawAi?.at ? ` ${fmtDate(rec.data.lawAi.at)}` : ''}` : rec.data.aiStatus || '미대상'}</Badge>
+      {rec.data.aiError && rec.data.aiStatus !== '완료' && <span className="small muted">최근 오류: {rec.data.aiError}</span>}
+      <div className="grow" />
+      {store.canEdit && <button className="btn sm" disabled={busy} onClick={run}>{busy ? '분석 중…' : rec.data.aiStatus === '완료' ? 'AI 분석 다시 실행' : 'AI 분석 실행'}</button>}
+    </div>
+  );
+}
+
+function InboxReflect({ rec }) {
+  const store = useStore();
+  const r = rec.data.reflect;
+  const target = rec.data.incidentId ? store.get(rec.data.incidentId) : rec.data.infoId ? store.get(rec.data.infoId) : null;
+  async function reflect() {
+    try { const x = await api.post(`/api/inbox/${rec.id}/reflect`, {}); await store.sync(); store.toast(x.action === 'skipped' ? `반영하지 않음: ${x.reason}` : '메뉴 반영을 갱신했습니다.'); } catch (e) { store.toast(e.message, 'error'); }
+  }
+  return (
+    <div className="card card-b mb-16 row" style={{ gap: 10, flexWrap: 'wrap' }}>
+      <b>메뉴 반영</b>
+      {target ? <><Badge cls={target.data.draftState === AUTO_DRAFT ? 'orange' : 'green'}>{target.data.draftState === AUTO_DRAFT ? '초안 반영' : '정식 등록'}</Badge><Link to={`/${ENTITIES[target.type].path}/${target.id}`}>{target.code} {titleOf(target)}</Link>{(target.data.infoTypes || (target.type === 'incident' ? ['중대재해 및 산업재해 사례'] : [])).map((t) => <span key={t} className="badge outline">{t}</span>)}{r?.state === '기존 자료 연결' && <span className="small muted">(기존 등록 자료에 연결)</span>}</>
+        : <span className="small muted">{r?.state === '미반영' ? `미반영 — ${r.reason}` : '아직 반영되지 않음'}</span>}
+      <div className="grow" />
+      {store.canEdit && <button className="btn xs" onClick={reflect}>다시 분류·반영</button>}
+    </div>
+  );
+}
+
 function CertPanel({ rec }) {
   const store = useStore();
   const chk = rec.data.checklistId ? store.get(rec.data.checklistId) : null;
@@ -212,7 +301,7 @@ export default function RecordDetail({ id }) {
     try { const r = await api.post(`/api/records/${rec.id}/duplicate`, { fromTemplate: true }); await store.sync(); store.toast('템플릿으로 새 체크리스트를 만들었습니다.'); navigate(`/checklists/${r.record.id}`); } catch (e) { store.toast(e.message, 'error'); }
   }
   async function acceptInbox() {
-    try { const r = await api.post(`/api/inbox/${rec.id}/accept`, {}); await store.sync(); store.toast('정식 정보로 등록되었습니다. 내용을 검토·보완하세요.'); navigate(`/info/${r.record.id}`); } catch (e) { store.toast(e.message, 'error'); }
+    try { const r = await api.post(`/api/inbox/${rec.id}/accept`, {}); await store.sync(); store.toast('정식 등록(담당자 확인)으로 처리했습니다.'); navigate(`/${ENTITIES[r.record.type].path}/${r.record.id}`); } catch (e) { store.toast(e.message, 'error'); }
   }
   const newTask = () => store.openForm({ type: 'task', links: [rec.id], defaults: { title: `[후속조치] ${titleOf(rec)}`.slice(0, 200), priority: rec.data.priority || '일반', industries: rec.data.industries || [], relatedLaw: rec.type === 'law_change' ? `${store.get(rec.data.lawId)?.data.name || ''} ${rec.data.articles || ''}`.trim() : rec.type === 'law' ? rec.data.name : '', taskType: rec.type === 'law_change' ? '법령 적용 검토' : rec.type === 'cert' ? '재인정심사 준비' : rec.type === 'incident' ? '현장 적용 검토' : '추가 정보 조사', status: '미착수', startAt: kstToday(), memo: `근거: ${rec.code} ${titleOf(rec)}` } });
   const newContent = () => store.openForm({ type: 'content', links: [rec.id], defaults: { title: titleOf(rec).replace(/^\[DEMO\]\s*/, ''), industries: rec.data.industries || [], status: '주제 발굴', priority: rec.data.priority || '일반', laws: rec.type === 'law_change' ? rec.data.articles || '' : rec.data.laws || '', purpose: rec.type === 'incident' ? `유사 재해 예방: ${rec.data.accidentType || ''}` : rec.type === 'law_change' ? '법령 변경사항 안내·교육' : '' } });
@@ -232,6 +321,8 @@ export default function RecordDetail({ id }) {
             {overdue && <Badge cls="red">기한 초과</Badge>}
             {rec.data.isTemplate && <Badge cls="indigo">템플릿</Badge>}
             {rec.data.changed && <Badge cls="orange">원문 변경 감지</Badge>}
+            {rec.data.draftState === AUTO_DRAFT && <Badge cls="orange">자동 반영(검토 전 초안)</Badge>}
+            {rec.data.sourceStale && <Badge cls="red">원문 변경 — 재확인 필요</Badge>}
             <span className="small muted">등록 {fmtDateTime(rec.createdAt)} {store.userName(rec.createdBy)} · 수정 {fmtDateTime(rec.updatedAt)} {store.userName(rec.updatedBy)}</span>
           </div>
         </div>
@@ -239,7 +330,7 @@ export default function RecordDetail({ id }) {
           {ent.fields.some((f) => f.key === 'favorite') && <Star on={rec.data.favorite} onClick={() => patch({ favorite: !rec.data.favorite }, rec.data.favorite ? '즐겨찾기 해제' : '즐겨찾기에 추가했습니다.')} />}
           {rec.data.url && <a className="btn" href={rec.data.url} target="_blank" rel="noopener noreferrer">원문 바로가기 ↗</a>}
           {store.canEdit && <>
-            {rec.type === 'inbox' && rec.data.status !== '정식 등록' && <><button className="btn primary" onClick={acceptInbox}>검토 후 정식 등록</button><button className="btn" onClick={() => patch({ status: '제외' }, '제외 처리했습니다.')}>제외</button></>}
+            {rec.type === 'inbox' && rec.data.status !== '정식 등록' && <><button className="btn primary" onClick={acceptInbox}>{rec.data.infoId || rec.data.incidentId ? '검토 완료 — 정식 등록' : '검토 후 정식 등록'}</button><button className="btn" onClick={() => patch({ status: '제외' }, '제외 처리했습니다.')}>제외</button></>}
             {rec.type === 'checklist' && rec.data.isTemplate && <button className="btn primary" onClick={fromTemplate}>이 템플릿으로 새 체크리스트</button>}
             {ent.fields.some((f) => f.key === 'memo') && <button className="btn" onClick={() => setModal('memo')}>메모 추가</button>}
             {rec.type !== 'ai' && <button className="btn" onClick={() => store.openForm({ type: rec.type, record: rec })}>수정</button>}
@@ -266,6 +357,10 @@ export default function RecordDetail({ id }) {
         </div>
       )}
 
+      <DraftPanel rec={rec} />
+      {rec.type === 'inbox' && <InboxReflect rec={rec} />}
+      {rec.type === 'law_change' && <LawChangeAiBar rec={rec} />}
+      <SuggestionsPanel rec={rec} />
       {rec.type === 'cert' && <CertPanel rec={rec} />}
       {rec.type === 'source' && <SourcePanel rec={rec} />}
       {rec.type === 'task' && (

@@ -13,11 +13,46 @@ export function InfoPage() {
   const inbox = store.list('inbox').filter((r) => r.data.status === '검토 대기').length;
   return (
     <div>
-      <PageHead crumb="02. 산업안전보건 정보 모니터링" title={t || '전체 정보'} desc="수동 등록, URL 등록(원문 메타정보 자동 입력), 파일 첨부, 엑셀 일괄 등록을 지원합니다.">
+      <PageHead crumb="02. 산업안전보건 정보 모니터링" title={t === '위험성평가' ? '위험성평가 관련 정보' : t || '전체 정보'} desc="자동 수집 자료는 정보 유형별로 자동 분류되어 '자동 반영(검토 전 초안)'으로 표시되며, 하나의 자료가 관련된 여러 메뉴에 함께 나타납니다. 담당자가 확인하면 '정식 등록'으로 바뀝니다. 수동 등록·URL 등록·엑셀 일괄 등록도 지원합니다.">
         <Link className="btn" to="/inbox">수집 임시보관함 {inbox > 0 && <Badge cls="orange">{inbox}</Badge>}</Link>
         <Link className="btn" to="/incidents">재해사례 DB</Link>
       </PageHead>
-      <RecordList type="info" newDefaults={t ? { infoTypes: [t] } : undefined} columns={['title', 'priority', 'infoTypes', 'industries', 'sourceOrg', 'reviewStatus', 'applicability', 'postedAt']} />
+      <DraftStrip type="info" filter={(r) => !t || (r.data.infoTypes || []).includes(t)} />
+      <RecordList type="info" newDefaults={t ? { infoTypes: [t] } : undefined} columns={['title', 'draftState', 'priority', 'infoTypes', 'industries', 'sourceOrg', 'reviewStatus', 'postedAt']} />
+      {(!t || t === '위험성평가') && <RelatedIncidents ra={t === '위험성평가'} />}
+    </div>
+  );
+}
+
+// 자동 반영 초안·정식 등록 건수 요약
+function DraftStrip({ type, filter = () => true }) {
+  const store = useStore();
+  const rows = store.list(type).filter(filter);
+  const draft = rows.filter((r) => r.data.draftState === '자동 반영(검토 전 초안)').length;
+  const stale = rows.filter((r) => r.data.sourceStale).length;
+  return (
+    <div className="card card-b mb-16 stat-strip">
+      <span>전체<b>{rows.length}</b></span>
+      <span>자동 반영(검토 전 초안)<b>{draft}</b></span>
+      <span>정식 등록(담당자 확인)<b>{rows.length - draft}</b></span>
+      {stale > 0 && <span>원문 변경 — 재확인 필요<b>{stale}</b></span>}
+      <span className="small muted" style={{ alignSelf: 'center' }}>목록의 '등록 구분' 필터로 초안만 골라 검토할 수 있습니다.</span>
+    </div>
+  );
+}
+
+// 재해사례는 재해사례 DB(incident)에 1건만 저장하고, 전체 정보·위험성평가 관련 정보 화면에서 함께 조회
+function RelatedIncidents({ ra }) {
+  const store = useStore();
+  const rows = store.list('incident').filter((r) => !ra || ['반영 필요', '검토 필요'].includes(r.data.raReview) || r.data.raNeeded)
+    .sort((a, b) => String(b.data.disclosedAt || b.data.occurredAt || b.createdAt).localeCompare(String(a.data.disclosedAt || a.data.occurredAt || a.createdAt))).slice(0, 15);
+  if (!rows.length) return null;
+  return (
+    <div className="card mt-16">
+      <div className="card-h"><h2>{ra ? '위험성평가 반영 검토가 필요한 재해사례' : '중대재해 및 산업재해 사례'} <span className="small muted">(재해사례 DB의 같은 자료 — 중복 등록 없음)</span></h2><Link className="btn sm" to="/incidents">재해사례 전체 보기</Link></div>
+      <div className="card-b tight"><table className="tbl compact"><thead><tr><th>사고명</th><th>등록 구분</th><th>재해 유형</th><th>발생일</th><th>공개일</th><th>위험성평가 반영 검토</th></tr></thead><tbody>
+        {rows.map((r) => <tr key={r.id}><td><Link to={`/incidents/${r.id}`}>{r.data.title}</Link></td><td><Badge cls={r.data.draftState === '자동 반영(검토 전 초안)' ? 'orange' : 'green'}>{r.data.draftState === '자동 반영(검토 전 초안)' ? '초안' : '정식'}</Badge></td><td>{r.data.accidentType || '-'}</td><td>{fmtDate(r.data.occurredAt) || '미확인'}</td><td>{fmtDate(r.data.disclosedAt) || '-'}</td><td>{r.data.raReview || '-'}</td></tr>)}
+      </tbody></table></div>
     </div>
   );
 }
@@ -25,8 +60,9 @@ export function InfoPage() {
 export function IncidentsPage() {
   return (
     <div>
-      <PageHead crumb="02. 산업안전보건 정보 모니터링" title="중대재해 및 산업재해 사례" desc="업종·공정·설비·재해 유형별로 유사 사고사례를 검색할 수 있습니다. 원인이 공식 확정되지 않은 사례는 '추정' 또는 '조사 중'으로 표시합니다." />
-      <RecordList type="incident" columns={['title', 'accidentType', 'industries', 'occurredAt', 'causeStatus']} defaultSort="occurredAt" />
+      <PageHead crumb="02. 산업안전보건 정보 모니터링" title="중대재해 및 산업재해 사례" desc="자동 수집된 재해 자료는 발생일·업종·공정·설비·재해 유형·원인·예방대책 등으로 자동 구조화되어 초안으로 등록됩니다. 원문에 없는 항목은 추정하지 않고 '미확인'으로 표시하며, 원인이 공식 확정되지 않은 사례는 '추정'·'조사 중'·'미확인'으로 표시합니다." />
+      <DraftStrip type="incident" />
+      <RecordList type="incident" columns={['title', 'draftState', 'accidentType', 'industries', 'occurredAt', 'disclosedAt', 'causeStatus', 'raReview']} defaultSort="occurredAt" />
     </div>
   );
 }
@@ -57,10 +93,30 @@ export function LawsPage() {
   const store = useStore();
   return (
     <div>
-      <PageHead crumb="05. 법령·제도 변경사항 분석" title="법령·지침 마스터" desc="법령·고시·지침별로 개정 이력을 버전별로 축적합니다. 각 법령 상세의 '버전 이력' 탭에서 과거 개정사항을 확인하세요." />
+      <PageHead crumb="05. 법령·제도 변경사항 분석" title="법령·지침 마스터" desc="법령·고시·지침별로 개정 이력을 버전별로 축적합니다. 자동 추적 대상은 국가법령정보센터 Open API로 최근 1년 제·개정 이력을 소급 수집하고 직전 버전과 조문을 비교합니다. 직전 버전을 확보하지 못하면 '비교 불가'로 표시합니다.">
+        {store.canEdit && <LawBackfillButton />}
+      </PageHead>
       <RecordList type="law" columns={['name', 'kind', 'ministry']} cardExtra={(r) => <span className="small muted">개정 이력 {store.list('law_change').filter((c) => c.data.lawId === r.id).length}건</span>} />
     </div>
   );
+}
+
+function LawBackfillButton() {
+  const store = useStore();
+  const [busy, setBusy] = useState(false);
+  async function run() {
+    if (!(await store.confirm('자동 추적 대상 법령의 최근 1년 제·개정 이력을 국가법령정보센터에서 소급 수집합니다.\n이미 수집한 버전은 건너뜁니다. 계속할까요?', { ok: '소급 수집' }))) return;
+    setBusy(true);
+    try {
+      const r = await api.post('/api/laws/backfill', {});
+      await store.sync();
+      const err = r.results.find((x) => x.error);
+      const made = r.results.reduce((a, x) => a + (x.created || 0), 0);
+      store.toast(err ? `소급 수집 실패: ${err.name} — ${err.error}` : `소급 수집 완료: 법령 ${r.results.length}건 확인, 변경사항 ${made}건 등록${r.pending.length ? ` · 남은 ${r.pending.length}건은 다시 실행하세요` : ''}`, err ? 'error' : 'ok');
+    } catch (e) { store.toast(e.message, 'error'); }
+    setBusy(false);
+  }
+  return <button className="btn primary" disabled={busy} onClick={run}>{busy ? '소급 수집 중…' : '최근 1년 제·개정 이력 소급 수집'}</button>;
 }
 
 export function TasksPage() {

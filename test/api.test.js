@@ -16,7 +16,75 @@ const FEED_PORT = PORT + 100;
 let feedXml = '';
 let koshaNews = []; const newsCalls = [];
 let portalPosts = []; const portalCalls = []; let watchText = '';
+
+// ───── 국가법령정보센터 DRF 모의 응답(목록·본문, 법령/행정규칙) ─────
+const ymd = (days) => new Date(Date.now() + 9 * 3600000 + days * 86400000).toISOString().slice(0, 10);
+const compact = (d) => d.replace(/-/g, '');
+const LAWV = [ // 산업안전보건법 버전: 1001(1년 이전) → 1002(본문 조회 실패) → 1003(현행) → 1004(시행 예정)
+  { mst: '1001', pub: ymd(-500), eff: ymd(-480), no: '19001', kind: '일부개정', cur: false },
+  { mst: '1002', pub: ymd(-200), eff: ymd(-150), no: '19500', kind: '일부개정', cur: false },
+  { mst: '1003', pub: ymd(-60), eff: ymd(-30), no: '20100', kind: '일부개정', cur: true },
+  { mst: '1004', pub: ymd(-5), eff: ymd(180), no: '20400', kind: '일부개정', cur: false, upcoming: true },
+];
+const lawCalls = [];
+const art = (no, title, text, ga = '') => ({ 조문번호: no, 조문가지번호: ga, 조문여부: '조문', 조문제목: title, 조문내용: `제${no}조${ga ? `의${ga}` : ''}(${title}) ${text}` });
+const LAWDOC = {
+  1002: { arts: [art('1', '목적', '이 법은 산업 안전 및 보건에 관한 기준을 확립한다.'), art('36', '위험성평가의 실시', '사업주는 위험성평가를 실시하여야 한다.')], add: [{ 부칙공포일자: compact(ymd(-200)), 부칙공포번호: '19500', 부칙내용: [['제1조(시행일) 이 법은 공포 후 50일이 경과한 날부터 시행한다.']] }], annex: [{ 별표구분: '별표', 별표번호: '0001', 별표가지번호: '00', 별표제목: '유해·위험 기계', 별표내용: [['1. 컨베이어']] }] },
+  1003: { arts: [art('1', '목적', '이 법은 산업 안전 및 보건에 관한 기준을 확립한다.'), art('36', '위험성평가의 실시', '사업주는 위험성평가를 실시하고 그 결과를 근로자에게 알려야 한다.'), art('36', '위험성평가 결과의 기록', '사업주는 위험성평가 결과를 3년간 보존하여야 한다.', '2')],
+    add: [{ 부칙공포일자: compact(ymd(-200)), 부칙공포번호: '19500', 부칙내용: [['제1조(시행일) 이 법은 공포 후 50일이 경과한 날부터 시행한다.']] }, { 부칙공포일자: compact(ymd(-60)), 부칙공포번호: '20100', 부칙내용: [['제1조(시행일) 이 법은 공포 후 30일이 경과한 날부터 시행한다.', '제2조(경과조치) 이 법 시행 전에 실시한 위험성평가는 종전의 규정에 따른다.']] }],
+    annex: [{ 별표구분: '별표', 별표번호: '0001', 별표가지번호: '00', 별표제목: '유해·위험 기계', 별표내용: [['1. 컨베이어', '2. 믹서트럭']] }, { 별표구분: '서식', 별표번호: '0003', 별표가지번호: '00', 별표제목: '위험성평가 결과 기록부', 별표내용: [] }], reason: '위험성평가 결과를 근로자와 공유하도록 하려는 것임' },
+  1004: { arts: [art('1', '목적', '이 법은 산업 안전 및 보건에 관한 기준을 확립하여 노무를 제공하는 사람의 안전을 유지한다.'), art('36', '위험성평가의 실시', '사업주는 위험성평가를 실시하고 그 결과를 근로자에게 알려야 한다.'), art('36', '위험성평가 결과의 기록', '사업주는 위험성평가 결과를 3년간 보존하여야 한다.', '2')],
+    add: [{ 부칙공포일자: compact(ymd(-5)), 부칙공포번호: '20400', 부칙내용: [['이 법은 공포 후 6개월이 경과한 날부터 시행한다.']] }], annex: [], reason: '' },
+};
+const lawRow = (v) => ({ 법령ID: '001766', 법령일련번호: v.mst, 법령명한글: '산업안전보건법', 공포일자: compact(v.pub), 공포번호: v.no, 시행일자: compact(v.eff), 제개정구분명: v.kind, 소관부처명: '고용노동부', 법령구분명: '법률', 현행연혁코드: v.cur ? '현행' : v.upcoming ? '시행예정' : '연혁' });
+function drfMock(req, res) {
+  const q = new URL(req.url, 'http://x').searchParams;
+  lawCalls.push(`${req.url.split('?')[0]}?target=${q.get('target')}&nw=${q.get('nw') || ''}&MST=${q.get('MST') || q.get('ID') || ''}`);
+  res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+  if (q.get('OC') !== 'test-oc' || q.get('type') !== 'JSON') return res.end(JSON.stringify({ result: '사용자 정보 검증에 실패하였습니다.', msg: 'OC 확인' }));
+  const t = q.get('target'); const name = q.get('query');
+  if (req.url.startsWith('/drf/lawSearch.do')) {
+    if (t === 'law') return res.end(JSON.stringify({ LawSearch: { law: name === '산업안전보건법' ? [lawRow(LAWV[2]), { ...lawRow(LAWV[2]), 법령명한글: '산업안전보건법 시행령', 법령일련번호: '5000' }] : [] } }));
+    if (t === 'eflaw') {
+      if (name !== '산업안전보건법') return res.end(JSON.stringify({ LawSearch: { law: [] } }));
+      const list = q.get('nw') === '2' ? LAWV.filter((v) => v.upcoming) : LAWV.filter((v) => !v.upcoming);
+      return res.end(JSON.stringify({ LawSearch: { law: list.map(lawRow).reverse() } }));
+    }
+    if (t === 'admrul') {
+      if (name !== '사업장 위험성평가에 관한 지침' || q.get('nw') === '2') return res.end(JSON.stringify({ AdmRulSearch: { admrul: [] } }));
+      return res.end(JSON.stringify({ AdmRulSearch: { admrul: { 행정규칙ID: '2100000', 행정규칙일련번호: '2001', 행정규칙명: '사업장 위험성평가에 관한 지침', 발령일자: compact(ymd(-100)), 발령번호: '2026-10', 시행일자: compact(ymd(-100)), 제개정구분명: '일부개정', 소관부처명: '고용노동부', 행정규칙종류: '고시', 현행연혁구분: '현행' } } }));
+    }
+  }
+  if (req.url.startsWith('/drf/lawService.do')) {
+    if (t === 'admrul') return res.end(JSON.stringify({ AdmRulService: { 조문내용: ['제1조(목적) 이 고시는 위험성평가 방법을 정한다.', '제5조(실시 주체) 사업주는 위험성평가를 실시한다.'], 부칙: { 부칙내용: ['이 고시는 발령한 날부터 시행한다.'] } } }));
+    const doc = LAWDOC[q.get('MST')];
+    if (!doc) { res.statusCode = 500; return res.end('{"error":"temporary"}'); }
+    return res.end(JSON.stringify({ 법령: { 조문: { 조문단위: doc.arts }, 부칙: { 부칙단위: doc.add }, 별표: { 별표단위: doc.annex }, 제개정이유: { 제개정이유내용: [[doc.reason || '']] } } }));
+  }
+  res.end('{}');
+}
+// Gemini 모의 응답: 법령 분석 요청에는 법령 분석 JSON(원문에 없는 조문 근거·시행일 포함 — 서버가 걸러내는지 확인), 그 외에는 수집 자료 분석 JSON
+const gemCalls = [];
+function gemMock(req, res, body) {
+  res.writeHead(200, { 'Content-Type': 'application/json' });
+  if (req.url.startsWith('/gem/models?')) return res.end(JSON.stringify({ models: [{ name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] }] }));
+  const j = JSON.parse(body || '{}');
+  const sys = j.systemInstruction?.parts?.[0]?.text || '';
+  const law = sys.includes('법령 개정 분석');
+  gemCalls.push(law ? 'law' : 'inbox');
+  const out = law ? {
+    keyChanges: '위험성평가 결과를 근로자에게 알리는 의무가 추가됨', purpose: '근로자 참여 강화',
+    articleCompare: [{ article: '제36조(위험성평가의 실시)', before: '실시 의무', after: '실시 및 결과 공유 의무', change: '결과 공유 추가' }],
+    obligations: [{ text: '위험성평가 결과를 근로자에게 알려야 함', basis: '제36조' }, { text: '원문에 없는 의무', basis: '제99조' }],
+    recommendations: ['결과 게시 방법 표준화'], transition: '시행 전 실시분은 종전 규정', industryImpact: { 레미콘: '믹서트럭 작업 결과 공유', 석산: '발파 작업 결과 공유', 아스콘: '확인 필요' },
+    raImpact: '위험성평가 절차서의 결과 공유 절차 보완', certImpact: '재인정심사 시 공유 기록 확인 예상', ruleChange: '위험성평가 규정 개정', formChange: '결과 기록부 서식 검토', eduNeed: '관리감독자 교육',
+    actions: ['절차서 개정'], followups: [{ title: '위험성평가 절차서 결과 공유 조항 개정', type: '사내 기준 개정', priority: '중요' }], contentTopics: [{ topic: '위험성평가 결과 공유 TBM', type: 'TBM' }], raNeed: '필요', effectiveAt: '2099-01-01', lawStatus: '시행 중',
+  } : { summary: '자료 요약', importance: '일반', safetyRelevance: '보통', categories: [], industries: [] };
+  return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
+}
 const feedServer = http.createServer((req, res) => {
+  if (req.url.startsWith('/drf/')) return drfMock(req, res);
+  if (req.url.startsWith('/gem/')) { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => gemMock(req, res, b)); return; }
   if (req.url === '/feed.xml') { res.writeHead(200, { 'Content-Type': 'application/rss+xml; charset=utf-8' }); return res.end(feedXml); }
   if (req.url === '/page.html') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end('<html><head><title>석산 발파작업 안전수칙 안내</title><meta name="description" content="발파 작업 전 대피 확인"></head><body><p>발파 작업 시 경계원 배치</p></body></html>'); }
   if (req.url.startsWith('/kosha-err')) { res.writeHead(200, { 'Content-Type': 'application/xml' }); return res.end('<OpenAPI_ServiceResponse><cmmMsgHeader><errMsg>SERVICE ERROR</errMsg><returnAuthMsg>SERVICE_KEY_IS_NOT_REGISTERED_ERROR</returnAuthMsg><returnReasonCode>30</returnReasonCode></cmmMsgHeader></OpenAPI_ServiceResponse>'); }
@@ -613,4 +681,185 @@ test('웹페이지 변경 감지: 첫 수집은 기준본, 본문이 바뀌면 �
   const r4 = await call('POST', `/api/sources/${c2.body.record.id}/collect`, {});
   assert.equal(r4.body.ok, false);
   assert.match(r4.body.error, /구조 변경 의심/);
+});
+
+const boot = async () => (await call('GET', '/api/bootstrap')).body.records;
+const AUTO = '자동 반영(검토 전 초안)';
+
+test('수집 자료 자동 분류·메뉴 반영: 초안 표시, 재해사례 구조화(미확인), 중복 없음, 소급 반영, 기존 자료 연결, 정식 등록', async () => {
+  let recs = await boot();
+  // 앞선 테스트에서 수집된 재해사례(공공데이터 파일 API) → 재해사례 메뉴 초안
+  const inbInc = recs.find((r) => r.type === 'inbox' && r.data.title === '레미콘 믹서트럭 세척 중 끼임');
+  assert.ok(inbInc.data.incidentId, JSON.stringify(inbInc.data.reflect));
+  const inc = recs.find((r) => r.id === inbInc.data.incidentId);
+  assert.equal(inc.type, 'incident');
+  assert.equal(inc.data.draftState, AUTO);
+  assert.equal(inc.data.autoFrom, inbInc.id);
+  assert.equal(inc.data.causeStatus, '미확인'); // 원인을 추정하지 않음
+  assert.equal(inc.data.mgmtCause, '미확인');
+  assert.equal(inc.data.raReview, '미확인');
+  assert.equal(inc.data.occurredAt || '', ''); // 원문에 없는 발생일을 만들지 않음
+  assert.equal(inc.data.accidentType, '끼임');
+  assert.deepEqual(inc.data.industries, ['레미콘']);
+  // '중대재해' 제목의 RSS 공지는 재해사례로 분류되고, 앞선 테스트의 '정식 등록'으로 확정 상태
+  const inbRss = recs.find((r) => r.type === 'inbox' && r.data.title === '레미콘 믹서트럭 끼임 중대재해 예방 안내');
+  const incRss = recs.find((r) => r.id === inbRss.data.incidentId);
+  assert.equal(incRss.type, 'incident');
+  assert.equal(incRss.data.draftState, '정식 등록(담당자 확인)');
+  assert.equal(recs.filter((r) => r.type === 'incident' && r.data.autoFrom === inbRss.id).length, 1);
+  // 연구보고서(KOSHA 포털) → 정보 메뉴 '안전보건 기술지침' 초안
+  const inbRep = recs.find((r) => r.type === 'inbox' && r.data.title === '[연구보고서] 레미콘 믹서트럭 끼임 재해 예방 연구');
+  const info = recs.find((r) => r.id === inbRep.data.infoId);
+  assert.equal(info.type, 'info');
+  assert.equal(info.data.draftState, AUTO);
+  assert.ok(info.data.infoTypes.includes('안전보건 기술지침'), JSON.stringify(info.data.infoTypes));
+  assert.equal(info.data.legalNature, '확인 필요');
+  // 제외한 자료는 반영하지 않음
+  const excluded = recs.filter((r) => r.type === 'inbox' && r.data.status === '제외');
+  assert.ok(excluded.every((r) => !r.data.infoId && !r.data.incidentId));
+
+  // 반영 이전에 쌓인 자료(소급 대상): 수집함에만 있는 자료 2건
+  const a = await call('POST', '/api/records', { type: 'inbox', data: { title: '산업안전보건기준에 관한 규칙 일부개정령안 입법예고', category: '입법·행정예고', url: 'https://example.org/law/notice-77', status: '검토 대기', relevance: '보통', summary: '컨베이어 방호장치 기준 개정 입법예고' } });
+  assert.equal(a.status, 200, JSON.stringify(a.body));
+  const man = await call('POST', '/api/records', { type: 'info', data: { title: '직접 등록한 석산 발파 안전 자료', url: 'https://example.org/blast/1', infoTypes: ['안전보건 기술지침'] } });
+  const b = await call('POST', '/api/records', { type: 'inbox', data: { title: '석산 발파 작업 안전 수칙(기관 게시)', category: '기술자료', url: 'https://example.org/blast/1', status: '검토 대기', relevance: '보통' } });
+  const r1 = await call('POST', '/api/collect/reflect-all', {});
+  assert.equal(r1.status, 200, JSON.stringify(r1.body));
+  assert.equal(r1.body.done, true);
+  assert.ok(r1.body.created >= 1 && r1.body.linked >= 1, JSON.stringify(r1.body));
+  assert.equal(r1.body.failed, 0);
+  recs = await boot();
+  const ia = recs.find((r) => r.id === a.body.record.id);
+  const infoA = recs.find((r) => r.id === ia.data.infoId);
+  assert.deepEqual(infoA.data.infoTypes, ['법령 제·개정']);
+  assert.equal(infoA.data.draftState, AUTO);
+  const ib = recs.find((r) => r.id === b.body.record.id);
+  assert.equal(ib.data.infoId, man.body.record.id); // 같은 원문 URL의 기존 자료에 연결(새로 만들지 않음)
+  assert.equal(ib.data.reflect.state, '기존 자료 연결');
+  // 다시 실행해도 중복 생성 없음
+  const counts = (rs) => ['info', 'incident'].map((t) => rs.filter((r) => r.type === t).length).join('/');
+  const before = counts(recs);
+  const r2 = await call('POST', '/api/collect/reflect-all', {});
+  assert.equal(r2.body.created, 0, JSON.stringify(r2.body));
+  assert.equal(counts(await boot()), before);
+  // 실행 이력
+  const runs = (await call('GET', '/api/collect/reflect-runs')).body;
+  assert.ok(runs.runs.length >= 2 && runs.meta.doneAt);
+  // 담당자 수정 → 원문 반영으로 덮어쓰지 않음, 정식 등록 → 수집함 상태 연동
+  await call('PATCH', `/api/records/${infoA.id}`, { data: { summary: '담당자가 확인한 요약' } });
+  await call('PATCH', `/api/records/${ia.id}`, { data: { summary: '컨베이어 방호장치 기준 개정 입법예고 — 의견 제출 기한 포함' } });
+  await call('POST', `/api/inbox/${ia.id}/reflect`, {});
+  recs = await boot();
+  assert.equal(recs.find((r) => r.id === infoA.id).data.summary, '담당자가 확인한 요약');
+  const cf = await call('POST', `/api/records/${infoA.id}/confirm-draft`, {});
+  assert.equal(cf.body.record.data.draftState, '정식 등록(담당자 확인)');
+  assert.equal((await boot()).find((r) => r.id === ia.id).data.status, '정식 등록');
+  // 수집함 '정식 등록'은 이미 반영된 자료를 확정하고 새 레코드를 만들지 않음
+  const c0 = counts(await boot());
+  await call('POST', '/api/inbox/bulk', { ids: [inbRep.id], action: 'accept' });
+  recs = await boot();
+  assert.equal(counts(recs), c0);
+  assert.equal(recs.find((r) => r.id === info.id).data.draftState, '정식 등록(담당자 확인)');
+});
+
+test('법령 1년 이력 소급 수집·개정 전후 비교·비교 불가 표시·AI 개정 분석(모의 API)', { timeout: 240000 }, async () => {
+  // 법령 API·Gemini가 연결된 두 번째 서버 인스턴스(같은 Firestore 사용 — 운영의 서버리스 인스턴스와 같은 구조)
+  const P2 = PORT + 50; const B2 = `http://127.0.0.1:${P2}`;
+  const p2 = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(P2), LAW_API_OC: 'test-oc', LAW_API_BASE: `http://127.0.0.1:${FEED_PORT}/drf`, GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` }, stdio: ['ignore', 'ignore', 'inherit'] });
+  try {
+    for (let i = 0; i < 80; i++) { try { await fetch(`${B2}/api/config`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+    const c2 = async (method, url, body) => { const res = await fetch(B2 + url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: body ? JSON.stringify(body) : undefined }); return { status: res.status, body: await res.json().catch(() => ({})) }; };
+    let recs = (await c2('GET', '/api/bootstrap')).body.records;
+    const laws = recs.filter((r) => r.type === 'law' && r.data.track);
+    const osh = laws.find((r) => r.data.name === '산업안전보건법');
+    const ra = laws.find((r) => r.data.name === '사업장 위험성평가에 관한 지침');
+    // 테스트 시간을 줄이기 위해 두 법령만 추적
+    for (const l of laws) if (![osh.id, ra.id].includes(l.id)) await c2('PATCH', `/api/records/${l.id}`, { data: { track: false } });
+    const lawSrc = recs.find((r) => r.type === 'source' && r.data.name === '국가법령정보센터');
+    const col = await c2('POST', `/api/sources/${lawSrc.id}/collect`, {});
+    assert.equal(col.body.ok, true, JSON.stringify(col.body));
+    assert.match(col.body.note || JSON.stringify(col.body), /1년 이력/);
+    assert.ok(!JSON.stringify(col.body).includes('test-oc'));
+    recs = (await c2('GET', '/api/bootstrap')).body.records;
+    const chgs = recs.filter((r) => r.type === 'law_change' && [osh.id, ra.id].includes(r.data.lawId));
+    // 산업안전보건법: 최근 1년 버전 3건(1002·1003·1004), 1년 이전 버전(1001)은 직전 버전으로만 사용
+    const byMst = Object.fromEntries(chgs.map((c) => [c.data.lawMst, c]));
+    assert.deepEqual(Object.keys(byMst).sort(), ['1002', '1003', '1004', '2001']);
+    // 1002: 직전 버전(1001) 본문 조회 실패 → 비교 불가, 전체 신설로 표시하지 않음
+    assert.equal(byMst['1002'].data.compareState, '비교 불가(이전 버전 미확보)');
+    assert.equal(byMst['1002'].data.after, ''); assert.equal(byMst['1002'].data.articles, '');
+    assert.match(byMst['1002'].data.keyChanges, /비교 불가/);
+    assert.doesNotMatch(byMst['1002'].data.keyChanges, /신설 \d/);
+    // 1003: 직전 버전 1002와 조문·부칙·별표·서식 비교
+    const c3 = byMst['1003'].data;
+    assert.equal(c3.compareState, '비교 완료');
+    assert.match(c3.articles, /제36조\(위험성평가의 실시\)/); assert.match(c3.articles, /제36조의2/);
+    assert.match(c3.before, /실시하여야 한다/); assert.match(c3.after, /근로자에게 알려야 한다/); assert.match(c3.after, /신설/);
+    assert.match(c3.annexChanges, /새로 추가된 부칙 1건/); assert.match(c3.annexChanges, /경과조치/);
+    assert.match(c3.annexChanges, /변경: \[별표 1\] 유해·위험 기계/); assert.match(c3.annexChanges, /신설: \[서식 3\] 위험성평가 결과 기록부/);
+    assert.equal(c3.lawStatus, '시행 중'); assert.equal(c3.priority, '긴급'); // 위험성평가 관련 조문 변경
+    assert.equal(c3.draftState, AUTO);
+    assert.match(c3.url, /lsInfoP\.do\?lsiSeq=1003$/);
+    assert.match(c3.basisArticles, /lsiSeq=1003/);
+    // 1004: 공포·시행 예정 / 1002: 연혁
+    assert.equal(byMst['1004'].data.lawStatus, '공포(시행 예정)');
+    assert.equal(byMst['1004'].data.effectiveAt, ymd(180));
+    assert.equal(byMst['1002'].data.lawStatus, '연혁(이전 버전)');
+    // 행정규칙: 직전 버전 없음 → 비교 불가
+    assert.equal(byMst['2001'].data.compareState, '비교 불가(이전 버전 미확보)');
+    assert.equal(byMst['2001'].data.lawStatus, '시행 중');
+    // 법령 상태는 시행 예정 버전까지 추적, 이력 소급 완료 표시
+    const osh2 = recs.find((r) => r.id === osh.id);
+    assert.equal(osh2.data.lawMst, '1004'); assert.ok(osh2.data.historyBackfilledAt);
+    // 변경사항은 수집함(법령 변경)을 거쳐 '법령 제·개정' 메뉴 초안으로 반영 — 같은 법령의 다른 버전이 하나로 합쳐지지 않음
+    const lawInb = recs.filter((r) => r.type === 'inbox' && r.data.lawChangeId && chgs.some((c) => c.id === r.data.lawChangeId));
+    assert.equal(lawInb.length, 4);
+    const lawInfos = new Set(lawInb.map((r) => r.data.infoId));
+    assert.equal(lawInfos.size, 4);
+    for (const id of lawInfos) assert.ok(recs.find((r) => r.id === id).data.infoTypes.includes('법령 제·개정'));
+    // 다시 소급 수집(강제)해도 중복 없음
+    const bf = await c2('POST', '/api/laws/backfill', { lawIds: [osh.id, ra.id], force: true });
+    assert.equal(bf.status, 200, JSON.stringify(bf.body));
+    assert.deepEqual(bf.body.results.map((x) => x.created), [0, 0]);
+    assert.equal((await c2('GET', '/api/bootstrap')).body.records.filter((r) => r.type === 'law_change' && [osh.id, ra.id].includes(r.data.lawId)).length, 4);
+
+    // AI 개정 분석: 대기열은 법령 변경사항을 먼저 처리
+    assert.equal(c3.aiStatus, '대기');
+    gemCalls.length = 0;
+    const q = await c2('POST', '/api/ai/queue/run', { max: 1 });
+    assert.equal(q.status, 200, JSON.stringify(q.body));
+    assert.deepEqual(gemCalls, ['law']);
+    // 시행 예정 버전 직접 분석
+    const an = await c2('POST', `/api/law-changes/${byMst['1004'].id}/analyze`, {});
+    assert.equal(an.status, 200, JSON.stringify(an.body));
+    const d4 = an.body.record.data;
+    assert.equal(d4.aiStatus, '완료');
+    assert.equal(d4.effectiveAt, ymd(180)); assert.equal(d4.lawStatus, '공포(시행 예정)'); // AI가 시행일·단계를 바꾸지 않음
+    assert.match(d4.obligations, /AI 초안 — 담당자 검토 전/);
+    // 근거 조문이 이 개정의 공식 비교 원문에 없으면 표시(1004는 제1조만 변경 → 제36조·제99조 모두 미확인)
+    assert.match(d4.obligations, /\[근거: 제99조\] ※ 근거 조문 원문 일치 미확인/);
+    assert.match(d4.obligations, /\[근거: 제36조\] ※ 근거 조문 원문 일치 미확인/);
+    // 대기열에서 분석된 1003(제36조 변경): 제36조 근거는 원문과 일치, 제99조는 미확인
+    const d3 = (await c2('GET', '/api/bootstrap')).body.records.find((r) => r.id === byMst['1003'].id).data;
+    assert.equal(d3.aiStatus, '완료');
+    const ob3 = d3.obligations.split('\n');
+    assert.doesNotMatch(ob3.find((l) => l.includes('[근거: 제36조]')), /미확인/);
+    assert.match(ob3.find((l) => l.includes('[근거: 제99조]')), /원문 일치 미확인/);
+    assert.match(d3.keyChanges, /\[자동 비교 결과/); assert.match(d3.keyChanges, /AI 초안 — 담당자 검토 전/); // 공식 비교 결과는 유지하고 AI 분석을 덧붙임
+    assert.match(d4.industryImpact, /레미콘: 믹서트럭/); assert.match(d4.raImpact, /절차서/);
+    assert.match(d4.articleCompare, /제36조/);
+    // 추천 과제(업무·콘텐츠·위험성평가·시행일 캘린더): 담당자 확정 전에는 만들지 않음
+    const sg = d4.aiSuggestions;
+    assert.deepEqual(sg.map((x) => x.kind).sort(), ['content', 'event', 'ra', 'task']);
+    assert.equal(sg.find((x) => x.kind === 'event').date, ymd(180));
+    const before = (await c2('GET', '/api/bootstrap')).body.records.filter((r) => ['task', 'event'].includes(r.type)).length;
+    const ti = sg.findIndex((x) => x.kind === 'task'); const ei = sg.findIndex((x) => x.kind === 'event');
+    const t1 = await c2('POST', `/api/records/${byMst['1004'].id}/suggestions/${ti}/accept`, {});
+    assert.equal(t1.body.record.type, 'task');
+    const e1 = await c2('POST', `/api/records/${byMst['1004'].id}/suggestions/${ei}/accept`, {});
+    assert.equal(e1.body.record.data.date, ymd(180)); assert.equal(e1.body.record.data.kind, '법령 시행일');
+    assert.equal((await c2('POST', `/api/records/${byMst['1004'].id}/suggestions/${ti}/accept`, {})).body.already, true);
+    assert.equal((await c2('GET', '/api/bootstrap')).body.records.filter((r) => ['task', 'event'].includes(r.type)).length, before + 2);
+    assert.ok(!JSON.stringify(an.body).includes('test-gem-key'));
+  } finally { p2.kill(); }
 });
