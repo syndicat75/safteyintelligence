@@ -284,5 +284,19 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
 
   // 키워드·AI 설정 기본값 복원용
   app.get('/api/collect/keywords/defaults', (req, res) => res.json({ groups: DEFAULT_KEYWORD_GROUPS, keywords: defaultKeywords() }));
+  // 관리자 진단: 국가법령정보센터 OPEN API 응답 원문(OC는 *** 처리)과 OC 형식 특징만 확인 — OC 값·길이는 반환하지 않는다
+  app.post('/api/collect/law-diag', requireAdmin, wrap(async (req, res) => {
+    const oc = env('lawOc');
+    if (!oc) return res.json({ ok: false, error: 'LAW_API_OC 없음' });
+    const shape = { hasAt: oc.includes('@'), hasSpace: /\s/.test(oc), nonAscii: /[^\x20-\x7e]/.test(oc), hasQuote: /["']/.test(oc), hasEquals: oc.includes('='), hasUrlChars: /[/?&:]/.test(oc) };
+    const out = [];
+    for (const q of ['target=law&type=JSON&query=산업안전보건법&display=3', 'target=law&type=XML&query=산업안전보건법&display=3', 'target=admrul&type=JSON&query=사업장 위험성평가에 관한 지침&display=3']) {
+      const u = new URL('https://www.law.go.kr/DRF/lawSearch.do');
+      u.searchParams.set('OC', oc);
+      for (const [k, v] of new URLSearchParams(q)) u.searchParams.set(k, v);
+      try { const r = await safeFetch(u.toString(), { timeoutMs: 20000, maxBytes: 200000 }); out.push({ q, status: r.status, text: r.text.split(oc).join('***').split(encodeURIComponent(oc)).join('***').slice(0, 600) }); } catch (e) { out.push({ q, error: String(e.message).split(oc).join('***') }); }
+    }
+    res.json({ ok: true, shape, out });
+  }));
   app.post('/api/collect/setup', requireAdmin, wrap(async (req, res) => { res.json(await ensureCollectSetup({ force: true })); }));
 }
