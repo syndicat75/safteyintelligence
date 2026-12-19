@@ -65,13 +65,22 @@ function drfMock(req, res) {
   res.end('{}');
 }
 // Gemini 모의 응답: 법령 분석 요청에는 법령 분석 JSON(원문에 없는 조문 근거·시행일 포함 — 서버가 걸러내는지 확인), 그 외에는 수집 자료 분석 JSON
-const gemCalls = [];
+const gemCalls = []; const gemBodies = [];
 function gemMock(req, res, body) {
   res.writeHead(200, { 'Content-Type': 'application/json' });
   if (req.url.startsWith('/gem/models?')) return res.end(JSON.stringify({ models: [{ name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] }] }));
   const j = JSON.parse(body || '{}');
   const sys = j.systemInstruction?.parts?.[0]?.text || '';
   const law = sys.includes('법령 개정 분석');
+  if (sys.includes('당사 영향 분석')) {
+    gemCalls.push('impact'); gemBodies.push(body);
+    const out = { summary: '컨베이어 보유 사업장은 청소·정비 시 운전 정지와 잠금 절차 확인이 필요합니다.', relevance: '높음', impactLevel: '큼', urgency: '7일 이내 검토', applicability: '적용 가능성 높음', reason: '벨트컨베이어 보유',
+      industries: { 레미콘: { relevance: '높음', points: '동일 문장', actions: ['LOTO 절차 확인'] }, 석산: { relevance: '보통', points: '동일 문장' }, 아스콘: { relevance: '보통', points: '동일 문장' }, 공통: { relevance: '보통', points: '공통 확인' } },
+      groups: [{ group: 'G1', applicability: '적용 가능성 높음', reason: '보유', checks: ['방호덮개'] }, { group: 'G99', applicability: '해당 없음', reason: '없는 그룹' }],
+      checks: ['비상정지장치 작동 확인'], raPoints: ['위험도 5점'], eduTopics: ['컨베이어 끼임 예방'], inspection: ['풀코드 스위치'], docs: ['작업절차서'], unknowns: ['정비 주기'],
+      evidence: [{ quote: '벨트 컨베이어 청소 중 끼임', about: '사고 개요' }, { quote: '원문에 없는 문장입니다', about: '가짜' }] };
+    return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', usageMetadata: { promptTokenCount: 1200, candidatesTokenCount: 300 }, candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
+  }
   gemCalls.push(law ? 'law' : 'inbox');
   const out = law ? {
     keyChanges: '위험성평가 결과를 근로자에게 알리는 의무가 추가됨', purpose: '근로자 참여 강화',
@@ -996,4 +1005,72 @@ test('2-A 기준정보: 기본 목록(멱등)·사업장·법정관리 대상(�
   // 동일 사업장 재등록 시도는 거부(중복)
   const dup = await call('POST', '/api/records/bulk-upsert', { type: 'site', rows: [{ data: { name: '신규 석산2', industry: '석산' } }] });
   assert.deepEqual([dup.body.created, dup.body.skipped.length], [0, 1]);
+});
+
+test('2-B 당사 영향 분석: 규칙 비교(조회 시 AI 없음)·개인정보 제외·재사용·담당자 판단 유지·원문 변경 감지', { timeout: 120000 }, async () => {
+  const P3 = PORT + 60; const B3 = `http://127.0.0.1:${P3}`;
+  const p3 = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(P3), GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` }, stdio: ['ignore', 'ignore', 'inherit'] });
+  try {
+    for (let i = 0; i < 80; i++) { try { await fetch(`${B3}/api/config`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+    const c3 = async (method, url, body) => { const res = await fetch(B3 + url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: body ? JSON.stringify(body) : undefined }); return { status: res.status, body: await res.json().catch(() => ({})) }; };
+    const inc = (await c3('POST', '/api/records', { type: 'incident', force: true, data: { title: '[시험] 레미콘 공장 벨트 컨베이어 청소 중 끼임', industries: ['레미콘'], overview: '벨트 컨베이어 청소 중 끼임 사고(담당 홍길동 010-1234-5678)', causeStatus: '조사 중' } })).body.record;
+    const n0 = gemCalls.filter((x) => x === 'impact').length;
+    let v = (await c3('GET', `/api/impact/${inc.id}`)).body;
+    assert.equal(v.rule.relevance, '높음', JSON.stringify(v.rule.groups));
+    assert.ok(v.rule.matched.equipment.some((h) => h.name === '벨트컨베이어'));
+    const site = (await c3('GET', '/api/bootstrap')).body.records.find((r) => r.type === 'site' && r.data.name === '시험 레미콘 공장');
+    const g = v.rule.groups.find((x) => x.siteIds.includes(site.id));
+    assert.equal(g.applicability, '적용 가능성 높음');
+    const other = v.rule.groups.find((x) => !x.siteIds.includes(site.id));
+    assert.equal(other.equipment.find((e) => e.name === '벨트컨베이어').state, '보유 여부 확인 필요'); // 미등록 ≠ 미보유
+    assert.ok(!v.rule.groups.some((x) => x.siteNames.some((n) => n.startsWith('DEMO'))));
+    assert.equal(v.impact, null);
+    const rl = v.rule.industryRows.find((r) => r.industry === '레미콘');
+    assert.ok(rl.equipment.includes('벨트컨베이어'));
+    assert.ok(!v.rule.industryRows.find((r) => r.industry === '석산').equipment.includes('벨트컨베이어')); // 업종별로 다른 내용
+    assert.equal(gemCalls.filter((x) => x === 'impact').length, n0); // 조회만으로 AI 호출 없음
+
+    let r = await c3('POST', `/api/impact/${inc.id}/analyze`, {});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    let imp = r.body.impact;
+    assert.equal(imp.data.status, '완료');
+    assert.equal(imp.data.ai.applicability, '적용 가능성 높음');
+    assert.equal(imp.data.ai.sameIndustryText, true);
+    assert.deepEqual(imp.data.ai.groups.map((x) => x.group), ['G1']); // 없는 그룹 무시
+    assert.deepEqual(imp.data.ai.evidence.map((e) => e.verified), [true, false]);
+    assert.ok(imp.data.siteIds.includes(site.id));
+    const sent = gemBodies.at(-1);
+    assert.ok(!sent.includes('시험 레미콘 공장') && !sent.includes('홍길동') && !sent.includes('010-1234-5678'), '사업장명·개인정보 미전송');
+    assert.ok(sent.includes('벨트컨베이어=보유'));
+    const n1 = gemCalls.filter((x) => x === 'impact').length;
+    r = await c3('POST', `/api/impact/${inc.id}/analyze`, {});
+    assert.equal(r.body.reused, true);
+    assert.equal(gemCalls.filter((x) => x === 'impact').length, n1); // 같은 원문·기준정보 → 재사용
+
+    // 담당자 판단은 AI와 달라도 저장·유지
+    r = await c3('POST', `/api/impact/${inc.id}/review`, { reviewStatus: '검토 완료', decision: '해당 없음', siteDecisions: { [site.id]: { applicability: '해당 없음' } } });
+    assert.equal(r.body.impact.data.review.decision, '해당 없음');
+    // 회사가 민감자료 전송을 허용하면 사업장명 포함
+    await c3('POST', '/api/records', { type: 'company', data: { name: '시험 회사', aiShareSensitive: true } });
+    r = await c3('POST', `/api/impact/${inc.id}/analyze`, { force: true });
+    imp = r.body.impact;
+    assert.ok(gemBodies.at(-1).includes('시험 레미콘 공장'));
+    assert.equal(imp.data.review.decision, '해당 없음');
+    assert.equal(imp.data.review.sites[site.id].applicability, '해당 없음');
+    assert.equal(imp.data.reviewStatus, '재검토 필요');
+    assert.ok(imp.data.prevAi);
+    const hist = (await c3('GET', `/api/records/${imp.id}/history`)).body;
+    assert.ok(JSON.stringify(hist).includes('담당자 적용 판단'));
+
+    // 원문 변경 → 재분석 필요 표시(이전 결과·검토 유지)
+    await c3('PATCH', `/api/records/${inc.id}`, { data: { overview: '벨트 컨베이어 청소 중 끼임 — 정정 보도' } });
+    v = (await c3('GET', `/api/impact/${inc.id}`)).body;
+    assert.equal(v.stale.srcChanged, true);
+    const q = await c3('POST', '/api/impact-queue/run', {});
+    assert.equal(q.status, 200, JSON.stringify(q.body));
+    assert.ok(q.body.stale >= 1, JSON.stringify(q.body));
+    const after = (await c3('GET', `/api/impact/${inc.id}`)).body.impact;
+    assert.ok(['재분석 필요', '완료'].includes(after.data.status));
+    assert.equal(after.data.review.decision, '해당 없음');
+  } finally { p3.kill(); }
 });

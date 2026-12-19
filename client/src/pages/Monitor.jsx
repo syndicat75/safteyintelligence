@@ -767,6 +767,7 @@ export function MonitorSettings() {
   const [exclude, setExclude] = useState(s.excludeKeywords || []);
   const [aiAuto, setAiAuto] = useState(s.aiAutoEnabled !== false);
   const [limit, setLimit] = useState(s.aiDailyLimit ?? 15);
+  const [impLimit, setImpLimit] = useState(s.impactDailyLimit ?? 5);
   const [fams, setFams] = useState(s.aiAllowedModels || ['flash', 'flash-lite']);
   const [col, setCol] = useState(s.collectorEnabled !== false);
   const [nw, setNw] = useState({ word: '', priority: 2 });
@@ -774,7 +775,7 @@ export function MonitorSettings() {
   if (!st || !kws) return <Spinner />;
   async function save(extra = {}) {
     try {
-      await api.put('/api/settings', { keywords: kws, excludeKeywords: exclude, aiAutoEnabled: aiAuto, aiDailyLimit: Math.max(0, Math.min(100, Number(limit) || 0)), aiAllowedModels: fams, collectorEnabled: col, ...extra });
+      await api.put('/api/settings', { keywords: kws, excludeKeywords: exclude, aiAutoEnabled: aiAuto, aiDailyLimit: Math.max(0, Math.min(100, Number(limit) || 0)), impactDailyLimit: Math.max(0, Math.min(50, Number(impLimit) || 0)), aiAllowedModels: fams, collectorEnabled: col, ...extra });
       await store.reload(); reload(); store.toast('자동 모니터링 설정을 저장했습니다.');
     } catch (e) { store.toast(e.message, 'error'); }
   }
@@ -812,11 +813,19 @@ export function MonitorSettings() {
       )}
       <label className="row"><input type="checkbox" checked={aiAuto} onChange={(e) => setAiAuto(e.target.checked)} disabled={!store.isAdmin} /> 수집 후 자동 AI 분석 (중요도 높은 순)</label>
       <label className="row mt-8">하루 최대 자동 분석 <input className="input sm" type="number" min={0} max={100} style={{ width: 80 }} value={limit} onChange={(e) => setLimit(e.target.value)} disabled={!store.isAdmin} /> 건 <span className="small muted">무료 등급 일일 한도(모델별 약 20회 내외)보다 낮게 유지하세요. 초과분은 대기열에 보관 후 다음 실행에서 우선 처리합니다.</span></label>
+      <label className="row mt-8">그중 당사 영향 분석 최대 <input className="input sm" type="number" min={0} max={50} style={{ width: 80 }} value={impLimit} onChange={(e) => setImpLimit(e.target.value)} disabled={!store.isAdmin} /> 건 <span className="small muted">사업장이 등록되어 있고 규칙 비교로 관련성이 확인된 자료만 분석합니다. 같은 원문·같은 기준정보면 재분석하지 않습니다.</span></label>
       <div className="row mt-8" style={{ gap: 12 }}>
         <span className="small">허용 모델:</span>
         {[['flash', 'Gemini Flash'], ['flash-lite', 'Gemini Flash-Lite']].map(([k, l]) => <label key={k} className="row small"><input type="checkbox" disabled={!store.isAdmin} checked={fams.includes(k)} onChange={(e) => setFams(e.target.checked ? [...new Set([...fams, k])] : fams.filter((x) => x !== k))} /> {l}</label>)}
       </div>
       <p className="small muted">Pro·실험(preview) 모델과 유료 모델로는 자동 전환하지 않습니다. 개인정보로 보이는 값(전화번호·이메일·주민번호 형식)은 가린 뒤 공개 수집 자료만 전송합니다.</p>
+      <div className="notice info mt-8"><div><b>AI 전송 데이터 정책</b>
+        <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+          <li>보내는 것: 공개 출처에서 수집한 자료 본문(개인정보 형식 가림), 당사 업종·공정·설비 이름과 보유 상태, 사업장 수(그룹 단위).</li>
+          <li>보내지 않는 것: 담당자 이름·연락처·계정 정보, 사업장 상세 주소, 메모·검토 의견, 사내 문서 내용, 첨부파일.</li>
+          <li>사업장명: 회사 기본정보의 '사내 민감자료 AI 전송 허용'이 켜진 경우에만 포함(현재 {store.list('company')[0]?.data.aiShareSensitive ? <b>허용</b> : <b>허용 안 함</b>}).</li>
+          <li>화면 조회·검색·정렬로는 AI를 호출하지 않습니다. 원문·기준정보가 바뀌었거나 담당자가 요청한 경우에만 다시 분석합니다.</li>
+        </ul></div></div>
       {store.isAdmin && <button className="btn primary mt-8" onClick={() => save()}>저장</button>}
     </div>
   );

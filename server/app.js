@@ -22,6 +22,7 @@ import { webConfig, envReport, env, adminCredentials } from './env.js';
 import { FIRESTORE_RULES, STORAGE_RULES } from './rules.js';
 import { usageCtx, flushUsage, usageReport, pendingUsage } from './usage.js';
 import { stateField } from './store.js';
+import { registerImpactRoutes } from './impact.js';
 import { registerBaseRoutes, propagateRename, prepareImportRow, importDuplicates, MASTER_TYPES } from './base.js';
 
 const app = express();
@@ -483,6 +484,7 @@ app.post('/api/fetch-url', requireEditor, wrap(async (req, res) => {
 // ───────── 자동 정보 모니터링(수집·AI 분석·수집함) ─────────
 registerCollectRoutes(app, { wrap, requireEditor, requireAdmin });
 registerBaseRoutes(app, { wrap, requireEditor, requireAdmin });
+registerImpactRoutes(app, { wrap, requireEditor, requireAdmin });
 app.get('/api/collect/logs', wrap(async (req, res) => {
   res.json({ logs: await collectLogs(req.query.sourceId ? Number(req.query.sourceId) : null) });
 }));

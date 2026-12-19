@@ -1,5 +1,6 @@
 import { SiteHoldings, SiteLegal, SiteRelated, SiteReview, SiteImpacts, MasterRelations } from '../pages/Base.jsx';
 import React, { useEffect, useState } from 'react';
+import ImpactPanel from './ImpactPanel.jsx';
 import { ENTITIES, OPT, titleOf, fmtDate, fmtDateTime, isOverdue, taskProgress, checklistRate, kstToday, dday, entityPath } from '../util.js';
 import { useStore, navigate, useRoute, setQuery } from '../store.jsx';
 import { api } from '../api.js';
@@ -279,6 +280,7 @@ export default function RecordDetail({ id }) {
     { key: 'basic', label: rec.type === 'checklist' ? '점검 항목' : '기본정보' },
     ...(rec.type === 'checklist' ? [{ key: 'info', label: '기본정보' }] : []),
     ...(hasAnalysis ? [{ key: 'analysis', label: rec.type === 'law_change' ? '개정 비교·분석' : '분석내용' }] : []),
+    ...(['info', 'law_change', 'incident'].includes(rec.type) ? [{ key: 'impact', label: '당사 영향 분석' }] : []),
     ...(['law_change', 'law'].includes(rec.type) ? [{ key: 'versions', label: '버전 이력' }] : []),
     ...(rec.type === 'site' ? [{ key: 'holdings', label: '보유설비·공정' }, { key: 'legal', label: '법정관리 대상' }, { key: 'laws', label: '관련 법령' }, { key: 'incidents', label: '관련 사고사례' }, { key: 'review', label: '검토 필요사항' }, { key: 'impacts', label: '영향 분석 이력' }] : []),
     ...(rec.type !== 'task' ? [{ key: 'tasks', label: '관련 업무', count: tasks.length }] : []),
@@ -386,6 +388,7 @@ export default function RecordDetail({ id }) {
             <InfoBlock rec={rec} fields={analysisFields} />
           </>}
           {tab === 'versions' && <LawVersions rec={rec} />}
+          {tab === 'impact' && <ImpactPanel rec={rec} />}
           {tab === 'holdings' && <SiteHoldings site={rec} />}
           {tab === 'legal' && <SiteLegal site={rec} />}
           {tab === 'laws' && <SiteRelated site={rec} types={['law_change']} title="관련 법령 변경사항" empty="등록된 공정·설비·위험요인과 일치하는 법령 변경사항이 없습니다." />}

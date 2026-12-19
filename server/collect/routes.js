@@ -1,6 +1,7 @@
 // 자동 정보 모니터링 API: 수집 실행·상태, AI 분석 대기열, 자동 정보 수집함 일괄 처리·후속 업무 생성
 import { fdb } from '../firebase.js';
 import { now, getSettings, allRecords, getRecord, createRecord, updateRecord, link, commit , saveSnapshot } from '../store.js';
+import { processImpactQueue } from '../impact.js';
 import { kstToday } from '../../shared/schema.js';
 import { env } from '../env.js';
 import { aiStatus, recordAiUsage } from '../ai.js';
@@ -54,11 +55,15 @@ export async function dailyJob({ totalMs = 270000 } = {}) {
   await commit();
   const reflected = await ensureReflected({ budgetMs: 25000 }).catch((e) => ({ error: e.message }));
   const left = totalMs - (Date.now() - started);
-  const ai = left > 70000 ? await processAiQueue({ budgetMs: left - 15000 }).catch((e) => ({ error: e.message })) : { stoppedBy: '시간 부족 — 다음 실행에서 분석' };
+  // 사업장 기준정보가 있으면 당사 영향 분석 시간(약 55초)을 남긴다
+  const impactReserve = allRecords({ type: 'site' }).some((x) => !x.demo) ? 55000 : 0;
+  const ai = left - impactReserve > 70000 ? await processAiQueue({ budgetMs: left - 15000 - impactReserve }).catch((e) => ({ error: e.message })) : { stoppedBy: '시간 부족 — 다음 실행에서 분석' };
+  const left2 = totalMs - (Date.now() - started);
+  const impact = impactReserve && left2 > 45000 ? await processImpactQueue({ budgetMs: left2 - 8000 }).catch((e) => ({ error: e.message })) : { stoppedBy: impactReserve ? '시간 부족 — 다음 실행에서 분석' : '사업장 기준정보 미등록' };
   await nb.flush();
   const notified = await runNotifier({ force: true });
   const snapshot = await saveSnapshot().catch((e) => ({ error: e.message })); // 다음 콜드 스타트가 컬렉션 전체 대신 스냅샷을 읽도록 갱신
-  return { collect, lawStages, reflected, ai, notified, snapshot };
+  return { collect, lawStages, reflected, ai, impact, notified, snapshot };
 }
 
 function acceptInbox(inb, userId, override = {}) {

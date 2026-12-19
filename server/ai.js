@@ -3,6 +3,7 @@
 import { ENTITIES, titleOf } from '../shared/schema.js';
 import { allRecords, getRecord } from './store.js';
 import { env } from './env.js';
+import { maskKnown } from './privacy.js';
 
 const provider = () => (env('geminiKey') ? 'gemini' : env('openaiKey') ? 'openai' : null);
 const PROVIDER_LABEL = { gemini: 'Google Gemini', openai: 'OpenAI' };
@@ -293,7 +294,7 @@ export async function runAi({ task, recordId, question, extraText }) {
   const userText = `${def.prompt}\n${question && task !== 'qa' ? `\n추가 요청: ${question}\n` : ''}${task === 'qa' ? `\n질문: ${question}\n` : ''}\n<자료>\n${material}</자료>`;
 
   let out;
-  try { out = provider() === 'gemini' ? await runGemini(SYSTEM, maskPII(userText)) : await runOpenai(SYSTEM, maskPII(userText)); } catch (e) { await recordAiUsage({ ok: false, kind: 'manual', quota: !!e.quota }); throw e; }
+  try { out = provider() === 'gemini' ? await runGemini(SYSTEM, maskKnown(maskPII(userText))) : await runOpenai(SYSTEM, maskKnown(maskPII(userText))); } catch (e) { await recordAiUsage({ ok: false, kind: 'manual', quota: !!e.quota }); throw e; }
   await recordAiUsage({ ok: true, kind: 'manual', model: out.model, tokens: out.tokens });
   if (!out.output) { const e = new Error('AI 응답이 비어 있습니다. 잠시 후 다시 시도하세요.'); e.status = 502; e.expose = true; throw e; }
   const { output, model } = out;
