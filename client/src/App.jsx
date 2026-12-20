@@ -22,6 +22,7 @@ import * as AS from './pages/Assistant.jsx';
 import SearchPage from './pages/Search.jsx';
 import SettingsPage from './pages/Settings.jsx';
 import NotificationsPage, { kindOf, openNotification } from './pages/Notifications.jsx';
+import MemberPage from './pages/Member.jsx';
 import AuthPage from './pages/Auth.jsx';
 import { InstallButton } from './components/InstallApp.jsx';
 import { InboxPage, InboxDetail, BriefingPage } from './pages/Monitor.jsx';
@@ -299,7 +300,7 @@ export default function App() {
     try {
       const st = await api.get('/api/auth/state');
       if (st.blocked) { blockedMsg.current = st.blocked; await fbLogout().catch(() => {}); }
-      else if (st.user) blockedMsg.current = null;
+      else if (st.user || st.member) blockedMsg.current = null;
       setAuth({ ...st, blocked: st.blocked || blockedMsg.current });
     } catch (e) { setAuth({ error: e.message }); }
   }, []);
@@ -313,9 +314,10 @@ export default function App() {
     }).catch((e) => setAuth({ error: e.message }));
     return () => unsub();
   }, [check]);
-  const logout = async () => { await fbLogout().catch(() => {}); setAuth((a) => ({ ...a, user: null })); };
+  const logout = async () => { await fbLogout().catch(() => {}); setAuth((a) => ({ ...a, user: null, member: null })); };
   if (!auth) return <div className="auth-wrap"><Spinner /></div>;
   if (auth.error) return <div className="auth-wrap"><div className="auth-card"><b>서버에 연결할 수 없습니다.</b><p className="small">{auth.error}</p><button className="btn primary" onClick={() => location.reload()}>다시 시도</button></div></div>;
+  if (auth.member) return <MemberPage member={auth.member} onLogout={logout} />;
   if (auth.needsSetup || !auth.user) return <AuthPage needsSetup={auth.needsSetup} blocked={auth.blocked} signInError={auth.signInError} googleSignIn={auth.googleSignIn} onDone={check} />;
   return <StoreProvider key={auth.user.id} onUnauthorized={() => setAuth((a) => ({ ...a, needsSetup: false, user: null }))}><Shell onLogout={logout} /></StoreProvider>;
 }

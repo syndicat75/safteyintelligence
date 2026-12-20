@@ -2,6 +2,8 @@ import {inspect as inspectBackup,safeExport,digest} from './backup36.js';
 import {scheduled} from './schedule.js';
 // Safety Intelligence API (Express) — Vercel 서버리스 함수와 로컬 개발 서버에서 공통으로 사용
 // 저장소: Firebase Cloud Firestore / 인증: Firebase Authentication / 첨부파일: Firebase Storage
+import { memberId } from '../shared/member.js';
+import { publicArticles } from './member.js';
 import express from 'express';
 import multer from 'multer';
 import crypto from 'node:crypto';
@@ -173,6 +175,10 @@ for (const slot of Object.keys(analysisHours)) {
 app.get('/api/auth/state', wrap(async (req, res) => {
   const done = await isSetupDone();
   const signIn = await ensureAuthConfig();
+  const id = done && memberId(req.blocked);
+  if (id) {
+    return res.json({ needsSetup: false, member: { id, articles: publicArticles(allRecords({ type: 'inbox' })) } });
+  }
   let blocked = null;
   if (req.blocked) {
     const b = req.blocked;
