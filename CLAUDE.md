@@ -1,0 +1,69 @@
+# CLAUDE.md — Claude Code 작업 지침
+
+> Claude Code 가 이 저장소에서 작업할 때 가장 먼저 읽는 문서입니다. Codex 용 `AGENTS.md` 와 같은 규칙을 공유합니다.
+> 두 AI 가 번갈아 작업하므로, 한쪽 문서의 공통 규칙을 바꾸면 다른 쪽도 같이 바꿉니다.
+
+## 공통 작업 규칙 (Claude Code · Codex 동일)
+1. 작업 시작 전 공통 인수인계 문서를 확인한다. (`PROJECT_STATUS.md` → `TODO.md` → `ARCHITECTURE.md` → `CHANGELOG.md` → 관련 `docs/`)
+2. 작업 완료 시 진행 상황과 변경 이력을 갱신한다. (`PROJECT_STATUS.md`, `CHANGELOG.md`, 필요하면 `TODO.md`·`docs/PHASE3_PROGRESS.md`)
+3. 미완료 작업은 다음 AI가 이어서 작업할 수 있도록 구체적으로 기록한다. (무엇을·어느 파일에서·어디까지 했고·다음 단계와 확인 방법)
+4. 기존 기능을 임의로 삭제하지 않는다.
+5. 비밀키와 개인정보를 문서에 기록하지 않는다. (환경변수는 이름과 용도만, 계정 주소·비밀번호·실명·연락처 금지)
+6. 문서는 한국어로 작성한다.
+
+## 프로젝트 한눈에 보기
+- **Safety Intelligence(세이프티 인텔리전스)**: 레미콘·석산·아스콘 사업장 안전보건 담당자용 산업안전보건 정보 수집·분석·업무관리 웹앱.
+- 운영: https://safteyintelligence.vercel.app — GitHub `main` push 시 Vercel 자동 배포(2~3분).
+- 스택: React 19 + Vite(`client/`) / Express 5(`server/app.js`) → Vercel 함수 `api/index.js` / Firebase Firestore·Auth·Storage / Gemini(무료 등급) / Vercel Cron(매일 06:10 KST).
+- 상세 구조·DB·배포·외부 API·환경변수: `ARCHITECTURE.md`. 현황·알려진 문제: `PROJECT_STATUS.md`. 할 일: `TODO.md`. 이력: `CHANGELOG.md`.
+
+## 반드시 지킬 운영 원칙
+- 기존 Firebase 운영 데이터 삭제·초기화 금지. 관리번호·첨부파일·사용자 권한·검토/승인 기록 유지. 기존 데이터 구조와 하위 호환(새 기능은 새 `type`·새 필드 추가 방식).
+- 운영환경에 가상 사업장·임의 실적·시험 자료·대량 시험 알림 등록 금지. 예시 자료는 반드시 `[DEMO]`/예시로 표시.
+- 확인되지 않은 법령·조문·시행일·공식 심사기준·재해사례를 만들지 않음. AI 결과는 'AI 초안'으로 구분, 담당자 확정 결과와 섞지 않음. AI 연동이 안 됐으면 분석 완료처럼 표시하지 않음.
+- API 키·비밀키는 서버에서만 사용(브라우저·소스코드·GitHub·로그 노출 금지). Vercel 환경변수 값을 복호화·출력하지 않음. 기존 환경변수 임의 삭제 금지.
+- 유료 서비스 가입·유료 API/모델 자동 전환 금지. Firebase·AI 사용료 최소화(records 크기 증가 주의).
+- 개인정보·회사 내부 기밀자료를 무료 AI API로 보내지 않음(가림 처리, '민감' 문서 차단).
+- 이메일·문자·외부 메신저 발송, 외부 게시, 외부 시스템(세이프티 가디언스 등) 데이터 변경은 관리자 승인 없이 실행 금지. 가디언스 저장소는 읽기 전용 확인만.
+- 공개 게시판 수집은 이용약관·robots.txt 준수, 로그인·CAPTCHA·접근제한 우회 금지, SSRF 차단 유지(`server/netguard.js`).
+- 운영 데이터에 영향을 주는 대량 변경은 미리보기(사전 검증) → 별도 실행 → 복구 가능 구조로. 업종 재분류 등 승인 대기 항목을 임의 적용하지 않음.
+- UI: 기존 네이비·블루 계열 디자인 유지, 한글 중심, PC·모바일 지원, 날짜는 한국 표준시.
+- 외부 연동·자동화가 안 되는 기능은 화면에 제한사항을 명확히 표시. 확인하지 못한 기능을 정상이라고 보고하지 않고, 일부만 구현했으면 전체 완료라고 보고하지 않음.
+- 개발 전 복구 가능한 Git 기준점 확보(커밋 번호를 진행 문서에 기록).
+
+## 수정 시 주의사항
+- `server/app.js` 는 라우트가 모여 있는 큰 파일 — 수정 후 반드시 아래 초기화 검사(INIT OK) 통과. 무거운 라이브러리는 `createRequire` 로 필요할 때만 로드(배포 환경 ESM 오류로 과거 5~8분 장애).
+- 큰 본문(추출 텍스트·슬라이드·보고서 본문)을 `records` 에 넣지 말 것 → Storage(`texts/`, `ppt/`, `creative/`, `execreport/`) 또는 별도 컬렉션.
+- 새 설정 키는 `server/store.js` 의 `DEFAULT_SETTINGS` 에도 추가해야 저장 시 사라지지 않음.
+- 권한: 사업장 계정(`site`)은 `server/access.js` 의 `SITE_ALLOW`·`canSee` 로 제한 — 새 API 를 만들면 사업장 계정 노출 여부를 반드시 시험.
+- 보안 규칙은 `server/rules.js` 와 `firestore.rules`/`storage.rules` 를 함께 수정(`npm run rules:write`). 운영 적용은 관리자 '보안 규칙 다시 배포'.
+- 상태 배지(`shared/status.js`)는 기록된 값으로만 표시 — 근거 없는 상태 표시 추가 금지.
+- AI 호출은 `server/ai3.js` 의 `aiJson`(가림→길이→캐시→한도→대용량 확인) 경로를 사용.
+- `firebase-debug.log`, `firestore-debug.log`, `dist/` 는 커밋하지 않음(.gitignore).
+
+## 시험·빌드 방법
+```bash
+npm ci
+```
+```bash
+npx firebase-tools emulators:start --only auth,firestore,storage --project demo-safety
+```
+```bash
+npm test
+```
+```bash
+npm run build
+```
+```bash
+node --no-experimental-detect-module -e "import('./server/app.js').then(()=>{console.log('INIT OK');process.exit(0)}).catch(e=>{console.error(e);process.exit(1)})"
+```
+- `npm test` = `node --test test/*.test.js` (에뮬레이터 필요). 2026-12-20 기준 64/64 통과. **전체 실행 전 에뮬레이터를 새로 시작**(부분 실행 자료가 남으면 실패).
+- 로컬 실행: 에뮬레이터 환경변수(`test/api.test.js` 참고) 지정 후 `npm run build && npm start` → http://localhost:3000.
+- 운영 확인(로그인 없이): 화면 번들 이름이 로컬 `dist/assets` 와 같은지, `/api/health` 200, `/api/ppt/selftest`·`/api/creative/selftest` 통과. 비로그인 `/api/*` 는 없는 경로도 401 이라 401 만으로 배포 확인 불가.
+- 운영 로그인 확인: 운영 검증용 관리자 계정은 평소 잠금. 사용자에게 재설정 요청 → 조회만 → 확인 후 무작위 비밀번호로 다시 잠금.
+
+## Git·배포 절차
+- 작업 브랜치에 커밋 → 작업 브랜치와 `main` 에 push(운영 자동 배포). 사용자가 요청하지 않으면 PR 을 만들지 않음.
+- 커밋·코드·문서에 AI 모델 식별자나 비밀값을 넣지 않음.
+- push 후 운영 배포 반영(번들 일치·health)을 확인하고 결과를 `PROJECT_STATUS.md`·`CHANGELOG.md` 에 기록.
+- 문제 발생 시 Vercel Instant Rollback 또는 `git revert`. 운영 데이터는 관리자 '백업 다운로드'(설정 → 데이터 관리)로 사전 백업.

@@ -1,0 +1,170 @@
+# ARCHITECTURE — 시스템 구조
+
+> Safety Intelligence(세이프티 인텔리전스) 의 기술 구조 문서입니다.
+> 진행 상황은 `PROJECT_STATUS.md`, 할 일은 `TODO.md`, 변경 이력은 `CHANGELOG.md` 를 봅니다.
+> 비밀키 값·개인정보는 이 문서에 기록하지 않습니다(환경변수는 **이름과 용도만**).
+
+## 1. 프로젝트 목적과 운영 방식
+- 목적: 레미콘·석산·아스콘 사업장의 안전보건 담당자가 **정보 수집 → 중요도 분류 → 분석 → 당사 적용 검토 → 후속조치 → 콘텐츠 제작 → 보고**를 한 곳에서 관리.
+- 운영 주소: https://safteyintelligence.vercel.app (Vercel 프로젝트 1개, 운영 = `main` 브랜치 자동 배포).
+- 운영 원칙: AI 결과는 항상 'AI 초안'으로 구분하고 담당자가 확정해야 반영. 근거 없는 법령·조문·시행일·사고사례·심사기준을 만들지 않음. 무료 등급 API만 사용, 유료 자동 전환 없음. 이메일·문자·외부 게시 자동 발송 없음.
+- 사용자 권한: `admin`(전체·환경설정·사용자·백업) / `user`(등록·수정) / `viewer`(조회) / `site`(사업장 담당자: 배정 사업장 자료만).
+
+## 2. 기술 스택
+| 영역 | 구성 |
+|---|---|
+| 화면 | React 19 + Vite (`client/`), 빌드 결과 `dist/` (정적 파일) |
+| 서버 | Node 22.x, Express 5 (`server/app.js`), ESM(`"type":"module"`) |
+| 배포 | Vercel 서버리스 함수 `api/index.js` 1개 + 정적 파일, Vercel Cron |
+| 데이터 | Firebase Cloud Firestore (서버 Admin SDK 로만 접근, 브라우저 직접 접근은 보안 규칙으로 차단) |
+| 로그인 | Firebase Authentication (이메일/비밀번호, Google). ID 토큰을 `Authorization: Bearer` 로 전달 |
+| 파일 | Firebase Storage (서버가 경로 발급 → 브라우저 직접 업로드, 내려받기는 서명 URL) |
+| AI | Google Gemini API (무료 등급, 서버에서만 호출). Gemini 키가 없고 OpenAI 키만 있으면 OpenAI 사용(구형 호환) |
+| 문서 생성 | pptxgenjs(PPTX), pdf-lib + fontkit(PDF), docx(DOCX), exceljs(XLSX), @resvg/resvg-js(SVG→PNG), jpeg-js, qrcode |
+| 문서 추출 | unpdf(PDF), fflate(ZIP 계열), cfb(HWP), fast-xml-parser |
+
+## 3. 폴더 구조
+```
+api/index.js            Vercel 함수 진입점 (server/app.js 를 불러옴)
+server/                 서버 코드
+  app.js                Express 라우트 전체(인증·권한·레코드·파일·관리자·cron 등) — 가장 큰 파일
+  store.js              Firestore 메모리 캐시·스냅샷·증분 동기화·기본 설정(DEFAULT_SETTINGS)
+  firebase.js           Admin SDK 초기화(서비스 계정 환경변수)
+  env.js                환경변수 이름 해석(여러 후보 이름 지원), /api/health 용 보고(값 비공개)
+  access.js             권한(canSee·isSiteUser·filterForUser·siteGuard·SITE_ALLOW)
+  users.js              사용자·가입 요청·권한
+  rules.js              Firestore/Storage 보안 규칙 문자열(서버가 배포), scripts/write-rules.js 로 파일 생성
+  ai.js                 Gemini/OpenAI 호출·모델 선택·일일 한도·사용량 기록(meta/ai_usage)
+  ai3.js                3단계 AI 공통(aiJson): 개인정보 가림→길이 제한→캐시→한도→대용량 확인→호출
+  privacy.js            개인정보 가림(maskPII 등)
+  usage.js              Firestore 읽기/쓰기 계측(meta/usage)
+  costsummary.js        비용 요약 13항목·Storage 실측
+  netguard.js           외부 요청 SSRF 차단(내부망 주소 거부)
+  jobs.js               매일 작업(알림·인정 D-day 등)
+  collect/              자동 정보 수집 (adapters·runner·analyze·reflect·laws·keywords·routes·setup·net)
+  impact.js / review.js / tasks.js / reclassify.js   2단계: 영향 분석·적용 검토·업무 배정·업종 재분류
+  certs.js              3-B 인정·재인정 심사
+  extract.js / doctext.js  문서 텍스트 추출(압축 폭탄 검사 포함)
+  docimpact.js          3-C 사내 문서·규정 영향 분석
+  guardians.js          3-D 세이프티 가디언스 연동(HMAC, 기본 꺼짐)
+  ppt.js                3-E 교육 PPT
+  creative.js           3-F 웹툰·포스터·카드뉴스·TBM·홈페이지
+  execreport.js         3-G 경영진 업무보고
+  assistant.js          3-H AI 업무비서
+  base.js / xlsx.js / seed.js / dev.js   기준정보·엑셀·예시자료·로컬 실행
+  cmaps/ fonts/         pdf.js 한글 CMap, Noto Sans KR 글꼴(OFL) — vercel.json includeFiles 로 배포에 포함
+shared/                 서버·화면 공통 로직 (schema.js = 자료 유형·선택값·MENU, status.js = 상태 배지 등)
+client/src/             화면
+  App.jsx               라우팅
+  api.js                서버 호출(postLarge = 대용량 확인 후 재시도)
+  store.jsx             브라우저 캐시·10초 증분 동기화
+  pages/                메뉴별 화면(Dashboard·Lists·Cert·DocImpact·Guardians·Ppt·Creative·ExecReport·Assistant·Settings 등)
+  components/           RecordDetail(상세·바로 처리 버튼·배지)·RecordForm·RecordList·Panels(첨부)·UsagePanel(비용) 등
+test/                   node:test 시험 (api.test.js 통합, phase3.test.js 단위, ai/dashboard/markdown)
+docs/                   단계별 진행 문서(PHASE2_PROGRESS, PHASE2_REPORT, PHASE3_PROGRESS, GUARDIANS_INTEGRATION)
+scripts/write-rules.js  firestore.rules / storage.rules 파일 생성
+firestore.rules, storage.rules, firebase.json   보안 규칙·에뮬레이터 설정
+vercel.json             배포 설정
+```
+
+## 4. 메뉴 구성 (`shared/schema.js` 의 `MENU`)
+01 통합 대시보드 · 02 산업안전보건 정보 모니터링 · 03 위험성평가(인정·재인정 포함) · 04 업종별 안전보건 정보 · 05 법령·제도 변경사항 분석 · 06 안전보건 콘텐츠 제작(교육 PPT·홍보물) · 07 업무 및 후속조치 관리 · 08 안전보건 캘린더 · 09 체크리스트 · 10 업무 보고(월간·경영진) · 11 자료실 · 12 당사 안전보건 기준정보 · 13 사내 문서·규정 영향 분석 · 14 세이프티 가디언스 연동 · 15 안전보건 AI 업무비서 · 16 정보 수집처 관리 · 17 환경설정
+
+## 5. Firebase 데이터 구조
+### Firestore
+| 경로 | 용도 |
+|---|---|
+| `records/{id}` | **모든 업무자료**(단일 컬렉션, `type` 으로 구분: law_change, incident, info, ra, cert, criteria, mock, certdoc, regdoc, docimpact, docdraft, ppt, creative, execreport, task, site, company, process, equipment, hazard, content, checklist 등). 관리번호(예: CHG-2026-0005, ACC-2026-0310) 유지 |
+| `links/{id}` | 자료 간 연결 |
+| `files/{id}` | 첨부파일 메타(이름·크기·경로·`uploadHash` 등) |
+| `history/{id}` | 변경·검토·승인 이력 |
+| `reports/{id}` | 월간 보고서(확정 시 스냅샷) |
+| `users/{uid}` | 사용자·권한(Auth 커스텀 클레임과 함께 저장) |
+| `users/{uid}/notifications`, `saved_searches`, `assistant_favs` | 사용자별 알림·저장 검색·AI 비서 즐겨찾기 |
+| `signup_requests/{uid}` | Google 로그인 가입 요청 |
+| `settings/app` | 환경설정(limits3·costConfig·certRules·guardians·imageGen·assistant 등) |
+| `meta/state` | 변경 번호(rev) — 서버 인스턴스·브라우저 증분 동기화 기준 |
+| `meta/snap`, `meta/snap_{i}` | records 청크 스냅샷(콜드 스타트 시 한 번에 적재, 읽기 비용 절감) |
+| `meta/usage`, `meta/ai_usage` | Firestore·AI 사용량 계측(일자별·모델별·유형별, 한도 초과 이력) |
+| `meta/ai_lock`, `ai_queue`, `collect`, `collect_lock`, `collect_setup`, `cron`, `notify`, `reflect`, `setup` | 작업 잠금·대기열·정기 작업 상태·마이그레이션 버전 |
+| `collect_status/{id}`, `collect_logs`, `collect_text/{id}`, `law_backfill_runs`, `reflect_runs` | 자동 수집 상태·로그·원문·법령 소급 수집·자동 반영 기록 |
+| `ai_cache/{hash}` | AI 결과 캐시(입력 해시 기준 재사용) |
+| 가디언스 연동 기록(gx_log 등) | `server/guardians.js` 참고 |
+
+### Storage
+| 경로 | 용도 |
+|---|---|
+| `files/{recordId}/{fileId}-{rand}` | 첨부 원본(50MB, 덮어쓰기·삭제 규칙 차단). 읽기는 admin/user/viewer 만(사업장 계정은 서명 URL로만) |
+| `texts/` | 문서 추출 텍스트(레코드에는 요약만) |
+| `execreport/`, `ppt/`, `creative/` | 3단계 산출물 JSON(덱·보고서 본문 등 대용량은 records 밖에 저장) |
+| `backups/` | 관리자 백업 |
+
+### 설계상 중요한 점
+- 서버는 `records` 전체를 메모리에 올리고(스냅샷), 요청마다 `meta/state` 의 rev 만 확인해 변경분만 읽음. 브라우저는 `/api/bootstrap` + `/api/records/sync?since=rev` 증분.
+- 따라서 **records 1건의 크기가 전체 비용에 곱해짐** → 큰 본문(추출 텍스트·슬라이드·보고서)은 Storage/별도 컬렉션에 두고 필요할 때만 읽음.
+- `store.js` API: `createRecord`, `updateRecord(id, patch, {userId, action})`, `getRecord`, `allRecords({type})`, `getSettings`, `setSettings`, `commit`, `link`, `stateStamp()`, `bumpState(field)`.
+
+## 6. Vercel 배포 구조 (`vercel.json`)
+- 함수: `api/index.js` (maxDuration 300초, 리전 `icn1` 서울 — 국내 공공기관 해외 IP 차단 대응).
+- `includeFiles`: `{shared/**,server/cmaps/**,server/fonts/**}`.
+- 재작성: `/api/:path*` → `/api?__p=...` (Express 가 경로 복원).
+- Cron: `/api/cron/daily` 매일 `10 21 * * *` UTC = 06:10 KST (Hobby 플랜: 하루 1회, 시간대 안에서 지연 가능). `CRON_SECRET` 으로 인증.
+- 설치·출력: `npm ci`, `dist/`.
+- 배포 흐름: `main` 에 push → Vercel 자동 빌드·배포(약 2~3분). 문제가 생기면 Vercel Instant Rollback 또는 `git revert`.
+- **배포 환경 주의**: Vercel Node 는 일부 ESM 라이브러리를 CommonJS 로 잘못 읽을 수 있음(3-E 장애 원인). 무거운 라이브러리(pptxgenjs 등)는 `createRequire` 로 **필요할 때만** 불러옴. push 전 아래 초기화 검사를 반드시 통과시킬 것:
+  ```bash
+  node --no-experimental-detect-module -e "import('./server/app.js').then(()=>{console.log('INIT OK');process.exit(0)}).catch(e=>{console.error(e);process.exit(1)})"
+  ```
+
+## 7. 외부 API 연동
+| 연동 | 위치 | 상태 |
+|---|---|---|
+| Google Gemini | `server/ai.js`, `server/ai3.js` | 사용 중(무료 등급). Flash 계열만, 429 시 일정 시간 차단, 유료 모델 자동 전환 없음 |
+| 국가법령정보센터 Open API | `server/collect/laws.js` | 사용 중(OC 값 필요) |
+| 공공데이터포털 Open API | `server/collect/adapters.js` (dataGoKr) | 사용 중(서비스키 필요) |
+| KOSHA 산업안전포털·중대재해 사이렌(공개 조회) | `adapters.js` (koshaPortal, koshaSiren) | 사용 중 |
+| RSS/Atom, 공개 게시판(HTML, robots.txt 준수), 공개 데이터 파일, 웹페이지 변경 감지 | `adapters.js` | 사용 중 |
+| 네이버 뉴스 검색 API | `adapters.js` (naverNews) | 선택(키가 있을 때만) |
+| 세이프티 가디언스 | `server/guardians.js`, `shared/guardians.js` | **기본 꺼짐·외부 연동 대기**(상대 시스템에 API 없음, `docs/GUARDIANS_INTEGRATION.md`) |
+| 외부 그림 생성 | — | **미연결**(유료 서비스·인증정보·관리자 승인 필요). 현재는 프롬프트 복사 → 외부 도구 → 업로드 |
+| 실제 클라우드 청구 정보 | — | **미연결**. 비용 화면은 계측값 × 관리자가 입력한 단가로만 추정 |
+
+외부 요청은 모두 `server/netguard.js`(SSRF 차단)를 거치고, 같은 호스트 1.2초 이상 간격·응답 크기/시간 제한·로그인/CAPTCHA 페이지 수집 안 함.
+
+## 8. 환경변수 (이름과 용도만 — 값은 절대 기록 금지)
+서버는 `server/env.js` 의 후보 이름 중 **이미 등록된 이름**을 그대로 사용합니다. 인식 결과는 관리자 화면(환경설정 → 외부 연동 상태) 또는 `/api/health` 에서 이름만 확인.
+
+| 용도 | 이름(후보) |
+|---|---|
+| Firebase 서비스 계정 JSON | `FIREBASE_SERVICE_ACCOUNT`, `FIREBASE_SERVICE_ACCOUNT_KEY`, `FIREBASE_SERVICE_ACCOUNT_JSON`, `FIREBASE_ADMIN_SDK`, `FIREBASE_ADMIN_CREDENTIALS`, `GOOGLE_APPLICATION_CREDENTIALS_JSON`, `GOOGLE_SERVICE_ACCOUNT_KEY` |
+| 서비스 계정 개별 값 | `FIREBASE_ADMIN_PROJECT_ID`/`FIREBASE_PROJECT_ID`, `FIREBASE_ADMIN_CLIENT_EMAIL`/`FIREBASE_CLIENT_EMAIL`, `FIREBASE_ADMIN_PRIVATE_KEY`/`FIREBASE_PRIVATE_KEY` |
+| Firebase 웹 설정(공개값, 실행 시 `/api/config` 로 전달) | `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_MEASUREMENT_ID` (또는 `NEXT_PUBLIC_`/`FIREBASE_` 접두사, `FIREBASE_CONFIG` JSON) |
+| Gemini | `GEMINI_API_KEY`(또는 `GOOGLE_GENERATIVE_AI_API_KEY` 등), `GEMINI_MODEL`(선택), `GEMINI_THINKING`(선택), `GEMINI_BASE_URL`(시험용 모의 서버) |
+| OpenAI(구형 대체) | `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL` — Gemini 키가 없을 때만 |
+| 정기 작업 인증 | `CRON_SECRET` |
+| 국가법령정보센터 | `LAW_API_OC`(또는 `LAW_OC`, `LAW_GO_KR_OC`), `LAW_API_REFERER`(등록 도메인), `LAW_API_BASE`(시험용) |
+| 공공데이터포털 | `DATA_GO_KR_SERVICE_KEY`(또는 `DATA_GO_KR_API_KEY`, `PUBLIC_DATA_SERVICE_KEY`) |
+| 네이버 뉴스 검색(선택) | `NAVER_CLIENT_ID`, `NAVER_CLIENT_SECRET` |
+| 세이프티 가디언스(미등록) | `GUARDIANS_API_URL`(또는 `SAFETY_GUARDIANS_API_URL`), `GUARDIANS_SHARED_SECRET`(또는 `SAFETY_GUARDIANS_SECRET`, 32자 이상), `GUARDIANS_KEY_ID`(기본 si-1) |
+| 시험·로컬 전용 | `FIRESTORE_EMULATOR_HOST`, `FIREBASE_AUTH_EMULATOR_HOST`, `FIREBASE_STORAGE_EMULATOR_HOST`, `GCLOUD_PROJECT`, `ALLOW_PRIVATE_FETCH`, `ALLOW_PRIVATE_FETCH_HOSTS`, `PORT` |
+| Vercel 시스템 | `VERCEL_PROJECT_PRODUCTION_URL`(Auth 승인 도메인 자동 등록) |
+
+## 9. AI 처리 규칙 (`server/ai3.js`)
+1. 개인정보 가림(`maskPII`·`maskKnown`) → 2. 입력 길이 제한(`maxInputChars`) → 3. 캐시(`ai_cache`) 확인 → 4. 기능별 일일 한도(`limits3`: aiDaily 30, docDaily 20, pptDaily 10, imageDaily 0, warnPercent 80) → 5. 대용량 입력 확인(`confirmLarge`, 409 반환 후 화면에서 확인·재시도) → 6. 호출.
+- `autoAnalyze=false` 면 수집·영향 분석 자동 AI 중단.
+- 결과의 조문 번호·숫자·인용은 근거 원문에 없으면 서버에서 제거. '민감' 보안 등급 문서는 AI 전송 차단.
+
+## 10. 설계 결정과 이유
+| 결정 | 이유 |
+|---|---|
+| Firestore 를 서버에서만 접근 | 권한 검증을 서버 한 곳에서, 브라우저 직접 접근 차단 |
+| records 단일 컬렉션 + 메모리 캐시·스냅샷 | 서버리스 콜드 스타트마다 전체 읽기 비용 방지, 대시보드 집계를 추가 읽기 없이 처리 |
+| 대용량 본문은 Storage/별도 컬렉션 | records 크기가 전체 동기화 비용에 곱해지기 때문 |
+| 새 기능 = 새 `type` 추가, 기존 필드 유지 | 운영 데이터 하위 호환·삭제 금지 원칙 |
+| 데이터 일괄 변경은 `server/collect/setup.js` 버전 마이그레이션 | 재실행 안전, 기존 값 덮어쓰지 않음 |
+| 업종 재분류는 '미리보기 → 선택 적용' | 운영 데이터 변경은 담당자 승인 후에만 |
+| 무거운 라이브러리 지연 로드(createRequire) | 배포 환경 ESM 오류(3-E 장애) 재발 방지, 콜드 스타트 단축 |
+| 가디언스 연동 기본 꺼짐·승인 후 전송·HMAC | 외부 시스템 데이터 변경은 별도 승인, 상대 API 미존재 |
+| 비용 추정은 단가 미입력 시 계산 안 함 | 확인되지 않은 금액을 실제처럼 표시하지 않기 위함 |
+| 상태 배지는 기록된 값으로만 표시(`shared/status.js`) | AI 분석 완료 등을 근거 없이 표시하지 않기 위함 |
+| 함수 리전 icn1 | 국내 공공기관 사이트의 해외 IP 차단 |
