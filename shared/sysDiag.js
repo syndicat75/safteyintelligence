@@ -1,7 +1,10 @@
+import {outcome,badge} from './schedule.js';
 // 3.5-L 시스템 상태 진단 · 3.5-M 관리자 초기 설정 도우미 (서버·화면·시험 공통)
 // 원칙: 저장된 값과 '설정 여부(true/false)'만 사용한다. 외부 API를 호출하지 않으며(유료 호출 없음),
 // 환경변수는 값이 아니라 설정 여부만 받는다. '설정됨'과 '실제 연결 확인'을 구분한다.
 export const DIAG_STATES = {
+  progress: {label:'진행·예정',cls:'blue'},
+  limit: {label:'제한',cls:'orange'},
   ok: { label: '정상', cls: 'green' },
   warn: { label: '주의', cls: 'orange' },
   error: { label: '오류', cls: 'red' },
@@ -24,7 +27,7 @@ export function diagnose(f, nowIso = new Date().toISOString()) {
   add('firebase', '기반', 'Firebase(Firestore·Auth·Storage)', f.firebase?.configured ? 'ok' : 'setup',
     f.firebase?.configured ? `연결 설정됨${f.firebase.emulator ? '(로컬 에뮬레이터)' : ''} · 이 화면 조회 자체가 Firestore 읽기 성공을 뜻함` : 'Firebase 서버 인증값이 없음',
     'Vercel 환경변수 FIREBASE_* 설정(관리자)', '');
-  add('cron-secret', '기반', '정기 작업 인증(CRON_SECRET)', f.env?.CRON_SECRET ? 'ok' : 'setup', f.env?.CRON_SECRET ? '설정됨(값은 표시하지 않음)' : '미설정 — 정기 작업 호출이 거부됨', 'Vercel 환경변수 CRON_SECRET 등록');
+  add('cron-secret', '기반', '정기 작업 인증(CRON_SECRET)', f.env?.CRON_SECRET ? 'unknown' : 'setup', f.env?.CRON_SECRET ? '설정됨(값은 표시하지 않음)' : '미설정 — 정기 작업 호출이 거부됨', 'Vercel 환경변수 CRON_SECRET 등록');
   // 2) 정기 작업
   const cronH = ago(f.collect?.lastCronAt, nowMs);
   add('cron', '정기 작업', '매일 정기 수집(06:10 KST, 지연 가능)', cronH == null ? 'norun' : cronH > 36 ? 'warn' : 'ok',
@@ -34,9 +37,17 @@ export function diagnose(f, nowIso = new Date().toISOString()) {
   const stale = job?.running && Date.parse(job.deadline) < nowMs;
   const missed = ago(job?.at, nowMs) > 24;
   add('analysis-cron', '정기 작업', '정기 분석(07:30·11:30·16:30 KST 목표)',
-    !job ? 'norun' : stale || missed ? 'warn' : 'ok',
+    !job ? 'norun' : stale ? 'warn' : missed && badge(outcome(job,nowMs))[0]==='ok' ? 'warn' : badge(outcome(job,nowMs))[0],
     !job ? '정기 분석 기록이 없습니다.' : kst(job.at) + ' · ' + (stale ? '종료 기록 없음' : job.running ? '실행 중' : job.reason || '완료'),
     '관리센터에서 시간대별 처리량과 중단 사유를 확인하세요.', '/ai-center');
+  for(const x of f.schedule||[]){
+    const target=out.find(i=>i.key===(x.slot==='daily'?'cron':'analysis-cron'));
+    if(x.slot==='daily'||['error','warn','limit'].includes(x.state)&&target.state!=='error'){
+      target.state=x.state;
+      target.detail=x.name+' '+x.time+' · '+x.label+' '+(x.stoppedBy||'');
+      target.fix='아래 시간대별 결과와 예약 실행 로그를 확인하세요.';
+    }
+  }
   // 3) 수집
   if (f.collectorEnabled === false) add('collect', '자동 수집', '자동 수집', 'off', '관리자가 자동 수집을 꺼 두었습니다.', '환경설정에서 다시 켤 수 있습니다.', '/sources');
   else {
@@ -59,21 +70,22 @@ export function diagnose(f, nowIso = new Date().toISOString()) {
   api('naver', '네이버 뉴스 검색', f.env?.NAVER_CLIENT_ID && f.env?.NAVER_CLIENT_SECRET, f.apis?.naver?.okAt, f.apis?.naver?.fail, '(선택) NAVER_CLIENT_ID·NAVER_CLIENT_SECRET 등록');
   // 5) AI
   const ai = f.ai || {};
-  if (!ai.configured) add('ai', 'AI 분석', 'Gemini(무료 등급)', 'setup', 'GEMINI_API_KEY 미설정 — AI 분석 결과가 만들어지지 않음(가짜 결과 없음)', 'Vercel 환경변수 GEMINI_API_KEY 등록(무료 등급 키)', '/ai-center');
+  if(ai.unavailable) add('ai','AI 분석','AI 사용량','unknown','조회 실패','잠시 후 새로 고침','/ai-center');
+  else if (!ai.configured) add('ai', 'AI 분석', 'Gemini(무료 등급)', 'setup', 'GEMINI_API_KEY 미설정 — AI 분석 결과가 만들어지지 않음(가짜 결과 없음)', 'Vercel 환경변수 GEMINI_API_KEY 등록(무료 등급 키)', '/ai-center');
   else if (ai.blockedUntil && ai.blockedUntil > nowIso) add('ai', 'AI 분석', 'Gemini(무료 등급)', 'warn', `무료 한도 초과로 ${kst(ai.blockedUntil)}까지 쉬는 중(유료 전환 없음)`, '시간이 지나면 자동 재개', '/ai-center');
   else if (ai.paused) add('ai', 'AI 분석', 'Gemini(무료 등급)', 'off', '관리자가 자동 분석을 일시 중지함', 'AI 분석 관리센터에서 재개', '/ai-center');
   else if (!ai.lastAt) add('ai', 'AI 분석', 'Gemini(무료 등급)', 'unknown', '키 설정됨 · 성공한 호출 기록 없음(실제 연결 미확인)', '관리센터 선택 분석 1건으로 확인', '/ai-center');
-  else add('ai', 'AI 분석', 'Gemini(무료 등급)', (ai.todayFail || 0) > 2 ? 'warn' : 'ok', `최근 호출 ${kst(ai.lastAt)} · 모델 ${ai.lastModel || '-'} · 오늘 ${ai.todayCalls || 0}회(실패 ${ai.todayFail || 0})`, '', '/ai-center');
+  else add('ai', 'AI 분석', 'Gemini(무료 등급)', (ai.todayFail || 0) > 0 ? 'warn' : 'ok', `최근 호출 ${kst(ai.lastAt)} · 모델 ${ai.lastModel || '-'} · 오늘 ${ai.todayCalls || 0}회(실패 ${ai.todayFail || 0})`, '', '/ai-center');
   const q = f.aiQueue || {};
-  add('aiq', 'AI 분석', 'AI 분석 대기열', !ai.configured ? 'setup' : q.lastRunAt ? (q.fail > 0 ? 'warn' : 'ok') : 'norun',
+  add('aiq', 'AI 분석', 'AI 분석 대기열', !ai.configured ? 'setup' : q.lastRunAt ? (q.fail > 0 ? 'warn' : badge(outcome({...q,reason:q.lastStop},nowMs))[0]) : 'norun',
     `대기 ${q.wait || 0} · 실패 ${q.fail || 0}${q.lastRunAt ? ` · 마지막 실행 ${kst(q.lastRunAt)}${q.lastStop ? ` (${q.lastStop})` : ''}` : ' · 실행 기록 없음'}`, q.fail ? '관리센터에서 실패 사유 확인 후 선택 분석' : '', '/ai-center');
   // 6) 보안·백업·외부 시스템
   add('rules', '보안·백업', '보안 규칙 배포', f.ops?.rulesAt ? (f.ops.rulesOk ? 'ok' : 'error') : 'unknown', f.ops?.rulesAt ? `마지막 배포 ${kst(f.ops.rulesAt)} · ${f.ops.rulesOk ? '성공' : '실패'}` : '이 앱에서 배포한 기록 없음 — 현재 운영 규칙과 저장소 규칙의 일치 여부는 확인 불가', '관리자: 환경설정 → 데이터 관리 → 보안 규칙 다시 배포(운영 적용은 별도 승인)');
   add('backup', '보안·백업', '데이터 백업', f.ops?.backupAt ? (ago(f.ops.backupAt, nowMs) > 24 * 31 ? 'warn' : 'ok') : 'norun', f.ops?.backupAt ? `마지막 백업 다운로드 ${kst(f.ops.backupAt)}` : '백업 다운로드 기록 없음', '환경설정 → 데이터 관리 → 백업 다운로드(월 1회 이상 권장)', '/settings?tab=data');
-  add('guardians', '외부 연동', '세이프티 가디언스 연동', f.guardians ? 'ok' : 'off', f.guardians ? '연동 켜짐(전송은 승인 후)' : '기본 꺼짐(승인 전 전송 없음)', '');
+  add('guardians', '외부 연동', '세이프티 가디언스 연동', f.guardians ? 'unknown' : 'off', f.guardians ? '연동 켜짐(전송은 승인 후)' : '기본 꺼짐(승인 전 전송 없음)', '');
   add('cost', '비용', '비용 단가·예산', f.cost?.rated ? (f.cost.budget ? 'ok' : 'warn') : 'setup', f.cost?.rated ? (f.cost.budget ? '단가·월 예산 입력됨(앱 추정치, 실제 청구 아님)' : '단가 입력됨 · 월 예산 미입력') : '단가 미입력 — 비용을 추정하지 않음', '환경설정 → 사용량·비용에서 공식 요금표 확인 후 입력', '/settings?tab=usage');
   const counts = Object.fromEntries(Object.keys(DIAG_STATES).map((k) => [k, out.filter((x) => x.state === k).length]));
-  return { items: out, counts };
+  return { items: out, counts, schedule:f.schedule };
 }
 
 // 관리자 초기 설정 도우미: 필수·권장·선택·외부 승인 필요. 진행률은 '필수'만으로 계산한다.

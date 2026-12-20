@@ -40,6 +40,18 @@ function Diag({ d, at }) {
         {Object.entries(DIAG_STATES).map(([k, v]) => <Badge key={k} cls={v.cls}>{v.label} {d.counts[k]}</Badge>)}
         <span className="small muted">진단 시각 {kst(at)}</span>
       </div>
+      {d.schedule && <div style={{overflowX:'auto'}}>
+        <h3>오늘의 예약과 최근 30일 · 한국시간</h3>
+        <table><thead><tr>{['예약','시작 / 종료','결과','처리량','사유 및 조치','다음 예정','성공률 7일 / 30일','평균 처리 / 소요','연속 오류 / 누락일','최근 성공'].map(t=><th key={t}>{t}</th>)}</tr></thead>
+        <tbody>{d.schedule.map(x=><tr key={x.slot}>
+          <td>{x.name} {x.time}</td><td>{kst(x.startedAt)||'—'} / {kst(x.finishedAt)||'—'} ({x.seconds??'—'}초)</td>
+          <td><Badge cls={DIAG_STATES[x.state].cls}>{x.label}</Badge></td>
+          <td>{x.analyzed??'—'}건 · 실패 {x.failed??'—'}{x.slot!=='daily'&&<div>신규 {x.fresh??'—'} · 누적 {x.backlog??'—'} · 재사용 {x.reused??'—'} · 대기열 요청 {x.calls??'—'}</div>}</td>
+          <td>{x.stoppedBy||x.label} {x.state==='error'?'예약 로그와 인증 확인':x.state==='warn'?'다음 회차와 실패자료 확인':''}</td>
+          <td>{x.next}</td><td>{x.week} / {x.month}</td><td>{x.average}건 / {x.duration}초</td><td>{x.streak}회 / {x.missing.join(', ')||'없음'}</td><td>{kst(x.lastSuccess)||'—'}</td>
+        </tr>)}</tbody></table>
+        <p className="small">예정 후 60분까지 지연 허용. 첫 기록 이전·진행·중지·확인 불가는 성공률에서 제외합니다. 처리량은 수집 신규 저장 또는 분석 완료 건수입니다.</p>
+      </div>}
       {groups.map((g) => (
         <div key={g} className="card mb-16"><div className="card-h"><h2>{g}</h2></div>
           <div className="card-b tight"><div className="table-wrap"><table className="tbl compact"><thead><tr><th>항목</th><th>상태</th><th>내용</th><th className="hide-sm">조치 방법</th></tr></thead>

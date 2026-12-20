@@ -1,3 +1,4 @@
+import {schedule} from '../shared/schedule.js';
 // 3.5-L 시스템 상태 진단 · 3.5-M 초기 설정 도우미 — 관리자 전용.
 // 저장된 상태(Firestore meta·수집 상태·사용량)와 환경변수 '설정 여부'만 모은다. 외부 API를 호출하지 않는다(유료 호출 없음).
 import { fdb, firebaseStatus } from './firebase.js';
@@ -18,8 +19,8 @@ const kindOf = (m = '') => (/국가법령정보센터/.test(m) ? 'law' : /공공
 
 export async function diagFacts() {
   const s = getSettings();
-  const [statuses, meta, usage, qSnap, opsSnap] = await Promise.all([
-    collectStatusAll(), collectMeta(), aiUsage().catch(() => null), fdb().doc('meta/ai_queue').get(), fdb().doc('meta/admin_ops').get(),
+  const [statuses, meta, usage, qSnap, opsSnap,ledger] = await Promise.all([
+    collectStatusAll(), collectMeta(), aiUsage().catch(() => null), fdb().doc('meta/ai_queue').get(), fdb().doc('meta/admin_ops').get(), fdb().doc('meta/analysis_schedule').get(),
   ]);
   const byId = new Map(statuses.map((x) => [Number(x.id), x]));
   const srcs = allRecords({ type: 'source' }).filter((r) => !r.demo && r.data.active);
@@ -44,17 +45,17 @@ export async function diagFacts() {
   const ops = opsSnap.exists ? opsSnap.data() : {};
   const cc = s.costConfig || {};
   return {
-    at: now(),
+    at: now(), schedule:schedule(ledger.data()),
     firebase: { configured: firebaseStatus().configured, emulator: firebaseStatus().emulator },
     env: collectEnv(),
     collectorEnabled: s.collectorEnabled !== false,
     collect: { lastRunAt: meta.lastRunAt || null, lastTrigger: meta.lastTrigger || null, lastCronAt: meta.lastCronAt || (meta.lastTrigger === 'cron' ? meta.lastRunAt : null) || null, pending: (meta.pending || []).length },
     sources: { total: rows.length, ...sum },
     apis,
-    ai: { configured: aiStatus().enabled, paused: s.aiAutoEnabled === false || s.limits3?.autoAnalyze === false, lastAt: usage?.lastAt || null, lastModel: usage?.lastModel || null,
+    ai: { unavailable:!usage, configured: aiStatus().enabled, paused: s.aiAutoEnabled === false || s.limits3?.autoAnalyze === false, lastAt: usage?.lastAt || null, lastModel: usage?.lastModel || null,
       blockedUntil: usage?.blockedUntil || null, todayCalls: usage?.today?.calls || 0, todayFail: usage?.today?.fail || 0 },
-    analysisCron: scheduled ? { at:scheduled.at, running:!!scheduled.running, deadline:scheduled.deadline, reason:scheduled.stoppedBy || null } : null,
-    aiQueue: { wait: inbox.filter((r) => r.data.aiStatus === '대기').length, fail: inbox.filter((r) => r.data.aiStatus === '실패').length, lastRunAt: lastRun?.at || lastRun?.startedAt || null, lastStop: lastRun?.stoppedBy || null },
+    analysisCron: scheduled ? { failed:scheduled.failed||0,analyzed:scheduled.analyzed||0,reused:scheduled.reused||0,at:scheduled.at, running:!!scheduled.running, deadline:scheduled.deadline, reason:scheduled.stoppedBy || null } : null,
+    aiQueue: { running:!!lastRun?.running,deadline:lastRun?.deadline,wait: inbox.filter((r) => r.data.aiStatus === '대기').length, fail: inbox.filter((r) => r.data.aiStatus === '실패').length, lastRunAt: lastRun?.at || lastRun?.startedAt || null, lastStop: lastRun?.stoppedBy || null },
     ops: { backupAt: ops.backupAt || null, rulesAt: ops.rulesAt || null, rulesOk: !!ops.rulesOk },
     guardians: !!s.guardians?.enabled,
     cost: { rated: !!(cc.aiInPer1M || cc.fsReadPer100k), budget: !!cc.monthlyBudget },

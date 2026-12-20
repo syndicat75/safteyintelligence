@@ -341,6 +341,7 @@ async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=
     if (callMs < (scheduled ? 80000 : 45000)) { result.stoppedBy='실행 시간 부족 — 다음 실행에서 계속'; break; }
     result.stoppedBy = await reserveGeneration(batch.map(b=>b.lane), limit);
     if (result.stoppedBy) break;
+    result.calls = (result.calls || 0) + 1;
     remaining-=batch.length;
     const responses=await Promise.allSettled(batch.map(({rec,lane,other})=>
       singleAutoAttempt(() => other?analyzePair(rec,other,callMs):(lane==='law'?analyzeLawChange:analyzeInbox)(rec,{budgetMs:callMs}))));

@@ -1,3 +1,4 @@
+import {scheduled} from './schedule.js';
 // Safety Intelligence API (Express) — Vercel 서버리스 함수와 로컬 개발 서버에서 공통으로 사용
 // 저장소: Firebase Cloud Firestore / 인증: Firebase Authentication / 첨부파일: Firebase Storage
 import express from 'express';
@@ -150,7 +151,7 @@ app.get('/api/cron/daily', wrap(async (req, res) => {
     });
     if (!allowed) return res.status(429).json({ error: 'already ran recently' });
   }
-  const r = await dailyJob({ totalMs: 280000 });
+  const r = await scheduled('daily', kstToday(), () => dailyJob({ totalMs: 280000 }));
   await flushUsage(fdb, { force: true });
   res.json({ ok: true, at: now(), ...r });
 }));
@@ -161,16 +162,7 @@ for (const slot of Object.keys(analysisHours)) {
     const secret = env('cronSecret');
     if (!secret || req.headers.authorization !== 'Bearer ' + secret)
       return res.status(401).json({ error: 'unauthorized' });
-    const ref = fdb().doc('meta/analysis_schedule');
-    const day = kstToday();
-    const claimed = await fdb().runTransaction(async tx => {
-      if ((await tx.get(ref)).data()?.[slot]?.day === day) return false;
-      tx.set(ref, { [slot]: { day, startedAt: now() } }, { mergeFields: [slot] });
-      return true;
-    });
-    if (!claimed) return res.json({ ok:true, skipped:'이미 실행한 시간대', slot });
-    const result = await analysisJob(slot);
-    await ref.update({ [slot + '.finishedAt']: now() });
+    const result = await scheduled(slot, kstToday(), () => analysisJob(slot));
     await flushUsage(fdb, { force:true });
     res.json({ ok:true, slot, ...result });
   }));
