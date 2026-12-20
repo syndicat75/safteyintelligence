@@ -2,7 +2,7 @@
 // 업무 데이터는 서버 API를 통해서만 읽고 쓴다. 웹 설정값은 서버(/api/config)가 Vercel 환경변수에서 읽어 전달한다.
 import { initializeApp } from 'firebase/app';
 import {
-  getAuth, connectAuthEmulator, onAuthStateChanged, signInWithEmailAndPassword, signOut,
+  createUserWithEmailAndPassword, getAuth, connectAuthEmulator, onAuthStateChanged, signInWithEmailAndPassword, signOut,
   EmailAuthProvider, reauthenticateWithCredential, updatePassword, browserLocalPersistence, setPersistence,
   GoogleAuthProvider, signInWithPopup, linkWithPopup,
 } from 'firebase/auth';
@@ -36,10 +36,10 @@ export async function idToken(force = false) {
 }
 
 const AUTH_ERR = {
-  'auth/invalid-credential': '이메일 또는 비밀번호가 올바르지 않습니다.',
-  'auth/invalid-login-credentials': '이메일 또는 비밀번호가 올바르지 않습니다.',
-  'auth/wrong-password': '이메일 또는 비밀번호가 올바르지 않습니다.',
-  'auth/user-not-found': '이메일 또는 비밀번호가 올바르지 않습니다.',
+  'auth/invalid-credential': '아이디(이메일) 또는 비밀번호가 올바르지 않습니다.',
+  'auth/invalid-login-credentials': '아이디(이메일) 또는 비밀번호가 올바르지 않습니다.',
+  'auth/wrong-password': '아이디(이메일) 또는 비밀번호가 올바르지 않습니다.',
+  'auth/user-not-found': '아이디(이메일) 또는 비밀번호가 올바르지 않습니다.',
   'auth/invalid-email': '이메일 형식이 올바르지 않습니다.',
   'auth/user-disabled': '사용이 중지된 계정입니다. 관리자에게 문의하세요.',
   'auth/too-many-requests': '로그인 시도가 너무 많습니다. 잠시 후 다시 시도하세요.',
@@ -58,6 +58,17 @@ const AUTH_ERR = {
   'auth/provider-already-linked': '이미 Google 계정이 연결되어 있습니다.',
 };
 export const authMessage = (e) => AUTH_ERR[e?.code] || e?.message || '로그인 처리 중 오류가 발생했습니다.';
+
+export async function signup(email, password) {
+  if (password.length < 8 || !/[A-Za-z]/.test(password) || !/[0-9]/.test(password))
+    throw new Error('비밀번호는 영문과 숫자를 포함해 8자 이상 입력하세요.');
+  try {
+    await createUserWithEmailAndPassword(fb.auth, email, password);
+  } catch (e) {
+    if (e.code === 'auth/email-already-in-use') throw new Error('이미 사용 중인 아이디입니다. 다른 아이디를 입력하세요.');
+    throw new Error(authMessage(e));
+  }
+}
 
 export async function login(email, password) {
   try { await signInWithEmailAndPassword(fb.auth, email, password); } catch (e) { throw new Error(authMessage(e)); }
