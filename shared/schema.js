@@ -101,6 +101,10 @@ export const OPT = {
   docDecision: ['', '반영', '반영 안 함', '추가 확인'],
   docDraftKinds: ['신구조문 대비표', '개정 사유서', '개정안', '검토요청서', '사업장 안내문', '요약본', '교육 반영사항'],
   docDraftStatus: ['초안(검토 전)', '검토 중', '승인', '반려', '폐기'],
+  pptTargets: ['근로자 정기교육', '관리감독자 정기교육', '채용 시 교육', '작업내용 변경 시 교육', '특별교육(유해·위험작업)', 'TBM(작업 전 안전점검회의)', '협력업체 근로자 교육', '외국인 근로자 교육', '장비 운전원 교육', '사무직 근로자 교육', '경영진·관리자 보고형 교육', '안전보건 담당자 직무교육'],
+  pptStatus: ['초안(검토 전)', '검토 중', '검토 완료', '자료실 등록', '폐기'],
+  pptRatios: ['16:9', '4:3'],
+  pptDesigns: ['화이트 기본', '네이비 강조', '블루 라인'],
   legalItems: [
     '안전보건관리책임자', '안전관리자', '보건관리자', '안전보건관리담당자', '산업안전보건위원회', '안전보건관리규정', '위험성평가',
     '정기 안전보건교육', '특별안전보건교육', '안전검사', '작업환경측정', '특수건강진단', '근골격계 유해요인조사', '밀폐공간 작업 프로그램',
@@ -807,6 +811,32 @@ export const ENTITIES = {
       F('memo', '메모', 'textarea', { group: '승인', wide: true, help: '승인해도 현행 원본 문서는 자동으로 바뀌지 않습니다. 개정본 파일을 사내 문서에 새 버전으로 등록하세요.' }),
     ],
   },
+  ppt: {
+    label: '교육 PPT', prefix: 'PPT', titleKey: 'title', path: 'ppts', noCreate: '/ppt/new',
+    fields: [
+      F('title', '교육 제목', 'text', { required: true, wide: true, group: '기본정보' }),
+      F('target', '교육 대상 구분', 'select', { options: 'pptTargets', group: '기본정보', list: true, filter: true }),
+      F('status', '상태', 'select', { options: 'pptStatus', group: '기본정보', list: true, filter: true, default: '초안(검토 전)' }),
+      F('purpose', '교육 목적', 'textarea', { group: '기본정보', wide: true }),
+      F('audience', '교육 대상자', 'text', { group: '기본정보' }),
+      F('industries', '업종', 'multi', { options: 'industries', group: '기본정보', filter: true }),
+      F('durationMin', '교육시간(분)', 'number', { group: '기본정보', help: '법정 교육시간 충족 여부는 담당자가 확인합니다.' }),
+      F('ratio', '화면 비율', 'select', { options: 'pptRatios', group: '디자인', default: '16:9' }),
+      F('design', '디자인', 'select', { options: 'pptDesigns', group: '디자인', default: '화이트 기본' }),
+      F('orgName', '표지 기관명', 'text', { group: '디자인' }),
+      F('logoFileId', '로고 파일', 'number', { hidden: true }),
+      F('characterFileId', '캐릭터 파일', 'number', { hidden: true }),
+      F('sourceIds', '근거 자료', 'tags', { hidden: true }),
+      F('blocks', '구성 요소', 'tags', { hidden: true }),
+      F('slideCount', '슬라이드 수', 'number', { group: '제작 정보', list: true }),
+      F('estMinutes', '예상 소요(분)', 'number', { group: '제작 정보' }),
+      F('overflow', '넘침 경고 수', 'number', { group: '제작 정보' }),
+      F('aiUsed', 'AI 초안 포함', 'bool', { group: '제작 정보' }),
+      F('slidesSavedAt', '슬라이드 저장일시', 'text', { hidden: true }),
+      F('docId', '자료실 등록 자료', 'ref', { refType: 'doc', group: '제작 정보' }),
+      F('memo', '메모', 'textarea', { group: '제작 정보', wide: true, help: 'PPT 제작·다운로드는 법정 안전보건교육 실시·이수로 처리되지 않습니다.' }),
+    ],
+  },
   impact: {
     label: '당사 영향 분석', prefix: 'IMP', titleKey: 'title', path: 'impacts', hiddenType: true,
     fields: [
@@ -1060,6 +1090,9 @@ export const MENU = [
   {
     no: '06', label: '안전보건 콘텐츠 제작', path: '/contents', children: [
       { label: '콘텐츠 제작 주제', path: '/contents?status=' + encodeURIComponent('주제 발굴') },
+      { label: '교육 PPT 만들기', path: '/ppt/new' },
+      { label: '교육 PPT 목록', path: '/ppts' },
+      { label: '교육 주제 추천', path: '/ppt/topics' },
       ...OPT.contentTypes.map((t) => ({ label: t, path: `/contents?contentType=${encodeURIComponent(t)}` })),
       { label: '정기교육 연간계획', path: '/contents/plan' },
     ],

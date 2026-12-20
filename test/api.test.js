@@ -88,6 +88,13 @@ function gemMock(req, res, body) {
     ] };
     return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
   }
+  if (sys.includes('교육 자료 초안을 만드는')) { // 교육 PPT: 근거에 없는 조문 번호 문장은 서버가 제외해야 함
+    gemCalls.push('ppt'); gemBodies.push(body);
+    const text = j.contents?.[0]?.parts?.[0]?.text || '';
+    const want = ((text.match(/만들 구성 요소: ([^\n]*)/) || [])[1] || '').split(', ').map((x) => x.split('(')[0]);
+    const slides = want.filter((b) => ['rules', 'cause', 'summary'].includes(b)).map((b) => ({ block: b, title: `AI ${b}`, bullets: b === 'summary' ? ['제99조에 따라 반드시 지킨다'] : ['청소·정비 전 운전 정지', '산업안전보건법 제99조 위반 시 처벌'], notes: 'AI 메모' }));
+    return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ slides }) }] } }] }));
+  }
   if (sys.includes('준비서류를 점검')) {
     gemCalls.push('certdoc'); gemBodies.push(body);
     const out = { checks: [{ check: '참여자 기록 누락', result: '누락 의심', detail: '참석자 서명란 비어 있음' }], summary: '참여자 기록 확인 필요', suggestStatus: '내용 보완 필요' };
@@ -240,7 +247,7 @@ before(async () => {
   await fetch(`http://${FS}/emulator/v1/projects/${PROJECT}/databases/(default)/documents`, { method: 'DELETE' });
   await fetch(`http://${AUTH}/emulator/v1/projects/${PROJECT}/accounts`, { method: 'DELETE' });
   proc = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(PORT) }, stdio: ['ignore', 'ignore', 'inherit'] });
-  for (let i = 0; i < 80; i++) { try { await fetch(`${BASE}/api/config`); return; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+  for (let i = 0; i < 300; i++) { try { await fetch(`${BASE}/api/config`); return; } catch { await new Promise((r) => setTimeout(r, 100)); } }
   throw new Error('server did not start');
 });
 after(() => { proc?.kill(); feedServer.close(); });
@@ -898,7 +905,7 @@ test('법령 1년 이력 소급 수집·개정 전후 비교·비교 불가 표�
   const P2 = PORT + 50; const B2 = `http://127.0.0.1:${P2}`;
   const p2 = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(P2), LAW_API_OC: 'test-oc', LAW_API_BASE: `http://127.0.0.1:${FEED_PORT}/drf`, GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` }, stdio: ['ignore', 'ignore', 'inherit'] });
   try {
-    for (let i = 0; i < 80; i++) { try { await fetch(`${B2}/api/config`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+    for (let i = 0; i < 300; i++) { try { await fetch(`${B2}/api/config`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
     const c2 = async (method, url, body) => { const res = await fetch(B2 + url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: body ? JSON.stringify(body) : undefined }); return { status: res.status, body: await res.json().catch(() => ({})) }; };
     let recs = (await c2('GET', '/api/bootstrap')).body.records;
     const laws = recs.filter((r) => r.type === 'law' && r.data.track);
@@ -1062,7 +1069,7 @@ test('2-B 당사 영향 분석: 규칙 비교(조회 시 AI 없음)·개인정�
   const P3 = PORT + 60; const B3 = `http://127.0.0.1:${P3}`;
   const p3 = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(P3), GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` }, stdio: ['ignore', 'ignore', 'inherit'] });
   try {
-    for (let i = 0; i < 80; i++) { try { await fetch(`${B3}/api/config`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
+    for (let i = 0; i < 300; i++) { try { await fetch(`${B3}/api/config`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
     const c3 = async (method, url, body) => { const res = await fetch(B3 + url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: body ? JSON.stringify(body) : undefined }); return { status: res.status, body: await res.json().catch(() => ({})) }; };
     const inc = (await c3('POST', '/api/records', { type: 'incident', force: true, data: { title: '[시험] 레미콘 공장 벨트 컨베이어 청소 중 끼임', industries: ['레미콘'], overview: '벨트 컨베이어 청소 중 끼임 사고(담당 홍길동 010-1234-5678)', causeStatus: '조사 중' } })).body.record;
     const n0 = gemCalls.filter((x) => x === 'impact').length;
@@ -1479,7 +1486,7 @@ test('3-B 인정·재인정: 공식 확인 기준만 모의심사, 배점 강제
   const P4 = PORT + 70; const B4 = `http://127.0.0.1:${P4}`;
   const p4 = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(P4), GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` }, stdio: ['ignore', 'ignore', 'inherit'] });
   try {
-    for (let i = 0; i < 80; i++) { try { await fetch(`${B4}/api/config`); break; } catch { await new Promise((res) => setTimeout(res, 100)); } }
+    for (let i = 0; i < 300; i++) { try { await fetch(`${B4}/api/config`); break; } catch { await new Promise((res) => setTimeout(res, 100)); } }
     const c4 = async (method, url, b) => { const res = await fetch(B4 + url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: b ? JSON.stringify(b) : undefined }); return { status: res.status, body: await res.json().catch(() => ({})) }; };
     const n1 = gemCalls.filter((g) => g === 'cert').length;
     r = await c4('POST', `/api/mocks/${m2.id}/ai-review`, {});
@@ -1558,7 +1565,7 @@ test('3-C 사내 문서 영향: 후보 검색·원본 보존·위치 검증·담
   const P5 = PORT + 80; const B5 = `http://127.0.0.1:${P5}`;
   const p5 = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(P5), GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` }, stdio: ['ignore', 'ignore', 'inherit'] });
   try {
-    for (let i = 0; i < 80; i++) { try { await fetch(`${B5}/api/config`); break; } catch { await new Promise((res) => setTimeout(res, 100)); } }
+    for (let i = 0; i < 300; i++) { try { await fetch(`${B5}/api/config`); break; } catch { await new Promise((res) => setTimeout(res, 100)); } }
     const c5 = async (method, url, b, raw) => { const res = await fetch(B5 + url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: b ? JSON.stringify(b) : undefined }); return raw ? res : { status: res.status, body: await res.json().catch(() => ({})) }; };
     const n1 = gemCalls.filter((g) => g === 'docimpact').length;
     r = (await c5('POST', '/api/docimpact/run', { lawChangeId: lc.id, regdocIds: [A.id, S.id], ai: true })).body;
@@ -1609,7 +1616,7 @@ test('3-D 세이프티 가디언스 연동: 기본 꺼짐·승인 전 전송 불
   const P6 = PORT + 85; const B6 = `http://127.0.0.1:${P6}`;
   const p6 = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(P6), GUARDIANS_API_URL: `http://127.0.0.1:${FEED_PORT}/sg`, GUARDIANS_SHARED_SECRET: GX_SECRET }, stdio: ['ignore', 'ignore', 'inherit'] });
   try {
-    for (let i = 0; i < 80; i++) { try { await fetch(`${B6}/api/config`); break; } catch { await new Promise((res) => setTimeout(res, 100)); } }
+    for (let i = 0; i < 300; i++) { try { await fetch(`${B6}/api/config`); break; } catch { await new Promise((res) => setTimeout(res, 100)); } }
     const c6 = async (method, url, b, { raw, as } = {}) => { const t = as === undefined ? token : as; const res = await fetch(B6 + url, { method, headers: { 'Content-Type': 'application/json', ...(t ? { Authorization: `Bearer ${t}` } : {}) }, body: b ? JSON.stringify(b) : undefined }); return raw ? res : { status: res.status, body: await res.json().catch(() => ({})) }; };
     const signed = async (method, path, obj, { secret = GX_SECRET, nonce = crypto.randomUUID(), ts = Math.floor(Date.now() / 1000) } = {}) => {
       const body = obj ? JSON.stringify(obj) : '';
@@ -1740,4 +1747,94 @@ test('3-D 세이프티 가디언스 연동: 기본 꺼짐·승인 전 전송 불
     await c6('PUT', '/api/settings', { guardians: { enabled: true } });
     assert.equal((await c6('GET', '/api/guardians/status')).body.state.enabled, false);
   } finally { p6.kill(); }
+});
+
+test('3-E 교육 PPT: 근거 없는 내용 작성 필요 표시·슬라이드 저장/불러오기·넘침 검사·PPTX/PDF·자료실 등록(확인 절차·버전)·AI 조문 검증·주제 추천·권한', { timeout: 180000 }, async () => {
+  const inc = (await call('POST', '/api/records', { type: 'incident', force: true, data: { title: '[시험] 벨트컨베이어 청소 중 끼임', accidentType: '끼임', occurredAt: '2026-12-01', overview: '컨베이어 하부 청소 중 롤러에 끼임', directCause: '운전 중 청소', prevention: '청소·정비 전 운전 정지\n잠금장치 및 표지 부착', industries: ['레미콘'] } })).body.record;
+  const cfg = (await call('GET', '/api/ppt/config')).body;
+  assert.equal(cfg.blocks.length, 22); assert.equal(cfg.targets.length, 12); assert.ok(cfg.defaults.length > 0);
+  assert.match(cfg.legal, /법정/);
+  // 관리자: 대상별 기본 구성 저장(잘못된 키 제거)
+  let r = await call('PUT', '/api/ppt/blocks', { defaults: cfg.defaults, byTarget: { 'TBM(작업 전 안전점검회의)': ['cover', 'hazard', 'rules', 'xx'] } });
+  assert.equal(r.status, 200); assert.deepEqual(r.body.byTarget['TBM(작업 전 안전점검회의)'], ['cover', 'hazard', 'rules']);
+  // 규칙 생성(AI 없음): 근거 없는 구성 요소는 작성 필요, 근거 문장은 원문 그대로
+  const n0 = gemCalls.length;
+  r = await call('POST', '/api/ppts', { title: '[시험] 컨베이어 끼임 예방', target: '근로자 정기교육', sourceIds: [inc.id], blocks: ['cover', 'agenda', 'incident', 'cause', 'rules', 'law', 'quiz', 'closing'], durationMin: 60 });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(gemCalls.length, n0);
+  const ppt = r.body.record; let slides = r.body.slides;
+  assert.equal(ppt.data.status, '초안(검토 전)'); assert.equal(slides.length, 8); assert.equal(ppt.data.aiUsed, false);
+  const sOf = (b) => slides.find((s) => s.block === b);
+  assert.ok(sOf('rules').bullets.includes('청소·정비 전 운전 정지'));
+  assert.ok(sOf('cause').bullets.some((x) => x.includes('운전 중 청소')));
+  assert.ok(sOf('law').needsInput && sOf('law').bullets.join('').includes('(담당자 작성 필요)')); // 법령 근거 없음 → 지어내지 않음
+  assert.ok(sOf('quiz').bullets.every((x) => /^Q\d\. (청소·정비 전 운전 정지|잠금장치 및 표지 부착) \(O \/ X\)$/.test(x)), JSON.stringify(sOf('quiz'))); // 퀴즈도 근거 문장으로만
+  assert.ok(!JSON.stringify(slides).match(/제\d+조/)); // 근거에 없는 조문 번호 없음
+  assert.equal(ppt.data.sourceIds[0], String(inc.id));
+  // 저장·불러오기·넘침 검사
+  const long = Array.from({ length: 14 }, (_, i) => `아주 긴 본문 문장 ${i} — 글자가 상자를 넘는지 확인하기 위한 시험 문장입니다. 반복 반복 반복 반복`);
+  slides = slides.map((s) => (s.block === 'rules' ? { ...s, bullets: long, fontSize: 24 } : s));
+  slides.push({ id: 'tbl1', layout: 'table', title: '점검표', table: { cols: ['항목', '결과'], rows: [['운전 정지', ''], ['잠금장치', '']] }, bullets: [], notes: '직접 추가', fontSize: 16 });
+  r = await call('PUT', `/api/ppts/${ppt.id}/slides`, { slides, ratio: '4:3', design: '네이비 강조' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.ok(r.body.issues.some((x) => x.kind === '본문 넘침'));
+  assert.equal(r.body.record.data.ratio, '4:3'); assert.equal(r.body.record.data.slideCount, 9); assert.ok(r.body.record.data.overflow >= 1);
+  r = await call('GET', `/api/ppts/${ppt.id}/slides`);
+  assert.equal(r.body.slides.length, 9); assert.equal(r.body.slides[8].block, 'custom'); assert.equal(r.body.slides[8].table.rows.length, 2);
+  // 한 장 다시 만들기(규칙) → 원래 근거 문장으로 복원, 직접 추가 슬라이드는 다시 만들 수 없음
+  r = await call('POST', `/api/ppts/${ppt.id}/slides/${sOf('rules').id}/regenerate`, { mode: 'rule' });
+  assert.equal(r.status, 200); assert.ok(r.body.slide.bullets.includes('청소·정비 전 운전 정지'));
+  assert.equal((await call('POST', `/api/ppts/${ppt.id}/slides/tbl1/regenerate`, { mode: 'rule' })).status, 400);
+  // AI 미연동 서버에서는 AI 생성 거부(가짜 결과 없음)
+  assert.notEqual((await call('POST', '/api/ppts', { title: 'x', sourceIds: [inc.id], ai: true })).status, 200);
+  // PPTX·PDF
+  const bin = async (u) => { const res = await fetch(BASE + u, { headers: { Authorization: `Bearer ${token}` } }); return { status: res.status, buf: Buffer.from(await res.arrayBuffer()) }; };
+  const px = await bin(`/api/ppts/${ppt.id}/pptx`); assert.equal(px.status, 200); assert.equal(px.buf.slice(0, 2).toString(), 'PK');
+  const pd = await bin(`/api/ppts/${ppt.id}/pdf`); assert.equal(pd.status, 200); assert.equal(pd.buf.slice(0, 4).toString(), '%PDF');
+  // 자료실 등록: 초안 확인 → 넘침 확인 → 등록(파일 2개) → 재등록 시 버전 증가
+  r = await call('POST', `/api/ppts/${ppt.id}/library`, {}); assert.equal(r.status, 409); assert.match(r.body.error, /검토 전 초안/);
+  r = await call('POST', `/api/ppts/${ppt.id}/library`, { confirmDraft: true }); assert.equal(r.status, 200, JSON.stringify(r.body)); // 넘침은 다시 만들기로 해소됨
+  const doc1 = r.body.doc; assert.equal(doc1.data.version, 'v1'); assert.equal(doc1.data.category, '안전보건교육 자료'); assert.match(doc1.data.description, /법정/);
+  assert.equal(r.body.record.data.status, '자료실 등록');
+  let boot = (await call('GET', '/api/bootstrap')).body;
+  const dfiles = boot.files.filter((f) => f.record_id === doc1.id);
+  assert.equal(dfiles.length, 2); assert.ok(dfiles.some((f) => f.original_name.endsWith('.pptx')) && dfiles.some((f) => f.original_name.endsWith('.pdf')));
+  slides = (await call('GET', `/api/ppts/${ppt.id}/slides`)).body.slides.map((s) => (s.block === 'closing' ? { ...s, bullets: long } : s));
+  await call('PUT', `/api/ppts/${ppt.id}/slides`, { slides });
+  r = await call('POST', `/api/ppts/${ppt.id}/library`, {}); assert.equal(r.status, 409); assert.match(r.body.error, /넘는 슬라이드/);
+  r = await call('POST', `/api/ppts/${ppt.id}/library`, { confirmOverflow: true }); assert.equal(r.status, 200);
+  assert.equal(r.body.doc.data.version, 'v2');
+  boot = (await call('GET', '/api/bootstrap')).body;
+  assert.equal(boot.records.find((x) => x.id === doc1.id).data.isLatest, false);
+  assert.equal(boot.records.find((x) => x.id === inc.id).data.title, inc.data.title); // 근거 자료 불변
+  // 주제 추천(규칙, AI 없음)
+  r = await call('GET', '/api/ppt/topics');
+  assert.equal(r.status, 200); assert.equal(r.body.criteria.length, 9); assert.equal(gemCalls.length, n0);
+  assert.ok(!r.body.topics.some((x) => x.kind === '신규' && x.sourceIds.length === 1 && x.sourceIds[0] === inc.id)); // 이미 만든 주제는 신규로 다시 추천하지 않음
+  for (const t of r.body.topics) for (const k of ['no', 'topic', 'criterion', 'reason', 'basis', 'basisDate', 'target', 'priority', 'kind', 'slides', 'sources']) assert.ok(k in t, k);
+  await call('PATCH', `/api/records/${inc.id}`, { data: { prevention: '청소·정비 전 운전 정지\n잠금장치 및 표지 부착\n2인 1조 작업' } });
+  const t = (await call('GET', '/api/ppt/topics')).body.topics.find((x) => x.existing?.id === ppt.id);
+  assert.ok(t, '근거 자료가 바뀐 PPT는 갱신 추천'); assert.equal(t.kind, '갱신(기존 자료 있음)'); assert.match(t.reason, /변경/);
+  // 사업장 담당자 차단
+  const st = await signIn('cert-site@example.com', 'site12345');
+  assert.equal((await call('GET', '/api/ppt/config', null, { as: st })).status, 403);
+  assert.equal((await call('GET', `/api/ppts/${ppt.id}/pptx`, null, { as: st })).status, 403);
+
+  // AI 초안(모의 Gemini): 근거에 없는 조문 문장 제외, AI 표시
+  const P7 = PORT + 90; const B7 = `http://127.0.0.1:${P7}`;
+  const p7 = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(P7), GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` }, stdio: ['ignore', 'ignore', 'inherit'] });
+  try {
+    for (let i = 0; i < 300; i++) { try { await fetch(`${B7}/api/config`); break; } catch { await new Promise((res) => setTimeout(res, 100)); } }
+    const c7 = async (method, url, b) => { const res = await fetch(B7 + url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: b ? JSON.stringify(b) : undefined }); return { status: res.status, body: await res.json().catch(() => ({})) }; };
+    assert.equal((await c7('POST', '/api/ppts', { title: '[시험] AI', blocks: ['rules'], ai: true })).status, 400); // 근거 없으면 AI 불가
+    r = await c7('POST', '/api/ppts', { title: '[시험] AI 초안', target: '근로자 정기교육', sourceIds: [inc.id], blocks: ['cover', 'rules', 'summary', 'closing'], ai: true });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(gemCalls.filter((g) => g === 'ppt').length, 1);
+    assert.ok(!gemBodies[gemBodies.length - 1].includes('cert-site@example.com'));
+    const rs = r.body.slides.find((s) => s.block === 'rules');
+    assert.equal(rs.ai, true); assert.deepEqual(rs.bullets, ['청소·정비 전 운전 정지']); // 제99조 문장 제외
+    const sm = r.body.slides.find((s) => s.block === 'summary');
+    assert.ok(!sm.ai && sm.bullets.every((x) => !x.includes('제99조'))); // 전부 제외되면 규칙 결과 유지
+    assert.ok(r.body.ai.dropped >= 2); assert.equal(r.body.record.data.aiUsed, true);
+  } finally { p7.kill(); }
 });

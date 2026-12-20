@@ -237,7 +237,7 @@ export default function RecordList({ type, preFilter, columns, extraTools, newDe
         </div>
         {store.canEdit && allowImport && <button className="btn sm" onClick={() => setModal('import')}>엑셀 가져오기</button>}
         {extraTools}
-        {store.canEdit && !ent.hiddenType && <button className="btn primary" onClick={() => store.openForm({ type, defaults: newDefaults })}>+ 신규 등록</button>}
+        {store.canEdit && !ent.hiddenType && (ent.noCreate ? <button className="btn primary" onClick={() => navigate(ent.noCreate)}>+ 신규 등록</button> : <button className="btn primary" onClick={() => store.openForm({ type, defaults: newDefaults })}>+ 신규 등록</button>)}
       </div>
       {showFilters && (
         <div className="filters">

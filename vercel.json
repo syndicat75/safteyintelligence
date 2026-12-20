@@ -10,7 +10,7 @@
   "functions": {
     "api/index.js": {
       "maxDuration": 300,
-      "includeFiles": "{shared/**,server/cmaps/**}"
+      "includeFiles": "{shared/**,server/cmaps/**,server/fonts/**}"
     }
   },
   "rewrites": [
