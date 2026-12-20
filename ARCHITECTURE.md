@@ -166,9 +166,21 @@ vercel.json             배포 설정
 - 자동 분석은 server/collect/plan.js에서 신규·누적·법령 분류와 순환 순서를 계산한다. routes.js의 dailyJob이 수집과 영향 분석 예산을 나눈다. server/collect/analyze.js의 trackedQueue가 영향 처리와 동일한 잠금을 사용한다.
 - meta/ai_usage의 days[한국 날짜].auto 및 slots를 Gemini 요청 전에 트랜잭션으로 차감한다. recordAiUsage는 자동 요청을 중복 차감하지 않는다. 자동 분석은 생성 요청 한 번만 허용한다. 수동 단건 분석과 별도 AI 기능은 기존 정책을 사용한다.
 - meta/ai_queue.runs에 최근 100회 시작·종료를 기록한다. 원문·계정·오류 전문은 저장하지 않는다. GET /api/ai/center는 관리자 전용이다. 기존 /api/ai/queue/run의 지정 모드와 영향 실행도 관리자만 사용한다. 수집함 일반 실행은 기존 편집자 권한 유지.
-1. 개인정보 가림(`maskPII`·`maskKnown`) → 2. 입력 길이 제한(`maxInputChars`) → 3. 캐시(`ai_cache`) 확인 → 4. 기능별 일일 한도(`limits3`: aiDaily 30, docDaily 20, pptDaily 10, imageDaily 0, warnPercent 80) → 5. 대용량 입력 확인(`confirmLarge`, 409 반환 후 화면에서 확인·재시도) → 6. 호출.
+1. 개인정보 가림(`maskPII`·`maskKnown`) → 2. 입력 길이 제한(`maxInputChars`) → 3. 캐시(`ai_cache`) 확인 → 4. 기능별 일일 한도(`limits3`: aiDaily 30, docDaily 20, pptDaily 10, imageDaily 0, warnPercent 80, 월간 합계 aiMonthly 0=미설정) → 5. 대용량 입력 확인(`confirmLarge`, 409 반환 후 화면에서 확인·재시도) → 6. 호출.
 - `autoAnalyze=false` 면 수집·영향 분석 자동 AI 중단.
 - 결과의 조문 번호·숫자·인용은 근거 원문에 없으면 서버에서 제거. '민감' 보안 등급 문서는 AI 전송 차단.
+
+### 3.5단계 추가 모듈 (`docs/PHASE35_PROGRESS.md` 상세)
+| 모듈 | 위치 | 역할 |
+|---|---|---|
+| 수집처 상태 11종 | `shared/sourceHealth.js` | 수집 기록의 실제 실패 문구로 원인 구분(인증·차단·형식 변경 등), 해결 방법·다음 실행 표시 |
+| AI 분석 상태 9종 | `shared/aiState.js` | 관리센터 상태 구분, 선택 분석(예상 → 확인 → 실행), 중지 요청 |
+| AI 업무 대응센터 | `shared/recs.js`·`server/recs.js` | P1~P4 우선순위·법적 구분 8종·기한 3종·담당자 확정·평가 |
+| 오늘의 업무 브리핑·시스템 진단 | `shared/todayBrief.js`·`shared/sysDiag.js`·`server/diag.js` | 집계 문장, 진단 7종 상태(설정됨 ≠ 연결 확인), 초기 설정 도우미 |
+| 비용 경고 단계 | `shared/costAlert.js` | 예산 50/80/100% **알림**과 월간·일일 한도·무료 한도 초과·일시정지 **차단**을 구분한 목록. `server/costsummary.js` 가 사용, 화면은 `UsagePanel.jsx` '경고·차단 현황' |
+| 월간 AI 한도 | `limits3.aiMonthly`(기본 0 = 미설정) | `server/ai3.js` `aiGate`(수동 AI 기능)와 `server/collect/analyze.js`(자동 분석)가 `meta/ai_usage.month.calls` 로 확인해 도달 시 새 호출 차단. 유료 전환 없음 |
+| 업무비서 질문 해석 | `shared/assistant.js` `parseQuestion` | 3.5-K에서 서술어·범용어 제외, 기한 초과(`overdueOnly`)·미검토(`unreviewedOnly`)·전파·오늘(최근 7일) 의도 추가 |
+| 모바일 공유 홍보물 | `shared/creative.js` `CR_SIZES['모바일 세로']` | 1080×1920px PNG |
 
 ## 10. 설계 결정과 이유
 | 결정 | 이유 |
@@ -183,4 +195,5 @@ vercel.json             배포 설정
 | 가디언스 연동 기본 꺼짐·승인 후 전송·HMAC | 외부 시스템 데이터 변경은 별도 승인, 상대 API 미존재 |
 | 비용 추정은 단가 미입력 시 계산 안 함 | 확인되지 않은 금액을 실제처럼 표시하지 않기 위함 |
 | 상태 배지는 기록된 값으로만 표시(`shared/status.js`) | AI 분석 완료 등을 근거 없이 표시하지 않기 위함 |
+| 월 예산 단계는 알림만, 차단은 건수 기반 한도로 | 추정 비용은 단가 입력·계측 범위에 좌우되어 업무를 막는 근거로 쓰기 어려움. 정확히 계측되는 AI 호출 건수로 차단 |
 | 함수 리전 icn1 | 국내 공공기관 사이트의 해외 IP 차단 |

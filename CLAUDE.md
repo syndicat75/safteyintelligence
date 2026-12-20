@@ -63,7 +63,7 @@ npm run build
 ```bash
 node --no-experimental-detect-module -e "import('./server/app.js').then(()=>{console.log('INIT OK');process.exit(0)}).catch(e=>{console.error(e);process.exit(1)})"
 ```
-- `npm test` = `node --test test/*.test.js` (에뮬레이터 필요). 2026-12-20 기준 77/77 통과. **전체 실행 전 에뮬레이터를 새로 시작**(부분 실행 자료가 남으면 실패).
+- `npm test` = `node --test test/*.test.js` (에뮬레이터 필요). 2026-12-20 기준 main 77/77, 3.5단계 브랜치(`claude/phase35-1797750871`) 99/99 통과. **전체 실행 전 에뮬레이터를 새로 시작**(부분 실행 자료가 남으면 실패).
 - 로컬 실행: 에뮬레이터 환경변수(`test/api.test.js` 참고) 지정 후 `npm run build && npm start` → http://localhost:3000.
 - 운영 확인(로그인 없이): 화면 번들 이름이 로컬 `dist/assets` 와 같은지, `/api/health` 200, `/api/ppt/selftest`·`/api/creative/selftest` 통과. 비로그인 `/api/*` 는 없는 경로도 401 이라 401 만으로 배포 확인 불가.
 - 운영 로그인 확인: 운영 검증용 관리자 계정은 평소 잠금. 사용자에게 재설정 요청 → 조회만 → 확인 후 무작위 비밀번호로 다시 잠금.

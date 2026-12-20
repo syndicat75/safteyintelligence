@@ -4,7 +4,7 @@
 > 기준: origin/main `fe35239` · 작업 브랜치 `claude/phase35-1797750871` · main 병합·운영 배포·운영 규칙 배포·운영 데이터 일괄 변경은 **별도 승인 후**.
 
 ## 현재 단계
-- A·C·D·E/F·G/L/M 완료 → G/L/M → B/H/I/J/K → 문서·최종 보고 순.
+- A·C·D·E/F·G/L/M·B·H·I·J·K 개발·모의 검증 완료, 문서 4종 작성. **남은 일: main 병합·운영 배포(별도 승인), 배포 후 운영 확인.**
 
 ## 세부 작업계획 (실제 구현 상태 기준)
 | 단계 | 기존 구현(재사용) | 이번에 할 일 |
@@ -73,10 +73,35 @@
 - 발견·수정: 진단 시각이 UTC 원문으로 표시 → KST 표시. 브리핑이 DEMO 자료까지 세던 문제 → 대시보드 통계 범위 사용. 규칙 기반 추천에 'AI 결과 평가'가 보이던 문제 → AI 추천에만 표시.
 - 전체 시험(새 에뮬레이터): **85/85 통과**.
 
+### 3.5-B 전 메뉴·버튼·탭 전수 점검
+- 122개 화면 × 역할 4종 × PC·모바일 = 976회 자동 순회(Playwright). 최종 빌드 기준 스크립트 오류·API 거부·오류 알림·모바일 넘침 모두 0.
+- 1차 순회에서 열람자 16개·사업장 23개·담당자 1개 화면가 권한 없는 API를 호출해 오류 알림·'불러오는 중' 고정 → `Guardians.jsx`·`Ppt.jsx`·`Creative.jsx`·`ExecReport.jsx`·`Base.jsx`·`Monitor.jsx`·`Reports.jsx`에서 역할 확인 후 호출 생략·안내 표시(서버 권한 불변).
+- 메뉴별 분류(정상·수정 완료·관리자 설정 필요·외부 연동 필요·미구현·비해당·검증 미완료): `docs/PHASE35_TEST_REPORT.md` 3절. 버튼 동작은 API 통합 시험으로 검증(화면 클릭 자동화는 미실시).
+
+### 3.5-H 비용·사용량 경고와 차단
+- `shared/costAlert.js`(신규): 예산 50/80/100% 단계, 월간 사용률, 경고 목록(알림/차단 구분). 단가·예산이 없으면 계산하지 않음.
+- 월간 AI 호출 한도 `limits3.aiMonthly`(기본 0 = 미설정): `server/ai3.js` `aiGate`(수동 AI 기능)·`server/collect/analyze.js`(자동 분석) 둘 다 도달 시 새 호출 차단, 다음 달 1일(KST) 재개. 유료 전환 없음.
+- 화면: 환경설정 → 일반 '월간 AI 호출 한도', 사용량·비용 '경고·차단 현황(50·80·100% 단계)' 카드.
+- 시험: 단위(경계값) + 통합(월간 한도 현재+1 → 1건 후 차단, Gemini 미호출, 경고/차단 구분, 비밀키 비노출). 상세 `docs/PHASE35_COST_REPORT.md`.
+
+### 3.5-I 권한·보안 전수 시험
+- 관리자 전용 API 39종 × 담당자·열람자·사업장 = 117회 모두 403, 열람자 쓰기 403, 삭제는 휴지통(복원 담당자 이상·영구 삭제 관리자), 사업장 격리(자료·이력·내보내기·첨부 주소·추출 텍스트·삭제·다른 사업장 업무), Storage 직접 읽기(사업장 403·열람자 200).
+- 코드 변경 없음(권한 결함 미발견). 운영 보안 규칙 배포 안 함.
+
+### 3.5-J 콘텐츠 실제 생성·렌더링
+- PPT 16:9·4:3(8장, 넘침 0, PDF Noto Sans KR 포함, LibreOffice로 PPTX 열어 한글·로고 확인), 포스터 A3(1:1.414)·**모바일 세로 1080×1920(신규 크기)**, 경영진 보고 A4 PDF·PPTX('자료 없음' 표시), HWP 5.0·HWPX 추출(기존 시험).
+- 관찰: 규칙 기반 퀴즈는 정답이 모두 O(틀린 보기는 지어내지 않음, 정답은 발표자 노트), PPTX는 글꼴 미포함(미설치 PC는 대체 글꼴).
+
+### 3.5-K 통합 시나리오 10종(모의)
+- `test/api.test.js` '3.5-K 시나리오 1~10' 추가. 모의 Gemini 서버에 장애 주입(500·429·연결 끊김·형식 오류·응답 지연) 기능 추가.
+- **결함 수정(시나리오 9)**: 업무비서가 '다음 달 시행 예정인 법령은?'에서 시행 예정 법령을 찾지 못함(띄어쓰기 미인식 + 서술어 '예정인'이 검색어로 남음), '조치기한을 초과한'·'검토하지 않은'·'전파할'·'오늘' 해석 없음 → `shared/assistant.js` `parseQuestion`·`searchRecords` 보완(서술어·범용어 제외, 기한 초과만·검토 완료 제외·중요 우선·전파·최근 7일). 단위 시험 1건 추가.
+- 상세 표: `docs/PHASE35_TEST_REPORT.md` 7절.
+
 ## 작업 중인 내용
 - (없음 — 다음 단계 시작 전)
 
 ## 수정한 파일
+- 3.5-B/H/I/J/K: 화면 권한 처리 `client/src/pages/{Guardians,Ppt,Creative,ExecReport,Base,Monitor,Reports}.jsx`, `shared/costAlert.js`(신규), `server/ai3.js`, `server/collect/analyze.js`, `server/costsummary.js`, `client/src/pages/Settings.jsx`, `client/src/components/UsagePanel.jsx`, `shared/creative.js`, `shared/assistant.js`, `test/phase35.test.js`, `test/api.test.js`, 문서 `docs/PHASE35_{TEST_REPORT,OPERATION_GUIDE,COST_REPORT}.md`
 - 3.5-G/L/M: `shared/todayBrief.js`·`shared/sysDiag.js`·`server/diag.js`·`client/src/pages/System.jsx`(신규), `server/app.js`(라우트·백업/규칙 배포 기록), `server/collect/runner.js`(lastCronAt), `client/src/pages/DashTop.jsx`, `client/src/App.jsx`(즐겨찾기·최근 메뉴·라우트), `client/src/styles.css`, `client/src/pages/Recs.jsx`, `shared/schema.js`(메뉴), 시험 2파일
 - 3.5-E/F: `shared/recs.js`, `server/recs.js`, `client/src/pages/Recs.jsx`, `client/src/pages/Monitor.jsx`(문구), `shared/schema.js`(메뉴 이름), `test/phase35.test.js`, `test/api.test.js`
 - 3.5-D: `shared/aiState.js`(신규), `server/collect/plan.js`(holdReason 이동), `server/collect/analyze.js`(선택 분석·중지 요청), `server/collect/routes.js`(관리센터 지표·API 5종), `client/src/pages/AiCenter.jsx`·`.css`, `test/phase35.test.js`, `test/api.test.js`(시험 1건 추가)
@@ -86,16 +111,23 @@
 ## 발견·해결·미해결 오류
 | 번호 | 내용 | 상태 |
 |---|---|---|
+| B-1 | 열람자 16개·사업장 23개·담당자 1개 화면에서 권한 없는 API 호출로 오류 알림 | 수정(재순회 0건) |
+| K9-1 | 업무비서 '다음 달 시행 예정인 법령은?' 결과 없음(띄어쓰기·서술어 검색어) | 수정 |
+| K9-2 | 업무비서 기한 초과(조사 포함)·미검토·전파·오늘 질문 해석 없음 | 수정 |
+| J-6 | 홍보물 모바일 공유 크기 없음 | 수정(1080×1920 추가) |
+| H-0 | 예산 단계 알림/차단 구분·월간 AI 한도 없음 | 수정 |
+| B-0 | 점검 스크립트가 알림 요소를 직접 지워 화면 오류 유발(앱 결함 아님) | 스크립트 수정·재순회 |
 | G-1 | 진단 시각 UTC 원문 표시 | 수정(KST) |
 | G-2 | 오늘의 업무 브리핑이 DEMO 업무까지 집계 | 수정(통계 범위 설정 사용) |
 | E-1 | 근거 문장 없는 추천이 정보 유형만으로 '사내 개선 권고'로 표시 | 수정('판단자료 부족' 우선) |
 | D-1 | 보류 자료(제목뿐·관련성 낮음)가 관리센터에서 '분석 대기'로 집계 | 수정(분석 제외로 구분) |
 
 ## 관리자 확인사항
-- (최종 보고에서 모아 정리)
+- `docs/PHASE35_OPERATION_GUIDE.md` 관리자 작업 표 참고(월간 AI 한도·단가/예산 입력·배포 후 진단 새로 고침·백업). 3.5단계는 보안 규칙 재배포 불필요(규칙 변경 없음).
 
 ## 다음 작업 시작 위치
-- 3.5-B(전 메뉴 자동 순회·점검표) → H(비용·예산 50/80/100% 경고) → I(권한 시험 보강) → J(PPT 4:3/16:9·글꼴·렌더링, HWP/HWPX) → K(시나리오 통합 시험) → 문서 4종(TEST_REPORT·OPERATION_GUIDE·COST_REPORT) → PROJECT_STATUS·TODO·CHANGELOG·ARCHITECTURE·README 갱신 → 전체 시험 → 최종 보고.
+- 개발·모의 검증 완료. 다음: 관리자 승인 시 main 병합 → Vercel 배포 확인(번들 일치·health·selftest) → 운영 로그인 조회 확인(시스템 상태 진단·사용량 '경고·차단 현황'·업무비서 질문 10종 결과) → 결과를 PROJECT_STATUS·CHANGELOG에 기록.
+- 별도: 12월 21일 07:30 KST 이후 관리센터 첫 정기 실행 조회(TODO 상단).
 
 ## 관련 커밋
-- 3.5-A `37b9f52` · 3.5-C `ba08673` · 3.5-D `e7a0433` · 3.5-E/F `ba950cb` · 3.5-G/L/M (이 커밋)
+- 3.5-A `37b9f52` · 3.5-C `ba08673` · 3.5-D `e7a0433` · 3.5-E/F `ba950cb` · 3.5-G/L/M `70634c3` · 3.5-B/H/I/J/K·문서 (이 커밋)
