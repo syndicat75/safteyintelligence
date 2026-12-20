@@ -6,15 +6,18 @@
 // - PPT 제작·다운로드는 법정교육 실시·이수가 아니다(교육 이력·콘텐츠 상태를 바꾸지 않음).
 import fs from 'node:fs';
 import crypto from 'node:crypto';
-import pptxgen from 'pptxgenjs';
-import { PDFDocument, rgb } from 'pdf-lib';
-import fontkit from '@pdf-lib/fontkit';
+import { createRequire } from 'node:module';
 import { OPT, kstToday, daysBetween } from '../shared/schema.js';
 import { PPT_BLOCKS, BLOCK_LABEL, PPT_DESIGNS, PPT_RATIOS, PPT_FONT, DEFAULT_SIZES, NEEDS_INPUT, PPT_LEGAL_NOTE, AI_IMAGE_LABEL, TOPIC_CRITERIA, slideBoxes, sanitizeSlide, linesOf, clip, estimateMinutes } from '../shared/ppt.js';
 import { fbucket } from './firebase.js';
 import { allRecords, getRecord, createRecord, updateRecord, addHistory, link, commit, allFilesMeta, getFile, putFile, allocId, getSettings, setSettings, now } from './store.js';
 import { canSee } from './access.js';
 import { aiJson, aiGate, AI_RULES } from './ai3.js';
+
+// 문서 생성 라이브러리는 CommonJS 빌드를 필요할 때 불러온다(배포 환경에서 ESM 판별 차이로 서버 시작이 실패하지 않도록).
+const requireCjs = createRequire(import.meta.url);
+let LIBS = null;
+const libs = () => (LIBS ||= { pptxgen: requireCjs('pptxgenjs'), pdfLib: requireCjs('pdf-lib'), fontkit: requireCjs('@pdf-lib/fontkit') });
 
 const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
 const err = (status, msg) => Object.assign(new Error(msg), { status, expose: true });
@@ -26,7 +29,7 @@ function fonts() {
   if (!FONTS) {
     const regular = fs.readFileSync(new URL('NotoSansKR-400Regular.ttf', FONT_DIR));
     const bold = fs.readFileSync(new URL('NotoSansKR-700Bold.ttf', FONT_DIR));
-    FONTS = { regular, bold, metric: fontkit.create(regular), cache: new Map() };
+    FONTS = { regular, bold, metric: libs().fontkit.create(regular), cache: new Map() };
   }
   return FONTS;
 }
@@ -234,7 +237,7 @@ export async function buildPptx(rec, slides) {
   const d = PPT_DESIGNS[rec.data.design] || PPT_DESIGNS['화이트 기본'];
   const ratio = PPT_RATIOS[rec.data.ratio] ? rec.data.ratio : '16:9';
   const { w, h } = PPT_RATIOS[ratio];
-  const p = new pptxgen(); p.layout = PPT_RATIOS[ratio].layout; p.title = rec.data.title; p.company = rec.data.orgName || ''; p.author = 'Safety Intelligence';
+  const PptxGen = libs().pptxgen; const p = new PptxGen(); p.layout = PPT_RATIOS[ratio].layout; p.title = rec.data.title; p.company = rec.data.orgName || ''; p.author = 'Safety Intelligence';
   p.theme = { headFontFace: PPT_FONT, bodyFontFace: PPT_FONT };
   const logo = rec.data.logoFileId ? await imageData(rec.data.logoFileId, rec).catch(() => null) : null;
   const ch = rec.data.characterFileId ? await imageData(rec.data.characterFileId, rec).catch(() => null) : null;
@@ -285,12 +288,12 @@ function drawLine(pg, text, x, y, size, font, color) {
     cx += textWidth(part, size);
   }
 }
-const hex = (c) => rgb(parseInt(c.slice(0, 2), 16) / 255, parseInt(c.slice(2, 4), 16) / 255, parseInt(c.slice(4, 6), 16) / 255);
+const hex = (c) => libs().pdfLib.rgb(parseInt(c.slice(0, 2), 16) / 255, parseInt(c.slice(2, 4), 16) / 255, parseInt(c.slice(4, 6), 16) / 255);
 export async function buildPdf(rec, slides) {
   const d = PPT_DESIGNS[rec.data.design] || PPT_DESIGNS['화이트 기본'];
   const ratio = PPT_RATIOS[rec.data.ratio] ? rec.data.ratio : '16:9';
   const { w, h } = PPT_RATIOS[ratio]; const W = w * 72; const H = h * 72;
-  const pdf = await PDFDocument.create(); pdf.registerFontkit(fontkit);
+  const pdf = await libs().pdfLib.PDFDocument.create(); pdf.registerFontkit(libs().fontkit);
   pdf.setTitle(rec.data.title); pdf.setProducer('Safety Intelligence'); pdf.setCreator('Safety Intelligence');
   const F = fonts();
   const reg = await pdf.embedFont(F.regular, { subset: false }); const bold = await pdf.embedFont(F.bold, { subset: false });
