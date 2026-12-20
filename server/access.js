@@ -53,6 +53,10 @@ const SITE_ALLOW = [
   ['GET', /^\/api\/tasks\/\d+\/progress$/],
   ['POST', /^\/api\/tasks\/\d+\/flow$/],
   ['GET', /^\/api\/sites\/\d+\/tasks$/],
+  // AI 업무비서: 검색·답변은 canSee 범위 자료만, 즐겨찾기는 본인 것만
+  ['GET', /^\/api\/assistant\/(config|favorites)$/],
+  ['POST', /^\/api\/assistant\/(search|ai|favorites)$/],
+  ['DELETE', /^\/api\/assistant\/favorites\/[\w-]+$/],
 ];
 export function siteGuard(req, res, next) {
   if (!isSiteUser(req.user)) return next();

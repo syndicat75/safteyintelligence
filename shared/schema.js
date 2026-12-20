@@ -1198,6 +1198,7 @@ export const MENU = [
       { label: '연동 기록·상대측 준비사항', path: '/guardians/log' },
     ],
   },
-  { no: '15', label: '정보 수집처 관리', path: '/sources' },
-  { no: '16', label: '환경설정', path: '/settings' },
+  { no: '15', label: '안전보건 AI 업무비서', path: '/assistant', children: [{ label: '질문하기', path: '/assistant' }, { label: '즐겨찾기', path: '/assistant/favorites' }] },
+  { no: '16', label: '정보 수집처 관리', path: '/sources' },
+  { no: '17', label: '환경설정', path: '/settings' },
 ];

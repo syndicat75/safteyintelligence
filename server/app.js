@@ -29,6 +29,7 @@ import { registerGuardiansRoutes, registerGuardiansPublic } from './guardians.js
 import { registerPptRoutes, registerPptPublic } from './ppt.js';
 import { registerCreativeRoutes, registerCreativePublic } from './creative.js';
 import { registerExecReportRoutes } from './execreport.js';
+import { registerAssistantRoutes } from './assistant.js';
 import { fileText } from './doctext.js';
 import { usageCtx, flushUsage, usageReport, pendingUsage } from './usage.js';
 import { stateField } from './store.js';
@@ -551,6 +552,7 @@ registerGuardiansRoutes(app, { wrap, requireEditor, requireAdmin });
 registerPptRoutes(app, { wrap, requireEditor, requireAdmin });
 registerCreativeRoutes(app, { wrap, requireEditor, requireAdmin });
 registerExecReportRoutes(app, { wrap, requireEditor, requireAdmin });
+registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin });
 app.get('/api/collect/logs', wrap(async (req, res) => {
   res.json({ logs: await collectLogs(req.query.sourceId ? Number(req.query.sourceId) : null) });
 }));
@@ -602,7 +604,7 @@ app.delete('/api/saved-searches/:id', wrap(async (req, res) => {
 // ───────── 환경설정 ─────────
 app.put('/api/settings', requireAdmin, wrap(async (req, res) => {
   const patch = {};
-  for (const [k, v] of Object.entries(req.body || {})) if (k in DEFAULT_SETTINGS && !['guardians', 'pptBlocks', 'imageGen', 'execItems'].includes(k)) patch[k] = v; // 연동 설정은 전용 API에서만
+  for (const [k, v] of Object.entries(req.body || {})) if (k in DEFAULT_SETTINGS && !['guardians', 'pptBlocks', 'imageGen', 'execItems', 'assistant'].includes(k)) patch[k] = v; // 연동 설정은 전용 API에서만
   if ('costConfig' in patch) { // 단가·경고 기준: 알려진 키만, 숫자 또는 빈 값만 저장
     const c = {}; const src = patch.costConfig || {};
     for (const k of Object.keys(DEFAULT_SETTINGS.costConfig)) { const v = String(src[k] ?? '').trim(); c[k] = k === 'currency' ? (['USD', 'KRW'].includes(v) ? v : 'USD') : v === '' || !Number.isFinite(Number(v)) || Number(v) < 0 ? '' : String(Number(v)); }

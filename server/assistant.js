@@ -1,0 +1,261 @@
+// 3-7 안전보건 AI 업무비서 (서버)
+// - 검색: 메모리에 있는 자료를 권한(canSee) 필터 후 키워드·메타데이터로 검색 → Firestore 추가 읽기 없음(기존 월간 보고서만 짧게 캐시)
+// - 답변: 규칙 기반 7단 답변(등록 자료만). AI 초안은 사용자가 요청할 때만, 상위 일부 발췌만 전송
+//   · 기본은 공개 자료(법령·고시·해석·판례·재해사례·기술지침)만 전송, 사내 자료는 관리자가 허용한 경우에만(민감 문서는 항상 제외)
+//   · 자료는 <자료> 태그 안 데이터로만 취급(지시문 무시), 근거 표시 없는 문장·자료에 없는 조문 번호·날짜 문장은 버림
+// - 실행: 즐겨찾기(개인), 자료실 저장·후속조치 초안·보고서 메모 추가·교육 주제 등록은 사용자 확인(confirm) 후에만.
+//   AI·업무비서는 업무를 승인하거나 사업장·담당자에게 배정하지 않는다.
+import { fdb } from './firebase.js';
+import { allRecords, getRecord, createRecord, link, commit, getSettings, setSettings, now, stateStamp } from './store.js';
+import { canSee, isSiteUser } from './access.js';
+import { aiJson, aiGate, AI_RULES } from './ai3.js';
+import { artNums, topicRecommendations } from './ppt.js';
+import { appendReportNote, loadContent } from './execreport.js';
+import { kstToday, kstDateOf, titleOf } from '../shared/schema.js';
+import { computeStats } from '../shared/execreport.js';
+import {
+  SOURCES, SOURCE, PUBLIC_SOURCES, ANSWER_PARTS, EXAMPLES, parseQuestion, parsedForClient, searchRecords, hitView, ruleAnswer, recordText, answerText, RE_INJECT, addDaysS,
+} from '../shared/assistant.js';
+
+const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
+const err = (status, msg) => Object.assign(new Error(msg), { status, expose: true });
+const clip = (v, n = 200) => String(v ?? '').replace(/\r/g, '').slice(0, n);
+export const assistantSettings = () => ({ sendInternal: false, ...(getSettings().assistant || {}) });
+const AI_TYPES_PUBLIC = new Set(['law', 'law_change', 'info', 'incident', 'criteria']);
+
+// 검색 텍스트 캐시(자료 id + 수정시각)
+const TX = new Map();
+const txOf = (r) => {
+  const k = `${r.type}:${r.id}`; const c = TX.get(k);
+  if (c && c.u === r.updatedAt) return c.tx;
+  const tx = recordText(r); TX.set(k, { u: r.updatedAt, tx }); if (TX.size > 20000) TX.clear();
+  return tx;
+};
+
+// 기존 월간 보고서(Firestore reports) — 제목·섹션 글만, 보고서 변경 번호 기준 캐시
+let LEGACY = { rev: -1, at: 0, list: [] };
+async function legacyReports() {
+  const rev = stateStamp().reportsRev;
+  if (LEGACY.rev === rev && Date.now() - LEGACY.at < 10 * 60 * 1000) return LEGACY.list;
+  const snap = await fdb().collection('reports').get();
+  const list = snap.docs.map((d) => {
+    const r = d.data(); const body = (r.sections || []).map((s) => `${s.title || ''}\n${typeof s.body === 'string' ? s.body : s.text || ''}`).join('\n').slice(0, 20000);
+    return { id: Number(d.id), type: 'report', code: `월간 보고서 ${r.ym}`, createdAt: r.created_at, updatedAt: r.updated_at, data: { title: r.title || `${r.ym} 월간 보고서`, ym: r.ym, status: r.status === 'final' ? '확정' : '작성 중', body } };
+  });
+  LEGACY = { rev, at: Date.now(), list };
+  return list;
+}
+
+async function visibleRecords(user, wantReports) {
+  const recs = allRecords().filter((r) => canSee(user, r));
+  if (wantReports && !isSiteUser(user)) recs.push(...(await legacyReports()));
+  return recs;
+}
+
+function freshness(recs) {
+  const pub = recs.filter((r) => !r.demo && ['info', 'law_change', 'incident'].includes(r.type));
+  const last = pub.map((r) => kstDateOf(r.createdAt)).filter(Boolean).sort().pop();
+  const chk = recs.filter((r) => r.type === 'law' && r.data.lastCheckedAt).map((r) => String(r.data.lastCheckedAt).slice(0, 10)).sort().pop();
+  if (!last && !chk) return '수집·등록된 공개 자료가 없어 최신성을 확인할 수 없습니다 — 공식 원문을 직접 확인하세요.';
+  return `자료 최신성: 공개 자료 최근 등록일 ${last || '없음'}${chk ? `, 법령 원문 최근 자동 확인 ${chk}` : ', 법령 원문 자동 확인 기록 없음'}(한국 표준시). 이후 공포·개정·발생한 내용은 반영되지 않았을 수 있습니다.`;
+}
+
+// 의도별 추가 계산(규칙)
+async function extras(parsed, recs, views, hitRecs, user) {
+  const ex = { core: [], stats: [], topics: [] };
+  const today = kstToday();
+  const nonDemo = recs.filter((r) => !r.demo && !r.deletedAt);
+  const by = new Map(); for (const r of nonDemo) (by.get(r.type) || by.set(r.type, []).get(r.type)).push(r);
+  const ctx = { list: (t) => by.get(t) || [], get: (id) => { const r = getRecord(id); return r && !r.deletedAt && canSee(user, r) ? r : null; }, demoCount: () => 0, today };
+  if (parsed.intents.has('rate_compare')) {
+    const ms = `${today.slice(0, 7)}-01`; const prevS = `${addDaysS(ms, -1).slice(0, 7)}-01`; const prevE = addDaysS(ms, -1);
+    const cur = computeStats(ctx, { from: ms, to: today }, ['tasks_assigned', 'tasks_done', 'tasks_overdue', 'site_rate']);
+    const prv = computeStats(ctx, { from: prevS, to: prevE }, ['tasks_assigned', 'tasks_done']);
+    const v = (s) => (s.value === null || s.value === undefined ? '데이터 없음' : `${s.value}${s.unit}`);
+    ex.core.push({ text: `업무·개선조치(사업장 배정 업무 포함) — 이번 달(${ms}~${today}, 진행 중 기간): 배정 ${v(cur.tasks_assigned)}, 완료 ${v(cur.tasks_done)}, 기한 초과 ${v(cur.tasks_overdue)}` });
+    ex.core.push({ text: `지난달(${prevS}~${prevE}): 배정 ${v(prv.tasks_assigned)}, 완료 ${v(prv.tasks_done)}` });
+    ex.core.push({ text: `현재 사업장 이행률(작성 시점 현황): ${v(cur.site_rate)} — 산식: 최종 완료 ÷ (대상 − 해당 없음 승인 − 취소)` });
+    // 지난달 시점 이행률은 확정된 월간 경영진 보고서가 있을 때만 비교
+    const fin = allRecords({ type: 'execreport' }).filter((r) => !r.deletedAt && r.data.status === '확정' && r.data.kind === '월간 업무보고' && r.data.periodFrom === prevS).sort((a, b) => (b.data.version || 1) - (a.data.version || 1))[0];
+    let prevRate = null;
+    if (fin) { const c = await loadContent(fin); prevRate = c?.stats?.site_rate?.value ?? null; }
+    if (prevRate !== null && cur.site_rate.value !== null) ex.core.push({ text: `지난달 확정 보고서(${fin.code}) 기준 이행률 ${prevRate}% → 현재 ${cur.site_rate.value}% (차이 ${Math.round((cur.site_rate.value - prevRate) * 10) / 10}%p)`, refs: [] });
+    else ex.core.push({ text: '지난달 시점의 이행률은 확정된 지난달 월간 경영진 보고서가 없어 비교할 수 없습니다(과거 시점 이행률을 추정하지 않음).' });
+  }
+  if (parsed.intents.has('open_tasks')) {
+    const open = hitRecs.filter((r) => r.type === 'task');
+    const g = {};
+    for (const t of open) { const s = t.data.site ? (getRecord(t.data.site) ? titleOf(getRecord(t.data.site)) : `사업장 ${t.data.site}`) : '본사·공통(사업장 미지정)'; (g[s] ||= { n: 0, over: 0 }); g[s].n++; if (t.data.dueAt && t.data.dueAt < today) g[s].over++; }
+    const keys = Object.keys(g).sort();
+    if (keys.length) ex.core.push({ text: `완료되지 않은 업무 ${open.length}건(상위 표시 기준) — ${keys.map((k) => `${k} ${g[k].n}건${g[k].over ? `(기한 초과 ${g[k].over})` : ''}`).join(', ')}` });
+  }
+  if (parsed.intents.has('edu_topic') && !isSiteUser(user)) {
+    ex.topics = topicRecommendations();
+    ex.core.push({ text: ex.topics.length ? `교육 주제 후보 ${ex.topics.length}건(규칙 기반: 법령 시행·최근 재해·반복 유형·계절·위험성평가·심사 미흡·연간계획·업종·갱신 필요). 상위 5건은 '권장 후속조치'에 표시.` : '등록 자료로 만든 교육 주제 후보가 없습니다.' });
+  }
+  return ex;
+}
+
+async function runSearch(user, body) {
+  const q = clip(body.question, 500).trim();
+  if (q.length < 2) throw err(400, '질문을 입력하세요.');
+  const today = kstToday();
+  const parsed = parseQuestion(q, today);
+  const srcs = Array.isArray(body.sources) ? body.sources.filter((s) => SOURCE[s]) : [];
+  const wantReports = (srcs.length ? srcs : [...parsed.sources]).includes('reports') || (!srcs.length && !parsed.sources.size);
+  const recs = await visibleRecords(user, wantReports);
+  const opts = { sources: srcs, today, limit: Math.min(50, Math.max(5, Number(body.limit) || 20)), includeDemo: !!body.includeDemo, industries: Array.isArray(body.industries) ? body.industries.slice(0, 4) : null, from: /^\d{4}-\d{2}-\d{2}$/.test(body.from || '') ? body.from : null, to: /^\d{4}-\d{2}-\d{2}$/.test(body.to || '') ? body.to : null, txOf };
+  const res = searchRecords(recs, parsed, opts);
+  const hitRecs = res.hits.map((h) => h.r);
+  const views = res.hits.map((h, i) => hitView(h, i, { txOf }));
+  const ex = await extras(parsed, recs, views, hitRecs, user);
+  const answer = ruleAnswer(q, parsed, views, hitRecs, { ...ex, freshness: freshness(recs), demoSkipped: res.demoSkipped, total: res.total, scopeNote: isSiteUser(user) ? '사업장 담당자 권한: 공개 자료와 내 사업장 자료만 검색했습니다.' : '' }, today);
+  return { q, today, parsed, res, hitRecs, views, answer, topics: ex.topics.slice(0, 10) };
+}
+
+// AI로 보낼 수 있는 자료인가(기본: 공개 자료만)
+function sendable(rec, view, cfg) {
+  if (rec.type === 'report') return cfg.sendInternal;
+  if (rec.type === 'regdoc' && rec.data.security === '민감') return false;
+  if (rec.type === 'docimpact' || rec.type === 'docdraft') { const doc = getRecord(rec.data.regdocId); if (doc?.data.security === '민감') return false; }
+  if (AI_TYPES_PUBLIC.has(rec.type) && view.sources.some((s) => PUBLIC_SOURCES.has(s))) return true;
+  return !!cfg.sendInternal;
+}
+const neutral = (s) => String(s || '').replace(/<\s*\/?\s*(자료|system|instruction)[^>]*>/gi, '〈자료 태그 제거〉');
+const DATE_RE = /(\d{4})\s*[-.년]\s*(\d{1,2})\s*[-.월]\s*(\d{1,2})/g;
+const datesIn = (t) => [...String(t || '').matchAll(DATE_RE)].map((m) => `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`);
+
+export function validateAiAnswer(data, sentMap) {
+  const out = {}; let dropped = 0; const reasons = [];
+  const okLine = (x, { needRefs = true } = {}) => {
+    const text = clip(typeof x === 'string' ? x : x?.text, 600).replace(/https?:\/\/\S+/g, '').trim();
+    if (!text) return null;
+    const refs = (Array.isArray(x?.refs) ? x.refs : []).map((r) => String(r).trim().toUpperCase()).filter((r) => sentMap.has(r)).slice(0, 6);
+    if (needRefs && !refs.length) { dropped++; reasons.push('근거 표시 없음'); return null; }
+    const src = refs.map((r) => sentMap.get(r)).join('\n') || [...sentMap.values()].join('\n');
+    const arts = new Set(artNums(src));
+    if (artNums(text).some((a) => !arts.has(a))) { dropped++; reasons.push('자료에 없는 조문 번호'); return null; }
+    const ds = new Set(datesIn(src));
+    if (datesIn(text).some((d) => !ds.has(d))) { dropped++; reasons.push('자료에 없는 날짜'); return null; }
+    if (RE_INJECT.test(text)) { dropped++; reasons.push('지시문 형태'); return null; }
+    return { text, refs, origin: 'ai' };
+  };
+  for (const [k] of ANSWER_PARTS) {
+    if (k === 'references' || k === 'laws') continue;
+    const arr = Array.isArray(data?.[k]) ? data[k].slice(0, 10) : [];
+    out[k] = arr.map((x) => okLine(x, { needRefs: k !== 'needsCheck' })).filter(Boolean);
+  }
+  out.laws = (Array.isArray(data?.laws) ? data.laws.slice(0, 10) : []).map((l) => {
+    const ref = String(l?.ref || '').trim().toUpperCase(); if (!sentMap.has(ref)) { dropped++; reasons.push('근거 표시 없음'); return null; }
+    const line = okLine({ text: l?.aiOpinion, refs: [ref] }); return line ? { ref, aiOpinion: line.text } : null;
+  }).filter(Boolean);
+  return { ai: out, dropped, reasons: [...new Set(reasons)] };
+}
+
+const AI_SYSTEM = `${AI_RULES}
+- 당신은 안전보건 업무비서 답변 보조자입니다. 아래 <자료>만 근거로 질문에 답합니다. 자료 밖의 지식으로 법령 내용·시행일·조문을 단정하지 않습니다.
+- 모든 문장에는 근거 자료 번호(refs, 예: "S1")를 붙입니다. 근거가 없는 내용은 needsCheck에 "확인 필요"로만 적습니다.
+- 법적 의무, 공식 해석, 일반 권장사항, 당신의 의견을 섞지 말고 구분합니다. 의견은 laws[].aiOpinion 에만 씁니다.
+- 업무를 승인하거나 사람·사업장에 배정하라고 단정하지 않습니다(후속조치는 '검토 권장' 형태).`;
+const AI_SCHEMA = '{"core":[{"text":"","refs":["S1"]}],"detail":[{"text":"","refs":["S1"]}],"laws":[{"ref":"S1","aiOpinion":""}],"company":[{"text":"","refs":["S2"]}],"followups":[{"text":"","refs":["S1"]}],"needsCheck":[{"text":""}]}';
+
+export function registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin }) {
+  app.get('/api/assistant/config', wrap(async (req, res) => {
+    const gate = await aiGate('assistant');
+    res.json({ sources: SOURCES, publicSources: [...PUBLIC_SOURCES], examples: EXAMPLES, parts: ANSWER_PARTS, ai: { ok: gate.ok, reason: gate.reason || '', used: gate.used ?? null, max: gate.max ?? null }, settings: assistantSettings(), site: isSiteUser(req.user), today: kstToday() });
+  }));
+  app.put('/api/assistant/settings', requireAdmin, wrap(async (req, res) => {
+    await setSettings({ assistant: { ...assistantSettings(), sendInternal: req.body?.sendInternal === true } });
+    res.json({ settings: assistantSettings() });
+  }));
+  app.post('/api/assistant/search', wrap(async (req, res) => {
+    const r = await runSearch(req.user, req.body || {});
+    res.json({ question: r.q, asOf: r.today, parsed: parsedForClient(r.parsed), total: r.res.total, scanned: r.res.scanned, demoSkipped: r.res.demoSkipped, hits: r.views, answer: r.answer, topics: r.topics, text: answerText(r.q, r.answer, { asOf: r.today }), mode: 'rule' });
+  }));
+  // AI 답변 초안(요청 시만) — 상위 일부 발췌만 전송
+  app.post('/api/assistant/ai', wrap(async (req, res) => {
+    const r = await runSearch(req.user, req.body || {});
+    if (!r.views.length) return bad(res, '근거 자료가 검색되지 않아 AI 답변을 만들지 않습니다.', 409);
+    const cfg = assistantSettings();
+    const pick = []; let skippedInternal = 0;
+    r.views.forEach((v, i) => { if (pick.length >= 8) return; if (sendable(r.hitRecs[i], v, cfg)) pick.push([v, r.hitRecs[i]]); else skippedInternal++; });
+    if (!pick.length) return bad(res, `검색된 자료가 모두 사내 자료라 AI로 보내지 않았습니다(관리자 설정 '사내 자료 AI 전송' 꺼짐). 규칙 기반 답변을 확인하세요.`, 409);
+    const sentMap = new Map();
+    const blocks = pick.map(([v, rec]) => {
+      const tx = txOf(rec);
+      const body = neutral(`${tx.body}`.replace(/\s+/g, ' ').slice(0, 700));
+      sentMap.set(v.ref, `${v.title}\n${body}`);
+      return `<자료 id="${v.ref}" 구분="${v.sourceLabels.join('/')}" 날짜="${v.date}" 상태="${v.draft ? '검토 전 초안' : '등록 자료'}">\n제목: ${neutral(v.title)}\n${body}\n</자료>`;
+    });
+    const input = `기준일(한국 표준시): ${r.today}\n질문: ${neutral(r.q)}\n\n${blocks.join('\n\n')}`;
+    let out;
+    try { out = await aiJson({ kind: 'assistant', system: AI_SYSTEM, input, schema: AI_SCHEMA }); } catch (e) { return bad(res, e.expose ? e.message : 'AI 호출에 실패했습니다.', e.status || 502); }
+    const v = validateAiAnswer(out.data, sentMap);
+    res.json({ ai: v.ai, dropped: v.dropped, dropReasons: v.reasons, sent: pick.map(([x]) => ({ ref: x.ref, code: x.code, title: x.title })), notSent: skippedInternal, sentChars: input.length, model: out.model, cached: !!out.cached, at: out.at, inputCut: !!out.inputCut, text: answerText(r.q, r.answer, { asOf: r.today, ai: v.ai }) });
+  }));
+
+  // ───────── 즐겨찾기(개인) ─────────
+  const favCol = (uid) => fdb().collection(`users/${uid}/assistant_favs`);
+  app.get('/api/assistant/favorites', wrap(async (req, res) => {
+    const snap = await favCol(req.user.uid).orderBy('savedAt', 'desc').limit(100).get();
+    res.json({ favorites: snap.docs.map((d) => ({ id: d.id, ...d.data() })) });
+  }));
+  app.post('/api/assistant/favorites', wrap(async (req, res) => {
+    const b = req.body || {}; const q = clip(b.question, 500).trim(); if (!q) return bad(res, '질문이 없습니다.');
+    const cnt = await favCol(req.user.uid).count().get().then((s) => s.data().count).catch(() => 0);
+    if (cnt >= 200) return bad(res, '즐겨찾기는 200개까지 저장됩니다. 오래된 항목을 지우세요.', 409);
+    const refs = (Array.isArray(b.refIds) ? b.refIds : []).map(Number).map((id) => getRecord(id)).filter((r) => r && canSee(req.user, r)).slice(0, 30).map((r) => ({ id: r.id, code: r.code, title: titleOf(r), type: r.type }));
+    const ref = await favCol(req.user.uid).add({ question: q, text: clip(b.text, 20000), refs, includesAi: !!b.includesAi, savedAt: now() });
+    res.json({ id: ref.id });
+  }));
+  app.delete('/api/assistant/favorites/:id', wrap(async (req, res) => {
+    await favCol(req.user.uid).doc(String(req.params.id).replace(/[^\w-]/g, '')).delete(); res.json({ ok: true });
+  }));
+
+  // ───────── 사용자 확인 후 실행(편집 권한) ─────────
+  const checkConfirm = (req, res) => {
+    const b = req.body || {};
+    if (b.confirm !== true) { bad(res, '사용자 확인(confirm)이 필요합니다.'); return null; }
+    if (b.includesAi && b.confirmAi !== true) { bad(res, 'AI 초안(검토 전) 내용이 포함되어 있습니다. 내용을 확인했다는 표시가 필요합니다.', 409); return null; }
+    const refs = (Array.isArray(b.refIds) ? b.refIds : []).map(Number).map((id) => getRecord(id)).filter((r) => r && !r.deletedAt && canSee(req.user, r)).slice(0, 30);
+    return { b, refs, note: b.includesAi ? 'AI 업무비서 답변(AI 초안 포함, 검토 전)' : 'AI 업무비서 답변(등록 자료 규칙 정리)' };
+  };
+  const linkAll = (id, refs) => { for (const r of refs) if (r.id !== id) link(id, r.id); };
+
+  app.post('/api/assistant/save-doc', requireEditor, wrap(async (req, res) => {
+    const c = checkConfirm(req, res); if (!c) return;
+    const q = clip(c.b.question, 200).trim(); const text = clip(c.b.text, 20000).trim();
+    if (!q || !text) return bad(res, '저장할 질문·답변이 없습니다.');
+    const rec = await createRecord('doc', { title: clip(c.b.title, 120).trim() || `AI 업무비서 답변 — ${clip(q, 80)}`, category: '사내 업무 참고자료', version: 'v1.0', isLatest: true, inUse: true, tags: ['AI 업무비서', c.b.includesAi ? 'AI 초안(검토 전)' : '규칙 기반 정리'], description: `${c.note} · 저장일 ${kstToday()}\n공식 해석이 아닙니다. 근거 자료를 확인하세요.\n\n${text}` }, { userId: req.user.uid });
+    linkAll(rec.id, c.refs); await commit();
+    res.json({ record: getRecord(rec.id) });
+  }));
+  app.post('/api/assistant/task-draft', requireEditor, wrap(async (req, res) => {
+    const c = checkConfirm(req, res); if (!c) return;
+    const title = clip(c.b.title, 120).trim(); if (!title) return bad(res, '업무명을 입력하세요.');
+    // 초안만 만든다: 담당자·사업장 배정 없음, 상태 '초안'
+    const rec = await createRecord('task', { title, taskType: '현장 적용 검토', status: '미착수', flow: '초안', priority: '일반', cause: c.note, details: clip(c.b.details, 4000), memo: '업무비서에서 사용자가 확인 후 등록한 초안입니다. 담당자·사업장 배정과 기한은 담당자가 직접 정하세요(자동 배정 없음).', requestedAt: kstToday() }, { userId: req.user.uid });
+    linkAll(rec.id, c.refs); await commit();
+    res.json({ record: getRecord(rec.id) });
+  }));
+  app.post('/api/assistant/edu-topic', requireEditor, wrap(async (req, res) => {
+    const c = checkConfirm(req, res); if (!c) return;
+    const title = clip(c.b.title, 120).trim(); if (!title) return bad(res, '주제명을 입력하세요.');
+    const rec = await createRecord('content', { title, contentType: ['정기 안전보건교육', '특별안전보건교육', 'TBM 자료', '안전보건 포스터', '안전보건 웹툰', '카드뉴스'].includes(c.b.contentType) ? c.b.contentType : '정기 안전보건교육', status: '주제 발굴', priority: '일반', purpose: clip(c.b.purpose, 2000), memo: `${c.note}에서 등록한 교육 주제 후보 — 제작 여부는 담당자가 결정` }, { userId: req.user.uid });
+    linkAll(rec.id, c.refs); await commit();
+    res.json({ record: getRecord(rec.id) });
+  }));
+  app.get('/api/assistant/reports', requireEditor, wrap(async (req, res) => {
+    res.json({ reports: allRecords({ type: 'execreport' }).filter((r) => !r.deletedAt && r.data.status !== '확정').sort((a, b) => b.id - a.id).slice(0, 30).map((r) => ({ id: r.id, code: r.code, title: r.data.title, status: r.data.status })) });
+  }));
+  app.post('/api/assistant/to-report', requireEditor, wrap(async (req, res) => {
+    const c = checkConfirm(req, res); if (!c) return;
+    const rec = getRecord(c.b.reportId); if (!rec || rec.type !== 'execreport' || rec.deletedAt) return bad(res, '보고서를 찾을 수 없습니다.', 404);
+    const text = clip(c.b.text, 3000).trim(); if (!text) return bad(res, '추가할 내용이 없습니다.');
+    try {
+      const r = await appendReportNote(rec, String(c.b.itemKey || 'issues'), `[${c.note} · ${kstToday()} — 담당자 검토 필요]\n${text}`, req.user.uid);
+      linkAll(rec.id, c.refs); await commit();
+      res.json({ ok: true, ...r });
+    } catch (e) { return bad(res, e.message, e.status || 500); }
+  }));
+}

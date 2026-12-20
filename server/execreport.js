@@ -115,6 +115,17 @@ export function buildContent(kind, range, { base = null, title } = {}) {
 const path = (id, final = false) => `execreport/${id}${final ? '.final' : ''}.json`;
 async function readJson(p) { try { const [buf] = await fbucket().file(p).download(); return JSON.parse(buf.toString('utf8')); } catch { return null; } }
 const writeJson = (p, obj) => fbucket().file(p).save(JSON.stringify(obj), { contentType: 'application/json', resumable: false });
+// 다른 화면(AI 업무비서 등)에서 작성 중 보고서의 항목 메모에 참고 문장 추가 — 담당자 작성 칸은 건드리지 않음
+export async function appendReportNote(rec, itemKey, text, userId) {
+  if (rec.data.status === '확정') throw err(409, '확정된 보고서에는 추가할 수 없습니다. 새 판을 만드세요.');
+  const c = await readJson(path(rec.id)); if (!c) throw err(404, '보고서 내용 파일이 없습니다.');
+  const it = c.items.find((x) => x.key === itemKey) || c.items.find((x) => x.key === 'issues') || c.items[0];
+  if (!it) throw err(400, '추가할 항목이 없습니다.');
+  it.notes = `${it.notes ? `${it.notes}\n` : ''}${clip(text, 3000)}`.slice(0, 6000);
+  await writeJson(path(rec.id), c);
+  updateRecord(rec.id, { generatedAt: rec.data.generatedAt }, { userId, action: 'execreport-note-from-assistant' });
+  return { itemKey: it.key, label: it.label };
+}
 export async function loadContent(rec) {
   if (rec.data.status === '확정') { const f = await readJson(path(rec.id, true)); if (f) return f; }
   return (await readJson(path(rec.id))) || null;

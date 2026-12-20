@@ -18,6 +18,7 @@ import * as GX from './pages/Guardians.jsx';
 import * as PP from './pages/Ppt.jsx';
 import * as CR from './pages/Creative.jsx';
 import * as EX from './pages/ExecReport.jsx';
+import * as AS from './pages/Assistant.jsx';
 import SearchPage from './pages/Search.jsx';
 import SettingsPage from './pages/Settings.jsx';
 import NotificationsPage, { kindOf, openNotification } from './pages/Notifications.jsx';
@@ -57,6 +58,7 @@ const LIST_ROUTES = {
   '/docs/hub': DI.DocHubPage, '/docs/run': DI.DocRunPage, '/docimpacts': DI.DocImpactsPage, '/docdrafts': DI.DocDraftsPage, '/docs/stricter': DI.StricterPage, '/docs/extract': DI.ExtractPage, '/ai': L.AiListPage,
   '/creative/new': CR.CreativeNewPage, '/creatives': CR.CreativeListPage, '/creative/images': CR.CreativeImagesPage,
   '/execreport/new': EX.ExecNewPage, '/execreports': EX.ExecListPage, '/execreport/items': EX.ExecItemsPage, '/execreport/print': EX.ExecPrintPage,
+  '/assistant': AS.AssistantPage, '/assistant/favorites': AS.AssistantFavoritesPage,
   '/ppt/new': PP.PptWizardPage, '/ppts': PP.PptListPage, '/ppt/topics': PP.PptTopicsPage,
   '/guardians': GX.GxHubPage, '/guardians/settings': GX.GxSettingsPage, '/guardians/sites': GX.GxSitesPage, '/guardians/map': GX.GxMapPage, '/guardians/outbox': GX.GxOutboxPage, '/guardians/inbox': GX.GxInboxPage, '/guardians/files': GX.GxFilesPage, '/guardians/log': GX.GxLogPage,
   '/base': B.BaseHome, '/base/company': B.CompanyPage, '/base/legal': B.LegalPage, '/base/cert': B.CertStatusPage, '/sites': B.SitesPage,
