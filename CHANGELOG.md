@@ -4,6 +4,13 @@
 > 형식: `## 날짜 — 제목` 아래에 커밋 번호·변경 내용·운영 영향·검증 결과를 적습니다.
 > 세부 내용은 `docs/PHASE2_PROGRESS.md`, `docs/PHASE2_REPORT.md`, `docs/PHASE3_PROGRESS.md` 를 봅니다.
 
+## 2026-12-20 — Claude Code 교대 인계와 시험 환경 보정
+- 원격 main 7eb45a7에 빠진 codex/ai-center의 운영 검증 기록 ef73a6b를 포함한다. Claude 670b3db와 Codex bd12cd1은 이미 공통 이력에 포함된다. 별도 브랜치 삭제나 이력 재작성 없이 main을 앞으로 이동한다.
+- AGENTS.md와 CLAUDE.md에 origin/main 시작 절차를 맞추고 PROJECT_STATUS, TODO, ARCHITECTURE, PHASE3_PROGRESS, OPERATIONS_CHECK에 기능 위치·비용 절감·한도·실측값·다음 정기 실행 확인 방법을 기록했다.
+- Windows Node 22.24.0에서 첫 격리 시험 57건 통과, 20건 실패. 모의 수집 서버에 Node fetch가 차단하는 4045가 배정될 수 있어 bad port를 재현했다. test/api.test.js의 기본 포트 범위를 13900~13989로 옮겼다. 시험 항목과 판정 기준은 유지했다.
+- 새 demo-safety 인증·Firestore·Storage 에뮬레이터 재실행 결과 77/77 통과, 실패·건너뜀·취소 0건. PassThrough 리스너 경고는 남아 있으며 TODO에서 추적한다.
+- 운영 7eb45a7과 비교해 앱·서버·배포 설정 파일 변경 없음. 빌드와 서버 초기화 성공, 화면 번들 index-CiXZnPFK.js 일치. 운영 데이터·환경변수·결제 설정 변경 없음.
+
 ## 2026-12-20 — AI 자동 분석 관리센터와 대기열 분산 처리
 - 운영 7eb45a7 Vercel 성공. 번들 index-CiXZnPFK.js와 서버·저장소·파일 자체 검사 정상. 비로그인 관리 API 401. 관리자 로그인 화면에서 대기 451건 일치, 7일·30일 전환 및 중복 후보 2건 확인. 운영 수동 분석은 실행하지 않음.
 - 기준 bd12cd1. 법령·신규·누적 순환, 영향 분석 예산, 자동 요청 사전 차감과 중복 집계 제거. 기존 대기자료 일괄 수정 없음.

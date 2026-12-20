@@ -10,7 +10,8 @@ import http from 'node:http';
 const PROJECT = 'demo-safety';
 const BUCKET = 'demo-safety.appspot.com';
 const AUTH = '127.0.0.1:9099'; const FS = '127.0.0.1:8080'; const ST = '127.0.0.1:9199';
-const PORT = 3900 + Math.floor(Math.random() * 90);
+// 파생 포트(+50~100)도 Node fetch가 차단하는 4045를 피하도록 한다.
+const PORT = 13900 + Math.floor(Math.random() * 90);
 const BASE = `http://127.0.0.1:${PORT}`;
 const FEED_PORT = PORT + 100;
 let feedXml = '';

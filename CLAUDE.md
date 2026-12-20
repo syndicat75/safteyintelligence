@@ -3,6 +3,12 @@
 > Claude Code 가 이 저장소에서 작업할 때 가장 먼저 읽는 문서입니다. Codex 용 `AGENTS.md` 와 같은 규칙을 공유합니다.
 > 두 AI 가 번갈아 작업하므로, 한쪽 문서의 공통 규칙을 바꾸면 다른 쪽도 같이 바꿉니다.
 
+## 2026-12-20 교대 개발 시작점
+- 저장소는 syndicat75/safteyintelligence. GitHub 기본 브랜치가 과거 Claude 브랜치일 수 있으므로 반드시 `origin/main`을 직접 확인한다. 관리센터 코드 7eb45a7과 운영 검증 ef73a6b가 모두 조상이어야 한다. 인계 후에는 두 커밋으로 되돌리지 않는다.
+- 먼저 `git status -sb`, `git remote -v`, `git fetch origin`, `git log -5 --oneline origin/main` 확인. 미커밋 작업을 보존하고 최신 main에서 새 작업 브랜치를 만든다. 이미 통합된 이전 작업 브랜치를 다시 병합하지 않는다.
+- 다음 점검은 [운영 안내](docs/OPERATIONS_CHECK.md)의 관리센터 첫 정기 실행이다. 실제 확인 전에는 대기 감소를 단정하지 않는다. 운영 검증은 조회만 하고 실제 실행·재등록·소급 반영·규칙 배포는 별도 승인 범위를 확인한다.
+- 전체 시험은 새 로컬 demo-safety에서만 실행한다. test/api.test.js가 해당 에뮬레이터의 인증·문서 데이터를 초기화하므로 기존 실행 환경이나 운영 자격증명을 사용하지 않는다.
+
 ## 공통 작업 규칙 (Claude Code · Codex 동일)
 1. 작업 시작 전 공통 인수인계 문서를 확인한다. (`PROJECT_STATUS.md` → `TODO.md` → `ARCHITECTURE.md` → `CHANGELOG.md` → 관련 `docs/`)
 2. 작업 완료 시 진행 상황과 변경 이력을 갱신한다. (`PROJECT_STATUS.md`, `CHANGELOG.md`, 필요하면 `TODO.md`·`docs/PHASE3_PROGRESS.md`)
@@ -57,13 +63,13 @@ npm run build
 ```bash
 node --no-experimental-detect-module -e "import('./server/app.js').then(()=>{console.log('INIT OK');process.exit(0)}).catch(e=>{console.error(e);process.exit(1)})"
 ```
-- `npm test` = `node --test test/*.test.js` (에뮬레이터 필요). 2026-12-20 기준 64/64 통과. **전체 실행 전 에뮬레이터를 새로 시작**(부분 실행 자료가 남으면 실패).
+- `npm test` = `node --test test/*.test.js` (에뮬레이터 필요). 2026-12-20 기준 77/77 통과. **전체 실행 전 에뮬레이터를 새로 시작**(부분 실행 자료가 남으면 실패).
 - 로컬 실행: 에뮬레이터 환경변수(`test/api.test.js` 참고) 지정 후 `npm run build && npm start` → http://localhost:3000.
 - 운영 확인(로그인 없이): 화면 번들 이름이 로컬 `dist/assets` 와 같은지, `/api/health` 200, `/api/ppt/selftest`·`/api/creative/selftest` 통과. 비로그인 `/api/*` 는 없는 경로도 401 이라 401 만으로 배포 확인 불가.
 - 운영 로그인 확인: 운영 검증용 관리자 계정은 평소 잠금. 사용자에게 재설정 요청 → 조회만 → 확인 후 무작위 비밀번호로 다시 잠금.
 
 ## Git·배포 절차
-- 작업 브랜치에 커밋 → 작업 브랜치와 `main` 에 push(운영 자동 배포). 사용자가 요청하지 않으면 PR 을 만들지 않음.
+- 작업 브랜치에 커밋하고 승인된 범위에서만 push한다. main push는 문서만 바꿔도 Vercel 운영 배포를 유발할 수 있다. 배포 전 fetch 후 차이를 다시 확인하고 강제 push하지 않는다. 요청 없는 PR은 만들지 않는다.
 - 커밋·코드·문서에 AI 모델 식별자나 비밀값을 넣지 않음.
 - push 후 운영 배포 반영(번들 일치·health)을 확인하고 결과를 `PROJECT_STATUS.md`·`CHANGELOG.md` 에 기록.
 - 문제 발생 시 Vercel Instant Rollback 또는 `git revert`. 운영 데이터는 관리자 '백업 다운로드'(설정 → 데이터 관리)로 사전 백업.
