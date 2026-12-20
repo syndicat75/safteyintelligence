@@ -114,7 +114,7 @@
 | 3-A | ✅ 분석 완료 | (이 문서) | 위 분석 결과 참고 |
 | 3-B | ✅ 구현·모의 테스트 완료 | `c255614` | 운영 화면 확인 필요(운영에 사업장·심사 자료 없음 → 실제 데이터 등록은 담당자) |
 | 3-C | ✅ 구현·모의 테스트 완료 | `10fdfab` | 운영에 사내 문서 0건 → 실제 문서 등록 후 검증 필요 |
-| 3-D | ✅ 구현·모의 테스트 완료 / 외부 시스템 연동 대기 | (3-D 커밋) | 상대 시스템에 연동 API 없음 → 상대측 구현·공유 비밀키 등록 후 연결 시험 필요 |
+| 3-D | ✅ 구현·모의 테스트 완료 / 외부 시스템 연동 대기 | `d28fe2f` | 상대 시스템에 연동 API 없음 → 상대측 구현·공유 비밀키 등록 후 연결 시험 필요 |
 
 ## 수정 파일
 - 3-B: `shared/schema.js`(cert 확장, criteria·mock·certdoc, rows 필드형, MENU), `shared/cert.js`(신규), `server/certs.js`(신규), `server/extract.js`·`server/doctext.js`·`server/ai3.js`(신규), `server/cmaps/`(pdf.js 한글 CMap), `server/app.js`(preSave·파일 추출 API·설정 검증), `server/store.js`(certRules·limits3 기본값, 파일 메타), `server/jobs.js`(인정 알림), `server/access.js`, `client/src/pages/Cert.jsx`(신규), `client/src/App.jsx`, `client/src/components/RecordDetail.jsx`, `client/src/pages/Lists.jsx`, `client/src/pages/Settings.jsx`, `vercel.json`(includeFiles), `package.json`(fflate·cfb·unpdf)
