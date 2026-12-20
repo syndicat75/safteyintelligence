@@ -1,12 +1,15 @@
 # PROJECT_STATUS — 현재 진행 상황
 
-> 마지막 갱신 2026-12-20 KST · 3.6단계 인수 확인, 개발 계획 원본 대기
+> 2026-12-21 3.6 보완은 로컬 `codex/phase36-intake`에서 진행한다. [전체 요청](docs/PHASE36_FOLLOWUP.md)과 [진행 기록](docs/PHASE36_PROGRESS.md)을 먼저 읽는다. 회사자료 미등록은 정상이며 별도 승인 전 main 병합·운영 배포를 하지 않는다.
 > 작업을 마칠 때마다 이 문서와 `CHANGELOG.md`, `TODO.md` 를 갱신합니다.
 > 상태 표기: ✅ 운영 검증 완료 · 📄 파일 생성 검증 완료 · 🧪 모의 테스트 완료 · 🟡 운영 검증 필요 · 🔌 외부 연동 대기 · 🔑 인증정보 필요 · ⬜ 미구현
 
-## 3.6단계 인수 확인 (2026-12-20 야간)
+## 2026-12-21 보완 결과
+- 로컬 개발 기준 3c9ae91. 자동 시험 110/110, 빌드·초기화·별도 격리 환경 복원 통과. [결과 보고서](docs/PHASE36_RESULT.md)를 참고한다. 운영 미배포. 기존 운영 실적과 구분한다.
+
+## 인수 당시 기록 · 이후 사용자 보완 지시 수령 (2026-12-20 야간)
 - 인수 시점의 로컬 `main`과 `origin/main`은 `97825d3`으로 일치했다. 미커밋·미추적 파일과 로컬 전용 커밋이 없었고, 원격의 다른 브랜치 5개는 모두 main에 포함됐다. 열린 PR도 없었다.
-- `docs/PHASE36_PLAN.md`, `docs/PHASE36_PROGRESS.md`, `docs/PHASE36_ISSUES.md`, `docs/PHASE36_TEST_REPORT.md`는 확인 가능한 Git 이력에 없다. 별도 작업본의 진행률과 미저장 작업은 확인할 수 없다. `codex/phase36-intake`는 인수 기록용 로컬 브랜치다.
+- `docs/PHASE36_PLAN.md`, `docs/PHASE36_PROGRESS.md`, `docs/PHASE36_ISSUES.md`, `docs/PHASE36_TEST_REPORT.md`는 확인 가능한 Git 이력에 없다. 별도 작업본의 진행률과 미저장 작업은 확인할 수 없다. `codex/phase36-intake`는 인수 기록에서 이어 개발 중인 로컬 브랜치다.
 - 실제 회사자료는 사용자가 추후 입력한다. 미등록은 정상 상태이며 오류·미흡 평가와 보완 개발 대상에서 제외한다.
 
 ## 1. 요약

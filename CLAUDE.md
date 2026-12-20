@@ -1,5 +1,7 @@
 # CLAUDE.md — Claude Code 작업 지침
 
+> 2026-12-21 3.6 보완은 로컬 `codex/phase36-intake`에서 진행한다. [전체 요청](docs/PHASE36_FOLLOWUP.md)과 [진행 기록](docs/PHASE36_PROGRESS.md)을 먼저 읽는다. 회사자료 미등록은 정상이며 별도 승인 전 main 병합·운영 배포를 하지 않는다.
+
 > Claude Code 가 이 저장소에서 작업할 때 가장 먼저 읽는 문서입니다. Codex 용 `AGENTS.md` 와 같은 규칙을 공유합니다.
 > 두 AI 가 번갈아 작업하므로, 한쪽 문서의 공통 규칙을 바꾸면 다른 쪽도 같이 바꿉니다.
 

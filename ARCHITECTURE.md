@@ -197,3 +197,8 @@ vercel.json             배포 설정
 | 상태 배지는 기록된 값으로만 표시(`shared/status.js`) | AI 분석 완료 등을 근거 없이 표시하지 않기 위함 |
 | 월 예산 단계는 알림만, 차단은 건수 기반 한도로 | 추정 비용은 단가 입력·계측 범위에 좌우되어 업무를 막는 근거로 쓰기 어려움. 정확히 계측되는 AI 호출 건수로 차단 |
 | 함수 리전 icn1 | 국내 공공기관 사이트의 해외 IP 차단 |
+
+## 3.6 보완 변경
+- shared/question36.js는 권한 필터를 거친 기존 검색에 적용한다. 규칙 검색과 더 보기는 AI를 호출하지 않는다.
+- server/schedule.js는 meta/analysis_schedule에 회차 시작·종료를 기록한다. shared/schedule.js에서 한국 시간과 60분 유예를 적용한다. meta/ai_usage 날짜별 pendingIds는 전송 직전 예약, 처리 기록 저장 후 해제한다. 화면에는 건수만 보낸다.
+- shared/flow36.js는 현재 수집함과 대기열 실행 기록을 사용한다. 재분석 직전 결과는 history에 저장한다. 백업 v3 검사와 내보내기 필터는 server/backup36.js에서 담당한다.
