@@ -104,3 +104,51 @@ test('3.5-E 대응 우선순위·법적 구분·기한 3종·원문 변경 표�
   assert.equal(filterRecs(out, { due: 'legal30' }, today).every((r) => r.dues.legal), true);
   assert.deepEqual(['긴급', '중요', '일반', '참고', '없음'].map(pOf), ['P1', 'P2', 'P3', 'P4', 'P3']);
 });
+
+test('3.5-L/M 시스템 상태 진단 7종 상태·설정됨≠연결 확인·필수만 진행률 / 3.5-G 오늘의 업무 브리핑(집계 문장)', async () => {
+  const { diagnose, setupGuide, DIAG_STATES } = await import('../shared/sysDiag.js');
+  const { todayBrief } = await import('../shared/todayBrief.js');
+  const now = '2026-12-20T03:00:00Z';
+  const st = (f, k) => diagnose(f, now).items.find((x) => x.key === k).state;
+  // 아무 설정 없음
+  const empty = diagnose({}, now);
+  assert.ok(empty.items.every((x) => DIAG_STATES[x.state]));
+  assert.equal(st({}, 'cron'), 'norun'); assert.equal(st({}, 'ai'), 'setup'); assert.equal(st({}, 'rules'), 'unknown'); assert.equal(st({}, 'guardians'), 'off');
+  // 키는 있지만 호출 기록 없음 → 확인 불가(정상으로 단정하지 않음), 호출 성공 → 정상, 실패 → 오류
+  assert.equal(st({ env: { LAW_API_OC: true } }, 'law'), 'unknown');
+  assert.equal(st({ env: { LAW_API_OC: true }, apis: { law: { okAt: '2026-12-19T22:00:00Z' } } }, 'law'), 'ok');
+  assert.equal(st({ env: { LAW_API_OC: true }, apis: { law: { okAt: 'x', fail: 'HTTP 401' } } }, 'law'), 'error');
+  assert.equal(st({ ai: { configured: true } }, 'ai'), 'unknown');
+  assert.equal(st({ ai: { configured: true, lastAt: '2026-12-20T00:00:00Z' } }, 'ai'), 'ok');
+  assert.equal(st({ ai: { configured: true, lastAt: 'x', blockedUntil: '2026-12-21T00:00:00Z' } }, 'ai'), 'warn');
+  assert.equal(st({ ai: { configured: true, paused: true } }, 'ai'), 'off');
+  assert.equal(st({ collect: { lastCronAt: '2026-12-19T22:00:00Z' } }, 'cron'), 'ok');
+  assert.equal(st({ collect: { lastCronAt: '2026-12-17T22:00:00Z' } }, 'cron'), 'warn');
+  assert.equal(st({ collectorEnabled: false }, 'collect'), 'off');
+  assert.equal(st({ sources: { total: 4, ok: 3, auth: 1 } }, 'collect'), 'warn');
+  assert.equal(st({ sources: { total: 4, ok: 1, auth: 1, fail: 2 } }, 'collect'), 'error');
+  assert.equal(st({ cost: { rated: true } }, 'cost'), 'warn');
+  assert.ok(!JSON.stringify(diagnose({ env: { GEMINI_API_KEY: true } }, now)).includes('test-')); // 값 없음
+  // 초기 설정 도우미: 필수만 진행률
+  let g = setupGuide({});
+  assert.equal(g.percent, 0); assert.ok(g.items.some((x) => x.level === 'external')); assert.ok(g.required >= 5);
+  for (const x of g.items) for (const k of ['why', 'where', 'how', 'verify', 'ifNot', 'cost']) assert.ok(x[k], `${x.key}.${k}`);
+  g = setupGuide({ firebase: { configured: true }, env: { CRON_SECRET: true, GEMINI_API_KEY: false }, orgName: true, sites: 2, sources: { total: 3 } });
+  assert.equal(g.percent, 100); // 권장 항목(Gemini 등) 미완료여도 필수 기준 100%
+  assert.ok(g.items.find((x) => x.key === 'gemini').done === false);
+  // 오늘의 업무 브리핑: 0건이면 줄 없음, 집계 문장은 저장값으로만
+  const today = '2026-12-20';
+  const data = [
+    { id: 1, type: 'inbox', data: { title: '신규', collectedAt: today, important: true, aiStatus: '실패', summary: '본문 내용 확인' } },
+    { id: 2, type: 'task', data: { title: '기한 지난 업무', status: '진행 중', dueAt: '2026-12-10' } },
+  ];
+  const list = (t) => data.filter((r) => r.type === t);
+  const b = todayBrief({ list, get: (id) => data.find((r) => r.id === id), today, collectStatuses: [{ auto: true, lastOk: false }], aiEnv: { aiEnabled: true } });
+  const txt = b.lines.map((l) => l.text).join('\n');
+  assert.match(txt, /오늘 새로 수집된 자료 1건\(중요 후보 1건\)/);
+  assert.match(txt, /기한을 넘긴 업무 1건/);
+  assert.match(txt, /AI 분석 실패 1건/);
+  assert.match(txt, /자동 수집 실패 수집처 1곳/);
+  assert.ok(b.lines.every((l) => l.to.startsWith('/')));
+  assert.equal(todayBrief({ list: () => [], get: () => null, today }).empty, true);
+});

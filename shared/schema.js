@@ -1201,5 +1201,5 @@ export const MENU = [
   },
   { no: '15', label: '안전보건 AI 업무비서', path: '/assistant', children: [{ label: '질문하기', path: '/assistant' }, { label: '즐겨찾기', path: '/assistant/favorites' }] },
   { no: '16', label: '정보 수집처 관리', path: '/sources' },
-  { no: '17', label: '환경설정', path: '/settings' },
+  { no: '17', label: '환경설정', path: '/settings', children: [{ label: '환경설정', path: '/settings' }, { label: '시스템 상태 진단', path: '/system', adminOnly: true }, { label: '초기 설정 도우미', path: '/system?tab=setup', adminOnly: true }] },
 ];

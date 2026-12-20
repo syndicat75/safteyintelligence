@@ -278,7 +278,7 @@ export async function runCollection({ sourceIds = null, budgetMs = 200000, recol
       if (timeLeft() < 35000) { pending.push(src.id); continue; }
       try { results.push(await runSource(src, { timeLeft, recollect, notify })); } catch (e) { results.push({ id: src.id, name: src.data.name, error: e.message }); }
     }
-    await fdb().doc('meta/collect').set({ lastRunAt: now(), lastTrigger: trigger, lastResults: results.map((r) => ({ id: r.id, ok: !r.error, added: r.added || 0, changed: r.changed || 0 })), pending }, { merge: true });
+    await fdb().doc('meta/collect').set({ lastRunAt: now(), lastTrigger: trigger, ...(trigger === 'cron' ? { lastCronAt: now() } : {}), lastResults: results.map((r) => ({ id: r.id, ok: !r.error, added: r.added || 0, changed: r.changed || 0 })), pending }, { merge: true });
     return { results, pending, elapsedMs: Date.now() - started };
   } finally {
     await releaseLock(owner);

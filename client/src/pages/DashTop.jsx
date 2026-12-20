@@ -6,6 +6,7 @@ import { titleOf, fmtDate, fmtDateTime, kstToday, entityPath, ENTITIES, daysBetw
 import { Badge, DemoBadge, Empty, PageHead, Link } from '../components/ui.jsx';
 import { PERIODS, periodRange, KPIS, kpiItems, kpiValue, briefing, todayWork, industryTrend, lawSchedule, sitePerformance } from '@shared/dashboard.js';
 import { useCollectStatus } from './Monitor.jsx';
+import { todayBrief } from '@shared/todayBrief.js';
 
 const usePeriod = () => {
   const [p, setP] = useState(() => { try { return JSON.parse(localStorage.getItem('si:dashPeriod')) || { period: '7d' }; } catch { return { period: '7d' }; } });
@@ -47,6 +48,7 @@ export function DashTop() {
           <div className="k">{KPIS[x.k].label}</div><div className="v">{x.v}<small>{x.unit}</small></div><div className="s">{x.sub || (KPIS[x.k].period ? periodLabel : '현재 기준')}</div></button>)}
       </div>
 
+      {!store.isSiteUser && <TodayWorkBrief />}
       <div className="card mb-16">
         <div className="card-h"><h2>오늘의 핵심 안전보건 브리핑</h2><span className="small muted">검토 완료 자료는 변경이 없으면 제외 · 최근 30일 등록 또는 30일 내 시행 · 최대 10건 · AI 호출 없음</span></div>
         <div className="card-b tight">{d.brief.length ? <div className="table-wrap"><table className="tbl compact"><thead><tr><th>중요도</th><th>구분</th><th>제목·핵심 내용</th><th className="hide-sm">당사 영향</th><th className="hide-sm">업종</th><th className="hide-sm">관련 사업장</th><th className="hide-sm">권장 대응</th><th>확인 기한</th><th>검토</th><th /></tr></thead>
@@ -94,6 +96,23 @@ export function DashTop() {
   );
 }
 
+// 3.5-G 오늘의 안전보건 업무 브리핑: 저장된 자료 집계로 만든 문장(AI 호출 없음). 각 줄을 누르면 해당 목록으로 이동.
+const TONE = { alert: 'red', warn: 'orange', info: 'blue' };
+function TodayWorkBrief() {
+  const store = useStore();
+  const today = kstToday();
+  const [st] = useCollectStatus();
+  const b = useMemo(() => todayBrief({ list: (t) => store.scoped(t), get: store.get, today, collectStatuses: st?.statuses || null,
+    aiEnv: st ? { aiEnabled: !!st.ai?.enabled, autoEnabled: st.ai?.autoEnabled !== false } : {} }), [store.records, st, today]); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="card mb-16" data-testid="today-brief">
+      <div className="card-h"><h2>오늘의 안전보건 업무 브리핑</h2><span className="small muted">{fmtDate(today)} · 저장된 자료 집계(AI 생성 문장 아님)</span></div>
+      <div className="card-b">{b.empty ? <div className="small muted">오늘 바로 확인할 항목이 없습니다. (신규 수집·P1 추천·기한 경과·7일 내 시행 법령·AI/수집 실패 기준)</div> :
+        <ul className="plain">{b.lines.map((l, i) => <li key={i} className="mb-4"><Badge cls={TONE[l.tone]}>{l.tone === 'alert' ? '긴급' : l.tone === 'warn' ? '주의' : '확인'}</Badge> <Link to={l.to}>{l.text}</Link></li>)}</ul>}</div>
+    </div>
+  );
+}
+
 function SystemStatus() {
   const store = useStore();
   const today = kstToday();
@@ -114,7 +133,7 @@ function SystemStatus() {
     ['최근 AI 분석 성공', lastAi ? fmtDateTime(lastAi) : '없음'],
   ];
   return (
-    <div className="card mb-16"><div className="card-h"><h2>시스템 운영 현황</h2>{store.isAdmin && <Link to="/settings?tab=usage">사용량·비용(관리자) →</Link>}</div>
+    <div className="card mb-16"><div className="card-h"><h2>시스템 운영 현황</h2>{store.isAdmin && <span className="row" style={{ gap: 10 }}><Link to="/system">시스템 상태 진단 →</Link><Link to="/settings?tab=usage">사용량·비용(관리자) →</Link></span>}</div>
       <div className="card-b"><div className="stat-strip">{items.map(([k, v]) => <span key={k}>{k}<b>{v}</b></span>)}</div>
         <div className="small muted mt-8">Firebase 사용량·API 한도 경고는 관리자 사용량 화면에서 확인합니다. 그곳의 수치는 앱 내부 계측 추정치이며, 실제 청구액이나 잔여 한도는 Firebase·Google 콘솔에서 확인해야 합니다.</div></div></div>
   );

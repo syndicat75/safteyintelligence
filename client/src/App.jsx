@@ -26,6 +26,7 @@ import AuthPage from './pages/Auth.jsx';
 import { InstallButton } from './components/InstallApp.jsx';
 import { InboxPage, InboxDetail, BriefingPage } from './pages/Monitor.jsx';
 import { RecsPage } from './pages/Recs.jsx';
+import { SystemPage } from './pages/System.jsx';
 import AiCenter from './pages/AiCenter.jsx';
 import * as B from './pages/Base.jsx';
 import * as CE from './pages/Cert.jsx';
@@ -53,7 +54,7 @@ function useTheme() {
 // ───────── 라우팅 ─────────
 const LIST_ROUTES = {
   '/ai-center': AiCenter,
-  '/': Dashboard, '/info': L.InfoPage, '/incidents': L.IncidentsPage, '/inbox': InboxPage, '/briefing': BriefingPage, '/recs': RecsPage, '/changes': L.ChangesPage, '/changes/compare': ComparePage,
+  '/': Dashboard, '/info': L.InfoPage, '/incidents': L.IncidentsPage, '/inbox': InboxPage, '/briefing': BriefingPage, '/recs': RecsPage, '/system': SystemPage, '/changes': L.ChangesPage, '/changes/compare': ComparePage,
   '/laws': L.LawsPage, '/contents': L.ContentsPage, '/contents/plan': L.EduPlanPage, '/tasks': L.TasksPage, '/calendar': CalendarPage, '/events': L.EventsPage,
   '/checklists': L.ChecklistsPage, '/reports': ReportsPage, '/library': L.LibraryPage, '/sources': L.SourcesPage, '/settings': SettingsPage,
   '/search': SearchPage, '/notifications': NotificationsPage, '/ra': L.RaPage, '/certs': CE.CertsPage, '/certs/hub': CE.CertHubPage, '/certs/improve': CE.CertImprovePage, '/certs/schedule': CE.CertSchedulePage, '/certs/history': CE.CertHistoryPage,
@@ -108,11 +109,25 @@ function sectionActive(sec, path) {
   const paths = [sec.path, ...(sec.children || []).map((c) => c.path)].map(base);
   return paths.some((x) => x !== '/' && (path === x || path.startsWith(`${x}/`)));
 }
+// 3.5-G 즐겨찾기·최근 메뉴(이 브라우저에만 저장 — 서버·Firestore 사용 없음)
+const NAV_ITEMS = MENU.flatMap((sec) => (sec.children ? sec.children.map((c) => ({ ...c, sec: sec.label })) : [{ label: sec.label, path: sec.path, sec: sec.label }]));
+const lsGet = (k) => { try { return JSON.parse(localStorage.getItem(k) || '[]'); } catch { return []; } };
 function Sidebar({ onNavigate }) {
   const { path, search } = useRoute();
   const store = useStore();
   const [open, setOpen] = useState(() => { try { return JSON.parse(localStorage.getItem('si:navOpen') || '{}'); } catch { return {}; } });
   useEffect(() => { localStorage.setItem('si:navOpen', JSON.stringify(open)); }, [open]);
+  const [fav, setFav] = useState(() => lsGet('si:navFav'));
+  const [recent, setRecent] = useState(() => lsGet('si:navRecent'));
+  const usable = (it) => it && (!it.adminOnly || store.isAdmin);
+  useEffect(() => {
+    const it = NAV_ITEMS.find((x) => isActive(x.path, path, search));
+    if (!it || it.path === '/') return;
+    setRecent((r) => { const n = [it.path, ...r.filter((x) => x !== it.path)].slice(0, 5); localStorage.setItem('si:navRecent', JSON.stringify(n)); return n; });
+  }, [path, search]);
+  const toggleFav = (p) => setFav((f) => { const n = f.includes(p) ? f.filter((x) => x !== p) : [...f, p].slice(-10); localStorage.setItem('si:navFav', JSON.stringify(n)); return n; });
+  const Star = ({ p }) => <span className={`nav-star ${fav.includes(p) ? 'on' : ''}`} role="button" aria-label={fav.includes(p) ? '즐겨찾기 해제' : '즐겨찾기 추가'} title={fav.includes(p) ? '즐겨찾기 해제' : '즐겨찾기 추가'} onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleFav(p); }}>{fav.includes(p) ? '★' : '☆'}</span>;
+  const quick = (title, paths, testid) => { const items = paths.map((p) => NAV_ITEMS.find((x) => x.path === p)).filter(usable); return items.length ? <div className="nav-quick" data-testid={testid}><div className="nav-quick-h">{title}</div>{items.map((it) => <a key={it.path} href={it.path} className={`nav-item ${isActive(it.path, path, search) ? 'active' : ''}`} title={`${it.sec} › ${it.label}`} onClick={go(it.path)}><span className="nav-label grow">{it.label}</span></a>)}</div> : null; };
   const go = (to) => (e) => { e.preventDefault(); navigate(to); onNavigate(); };
   const inboxNew = store.list('inbox').filter((r) => ['검토 대기', '신규'].includes(r.data.status) && r.data.important).length;
   return (
@@ -122,6 +137,8 @@ function Sidebar({ onNavigate }) {
         <div className="brand-text"><div className="brand-name">Safety Intelligence</div><div className="brand-sub">산업안전보건 정보·분석 통합관리</div></div>
       </div>
       <nav className="nav">
+        {quick('★ 즐겨찾기', fav, 'nav-fav')}
+        {quick('최근 메뉴', recent.filter((p) => !fav.includes(p)).slice(0, 4), 'nav-recent')}
         {MENU.map((sec) => {
           const act = sectionActive(sec, path);
           const isOpen = open[sec.no] ?? act;
@@ -132,11 +149,12 @@ function Sidebar({ onNavigate }) {
                 onClick={(e) => { e.preventDefault(); if (sec.children) setOpen({ ...open, [sec.no]: true }); navigate(sec.path); onNavigate(); }}>
                 <span className="nav-no">{sec.no}</span><span className="nav-label grow">{sec.label}</span>
                 {sec.no === '02' && inboxNew > 0 && <span className="badge red nav-label" title="자동 정보 수집함 — 검토 대기 중요 후보">{inboxNew}</span>}
+                {!sec.children && sec.path !== '/' && <Star p={sec.path} />}
                 {sec.children && <span className={`nav-caret ${isOpen ? 'open' : ''}`} role="button" aria-label={isOpen ? '하위 메뉴 접기' : '하위 메뉴 펼치기'} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen({ ...open, [sec.no]: !isOpen }); }}>▶</span>}
               </a>
               {sec.children && isOpen && (
                 <div className="nav-sub">
-                  {sec.children.filter(c=>!c.adminOnly || store.isAdmin).map((c) => <a key={c.path + c.label} href={c.path} className={`nav-item ${isActive(c.path, path, search) ? 'active' : ''}`} onClick={go(c.path)}>{c.label}</a>)}
+                  {sec.children.filter(c=>!c.adminOnly || store.isAdmin).map((c) => <a key={c.path + c.label} href={c.path} className={`nav-item ${isActive(c.path, path, search) ? 'active' : ''}`} onClick={go(c.path)}><span className="grow">{c.label}</span><Star p={c.path} /></a>)}
                 </div>
               )}
             </div>

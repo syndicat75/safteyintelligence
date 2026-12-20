@@ -2625,3 +2625,25 @@ test('3.5-E AI 업무 대응센터: 법적 구분·기한 3종·담당자 확정
     assert.equal(gemCalls.length, nGem); // 처리 동안 Gemini 호출 없음
   } finally { pe.kill(); }
 });
+
+test('3.5-L/M 시스템 상태 진단·초기 설정 도우미 API: 관리자 전용, 비밀값 없음, 설정 여부만, 백업 기록 반영', async () => {
+  const r = await call('GET', '/api/system/diag');
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const txt = JSON.stringify(r.body);
+  for (const secret of ['test-cron-secret', 'test-gem-key', 'test-oc', 'PRIVATE KEY']) assert.ok(!txt.includes(secret), secret);
+  assert.equal(typeof r.body.facts.env.CRON_SECRET, 'boolean');
+  assert.ok(r.body.diag.items.length >= 12);
+  assert.ok(r.body.diag.items.every((x) => ['ok', 'warn', 'error', 'setup', 'off', 'unknown', 'norun'].includes(x.state)));
+  assert.equal(r.body.diag.items.find((x) => x.key === 'firebase').state, 'ok');
+  assert.equal(r.body.diag.items.find((x) => x.key === 'guardians').state, 'off');
+  assert.ok(r.body.setup.required >= 5 && r.body.setup.percent >= 0 && r.body.setup.percent <= 100);
+  // 백업 다운로드 후 진단에 날짜 반영
+  const bk = await call('POST', '/api/admin/backup', {}); assert.equal(bk.status, 200, JSON.stringify(bk.body));
+  const r2 = (await call('GET', '/api/system/diag')).body;
+  assert.ok(r2.facts.ops.backupAt); assert.equal(r2.diag.items.find((x) => x.key === 'backup').state, 'ok');
+  assert.equal(r2.setup.items.find((x) => x.key === 'backup').done, true);
+  // 관리자 외 403
+  assert.equal((await call('POST', '/api/users', { email: 'diag-user@example.com', name: '진단 사용자', password: 'user12345', role: 'user' })).status, 200);
+  const ut = await signIn('diag-user@example.com', 'user12345');
+  assert.equal((await call('GET', '/api/system/diag', undefined, { as: ut })).status, 403);
+});

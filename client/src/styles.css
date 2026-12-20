@@ -98,6 +98,13 @@ mark { background: var(--yellow-soft); color: inherit; padding: 0 1px; border-ra
 .nav-no { font-size: 11px; color: #7f93b5; width: 18px; font-variant-numeric: tabular-nums; }
 .nav-caret { margin-left: auto; font-size: 10px; color: #7f93b5; transition: transform .15s; padding: 4px; }
 .nav-caret.open { transform: rotate(90deg); }
+.nav-star { margin-left: 4px; font-size: 12px; color: #7f93b5; padding: 2px 4px; opacity: 0; transition: opacity .15s; }
+.nav-item:hover .nav-star, .nav-star.on, .nav-item:focus-within .nav-star { opacity: 1; }
+.nav-star.on { color: #f5c04a; }
+@media (hover: none) { .nav-star { opacity: .7; } }
+.nav-quick { margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px solid rgba(255,255,255,.08); }
+.nav-quick-h { font-size: 11px; color: #7f93b5; padding: 4px 14px; }
+.app.collapsed .nav-quick, .app.collapsed .nav-star { display: none; }
 .nav-sub { padding: 2px 0 6px 26px; }
 .nav-sub .nav-item { font-size: 12.8px; padding: 6px 10px; color: #aebcd4; }
 .nav-sub .nav-item.active { box-shadow: none; background: rgba(75, 143, 240, .18); }

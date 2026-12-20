@@ -38,6 +38,7 @@ import { registerImpactRoutes } from './impact.js';
 import { registerReviewRoutes } from './review.js';
 import { registerTaskRoutes, propagateParent } from './tasks.js';
 import { registerRecRoutes } from './recs.js';
+import { registerDiagRoutes, recordAdminOp } from './diag.js';
 import { siteGuard, filterForUser, canSee, canActOnTask, isSiteUser } from './access.js';
 import { registerBaseRoutes, propagateRename, prepareImportRow, importDuplicates, MASTER_TYPES } from './base.js';
 
@@ -584,6 +585,7 @@ registerImpactRoutes(app, { wrap, requireEditor, requireAdmin });
 registerReviewRoutes(app, { wrap, requireEditor, requireAdmin });
 registerTaskRoutes(app, { wrap, requireEditor, requireAdmin });
 registerRecRoutes(app, { wrap, requireEditor });
+registerDiagRoutes(app, { wrap, requireAdmin });
 registerCertRoutes(app, { wrap, requireEditor, requireAdmin });
 registerDocImpactRoutes(app, { wrap, requireEditor, requireAdmin });
 registerGuardiansRoutes(app, { wrap, requireEditor, requireAdmin });
@@ -710,6 +712,7 @@ app.post('/api/admin/backup', requireAdmin, wrap(async (req, res) => {
   }
   const path = `backups/safety-intelligence-backup-${now().replace(/[:.]/g, '-')}${req.body?.withFiles ? '-with-files' : ''}.json`;
   await fbucket().file(path).save(JSON.stringify(out), { contentType: 'application/json' });
+  await recordAdminOp({ backupAt: now() });
   res.json({ path, url: await signedUrl(path, { filename: path.split('/')[1] }) });
 }));
 // 복원: 브라우저가 backups/ 에 올린 백업 파일을 읽어 업무 데이터를 교체한다(로그인 계정은 유지).
@@ -760,7 +763,7 @@ app.post('/api/admin/reclassify-industries', requireAdmin, wrap(async (req, res)
   if (req.body?.apply) return res.json(await reclassifyApply(req.body.ids, req.user.uid));
   res.json(await reclassifyPreview());
 }));
-app.post('/api/admin/deploy-rules', requireAdmin, wrap(async (req, res) => { res.json(await deployRules()); }));
+app.post('/api/admin/deploy-rules', requireAdmin, wrap(async (req, res) => { const r = await deployRules(); await recordAdminOp({ rulesAt: now(), rulesOk: r?.firestore === 'ok' && r?.storage === 'ok' }); res.json(r); }));
 app.get('/api/admin/diagnostics', requireAdmin, wrap(async (req, res) => {
   const signIn = await ensureAuthConfig();
   const c = adminCredentials();

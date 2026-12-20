@@ -4,7 +4,7 @@
 > 기준: origin/main `fe35239` · 작업 브랜치 `claude/phase35-1797750871` · main 병합·운영 배포·운영 규칙 배포·운영 데이터 일괄 변경은 **별도 승인 후**.
 
 ## 현재 단계
-- A·C·D·E/F 완료 → G/L/M → B/H/I/J/K → 문서·최종 보고 순.
+- A·C·D·E/F·G/L/M 완료 → G/L/M → B/H/I/J/K → 문서·최종 보고 순.
 
 ## 세부 작업계획 (실제 구현 상태 기준)
 | 단계 | 기존 구현(재사용) | 이번에 할 일 |
@@ -63,10 +63,21 @@
 - 발견·수정: 근거 문장이 없는 항목이 정보 유형만으로 '사내 개선 권고'로 표시되던 문제 → '판단자료 부족' 우선.
 - **미검증**: 수집 자료 'AI 재분석 요청'의 통합 시험(코드 경로는 관리센터 대기 재등록과 같음, 단위·통합 시험 미작성), 운영 화면 표시.
 
+### 3.5-G/L/M 업무 브리핑·시스템 상태 진단·초기 설정 도우미·메뉴 편의
+- **오늘의 안전보건 업무 브리핑**(대시보드 상단, `shared/todayBrief.js`): 오늘 신규 수집(중요 후보), P1 미처리 추천, 기한 경과 추천, 법정기한 30일 이내, 적용 여부 결정 필요, 기한 초과·오늘 기한 업무, 사업장 제출 조치결과, 최종 확인 대기, 7일 내 시행 법령, AI 분석 실패, 자동 수집 실패를 **저장된 자료 집계 문장**으로 표시(AI 호출 없음, 0건 항목은 생략, 각 줄 클릭 → 해당 목록). 예시(DEMO) 자료는 대시보드 통계 범위 설정을 따름.
+- **시스템 상태 진단**(`/system`, 관리자, `shared/sysDiag.js`·`server/diag.js`·`GET /api/system/diag`): 상태 7종(정상·주의·오류·설정 필요·사용 안 함·확인 불가·최근 실행 기록 없음). Firebase, CRON_SECRET, 매일 정기 작업(36시간 기준), 자동 수집(수집처 상태 집계), 국가법령정보센터·공공데이터포털·네이버(**환경변수 설정 여부와 최근 호출 성공을 구분** — 키만 있고 성공 기록이 없으면 '확인 불가'), Gemini·AI 대기열, 보안 규칙 배포, 백업, 가디언스, 비용 단가·예산. 외부 API 호출·유료 호출 없음, 환경변수 값 미노출, 시각은 KST.
+  - 새 기록(기존 데이터 영향 없음): `meta/collect.lastCronAt`(정기 작업 실행 시), `meta/admin_ops`(백업 다운로드·보안 규칙 배포 시각·결과).
+- **관리자 초기 설정 도우미**(`/system?tab=setup`): 필수 5·권장 6·선택 2·외부 승인 2 항목, 각 항목에 이유·위치·방법·완료 확인·미설정 시 문제·비용. 진행률은 필수 항목만으로 계산.
+- **즐겨찾기·최근 메뉴**(사이드바, 이 브라우저 localStorage만 사용): 메뉴 항목 ☆로 추가/해제(최대 10), 최근 메뉴 5개, 접힌 사이드바에서는 숨김. 메뉴 '17. 환경설정'에 하위 메뉴(환경설정·시스템 상태 진단·초기 설정 도우미 — 뒤 두 개는 관리자만) 추가.
+- 시험: 단위(진단 상태 판정 18가지·설정됨≠연결 확인·필수 기준 진행률·브리핑 문장), 통합(관리자 200·비밀값 미포함·백업 후 '정상' 반영·일반 사용자 403). **화면 확인(로컬 에뮬레이터, Playwright)**: 브리핑 표시, 메뉴 이름 변경, 최근 메뉴, 즐겨찾기 추가·새로고침 후 유지, 대응센터 P1 필터(주소 유지)·상세 법적 구분·기한 3종·담당자 확정 후 회사 목표기한 반영, 진단·설정 도우미 표시, 모바일(iPhone 13) 가로 넘침 0px. 콘솔 오류는 시험 환경의 외부 글꼴·Google 주소 차단뿐.
+- 발견·수정: 진단 시각이 UTC 원문으로 표시 → KST 표시. 브리핑이 DEMO 자료까지 세던 문제 → 대시보드 통계 범위 사용. 규칙 기반 추천에 'AI 결과 평가'가 보이던 문제 → AI 추천에만 표시.
+- 전체 시험(새 에뮬레이터): **85/85 통과**.
+
 ## 작업 중인 내용
 - (없음 — 다음 단계 시작 전)
 
 ## 수정한 파일
+- 3.5-G/L/M: `shared/todayBrief.js`·`shared/sysDiag.js`·`server/diag.js`·`client/src/pages/System.jsx`(신규), `server/app.js`(라우트·백업/규칙 배포 기록), `server/collect/runner.js`(lastCronAt), `client/src/pages/DashTop.jsx`, `client/src/App.jsx`(즐겨찾기·최근 메뉴·라우트), `client/src/styles.css`, `client/src/pages/Recs.jsx`, `shared/schema.js`(메뉴), 시험 2파일
 - 3.5-E/F: `shared/recs.js`, `server/recs.js`, `client/src/pages/Recs.jsx`, `client/src/pages/Monitor.jsx`(문구), `shared/schema.js`(메뉴 이름), `test/phase35.test.js`, `test/api.test.js`
 - 3.5-D: `shared/aiState.js`(신규), `server/collect/plan.js`(holdReason 이동), `server/collect/analyze.js`(선택 분석·중지 요청), `server/collect/routes.js`(관리센터 지표·API 5종), `client/src/pages/AiCenter.jsx`·`.css`, `test/phase35.test.js`, `test/api.test.js`(시험 1건 추가)
 - 3.5-C: `shared/sourceHealth.js`(신규), `server/collect/runner.js`, `server/collect/routes.js`, `client/src/pages/Monitor.jsx`, `client/src/components/RecordDetail.jsx`, `test/phase35.test.js`(신규)
@@ -75,6 +86,8 @@
 ## 발견·해결·미해결 오류
 | 번호 | 내용 | 상태 |
 |---|---|---|
+| G-1 | 진단 시각 UTC 원문 표시 | 수정(KST) |
+| G-2 | 오늘의 업무 브리핑이 DEMO 업무까지 집계 | 수정(통계 범위 설정 사용) |
 | E-1 | 근거 문장 없는 추천이 정보 유형만으로 '사내 개선 권고'로 표시 | 수정('판단자료 부족' 우선) |
 | D-1 | 보류 자료(제목뿐·관련성 낮음)가 관리센터에서 '분석 대기'로 집계 | 수정(분석 제외로 구분) |
 
@@ -82,7 +95,7 @@
 - (최종 보고에서 모아 정리)
 
 ## 다음 작업 시작 위치
-- 3.5-G/L/M: 대시보드 '오늘의 안전보건 업무 브리핑'(DB 집계만), 시스템 상태 진단, 관리자 초기 설정 도우미, 즐겨찾기·최근 메뉴.
+- 3.5-B(전 메뉴 자동 순회·점검표) → H(비용·예산 50/80/100% 경고) → I(권한 시험 보강) → J(PPT 4:3/16:9·글꼴·렌더링, HWP/HWPX) → K(시나리오 통합 시험) → 문서 4종(TEST_REPORT·OPERATION_GUIDE·COST_REPORT) → PROJECT_STATUS·TODO·CHANGELOG·ARCHITECTURE·README 갱신 → 전체 시험 → 최종 보고.
 
 ## 관련 커밋
-- 3.5-A `37b9f52` · 3.5-C `ba08673` · 3.5-D `e7a0433` · 3.5-E/F (이 커밋)
+- 3.5-A `37b9f52` · 3.5-C `ba08673` · 3.5-D `e7a0433` · 3.5-E/F `ba950cb` · 3.5-G/L/M (이 커밋)

@@ -148,7 +148,7 @@ export function RecDetail({ r, onClose }) {
         <Field k="권장 완료기한">{r.dueAt ? <>{fmtDate(r.dueAt)} <span className="small muted">({r.dueBasis})</span></> : null}</Field>
         <Field k="예상 산출물">{r.output}</Field>
         <Field k="AI 분석일(추론)">{r.ai ? <>{fmtDateTime(r.aiAt)}{r.model ? <span className="small muted"> · 모델 {r.model}</span> : null}<div className="small muted">추천 이유·해야 할 일·실행방법은 AI 추론(검토 전 초안)입니다. 사실 항목은 위 '원문 정보'를 기준으로 하세요.</div></> : <span className="muted">AI 분석 아님(규칙 기반 · 기준일 {fmtDate(r.aiDate)})</span>}</Field>
-        <Field k="AI 결과 평가">{r.feedback ? <>{r.feedback.useful ? '도움 됨' : '도움 안 됨'} · {store.userName(r.feedback.by)} {fmtDate(r.feedback.at)}{r.feedback.note ? ` — ${r.feedback.note}` : ''}</> : <span className="muted">평가 없음</span>}</Field>
+        {r.ai && <Field k="AI 결과 평가">{r.feedback ? <>{r.feedback.useful ? '도움 됨' : '도움 안 됨'} · {store.userName(r.feedback.by)} {fmtDate(r.feedback.at)}{r.feedback.note ? ` — ${r.feedback.note}` : ''}</> : <span className="muted">평가 없음</span>}</Field>}
         {r.links?.length ? <Field k="연결한 기존 자료">{r.links.map((id) => store.get(id)).filter(Boolean).map((x) => <div key={x.id}><a href={entityPath(x)} onClick={(e) => { e.preventDefault(); onClose(); navigate(entityPath(x)); }}>{x.code} {x.data.title || x.data.name}</a></div>)}</Field> : null}
         <Field k="진행상태">{r.status}{r.assignee && ` · 담당자 ${store.userName(r.assignee)}`}{r.from && r.from !== 'saved' ? <div className="small muted">기존 처리 기록에서 소급</div> : null}</Field>
         <Field k="추천 출처">{r.source}</Field>
@@ -172,7 +172,7 @@ export function RecDetail({ r, onClose }) {
         <B a="link" onClick={() => setModal({ kind: 'link', v: '' })} />
         {store.isAdmin && r.ownerType === 'inbox' && r.ai && <B a="reanalyze" onClick={async () => { if (await store.confirm('이 자료를 AI 분석 대기열에 다시 등록합니다. 즉시 호출하지 않고 다음 정기 실행 또는 관리센터 선택 분석에서 처리되며 무료 사용량 1건을 사용합니다. 진행할까요?', { ok: '대기열 등록' })) act('reanalyze'); }} />}
         <B a="confirm" onClick={() => setModal({ kind: 'confirm', legal: r.legal, p: r.p, companyDue: r.dues?.company || '' })} />
-        <B a="feedback" onClick={() => setModal({ kind: 'feedback', v: '' })} />
+        {r.ai && <B a="feedback" onClick={() => setModal({ kind: 'feedback', v: '' })} />}
         <B a="done" onClick={() => setModal({ kind: 'done', v: '' })} />
         <B a="na" onClick={() => setModal({ kind: 'na', v: '' })} />
         <B a="hold" onClick={() => setModal({ kind: 'hold', v: '' })} />
