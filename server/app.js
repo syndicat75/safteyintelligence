@@ -26,7 +26,7 @@ import { DEFAULT_LIMITS3 } from './ai3.js';
 import { registerCertRoutes, normalizeMock } from './certs.js';
 import { registerDocImpactRoutes } from './docimpact.js';
 import { registerGuardiansRoutes, registerGuardiansPublic } from './guardians.js';
-import { registerPptRoutes } from './ppt.js';
+import { registerPptRoutes, registerPptPublic } from './ppt.js';
 import { fileText } from './doctext.js';
 import { usageCtx, flushUsage, usageReport, pendingUsage } from './usage.js';
 import { stateField } from './store.js';
@@ -158,6 +158,7 @@ app.post('/api/auth/setup', wrap(async (req, res) => {
 
 // 세이프티 가디언스 서버 간 연동(로그인 대신 HMAC 서명으로 인증)
 registerGuardiansPublic(app, { wrap });
+registerPptPublic(app, { wrap });
 
 app.use('/api', (req, res, next) => (req.path.startsWith('/auth/') ? next() : requireAuth(req, res, next)));
 

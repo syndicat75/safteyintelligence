@@ -1752,6 +1752,8 @@ test('3-D 세이프티 가디언스 연동: 기본 꺼짐·승인 전 전송 불
 test('3-E 교육 PPT: 근거 없는 내용 작성 필요 표시·슬라이드 저장/불러오기·넘침 검사·PPTX/PDF·자료실 등록(확인 절차·버전)·AI 조문 검증·주제 추천·권한', { timeout: 180000 }, async () => {
   const inc = (await call('POST', '/api/records', { type: 'incident', force: true, data: { title: '[시험] 벨트컨베이어 청소 중 끼임', accidentType: '끼임', occurredAt: '2026-12-01', overview: '컨베이어 하부 청소 중 롤러에 끼임', directCause: '운전 중 청소', prevention: '청소·정비 전 운전 정지\n잠금장치 및 표지 부착', industries: ['레미콘'] } })).body.record;
   const cfg = (await call('GET', '/api/ppt/config')).body;
+  const selft = await (await fetch(`${BASE}/api/ppt/selftest`)).json(); // 로그인 없이 생성 가능 여부만(저장 자료 미사용)
+  assert.equal(selft.pptx, true); assert.equal(selft.pdf, true); assert.ok(!JSON.stringify(selft).includes('[시험]'));
   assert.equal(cfg.blocks.length, 22); assert.equal(cfg.targets.length, 12); assert.ok(cfg.defaults.length > 0);
   assert.match(cfg.legal, /법정/);
   // 관리자: 대상별 기본 구성 저장(잘못된 키 제거)

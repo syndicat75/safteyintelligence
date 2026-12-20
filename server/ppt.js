@@ -426,6 +426,23 @@ export function pptBlockDefaults() {
   return { defaults: valid(s?.defaults) || PPT_BLOCKS.filter((b) => b.def).map((b) => b.key), byTarget: Object.fromEntries(Object.entries(s?.byTarget || {}).filter(([t]) => OPT.pptTargets.includes(t)).map(([t, a]) => [t, valid(a)])) };
 }
 
+// 배포 환경 점검용(로그인 불필요): 저장 자료를 쓰지 않는 고정 1장으로 PPTX·PDF 생성 가능 여부만 확인. 인스턴스당 1회만 실제 생성.
+let SELFTEST = null;
+export function registerPptPublic(app, { wrap }) {
+  app.get('/api/ppt/selftest', wrap(async (req, res) => {
+    SELFTEST ||= (async () => {
+      const rec = { id: 0, code: 'SELFTEST', data: { title: '자체 점검', ratio: '16:9', design: '화이트 기본' } };
+      const slides = [sanitizeSlide({ id: 't', block: 'rules', layout: 'bullets', title: '한글 글꼴 점검', bullets: ['가나다 ABC 123'] }, 0)];
+      const out = { at: now() };
+      try { const b = await buildPptx(rec, slides); out.pptx = b.slice(0, 2).toString() === 'PK'; } catch (e) { out.pptx = false; out.pptxError = String(e.message).slice(0, 200); }
+      try { const b = await buildPdf(rec, slides); out.pdf = b.slice(0, 4).toString() === '%PDF'; } catch (e) { out.pdf = false; out.pdfError = String(e.message).slice(0, 200); }
+      return out;
+    })();
+    const r = await SELFTEST; if (!r.pptx || !r.pdf) SELFTEST = null;
+    res.json(r);
+  }));
+}
+
 export function registerPptRoutes(app, { wrap, requireEditor, requireAdmin }) {
   const getPpt = (req, res) => { const r = getRecord(req.params.id); if (!r || r.type !== 'ppt' || r.deletedAt || !canSee(req.user, r)) { bad(res, 'PPT 자료를 찾을 수 없습니다.', 404); return null; } return r; };
   const sourcesOf = (req, ids) => (ids || []).map((id) => getRecord(id)).filter((r) => r && !r.deletedAt && canSee(req.user, r));
