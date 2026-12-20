@@ -1,3 +1,4 @@
+import {inspect as inspectBackup,safeExport,digest} from './backup36.js';
 import {scheduled} from './schedule.js';
 // Safety Intelligence API (Express) — Vercel 서버리스 함수와 로컬 개발 서버에서 공통으로 사용
 // 저장소: Firebase Cloud Firestore / 인증: Firebase Authentication / 첨부파일: Firebase Storage
@@ -714,18 +715,21 @@ app.post('/api/admin/demo', requireAdmin, wrap(async (req, res) => {
 const BACKUP_COLLECTIONS = ['records', 'links', 'files', 'history', 'reports', 'collect_logs', 'collect_status'];
 // 백업: 전체 데이터를 JSON으로 만들어 Storage backups/ 에 저장 → 브라우저가 관리자 권한으로 내려받는다.
 app.post('/api/admin/backup', requireAdmin, wrap(async (req, res) => {
-  const out = { app: 'safety-intelligence', version: 2, exportedAt: now(), collections: {} };
+  const out = { app: 'safety-intelligence', version: 3, exportedAt: now(), collections: {} };
   for (const c of BACKUP_COLLECTIONS) out.collections[c] = (await fdb().collection(c).get()).docs.map((d) => ({ _id: d.id, ...d.data() }));
   out.settings = (await fdb().doc('settings/app').get()).data() || {};
-  out.users = cachedUsers();
+  out.users = cachedUsers().map(({uid,name})=>({uid,name}));
   if (req.body?.withFiles) {
     out.fileContents = {};
-    for (const f of allFilesMeta()) {
-      try { const [buf] = await fbucket().file(f.storage_path).download(); out.fileContents[f.storage_path] = buf.toString('base64'); } catch { /* 누락 파일 무시 */ }
+    for (const f of out.collections.files.filter(x=>!x.deleted)) {
+      try { const [buf] = await fbucket().file(f.storage_path).download(); out.fileContents[f.storage_path] = buf.toString('base64'); } catch { return res.status(409).json({error:"첨부 읽기 실패로 백업이 중단됐습니다. 파일 상태를 확인하세요."}); }
     }
   }
   const path = `backups/safety-intelligence-backup-${now().replace(/[:.]/g, '-')}${req.body?.withFiles ? '-with-files' : ''}.json`;
-  await fbucket().file(path).save(JSON.stringify(out), { contentType: 'application/json' });
+  const clean=safeExport(out);
+  clean.checksum=digest(clean);
+  inspectBackup(clean,BACKUP_COLLECTIONS);
+  await fbucket().file(path).save(JSON.stringify(clean), { contentType: 'application/json' });
   await recordAdminOp({ backupAt: now() });
   res.json({ path, url: await signedUrl(path, { filename: path.split('/')[1] }) });
 }));
@@ -735,29 +739,46 @@ app.post('/api/admin/restore', requireAdmin, wrap(async (req, res) => {
   if (!/^backups\/[\w.-]+\.json$/.test(path)) return res.status(400).json({ error: '백업 파일 경로 오류' });
   let data;
   try { const [buf] = await fbucket().file(path).download(); data = JSON.parse(buf.toString('utf8')); } catch { return res.status(400).json({ error: '백업 파일을 읽을 수 없습니다.' }); }
-  if (data.app !== 'safety-intelligence' || data.version !== 2 || !data.collections) return res.status(400).json({ error: '이 시스템(Firebase 버전)에서 만든 백업 파일이 아닙니다.' });
+  let preview;
+  try { preview=inspectBackup(data,BACKUP_COLLECTIONS); }
+  catch(e){return res.status(400).json({error:e.message})}
+  if(req.body.preview){
+    const ids=new Set(data.collections.records.map(r=>r._id));
+    const current=allRecords({});
+    return res.json({...preview,overlap:current.filter(r=>ids.has(String(r.id))).length,removed:current.filter(r=>!ids.has(String(r.id))).length});
+  }
+  if(req.body.checksum&&req.body.checksum!==preview.checksum)return res.status(409).json({error:'미리보기 후 파일이 변경됐습니다.'});
   const db = fdb();
-  const w = db.bulkWriter();
-  for (const c of BACKUP_COLLECTIONS) {
-    for (const d of (await db.collection(c).get()).docs) w.delete(d.ref);
+  // 신규 자료 저장이 성공한 경우에만 기존 전용 문서를 정리한다.
+  const obsolete=[];
+  const write=async operations=>{
+    const w=db.bulkWriter();
+    let failures=0;
+    for(const op of operations)op(w).catch(()=>{failures++});
+    await w.close();
+    if(failures)throw Error('복원 일부 실패 '+failures+'건. 사용을 중단하고 직전 전체 백업으로 복구하세요.');
+  };
+  const writes=[];
+  for(const c of BACKUP_COLLECTIONS){
+    const ids=new Set(data.collections[c].map(r=>r._id));
+    for(const d of (await db.collection(c).get()).docs)if(!ids.has(d.id))obsolete.push(w=>w.delete(d.ref));
+    for(const {_id,...rest} of data.collections[c])writes.push(w=>w.set(db.collection(c).doc(_id),rest));
   }
-  await w.flush();
-  for (const c of BACKUP_COLLECTIONS) {
-    for (const row of data.collections[c] || []) { const { _id, ...rest } = row; w.set(db.collection(c).doc(String(_id)), rest); }
-  }
-  if (data.settings) w.set(db.doc('settings/app'), data.settings);
-  const uids = new Set(cachedUsers().map((u) => u.uid));
-  for (const u of data.users || []) if (uids.has(u.uid)) { const { uid, ...rest } = u; w.set(db.doc(`users/${uid}`), { name: rest.name }, { merge: true }); }
-  await w.close();
+  writes.push(w=>w.set(db.doc('settings/app'),data.settings));
+  const uids=new Set(cachedUsers().map(u=>u.uid));
+  for(const u of data.users)if(uids.has(u.uid)&&typeof u.name==='string')writes.push(w=>w.set(db.doc('users/'+u.uid),{name:u.name},{merge:true}));
+  await write(writes);
   for (const [p, b64] of Object.entries(data.fileContents || {})) {
     if (/^files\/\d+\/[\w-]+$/.test(p)) await fbucket().file(p).save(Buffer.from(b64, 'base64'));
   }
+  await write(obsolete);
   // ID 발급 번호가 복원 데이터보다 커지도록 조정
   const maxId = Math.max(0, ...(data.collections.records || []).map((r) => Number(r._id) || 0), ...(data.collections.files || []).map((r) => Number(r._id) || 0), ...(data.collections.reports || []).map((r) => Number(r._id) || 0));
   await db.doc('meta/state').set({ nextId: maxId + 1000, codes: {} }, { merge: true });
   await bumpState('settingsRev'); await bumpState('reportsRev');
   await newEpoch();
-  await fbucket().file(path).delete().catch(() => {});
+  await recordAdminOp({restoredAt:now()});
+  if(path.startsWith('backups/restore-'))await fbucket().file(path).delete().catch(() => {});
   res.json({ ok: true, message: '복원이 완료되었습니다. 화면을 새로 불러옵니다.' });
 }));
 

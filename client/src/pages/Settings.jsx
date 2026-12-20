@@ -208,7 +208,9 @@ function DataMgmt() {
     try {
       const path = `backups/restore-${Date.now()}.json`;
       await uploadTo(path, new File([file], 'restore.json', { type: 'application/json' }));
-      const r = await api.post('/api/admin/restore', { path });
+      const p=await api.post('/api/admin/restore',{path,preview:true});
+      if(!(await store.confirm(`백업 v${p.version} · 자료 ${p.records}건 · 번호 일치 ${p.overlap}건 · 현재 활성 자료 중 백업에 없는 ${p.removed}건 삭제 · 첨부 본문 ${p.bodies}/${p.files}개. ${p.version===2?'이전 버전은 손상 검증이 제한됩니다. ':''}직전 전체 백업을 확보했습니까? 부분 실패 시 사용을 중단하고 직전 백업으로 복구하세요.`,{danger:true,ok:'교체 실행'})))return;
+      const r = await api.post('/api/admin/restore', { path,checksum:p.checksum });
       await store.confirm(r.message); location.href = '/';
     } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
   }
@@ -220,7 +222,7 @@ function DataMgmt() {
     <div className="col gap-16" style={{ maxWidth: 820 }}>
       <div className="card card-b"><h3>예시(DEMO) 데이터</h3><p className="small muted">사용법 안내용 가상 자료 {demoCount}건이 있습니다. 실제 데이터와 별도로 표시·집계되며 일괄 삭제할 수 있습니다.</p>
         <div className="row"><button className="btn danger" disabled={!demoCount} onClick={delDemo}>예시 데이터만 일괄 삭제</button>{!demoCount && <button className="btn" onClick={addDemo}>예시 데이터 다시 만들기</button>}</div></div>
-      <div className="card card-b"><h3>백업 및 복원</h3><p className="small muted">전체 업무 데이터(자료·연결·이력·보고서·수집 기록·설정·사용자 목록)를 JSON 파일로 백업합니다. 백업 파일은 Firebase Storage에도 보관됩니다. '첨부파일 포함'은 파일 본문까지 포함하므로 용량이 커질 수 있습니다.</p>
+      <div className="card card-b"><h3>백업 및 복원</h3><p className="small muted">전체 업무 데이터(자료·연결·이력·보고서·수집 기록·설정·사용자 식별자와 이름, 로그인 자격·권한 및 별도 보관한 추출문·생성물 원본 제외)를 JSON 파일로 백업합니다. 백업 파일은 Firebase Storage에도 보관됩니다. '첨부파일 포함'은 파일 본문까지 포함하므로 용량이 커질 수 있습니다.</p>
         <div className="row"><button className="btn" disabled={busy} onClick={() => backup(false)}>백업 다운로드</button><button className="btn" disabled={busy} onClick={() => backup(true)}>백업 다운로드(첨부파일 포함)</button>
           <label className="btn danger">백업 파일로 복원<input type="file" accept=".json" hidden onChange={(e) => restore(e.target.files[0])} /></label></div></div>
       <Reclassify />

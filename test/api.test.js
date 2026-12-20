@@ -585,7 +585,10 @@ test('AI 미연동 시 실행 거부(가짜 결과 생성 안 함)', async () =>
 });
 
 test('백업 → 예시 데이터 일괄 삭제(실제 데이터 유지) → 복원', async () => {
-  const bk = await call('POST', '/api/admin/backup', {});
+  const file=(await call('POST','/api/files/prepare',{recordId:infoId,files:[{name:'restore.txt',size:5}]})).body.files[0];
+  assert.equal((await storageUpload(file.path,'hello',token)).status,200);
+  assert.equal((await call('POST','/api/files/commit',{recordId:infoId,files:[file]})).status,200);
+  const bk = await call('POST', '/api/admin/backup', {withFiles:true});
   assert.equal(bk.status, 200, JSON.stringify(bk.body));
   const recs0 = (await call('GET', '/api/bootstrap')).body.records;
   const real0 = recs0.filter((r) => !r.demo).length;
@@ -600,10 +603,20 @@ test('백업 → 예시 데이터 일괄 삭제(실제 데이터 유지) → 복
   const json = await dl.text();
   const rp = `backups/restore-${Date.now()}.json`;
   assert.equal((await storageUpload(rp, json, token)).status, 200);
-  const rs = await call('POST', '/api/admin/restore', { path: rp });
+  const preview=await call('POST','/api/admin/restore',{path:rp,preview:true});
+  assert.equal(preview.status,200); assert.ok(preview.body.bodies>0);
+  const corrupted=JSON.parse(json);corrupted.collections.records=[];
+  const bad='backups/restore-damaged.json';
+  assert.equal((await storageUpload(bad,JSON.stringify(corrupted),token)).status,200);
+  assert.equal((await call('POST','/api/admin/restore',{path:bad})).status,400);
+  assert.equal((await call('DELETE','/api/files/'+file.id)).status,200);
+  const rs = await call('POST', '/api/admin/restore', { path: rp,checksum:preview.body.checksum });
   assert.equal(rs.status, 200, JSON.stringify(rs.body));
   const after = (await call('GET', '/api/bootstrap')).body.records;
   assert.equal(after.length, recs0.length);
+  assert.deepEqual(after.map(r=>[r.id,r.code]).sort(),recs0.map(r=>[r.id,r.code]).sort());
+  const restored=await fetch('http://'+ST+'/v0/b/'+BUCKET+'/o/'+encodeURIComponent(file.path)+'?alt=media',{headers:{Authorization:'Firebase '+token}});
+  assert.equal(await restored.text(),'hello');
   // 복원 후 새 등록의 ID·관리번호가 기존과 겹치지 않음
   const c = await call('POST', '/api/records', { type: 'doc', data: { title: '복원 후 문서' } });
   assert.ok(!after.some((r) => r.id === c.body.record.id || r.code === c.body.record.code));
@@ -2620,6 +2633,10 @@ test('3.5-E AI 업무 대응센터: 법적 구분·기한 3종·담당자 확정
     assert.equal((await act('feedback', { note: '좋음' })).status, 400);
     r = await act('feedback', { useful: true, note: '근거 조문 정확' }); assert.equal(r.status, 200);
     assert.equal((await recsNow()).find((y) => y.key === lr.key).feedback.useful, true);
+    const beforeRating=(await recsNow()).find(y=>y.key===lr.key).status;
+    assert.equal((await act('feedback',{rating:'원문 근거 부족'})).status,200);
+    const rated=(await recsNow()).find(y=>y.key===lr.key);
+    assert.equal(rated.feedback.rating,'원문 근거 부족');assert.equal(rated.status,beforeRating);
     // TBM(1회만 생성)·공지 초안(저장·게시 없음)
     r = await act('tbm'); assert.equal(r.body.created.type, 'content'); assert.equal(r.body.created.data.contentType, 'TBM 자료');
     r = await act('tbm'); assert.equal(r.body.duplicate, true);
