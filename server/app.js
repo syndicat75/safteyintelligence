@@ -120,7 +120,9 @@ app.get('/api/config', (req, res) => {
 app.use('/api', (req, res, next) => usageCtx.run({ feature: `${req.method} ${req.path.split('?')[0]}` }, () => withUow(() => next())));
 app.use('/api', wrap(async (req, res, next) => {
   // 조회 요청은 같은 인스턴스에서 2초 이내 재확인 생략(meta/state 반복 읽기 절감). 변경 요청은 항상 최신 상태 확인.
-  await sync({ maxAgeMs: req.method === 'GET' ? 2000 : 0 });
+  // 수집 상태는 다른 인스턴스에서 방금 변경한 자동 분석 설정과 대기 건수를 즉시 반영한다.
+  const cacheable = req.method === 'GET' && req.path !== '/collect/status';
+  await sync({ maxAgeMs: cacheable ? 2000 : 0 });
   await flushUsage(fdb); // 1분에 한 번만 저장
   const u = await authenticate(req);
   if (u?.blocked) { req.blocked = u; } else if (u) req.user = u;

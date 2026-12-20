@@ -509,7 +509,10 @@ test('자동 정보 모니터링: 기본 수집처 설정 → RSS 수집 → 중
   assert.equal(tk.status, 200); assert.equal(tk.body.record.type, 'task');
   const rk = await call('POST', `/api/inbox/${a.id}/create`, { kind: 'ra' });
   assert.equal(rk.body.record.type, 'ra');
+  await call('POST', '/api/inbox/bulk', { ids: [b.id], action: 'queue' });
+  const beforeExclude = (await call('GET', '/api/collect/status')).body.ai.waiting;
   assert.equal((await call('POST', '/api/inbox/bulk', { ids: [b.id], action: 'exclude' })).body.updated, 1);
+  assert.equal((await call('GET', '/api/collect/status')).body.ai.waiting, beforeExclude - 1);
   assert.equal((await call('POST', '/api/inbox/bulk', { ids: [b.id], action: 'nope' })).status, 400);
   boot = (await call('GET', '/api/bootstrap')).body;
   assert.equal(boot.records.find((r) => r.id === a.id).data.status, '정식 등록');
@@ -2319,6 +2322,7 @@ test('3-I 비용·보안: 위험 파일 이름·내용 차단, 중복 해시 경
     assert.ok(us2.hits.some((h) => h.kind === 'certdoc')); assert.match(us2.lastLimit.reason, /한도/);
     // 자동 분석 끄기: 영향 분석 대기열 실행이 관리자 설정으로 중단(AI 호출 없음)
     await call('PUT', '/api/settings', { limits3: { autoAnalyze: false } });
+    assert.equal((await c9('GET', '/api/collect/status')).body.ai.autoEnabled, false);
     const az = await c9('POST', '/api/impact-queue/run', {});
     assert.equal(az.status, 200, JSON.stringify(az.body)); assert.match(String(az.body.stoppedBy), /관리자 설정|사업장 기준정보 미등록/); assert.equal(gemCalls.length, n1);
   } finally { p9.kill(); await call('PUT', '/api/settings', { limits3: {} }); }

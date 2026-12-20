@@ -171,6 +171,18 @@ async function createSuggested(rec, sg, userId, body = {}) {
 }
 const OPT_CONTENT = ['정기 안전보건교육', '채용 시 안전보건교육', '작업내용 변경 시 교육', '특별안전보건교육', '안전보건 웹툰', '안전보건 포스터', 'TBM 자료', '카드뉴스', '전자책', '홈페이지 게시용 콘텐츠'];
 
+export function inboxAiCounts(inbox) {
+  const counts = { waiting: 0, completed: 0, failed: 0, ineligible: 0 };
+  for (const { data } of inbox) {
+    if (data.status === '제외') continue;
+    if (data.aiStatus === '대기') counts.waiting++;
+    if (data.aiStatus === '완료') counts.completed++;
+    if (data.aiStatus === '실패') counts.failed++;
+    if (data.aiStatus === '미대상') counts.ineligible++;
+  }
+  return counts;
+}
+
 export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }) {
   app.get('/api/collect/status', wrap(async (req, res) => {
     await ensureCollectSetup().catch(() => {});
@@ -179,7 +191,7 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
     const inbox = allRecords({ type: 'inbox' });
     res.json({
       statuses, meta, schedule: CRON_DESC, env: collectEnv(),
-      ai: { enabled: aiStatus().enabled, model: aiStatus().model, autoEnabled: s.aiAutoEnabled !== false, dailyLimit: Number(s.aiDailyLimit ?? DEFAULT_AI_LIMIT), allowed: s.aiAllowedModels || ['flash', 'flash-lite'], usage, queue: queueSnap.exists ? queueSnap.data() : null, waiting: inbox.filter((r) => r.data.aiStatus === '대기').length },
+      ai: { enabled: aiStatus().enabled, model: aiStatus().model, autoEnabled: s.aiAutoEnabled !== false && s.limits3?.autoAnalyze !== false, dailyLimit: Number(s.aiDailyLimit ?? DEFAULT_AI_LIMIT), allowed: s.aiAllowedModels || ['flash', 'flash-lite'], usage, queue: queueSnap.exists ? queueSnap.data() : null, ...inboxAiCounts(inbox) },
       keywords: { defaults: DEFAULT_KEYWORD_GROUPS, current: s.keywords || defaultKeywords(), exclude: s.excludeKeywords || [] },
     });
   }));

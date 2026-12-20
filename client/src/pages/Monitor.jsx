@@ -64,6 +64,13 @@ function StatusLine({ st }) {
         {' · '}<b>다음 정기 수집</b> {st.meta?.nextCronAt ? fmtDateTime(st.meta.nextCronAt) : '-'}
         {' · '}<b>AI 분석</b> {!ai.enabled ? <Badge cls="gray">미연동</Badge> : !ai.autoEnabled ? <Badge cls="gray">자동 분석 꺼짐</Badge> : <>오늘 자동 {today.auto || 0}/{ai.dailyLimit}건 · 대기 {ai.waiting}건</>}
         {ai.usage?.blockedUntil && ai.usage.blockedUntil > new Date().toISOString() && <> · <Badge cls="orange">무료 사용량 초과 — {fmtDateTime(ai.usage.blockedUntil)}까지 대기</Badge></>}
+        {ai.completed === 0 && (ai.waiting || ai.ineligible || ai.failed) > 0 && (
+          <div className="small mt-4">수집함 분석 완료 0건 · 대기 {ai.waiting}건 · 미대상 {ai.ineligible}건 · 실패 {ai.failed}건.
+            {!ai.enabled ? ' AI 연결을 확인하세요.' : !ai.autoEnabled ? ' 일반 및 자동 모니터링 설정에서 자동 분석 허용 여부를 확인하세요.' :
+              (today.auto || 0) >= ai.dailyLimit ? ' 오늘 자동 분석 한도에 도달했습니다.' :
+              ' 법령 변경을 먼저 처리합니다. 미대상 자료는 관련성 및 원문 유무를 확인하세요.'}
+          </div>
+        )}
         <div className="small muted mt-4">{st.schedule}</div>
       </div>
     </div>

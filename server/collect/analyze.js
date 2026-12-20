@@ -211,6 +211,11 @@ async function processLawQueue({ remaining, started, budgetMs }) {
 
 // 대기열 처리. 반환: { analyzed, reused, failed, stoppedBy }
 const AI_CONCURRENCY = 3;
+
+export function hasPendingContent(batch, rec) {
+  const hash = rec.data.contentHash;
+  return !!hash && batch.some((item) => item.data.contentHash === hash);
+}
 // AI 분석 대기열 실행 잠금: 정기 작업과 수동 실행(또는 여러 서버 인스턴스)이 겹쳐 같은 자료를 두 번 분석하거나 하루 한도를 넘지 않도록 한다
 async function aiLease(ms, owner) {
   const ref = fdb().doc('meta/ai_lock');
@@ -258,8 +263,10 @@ async function processAiQueueInner({ budgetMs = 120000, max = null } = {}) {
     while (i < queue.length && batch.length < AI_CONCURRENCY) {
       const rec = queue[i];
       const cached = rec.data.contentHash && done.get(rec.data.contentHash);
-      if (cached) { const u = updateRecord(rec.id, { aiStatus: '완료' }, { action: 'ai-auto', extra: { ai: { ...cached, reusedFrom: true } } }); await reflectInbox(u).catch((e) => console.error('reflect', e.message)); reused++; i++; continue; }
+      if (cached) { const u = updateRecord(rec.id, { aiStatus: '완료' }, { action: 'ai-auto', extra: { ai: { ...cached, sourceUrl: rec.data.url || '', reviewed: false, reusedFrom: true } } }); await reflectInbox(u).catch((e) => console.error('reflect', e.message)); reused++; i++; continue; }
       if (remaining - batch.length <= 0) { if (!batch.length) stoppedBy = byMax ? `이번 실행 요청 건수(${max}건) 처리 — 남은 자료는 다음 실행에서 분석` : `하루 최대 분석 건수(${limit}건) 도달 — 남은 자료는 다음 실행에서 우선 분석`; break; }
+      // 같은 본문은 앞 요청이 끝난 뒤 결과를 재사용한다.
+      if (hasPendingContent(batch, rec)) break;
       batch.push(rec); i++;
     }
     if (!batch.length) break;
@@ -294,6 +301,6 @@ async function processAiQueueInner({ budgetMs = 120000, max = null } = {}) {
   }
   await commit();
   if (reused) await recordAiReuse(reused);
-  await fdb().doc('meta/ai_queue').set({ lastRunAt: now(), analyzed, reused, failed, stoppedBy, waiting: allRecords({ type: 'inbox' }).filter((r) => r.data.aiStatus === '대기').length }, { merge: true });
+  await fdb().doc('meta/ai_queue').set({ lastRunAt: now(), analyzed, reused, failed, stoppedBy, waiting: allRecords({ type: 'inbox' }).filter((r) => r.data.aiStatus === '대기' && r.data.status !== '제외').length }, { merge: true });
   return { analyzed, reused, failed, stoppedBy };
 }
