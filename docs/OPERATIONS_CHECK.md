@@ -1,6 +1,6 @@
 # Safety Intelligence 운영 점검 및 관리자 안내
 
-2026-12-20 KST · 기준 670b3db · codex/windows-audit · 운영 반영 전
+2026-12-20 KST · 기준 670b3db · f8e87ae 운영 반영 확인
 
 ## 분석 결과가 0건일 때
 
