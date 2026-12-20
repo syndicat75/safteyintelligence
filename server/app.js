@@ -22,6 +22,9 @@ import { seedDemo, deleteDemo, seedBase } from './seed.js';
 import { webConfig, envReport, env, adminCredentials } from './env.js';
 import { deployRules } from './rules.js';
 import { reclassifyPreview, reclassifyApply } from './reclassify.js';
+import { DEFAULT_LIMITS3 } from './ai3.js';
+import { registerCertRoutes, normalizeMock } from './certs.js';
+import { fileText } from './doctext.js';
 import { usageCtx, flushUsage, usageReport, pendingUsage } from './usage.js';
 import { stateField } from './store.js';
 import { registerImpactRoutes } from './impact.js';
@@ -225,6 +228,12 @@ app.post('/api/records/check-duplicates', (req, res) => {
 
 // ───────── 레코드 CRUD ─────────
 const DUP_TYPES = new Set(['info', 'incident', 'law_change', 'doc']);
+// 유형별 저장 전 규칙(3단계): 모의심사 배점은 적용 심사기준 값으로만
+function preSave(type, data, before) {
+  if (type === 'mock') return normalizeMock(data, before);
+  return data;
+}
+
 app.post('/api/records', requireEditor, wrap(async (req, res) => {
   const { type, data, links = [], force } = req.body || {};
   if (!RECORD_TYPES.includes(type)) return res.status(400).json({ error: '알 수 없는 데이터 유형입니다.' });
@@ -232,7 +241,7 @@ app.post('/api/records', requireEditor, wrap(async (req, res) => {
     const dups = findDuplicates(type, data || {});
     if (dups.length) return res.status(409).json({ error: '중복 가능성이 있는 자료가 있습니다.', duplicates: dups });
   }
-  const rec = await createRecord(type, data || {}, { userId: req.user.uid });
+  const rec = await createRecord(type, preSave(type, data || {}), { userId: req.user.uid });
   for (const id of links) if (getRecord(id)) link(rec.id, id);
   await commit();
   res.json({ record: rec });
@@ -245,7 +254,7 @@ app.post('/api/records/bulk-create', requireEditor, wrap(async (req, res) => {
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     if (skipDuplicates && DUP_TYPES.has(type) && findDuplicates(type, row).length) { skipped.push(i + 1); continue; }
-    try { created.push((await createRecord(type, row, { userId: req.user.uid })).id); } catch (e) { errors.push(`${i + 1}행: ${e.message}`); }
+    try { created.push((await createRecord(type, preSave(type, row), { userId: req.user.uid })).id); } catch (e) { errors.push(`${i + 1}행: ${e.message}`); }
   }
   await commit();
   res.json({ created: created.length, skipped, errors });
@@ -254,7 +263,7 @@ app.post('/api/records/bulk-create', requireEditor, wrap(async (req, res) => {
 app.patch('/api/records/:id', requireEditor, wrap(async (req, res) => {
   const before = getRecord(req.params.id);
   const oldName = before?.data?.name;
-  const body = { ...(req.body?.data || {}) };
+  const body = before ? preSave(before.type, { ...(req.body?.data || {}) }, before) : { ...(req.body?.data || {}) };
   // 사업장 이행 절차 중인 업무의 상태·최종 확인은 절차 API(/api/tasks/:id/flow)로만 바꾼다
   if (before?.type === 'task' && before.data.flow) { delete body.flow; delete body.finalBy; delete body.finalAt; }
   const rec = updateRecord(req.params.id, body, { userId: req.user.uid });
@@ -415,6 +424,21 @@ app.get('/api/files/:id/url', wrap(async (req, res) => {
   if (!f || (isSiteUser(req.user) && !canSee(req.user, getRecord(f.record_id)))) return res.status(404).json({ error: '파일이 없습니다.' });
   res.json({ url: await signedUrl(f.storage_path, { filename: f.original_name, inline: !!req.query.inline }), path: f.storage_path });
 }));
+// 첨부파일 텍스트 추출(3단계): 결과 본문은 Storage texts/ 에 저장, 메타에는 요약만
+app.post('/api/files/:id/extract', requireEditor, wrap(async (req, res) => {
+  const f = getFile(req.params.id);
+  if (!f) return res.status(404).json({ error: '파일이 없습니다.' });
+  const r = await fileText(f.id, { force: !!req.body?.force });
+  await commit();
+  res.json({ file: r.meta, status: r.status, method: r.method, chars: r.chars, note: r.note, units: (r.units || []).slice(0, Number(req.body?.limit) || 400) });
+}));
+app.get('/api/files/:id/text', wrap(async (req, res) => {
+  const f = getFile(req.params.id);
+  if (!f || (isSiteUser(req.user) && !canSee(req.user, getRecord(f.record_id)))) return res.status(404).json({ error: '파일이 없습니다.' });
+  if (!f.extract) return res.json({ status: '미추출', units: [] });
+  const r = await fileText(f.id);
+  res.json({ status: r.status, method: r.method, chars: r.chars, note: r.note, units: r.units });
+}));
 app.delete('/api/files/:id', requireEditor, wrap(async (req, res) => {
   const f = getFile(req.params.id);
   if (!f) return res.status(404).json({ error: '파일이 없습니다.' });
@@ -504,6 +528,7 @@ registerBaseRoutes(app, { wrap, requireEditor, requireAdmin });
 registerImpactRoutes(app, { wrap, requireEditor, requireAdmin });
 registerReviewRoutes(app, { wrap, requireEditor, requireAdmin });
 registerTaskRoutes(app, { wrap, requireEditor, requireAdmin });
+registerCertRoutes(app, { wrap, requireEditor, requireAdmin });
 app.get('/api/collect/logs', wrap(async (req, res) => {
   res.json({ logs: await collectLogs(req.query.sourceId ? Number(req.query.sourceId) : null) });
 }));
@@ -560,6 +585,15 @@ app.put('/api/settings', requireAdmin, wrap(async (req, res) => {
     const c = {}; const src = patch.costConfig || {};
     for (const k of Object.keys(DEFAULT_SETTINGS.costConfig)) { const v = String(src[k] ?? '').trim(); c[k] = k === 'currency' ? (['USD', 'KRW'].includes(v) ? v : 'USD') : v === '' || !Number.isFinite(Number(v)) || Number(v) < 0 ? '' : String(Number(v)); }
     patch.costConfig = c;
+  }
+  if ('certRules' in patch) { // 인정 유효기간 규칙: 숫자·불리언·짧은 메모만
+    const src = patch.certRules || {}; const num = (v) => { const t = String(v ?? '').trim(); return t === '' || !Number.isFinite(Number(t)) || Number(t) <= 0 ? '' : String(Number(t)); };
+    patch.certRules = { validYears: num(src.validYears), minusOneDay: !!src.minusOneDay, applyWindowDays: num(src.applyWindowDays), note: String(src.note || '').slice(0, 500) };
+  }
+  if ('limits3' in patch) { // 기능별 AI 한도: 알려진 키만
+    const src = patch.limits3 || {}; const o = {};
+    for (const [k, d] of Object.entries(DEFAULT_LIMITS3)) if (k in src) o[k] = typeof d === 'boolean' ? !!src[k] : Math.max(0, Math.min(100000, Number(src[k]) || 0));
+    patch.limits3 = o;
   }
   await setSettings(patch);
   res.json({ settings: getSettings() });

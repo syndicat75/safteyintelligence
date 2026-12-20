@@ -5,8 +5,8 @@
 // - API는 허용 목록 방식: 목록에 없는 API는 사업장 담당자에게 403.
 import { getRecord, cachedUsers } from './store.js';
 
-const PUBLIC_TYPES = new Set(['info', 'law', 'law_change', 'incident', 'process', 'equipment', 'hazard', 'chemical', 'event']);
-const SITE_SCOPED = new Set(['task', 'ra', 'checklist']); // data.site 로 범위 판단
+const PUBLIC_TYPES = new Set(['info', 'law', 'law_change', 'incident', 'process', 'equipment', 'hazard', 'chemical', 'event', 'criteria']);
+const SITE_SCOPED = new Set(['task', 'ra', 'checklist', 'cert', 'mock', 'certdoc']); // data.site 로 범위 판단
 
 export const isSiteUser = (u) => u?.role === 'site';
 export function scopeOf(u) {

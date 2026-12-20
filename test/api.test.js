@@ -72,6 +72,18 @@ function gemMock(req, res, body) {
   const j = JSON.parse(body || '{}');
   const sys = j.systemInstruction?.parts?.[0]?.text || '';
   const law = sys.includes('법령 개정 분석');
+  if (sys.includes('인정심사 준비를 돕는')) { // 모의심사 증빙 검토
+    gemCalls.push('cert'); gemBodies.push(body);
+    const text = j.contents?.[0]?.parts?.[0]?.text || '';
+    const ids = [...text.matchAll(/### 항목 (\S+)/g)].map((m) => m[1]);
+    const out = { items: ids.map((id, i) => ({ id, aiStatus: i === 0 ? '충족 근거 확인' : '아무값', opinion: '회의록 발췌 확인', missingEvidence: i ? '참여자 서명 확인 필요' : '', recommend: '', score: 999, refs: ['(CED / 회의록.txt / 제1조)'] })) };
+    return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', usageMetadata: { promptTokenCount: 800, candidatesTokenCount: 200 }, candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
+  }
+  if (sys.includes('준비서류를 점검')) {
+    gemCalls.push('certdoc'); gemBodies.push(body);
+    const out = { checks: [{ check: '참여자 기록 누락', result: '누락 의심', detail: '참석자 서명란 비어 있음' }], summary: '참여자 기록 확인 필요', suggestStatus: '내용 보완 필요' };
+    return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
+  }
   if (sys.includes('당사 영향 분석')) {
     gemCalls.push('impact'); gemBodies.push(body);
     const out = { summary: '컨베이어 보유 사업장은 청소·정비 시 운전 정지와 잠금 절차 확인이 필요합니다.', relevance: '높음', impactLevel: '큼', urgency: '7일 이내 검토', applicability: '적용 가능성 높음', reason: '벨트컨베이어 보유',
@@ -1350,4 +1362,103 @@ test('재해사례 업종 재분류: 건설공사 맥락의 일반 단어는 업
   assert.deepEqual(recs.find((r) => r.id === D.id).data.industries, ['아스콘']); // 담당자 수정 이력 → 제외
   const h = (await call('GET', `/api/records/${A.id}/history`)).body;
   assert.ok(JSON.stringify(h).includes('reclassify-industry'));
+});
+
+test('3-B 인정·재인정: 공식 확인 기준만 모의심사, 배점 강제·점수 사유 필수·이력, 증빙 없으면 AI 미호출, 준비서류 목록·점검, Excel, 사업장 권한', { timeout: 120000 }, async () => {
+  const site = (await call('POST', '/api/records', { type: 'site', data: { name: '[시험] 인정 사업장', industry: '레미콘' } })).body.record;
+  const draft = (await call('POST', '/api/records', { type: 'criteria', data: { name: '[시험] 인정심사표', version: 'v1', effectiveAt: '2025-01-01', status: '공식 확인 필요', items: [{ id: 'a', no: '1', area: '사전준비', item: '실시규정', criteria: '규정 작성', points: 10, required: true }, { id: 'b', no: '2', area: '실시', item: '근로자 참여', criteria: '의견 청취', points: null }] } })).body.record;
+  const cr = await call('POST', '/api/records', { type: 'cert', data: { title: '[시험] 재인정', site: site.id, kind: '재인정', status: '재인정 준비', auditAt: '2099-01-01', alertDays: ['30'] } });
+  assert.equal(cr.status, 200, JSON.stringify(cr.body));
+  const cert = cr.body.record;
+  assert.equal(cert.data.status, '재인정 준비');
+  // 공식 확인 전 기준으로는 모의심사 불가
+  let r = await call('POST', '/api/records', { type: 'mock', data: { title: '[시험] 모의', site: site.id, certId: cert.id, criteriaId: draft.id } });
+  assert.equal(r.status, 400); assert.match(r.body.error, /공식 확인 완료/);
+  await call('PATCH', `/api/records/${draft.id}`, { data: { status: '공식 확인 완료' } });
+  r = await call('POST', '/api/records', { type: 'mock', data: { title: '[시험] 모의', site: site.id, certId: cert.id, criteriaId: draft.id, items: [{ id: 'x', critItemId: 'a', points: 99, selfScore: 50 }] } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  let mock = r.body.record;
+  assert.equal(mock.data.items[0].points, 10); assert.equal(mock.data.items[0].selfScore, 10); // 임의 배점 무시·상한
+  const m2 = (await call('POST', '/api/records', { type: 'mock', data: { title: '[시험] 모의2', site: site.id, criteriaId: draft.id } })).body.record;
+  assert.equal(m2.data.items.length, 2); assert.equal(m2.data.items[1].points, null);
+  const [ia, ib] = m2.data.items;
+  // 점수 변경은 사유 필수, 배점 미확인 항목은 점수 입력 불가
+  assert.equal((await call('PATCH', `/api/mocks/${m2.id}/items/${ia.id}`, { selfScore: 7 })).status, 400);
+  assert.equal((await call('PATCH', `/api/mocks/${m2.id}/items/${ib.id}`, { selfScore: 3, scoreReason: 'x' })).status, 400);
+  assert.equal((await call('PATCH', `/api/mocks/${m2.id}/items/${ia.id}`, { selfScore: 11, scoreReason: 'x' })).status, 400);
+  r = await call('PATCH', `/api/mocks/${m2.id}/items/${ia.id}`, { selfScore: 7, scoreReason: '규정 일부 미비', met: '일부 충족', owner: '안전팀' });
+  assert.equal(r.status, 200); assert.equal(r.body.record.data.items[0].selfScore, 7);
+  const h = (await call('GET', `/api/records/${m2.id}/history`)).body;
+  assert.ok(JSON.stringify(h).includes('mock-item') && JSON.stringify(h).includes('규정 일부 미비'));
+  // 증빙(준비서류 첨부) 없으면 AI를 부르지 않고 '확인 불가'
+  const n0 = gemCalls.length;
+  r = await call('POST', `/api/mocks/${m2.id}/ai-review`, {});
+  assert.equal(r.status, 200); assert.equal(r.body.called, false); assert.equal(gemCalls.length, n0);
+  assert.equal(r.body.record.data.items[0].aiStatus, '확인 불가');
+  // 개선 업무 생성(중복 방지)
+  r = await call('POST', `/api/mocks/${m2.id}/tasks`, { itemIds: [ia.id] });
+  assert.equal(r.body.created.length, 1);
+  assert.equal((await call('POST', `/api/mocks/${m2.id}/tasks`, { itemIds: [ia.id] })).body.created.length, 0);
+  // Excel
+  const x = await call('GET', `/api/mocks/${m2.id}/xlsx`, null, { raw: true });
+  assert.equal(x.status, 200); assert.match(x.headers.get('content-type'), /spreadsheetml/);
+  // 준비서류 목록: 미리보기는 무변경, 생성은 미등록 상태만
+  const pv = (await call('POST', '/api/certdocs/seed', { site: site.id, certId: cert.id, preview: true })).body;
+  assert.equal(pv.todo.length, 18);
+  r = (await call('POST', '/api/certdocs/seed', { site: site.id, certId: cert.id, preview: false })).body;
+  assert.equal(r.created.length, 18);
+  assert.equal((await call('POST', '/api/certdocs/seed', { site: site.id, certId: cert.id, preview: true })).body.todo.length, 0);
+  const recs = (await call('GET', '/api/bootstrap')).body.records;
+  const docs = recs.filter((d) => d.type === 'certdoc' && String(d.data.site) === String(site.id));
+  assert.equal(docs.length, 18);
+  assert.ok(docs.every((d) => d.data.status === '미등록'));
+  // 날짜 규칙 점검(첨부 없음 → AI 미호출)
+  const d0 = docs[0];
+  await call('PATCH', `/api/records/${d0.id}`, { data: { writtenAt: '2026-01-10', conductedAt: '2026-01-20' } });
+  r = await call('POST', `/api/certdocs/${d0.id}/check`, {});
+  assert.equal(r.status, 200); assert.equal(r.body.aiCalled, false);
+  assert.match(r.body.record.data.aiReview, /앞섭니다/); assert.match(r.body.record.data.aiReview, /첨부파일이 없어/);
+  // 첨부 텍스트 추출 → 원문은 Storage, 레코드에는 요약만
+  const p = (await call('POST', '/api/files/prepare', { recordId: d0.id, files: [{ name: '회의록.txt', size: Buffer.byteLength('제1조(참여) 근로자 대표(연락처 010-9876-5432)가 위험성평가 회의에 참여하였다. 실시규정 작성 완료.') }] })).body.files[0];
+  const body = '제1조(참여) 근로자 대표(연락처 010-9876-5432)가 위험성평가 회의에 참여하였다. 실시규정 작성 완료.';
+  assert.equal((await storageUpload(p.path, body, token)).status, 200);
+  await call('POST', '/api/files/commit', { recordId: d0.id, files: [{ id: p.id, path: p.path, name: '회의록.txt' }] });
+  const ex = (await call('POST', `/api/files/${p.id}/extract`, {})).body;
+  assert.equal(ex.status, '추출 완료'); assert.ok(ex.units[0].text.includes('근로자 대표'));
+  const meta = (await call('GET', '/api/bootstrap')).body.files.find((f) => f.id === p.id);
+  assert.equal(meta.extract.status, '추출 완료'); assert.ok(!JSON.stringify(meta).includes('010-9876-5432'));
+  // 사업장 사용자는 다른 사업장 심사 자료를 볼 수 없음
+  const other = (await call('POST', '/api/records', { type: 'site', data: { name: '[시험] 다른 사업장' } })).body.record;
+  await call('POST', '/api/users', { email: 'cert-site@example.com', name: '사업장', password: 'site12345', role: 'site', siteIds: [other.id] });
+  const st = await signIn('cert-site@example.com', 'site12345');
+  const sb = (await call('GET', '/api/bootstrap', null, { as: st })).body.records;
+  assert.ok(!sb.some((x) => x.id === cert.id || x.id === m2.id || x.id === d0.id));
+  assert.ok(sb.some((x) => x.id === draft.id)); // 공식 심사기준은 공통 자료
+  assert.ok([403, 404].includes((await call('GET', `/api/mocks/${m2.id}/xlsx`, null, { as: st })).status));
+
+  // AI 검토(모의 Gemini): 발췌만 전송, 허용 상태값만, 배점 초과 점수 차단, 개인정보 마스킹
+  const P4 = PORT + 70; const B4 = `http://127.0.0.1:${P4}`;
+  const p4 = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(P4), GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` }, stdio: ['ignore', 'ignore', 'inherit'] });
+  try {
+    for (let i = 0; i < 80; i++) { try { await fetch(`${B4}/api/config`); break; } catch { await new Promise((res) => setTimeout(res, 100)); } }
+    const c4 = async (method, url, b) => { const res = await fetch(B4 + url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: b ? JSON.stringify(b) : undefined }); return { status: res.status, body: await res.json().catch(() => ({})) }; };
+    const n1 = gemCalls.filter((g) => g === 'cert').length;
+    r = await c4('POST', `/api/mocks/${m2.id}/ai-review`, {});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(gemCalls.filter((g) => g === 'cert').length, n1 + 1);
+    const it = r.body.record.data.items;
+    assert.equal(it[0].aiStatus, '충족 근거 확인'); assert.equal(it[0].aiScore, 10); // 999 → 배점 상한
+    assert.equal(it[1].aiStatus, '확인 불가'); assert.equal(it[1].aiScore, null); // 허용되지 않은 값·배점 미확인
+    assert.equal(it[0].selfScore, 7); // 담당자 확정값은 AI가 바꾸지 않음
+    assert.match(it[0].aiOpinion, /검토 전 초안/);
+    const sent = gemBodies[gemBodies.length - 1];
+    assert.ok(sent.includes('근로자 대표') && !sent.includes('010-9876-5432'), '연락처 마스킹');
+    // 같은 입력 재요청 → 캐시 재사용(AI 호출 없음)
+    await c4('POST', `/api/mocks/${m2.id}/ai-review`, {});
+    assert.equal(gemCalls.filter((g) => g === 'cert').length, n1 + 1);
+    r = await c4('POST', `/api/certdocs/${d0.id}/check`, {});
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.match(r.body.record.data.aiReview, /누락 의심/); assert.match(r.body.record.data.aiReview, /실제 실시·참여·서명 사실을 확정하지 않습니다/);
+    assert.equal(r.body.record.data.status, '미등록'); // 상태는 담당자가 변경
+  } finally { p4.kill(); }
 });

@@ -21,6 +21,49 @@ function General() {
         </select>
         <div className="help">현재 적용: {store.scope === 'real' ? '실제 데이터만' : store.scope === 'all' ? '예시 포함 전체' : '예시 데이터만'} (대시보드에서 개인별로 임시 변경 가능)</div></div>
       <div><label className="label">화면 테마</label><ThemeSwitch /></div>
+      <CertRules />
+      {store.isAdmin && <Limits3 />}
+    </div>
+  );
+}
+
+// 인정 유효기간·신청 가능 기간: 공식 기준을 관리자가 입력(빈 값이면 시스템이 계산하지 않음)
+function CertRules() {
+  const store = useStore();
+  const [r, setR] = useState({ validYears: '', minusOneDay: false, applyWindowDays: '', note: '', ...(store.settings.certRules || {}) });
+  const save = async () => { try { await api.put('/api/settings', { certRules: r }); await store.reload(); store.toast('저장되었습니다.'); } catch (e) { store.toast(e.message, 'error'); } };
+  const dis = !store.isAdmin;
+  return (
+    <div className="card card-b"><b>위험성평가 인정 유효기간·신청 가능 기간</b>
+      <div className="help mb-8">공식 운영기준·인정서에 적힌 값을 입력합니다. 비워 두면 만료일 후보·신청 가능일을 계산하지 않습니다. 계산값은 후보이며 인정서 기재 만료일이 우선합니다.</div>
+      <div className="row">
+        <label className="small">유효기간(년)</label><input className="input" style={{ width: 80 }} type="number" min={0} value={r.validYears} disabled={dis} onChange={(e) => setR({ ...r, validYears: e.target.value })} />
+        <label className="check small"><input type="checkbox" checked={!!r.minusOneDay} disabled={dis} onChange={(e) => setR({ ...r, minusOneDay: e.target.checked })} /> 만료일 = 기간 마지막 날의 전날</label>
+        <label className="small">만료 며칠 전부터 신청 가능</label><input className="input" style={{ width: 80 }} type="number" min={0} value={r.applyWindowDays} disabled={dis} onChange={(e) => setR({ ...r, applyWindowDays: e.target.value })} />
+      </div>
+      <div className="row mt-8"><input className="input grow" placeholder="근거(예: ○○ 운영기준 제○조, 확인일)" value={r.note} disabled={dis} onChange={(e) => setR({ ...r, note: e.target.value })} />{!dis && <button className="btn" onClick={save}>저장</button>}</div>
+    </div>
+  );
+}
+
+// 3단계 기능별 AI 사용 한도(무료 등급 보호). 한도 초과 시 대기하며 유료로 전환하지 않음
+function Limits3() {
+  const store = useStore();
+  const D = { aiDaily: 30, docDaily: 20, pptDaily: 10, imageDaily: 0, maxInputChars: 12000, autoAnalyze: true, warnPercent: 80, confirmLarge: true };
+  const [l, setL] = useState({ ...D, ...(store.settings.limits3 || {}) });
+  const save = async () => { try { await api.put('/api/settings', { limits3: l }); await store.reload(); store.toast('저장되었습니다.'); } catch (e) { store.toast(e.message, 'error'); } };
+  const num = (k, lbl) => <label className="small col" style={{ gap: 2 }}>{lbl}<input className="input" style={{ width: 110 }} type="number" min={0} value={l[k]} onChange={(e) => setL({ ...l, [k]: Number(e.target.value) })} /></label>;
+  return (
+    <div className="card card-b"><b>AI 기능별 사용 한도 (관리자)</b>
+      <div className="help mb-8">무료 등급 보호용 일일 한도입니다. 한도에 도달하면 다음 날까지 대기하며 유료 모델로 전환하지 않습니다. 외부 이미지 생성은 기본 0(사용 안 함)입니다.</div>
+      <div className="row" style={{ gap: 12, alignItems: 'flex-end' }}>
+        {num('aiDaily', '일반 AI 분석/일')}{num('docDaily', '문서 분석/일')}{num('pptDaily', 'PPT 생성/일')}{num('imageDaily', '이미지 생성/일')}{num('maxInputChars', '1회 최대 입력(자)')}{num('warnPercent', '경고 기준(%)')}
+      </div>
+      <div className="row mt-8">
+        <label className="check small"><input type="checkbox" checked={!!l.autoAnalyze} onChange={(e) => setL({ ...l, autoAnalyze: e.target.checked })} /> 자동 분석 허용</label>
+        <label className="check small"><input type="checkbox" checked={!!l.confirmLarge} onChange={(e) => setL({ ...l, confirmLarge: e.target.checked })} /> 대용량 분석 전 확인</label>
+        <button className="btn" onClick={save}>저장</button>
+      </div>
     </div>
   );
 }

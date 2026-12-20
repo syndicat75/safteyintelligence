@@ -21,6 +21,7 @@ import AuthPage from './pages/Auth.jsx';
 import { InstallButton } from './components/InstallApp.jsx';
 import { InboxPage, InboxDetail, BriefingPage } from './pages/Monitor.jsx';
 import * as B from './pages/Base.jsx';
+import * as CE from './pages/Cert.jsx';
 
 // ───────── 테마 (라이트/다크/시스템) ─────────
 function applyTheme() {
@@ -46,7 +47,8 @@ const LIST_ROUTES = {
   '/': Dashboard, '/info': L.InfoPage, '/incidents': L.IncidentsPage, '/inbox': InboxPage, '/briefing': BriefingPage, '/changes': L.ChangesPage, '/changes/compare': ComparePage,
   '/laws': L.LawsPage, '/contents': L.ContentsPage, '/contents/plan': L.EduPlanPage, '/tasks': L.TasksPage, '/calendar': CalendarPage, '/events': L.EventsPage,
   '/checklists': L.ChecklistsPage, '/reports': ReportsPage, '/library': L.LibraryPage, '/sources': L.SourcesPage, '/settings': SettingsPage,
-  '/search': SearchPage, '/notifications': NotificationsPage, '/ra': L.RaPage, '/certs': L.CertsPage, '/ai': L.AiListPage,
+  '/search': SearchPage, '/notifications': NotificationsPage, '/ra': L.RaPage, '/certs': CE.CertsPage, '/certs/hub': CE.CertHubPage, '/certs/improve': CE.CertImprovePage, '/certs/schedule': CE.CertSchedulePage, '/certs/history': CE.CertHistoryPage,
+  '/criteria': CE.CriteriaPage, '/criteria/changes': CE.CriteriaChangesPage, '/mocks': CE.MocksPage, '/certdocs': CE.CertDocsPage, '/ai': L.AiListPage,
   '/base': B.BaseHome, '/base/company': B.CompanyPage, '/base/legal': B.LegalPage, '/base/cert': B.CertStatusPage, '/sites': B.SitesPage,
   '/processes': () => <B.MasterPage type="process" />, '/equipment': () => <B.MasterPage type="equipment" />, '/hazards': () => <B.MasterPage type="hazard" />,
   '/chemicals': () => <B.MasterPage type="chemical" />, '/contractors': () => <B.MasterPage type="contractor" />, '/depts': () => <B.MasterPage type="dept" />, '/regdocs': () => <B.MasterPage type="regdoc" />,

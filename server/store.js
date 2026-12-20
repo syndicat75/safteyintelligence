@@ -25,6 +25,8 @@ export const DEFAULT_SETTINGS = {
   aiDailyLimit: 15, // 하루 최대 자동 분석 건수 (Gemini 무료 등급 기준)
   impactDailyLimit: 5, // 하루 최대 당사 영향 분석(자동) 건수 — 전체 자동 분석 한도 안에서 사용
   // 비용 추정용 단가·경고 기준(관리자 입력). 비어 있으면 비용·한도를 추정하지 않는다(임의 단가·한도 사용 금지)
+  certRules: { validYears: '', minusOneDay: false, applyWindowDays: '', note: '' }, // 인정 유효기간·신청가능기간: 공식 기준을 관리자가 입력(빈 값이면 계산 안 함)
+  limits3: {},
   costConfig: { currency: 'USD', fsReadPer100k: '', fsWritePer100k: '', fsReadDailyWarn: '', fsWriteDailyWarn: '', aiInPer1M: '', aiOutPer1M: '', aiDailyCallWarn: '', monthlyBudget: '' },
   aiAllowedModels: ['flash', 'flash-lite'], // 자동 분석 허용 모델 계열(무료 등급). Pro 등 유료 위주 모델은 사용하지 않음
 };
@@ -433,7 +435,7 @@ export function allFilesMeta() {
   const out = [];
   for (const f of C.files.values()) {
     if (f.deleted) continue;
-    out.push({ id: f.id, record_id: f.record_id, original_name: f.original_name, mime: f.mime, size: f.size, uploaded_by: f.uploaded_by, uploaded_at: f.uploaded_at, storage_path: f.storage_path });
+    out.push({ id: f.id, record_id: f.record_id, original_name: f.original_name, mime: f.mime, size: f.size, uploaded_by: f.uploaded_by, uploaded_at: f.uploaded_at, storage_path: f.storage_path, fileHash: f.fileHash || null, extract: f.extract || null, duplicateOf: f.duplicateOf || null });
   }
   return out;
 }

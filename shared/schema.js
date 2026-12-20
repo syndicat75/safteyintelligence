@@ -53,8 +53,6 @@ export const OPT = {
     ],
     '평가 양식 및 참고자료': ['평가 양식', '작성 예시', '참고자료', '교육자료'],
   },
-  certKinds: ['최초 인정', '재인정'],
-  certStatus: ['준비 중', '심사 신청', '심사 완료', '인정', '미인정', '보류'],
   checkResult: ['미확인', '적합', '일부 적합', '부적합', '해당 없음'],
   checklistTypes: [
     '신규 법령 적용 검토', '위험성평가 지침 개정 반영', '정기위험성평가 준비', '수시위험성평가 검토',
@@ -118,6 +116,27 @@ export const OPT = {
   workKinds: ['법령 개정 대응', '사내 규정 변경', '위험성평가 검토', '수시위험성평가 검토', '특별 안전점검', '설비 개선', '안전보건교육', '협력업체 관리', '감독 대비', '인정·재인정 심사 준비', '자료 제출', '기타'],
   workFlow: ['초안', '조치 요청', '접수', '조치 진행 중', '조치결과 제출', '본사 검토 중', '보완 요청', '최종 완료', '해당 없음 검토', '해당 없음 승인', '취소'],
   urgency: ['즉시', '7일 이내', '30일 이내', '일반'],
+  // ───── 3단계: 위험성평가 인정·재인정 심사관리 ─────
+  certKinds: ['최초 인정', '재인정', '사후관리', '기타'],
+  certStatus: ['인정 준비', '인정 유지', '재인정 준비', '신청 완료', '심사 예정', '심사 진행', '보완 진행', '결과 대기', '인정 완료', '미인정', '유효기간 만료', '확인 필요'],
+  certYesNo: ['인정 사업장', '미인정', '확인 필요'],
+  certResult: ['결과 대기', '인정', '조건부(보완 후 인정)', '미인정', '확인 필요'],
+  improveDone: ['해당 없음', '개선 진행 중', '개선 완료', '확인 필요'],
+  certAlertDays: ['180', '120', '90', '60', '30', '14', '7', '3', '1'],
+  critKinds: ['사업장 위험성평가에 관한 지침', '위험성평가 인정 운영기준', '위험성평가 인정심사표', '재인정 심사기준', '공단 공식 안내자료', 'KRAS 공지사항', '고시·매뉴얼', '공식 질의회시', '기타'],
+  critStatus: ['공식 확인 필요', '공식 확인 완료', '폐지·대체됨'],
+  critAppliesTo: ['최초 인정', '재인정', '최초 인정·재인정 공통', '사후관리', '확인 필요'],
+  mockAiStatus: ['충족 근거 확인', '일부 충족', '미흡 가능성', '증빙 부족', '확인 불가', '해당 여부 검토 필요'],
+  mockMet: ['미평가', '충족', '일부 충족', '미충족', '해당 없음'],
+  improveStatus: ['해당 없음', '개선 필요', '개선 중', '개선 완료'],
+  mockState: ['작성 중', '평가 완료', '개선 진행', '종료'],
+  certDocTypes: [
+    '위험성평가 실시규정', '위험성평가 실시계획서', '정기위험성평가서', '수시위험성평가서', '수시위험성평가 관리대장', '근로자 참여자 명단',
+    '근로자 참여기록표', '근로자대표 참여기록 및 확인서', '위험성 판단기준 검토자료', '감소대책 수립 및 실행자료', '개선 전후 사진', '개선조치 완료 확인서',
+    '위험성평가 결과 공유자료', '안전보건교육 실시자료', 'TBM 실시자료', '협력업체 위험성평가 자료', '도급 관련 협의자료', '기타 심사 관련 증빙자료',
+  ],
+  certDocClass: ['법령상 의무자료', '공식 심사기준 확인자료', '사내 관리자료', '권장 보완자료', '적용 여부 확인 필요'],
+  certDocStatus: ['미등록', '등록 완료', '최신성 확인 필요', '내용 보완 필요', '검토 완료', '해당 없음', '기준 확인 필요'],
 };
 
 // 업종별 기본 공정·설비 목록(선택 가능한 기준 목록 — 실제 사업장 보유 여부와 무관). 관리자가 추가·수정·비활성화할 수 있다.
@@ -195,6 +214,13 @@ export const DEFAULT_TAXONOMY = {
 // 필드 타입: text, textarea, select, multi, date, url, bool, number, tags, user, site, ref(관계), taxonomy(업종 세부분류)
 // tab: basic(기본정보) | analysis(분석내용)
 const F = (key, label, type = 'text', extra = {}) => ({ key, label, type, ...extra });
+// 표 형태(rows) 필드의 열 정의: [key, 타입('text'|'number'|'bool'|'date'|'list'), 선택지(OPT 키)]
+export const CRIT_COLS = [['id', 'text'], ['no', 'text'], ['area', 'text'], ['item', 'text'], ['criteria', 'text'], ['points', 'number'], ['required', 'bool'], ['evidence', 'text'], ['method', 'text'], ['note', 'text']];
+export const MOCK_COLS = [
+  ['id', 'text'], ['critItemId', 'text'], ['no', 'text'], ['area', 'text'], ['item', 'text'], ['criteria', 'text'], ['points', 'number'], ['required', 'bool'],
+  ['selfScore', 'number'], ['scoreReason', 'text'], ['aiStatus', 'text'], ['aiOpinion', 'text'], ['aiScore', 'number'], ['met', 'text'], ['missingEvidence', 'text'], ['recommend', 'text'],
+  ['owner', 'text'], ['dueAt', 'date'], ['improveStatus', 'text'], ['taskId', 'number'], ['fileIds', 'list'], ['docIds', 'list'],
+];
 
 export const ENTITIES = {
   info: {
@@ -434,18 +460,87 @@ export const ENTITIES = {
     label: '인정·재인정심사', prefix: 'CRT', titleKey: 'title', path: 'certs',
     fields: [
       F('title', '심사 관리명', 'text', { required: true, wide: true, group: '기본정보' }),
-      F('site', '사업장', 'site', { group: '기본정보', list: true, filter: true }),
-      F('kind', '구분', 'select', { options: 'certKinds', group: '기본정보', list: true }),
-      F('status', '진행 상태', 'select', { options: 'certStatus', group: '기본정보', list: true, filter: true, default: '준비 중' }),
-      F('certifiedAt', '인정일', 'date', { group: '일정' }),
-      F('validUntil', '인정 유효기간 만료일', 'date', { group: '일정', list: true }),
-      F('auditAt', '심사 예정일', 'date', { group: '일정', list: true }),
+      F('site', '사업장', 'site', { group: '기본정보', list: true, filter: true, help: '업종·소재지는 사업장 기준정보에서 가져와 표시합니다.' }),
+      F('owner', '담당자', 'text', { group: '기본정보', private: true }),
+      F('kind', '심사 구분', 'select', { options: 'certKinds', group: '기본정보', list: true, filter: true }),
+      F('status', '진행 상태', 'select', { options: 'certStatus', group: '기본정보', list: true, filter: true, default: '확인 필요' }),
+      F('certified', '인정사업장 여부', 'select', { options: 'certYesNo', group: '인정 현황', filter: true, default: '확인 필요' }),
+      F('firstCertAt', '최초 인정일', 'date', { group: '인정 현황' }),
+      F('certifiedAt', '최근 인정일', 'date', { group: '인정 현황' }),
+      F('certNo', '인정번호', 'text', { group: '인정 현황' }),
+      F('validPeriod', '인정 유효기간', 'text', { group: '인정 현황', help: '공식 기준(인정서·운영기준)에 적힌 기간을 그대로 입력합니다. 시스템이 임의로 정하지 않습니다.' }),
+      F('validUntil', '인정 만료일', 'date', { group: '인정 현황', list: true }),
+      F('applyPlanAt', '신청 예정일', 'date', { group: '심사 일정' }),
+      F('appliedAt', '신청일', 'date', { group: '심사 일정' }),
+      F('auditAt', '심사 예정일', 'date', { group: '심사 일정', list: true }),
+      F('auditedAt', '실제 심사일', 'date', { group: '심사 일정' }),
+      F('auditOrg', '심사기관', 'text', { group: '심사 일정' }),
+      F('nextPrepAt', '다음 심사 준비일', 'date', { group: '심사 일정' }),
+      F('alertDays', '알림 기준(D-day)', 'multi', { options: 'certAlertDays', group: '심사 일정', help: '비워 두면 D-180·120·90·60·30·14·7·3·1 전체로 알립니다. 인정 만료일·심사 예정일 기준.' }),
+      F('criteriaId', '적용 심사기준', 'ref', { refType: 'criteria', group: '심사 결과', help: '심사일에 적용되는 공식 기준을 담당자가 확인해 선택합니다.' }),
+      F('result', '심사 결과', 'select', { options: 'certResult', group: '심사 결과', list: true, filter: true }),
+      F('officialScore', '심사 점수(기관 통보)', 'text', { group: '심사 결과', help: '심사기관이 공식 통보한 결과만 입력합니다. 모의심사 점수와 구분됩니다.' }),
+      F('auditOpinion', '심사 의견', 'textarea', { group: '심사 결과', wide: true }),
+      F('improvements', '개선 요구사항', 'textarea', { group: '심사 결과', wide: true }),
+      F('improveDone', '개선 완료 여부', 'select', { options: 'improveDone', group: '심사 결과' }),
       F('checklistId', '대비 체크리스트', 'ref', { refType: 'checklist', group: '준비', wide: true }),
-      F('officialScore', '공식 심사점수(기관 통보)', 'text', { group: '준비', help: '심사기관이 공식 통보한 결과만 입력합니다. 내부 준비율과 별개입니다.' }),
       F('prevFindings', '기존 심사 지적사항', 'textarea', { group: '준비', wide: true }),
-      F('improvements', '개선 필요 사항', 'textarea', { group: '준비', wide: true }),
       F('qna', '예상 질의 및 답변', 'textarea', { group: '준비', wide: true, rows: 6 }),
-      F('memo', '메모', 'textarea', { group: '준비', wide: true }),
+      F('memo', '비고', 'textarea', { group: '준비', wide: true, help: '인정서·심사결과서는 아래 첨부파일에 등록하세요(파일명에 "인정서", "심사결과서" 포함 권장).' }),
+    ],
+  },
+  criteria: {
+    label: '인정심사 기준', prefix: 'CRI', titleKey: 'name', path: 'criteria',
+    fields: [
+      F('name', '기준명', 'text', { required: true, wide: true, group: '기본정보' }),
+      F('critKind', '자료 구분', 'select', { options: 'critKinds', group: '기본정보', list: true, filter: true }),
+      F('version', '버전', 'text', { group: '기본정보', list: true, required: true, help: '공식 자료의 개정 차수·발행 연도 등 원문 표기를 입력합니다.' }),
+      F('prevId', '이전 버전', 'ref', { refType: 'criteria', group: '기본정보', help: '개정 비교 기준이 되는 직전 버전.' }),
+      F('issuer', '발행기관', 'text', { group: '기본정보', list: true }),
+      F('issuedAt', '발행일', 'date', { group: '기본정보' }),
+      F('effectiveAt', '시행일', 'date', { group: '기본정보', list: true }),
+      F('appliesTo', '적용 대상', 'select', { options: 'critAppliesTo', group: '기본정보', filter: true }),
+      F('validity', '유효기간', 'text', { group: '기본정보' }),
+      F('status', '공식 확인 상태', 'select', { options: 'critStatus', group: '기본정보', list: true, filter: true, default: '공식 확인 필요' }),
+      F('items', '심사항목·배점·평가기준', 'rows', { group: '심사항목', wide: true, hidden: true, cols: CRIT_COLS }),
+      F('mandatory', '필수 확인사항', 'textarea', { group: '판단기준', wide: true }),
+      F('judgment', '인정 판단기준', 'textarea', { group: '판단기준', wide: true }),
+      F('transition', '예외 및 경과조치', 'textarea', { group: '판단기준', wide: true, help: '경과조치·적용 안내가 있으면 원문 그대로 입력합니다. 내용이 있으면 적용 기준 판단이 "공식 확인 필요"로 표시됩니다.' }),
+      F('sourceUrl', '공식 출처(URL)', 'url', { group: '출처' }),
+      F('sourceNote', '출처 표기', 'text', { group: '출처', wide: true }),
+      F('lastCheckedAt', '최종 확인일', 'date', { group: '출처', list: true }),
+      F('memo', '메모', 'textarea', { group: '출처', wide: true, help: '원문 파일은 첨부파일로 등록합니다.' }),
+    ],
+  },
+  mock: {
+    label: '자체 모의심사', prefix: 'MCK', titleKey: 'title', path: 'mocks',
+    fields: [
+      F('title', '모의심사명', 'text', { required: true, wide: true, group: '기본정보' }),
+      F('site', '사업장', 'site', { group: '기본정보', list: true, filter: true }),
+      F('certId', '인정·재인정심사', 'ref', { refType: 'cert', group: '기본정보' }),
+      F('criteriaId', '적용 심사기준', 'ref', { refType: 'criteria', group: '기본정보', required: true }),
+      F('mockAt', '모의심사일', 'date', { group: '기본정보', list: true }),
+      F('state', '진행 상태', 'select', { options: 'mockState', group: '기본정보', list: true, filter: true, default: '작성 중' }),
+      F('items', '심사항목별 평가', 'rows', { group: '평가', wide: true, hidden: true, cols: MOCK_COLS }),
+      F('memo', '메모', 'textarea', { group: '기본정보', wide: true }),
+    ],
+  },
+  certdoc: {
+    label: '심사 준비서류', prefix: 'CED', titleKey: 'title', path: 'certdocs',
+    fields: [
+      F('title', '자료명', 'text', { required: true, wide: true, group: '기본정보' }),
+      F('site', '사업장', 'site', { group: '기본정보', list: true, filter: true }),
+      F('certId', '인정·재인정심사', 'ref', { refType: 'cert', group: '기본정보' }),
+      F('docType', '자료 종류', 'select', { options: 'certDocTypes', group: '기본정보', list: true, filter: true }),
+      F('docClass', '자료 구분', 'select', { options: 'certDocClass', group: '기본정보', list: true, filter: true, default: '적용 여부 확인 필요', help: '법령상 의무 여부는 담당자가 근거를 확인해 지정합니다. 일률적으로 법정 필수서류로 보지 않습니다.' }),
+      F('status', '등록 상태', 'select', { options: 'certDocStatus', group: '기본정보', list: true, filter: true, default: '미등록' }),
+      F('writtenAt', '작성일', 'date', { group: '문서 정보' }),
+      F('conductedAt', '실시일(문서 기재)', 'date', { group: '문서 정보', help: '문서에 적힌 날짜입니다. 실제 실시 사실을 확정하는 값이 아닙니다.' }),
+      F('approvedAt', '확인·승인일(문서 기재)', 'date', { group: '문서 정보' }),
+      F('basis', '구분 근거', 'text', { group: '문서 정보', wide: true, help: '법령 조문·심사기준 항목 등 구분의 근거.' }),
+      F('aiReview', 'AI 점검 결과(검토 전 초안)', 'textarea', { group: '점검', wide: true, rows: 8 }),
+      F('reviewNote', '담당자 검토 의견', 'textarea', { group: '점검', wide: true }),
+      F('memo', '메모', 'textarea', { group: '점검', wide: true }),
     ],
   },
   checklist: {
@@ -824,11 +919,26 @@ export function sanitize(type, data = {}) {
       case 'date': v = v ? String(v).slice(0, 10) : ''; if (v && !/^\d{4}-\d{2}-\d{2}$/.test(v)) v = ''; break;
       case 'subtasks': v = Array.isArray(v) ? v.map((s) => ({ text: String(s.text || '').slice(0, 500), done: !!s.done })).filter((s) => s.text) : []; break;
       case 'checkitems': v = Array.isArray(v) ? v.map(cleanCheckItem) : []; break;
+      case 'rows': v = Array.isArray(v) ? v.slice(0, 300).map((r) => cleanRow(r, f.cols)) : []; break;
       default: v = v === null ? '' : String(v);
     }
     out[f.key] = v;
   }
   return out;
+}
+
+function cleanRow(r = {}, cols = []) {
+  const o = {};
+  for (const [k, t] of cols) {
+    const v = r?.[k];
+    if (t === 'number') { const n = v === '' || v === null || v === undefined ? null : Number(v); o[k] = Number.isFinite(n) ? n : null; }
+    else if (t === 'bool') o[k] = v === true || v === 'true' || v === 1 || v === '1' || v === 'Y' || v === '예';
+    else if (t === 'date') o[k] = /^\d{4}-\d{2}-\d{2}$/.test(String(v || '').slice(0, 10)) ? String(v).slice(0, 10) : '';
+    else if (t === 'list') o[k] = Array.isArray(v) ? v.map((x) => (typeof x === 'number' ? x : String(x))).slice(0, 50) : [];
+    else o[k] = v == null ? '' : String(v).slice(0, 4000);
+  }
+  if (!o.id && cols.some(([k]) => k === 'id')) o.id = Math.random().toString(36).slice(2, 10);
+  return o;
 }
 
 function cleanCheckItem(i = {}) {
@@ -867,7 +977,16 @@ export const MENU = [
   {
     no: '03', label: '위험성평가', path: '/ra', children: [
       ...OPT.raSections.map((s) => ({ label: s, path: `/ra?section=${encodeURIComponent(s)}` })),
-      { label: '인정·재인정심사 관리', path: '/certs' },
+      { label: '인정·재인정 종합현황', path: '/certs/hub' },
+      { label: '사업장별 인정현황', path: '/certs' },
+      { label: '최신 심사기준 관리', path: '/criteria' },
+      { label: '심사기준 변경사항', path: '/criteria/changes' },
+      { label: '자체 모의심사', path: '/mocks' },
+      { label: '심사 준비서류', path: '/certdocs' },
+      { label: '미흡사항 및 개선관리', path: '/certs/improve' },
+      { label: '심사 일정 관리', path: '/certs/schedule' },
+      { label: '과거 심사결과 및 이력', path: '/certs/history' },
+      { label: '인정·재인정 관련 자료실', path: '/library?category=' + encodeURIComponent('인정·재인정심사 참고자료') },
       { label: '재인정심사 대비 체크리스트', path: '/checklists?ctype=' + encodeURIComponent('우수사업장 재인정심사 대비') },
     ],
   },

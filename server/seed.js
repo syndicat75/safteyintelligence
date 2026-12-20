@@ -91,7 +91,7 @@ export async function seedDemo(userId) {
     { ...ci('근로자 참여·교육 증빙 정리'), result: '미확인', done: false, reviewFlag: true },
     { ...ci('협력업체 공동 평가 기록'), result: '해당 없음', done: false },
   ] });
-  const cert = await c('cert', { title: D('레미콘 1공장 위험성평가 우수사업장 재인정'), site: ids.site1.id, kind: '재인정', status: '준비 중', certifiedAt: addDays(-1050), validUntil: addDays(40), auditAt: addDays(25), checklistId: chk.id, prevFindings: '(예시) 근로자 참여 기록 일부 누락', memo: NOTE });
+  const cert = await c('cert', { title: D('레미콘 1공장 위험성평가 우수사업장 재인정'), site: ids.site1.id, kind: '재인정', status: '재인정 준비', certifiedAt: addDays(-1050), validUntil: addDays(40), auditAt: addDays(25), checklistId: chk.id, prevFindings: '(예시) 근로자 참여 기록 일부 누락', memo: NOTE });
 
   const r1 = await c('ra', { title: D('정기위험성평가 사전 준비사항 정리'), section: '정기위험성평가', topic: '사전 준비사항', year: Number(kstToday().slice(0, 4)), priority: '중요', site: ids.site1.id, dueAt: addDays(50), content: NOTE });
   const r2 = await c('ra', { title: D('컨베이어 정비작업 수시평가 검토'), section: '수시위험성평가', topic: '실시 대상 여부 검토', priority: '긴급', industries: ['레미콘'], content: NOTE, reviewFlag: true });

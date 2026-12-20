@@ -40,7 +40,7 @@ const STATUS_CLASS = {
   '적용 대상': 'red', '일부 적용': 'orange', '적용 대상 아님': 'gray', '추가 검토 필요': 'indigo',
   미착수: 'gray', '진행 중': 'blue', 완료: 'green', 보류: 'gray', '해당 없음': 'gray',
   '주제 발굴': 'gray', '제작 예정': 'indigo', '자료 수집 중': 'indigo', '기획 중': 'blue', '제작 중': 'blue', '수정 중': 'orange', '제작 완료': 'green', '배포 완료': 'green',
-  '준비 중': 'blue', '심사 신청': 'indigo', '심사 완료': 'green', 인정: 'green', 미인정: 'red',
+  '준비 중': 'blue', '심사 신청': 'indigo', '심사 완료': 'green', 인정: 'green', 미인정: 'red', '인정 준비': 'blue', '인정 유지': 'green', '재인정 준비': 'blue', '신청 완료': 'indigo', '심사 예정': 'indigo', '심사 진행': 'orange', '보완 진행': 'orange', '결과 대기': 'gray', '인정 완료': 'green', '유효기간 만료': 'red', '공식 확인 필요': 'orange', '공식 확인 완료': 'green', '충족 근거 확인': 'green', '일부 충족': 'orange', '미흡 가능성': 'red', '증빙 부족': 'red', '확인 불가': 'gray', '등록 완료': 'blue', '검토 완료': 'green', '미등록': 'gray', '내용 보완 필요': 'orange', '최신성 확인 필요': 'orange', '기준 확인 필요': 'orange', 충족: 'green', 미충족: 'red', 미평가: 'gray',
   적합: 'green', '일부 적합': 'orange', 부적합: 'red', 미확인: 'gray',
   확정: 'green', 추정: 'orange', '조사 중': 'orange', '검토 대기': 'orange', '정식 등록': 'green', 제외: 'gray',
   '제작 필요': 'orange', '제작 과제 등록': 'blue', '법적 의무사항': 'red', 행정지침: 'orange', 권고사항: 'blue', '기술적 참고사항': 'gray', '확인 필요': 'indigo',

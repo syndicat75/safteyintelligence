@@ -1,0 +1,2 @@
+sample.hwp: test file from the npm package node-hwp 0.1.0-alpha (MIT License), package/test/files.
+Other files in this folder were generated for these tests.

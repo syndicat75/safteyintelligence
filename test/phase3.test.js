@@ -1,0 +1,97 @@
+// 3단계 단위 테스트 — 에뮬레이터 없이 실행(문서 텍스트 추출, 인정·재인정 공통 계산)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { extractText, pickRelevant } from '../server/extract.js';
+import { compareCriteria, applicableCriteria, mockSummary, mockItemsFrom, certAlertHits, suggestValidUntil } from '../shared/cert.js';
+import { itemsFromSheetUnits, dateChecks } from '../server/certs.js';
+
+const fx = (n) => fs.readFileSync(new URL(`./fixtures/docs/${n}`, import.meta.url));
+
+test('문서 텍스트 추출: 형식별 위치 단위(페이지·슬라이드·조항·셀) 보존', async () => {
+  const pdf = await extractText(fx('guide.pdf'), 'guide.pdf');
+  assert.equal(pdf.status, '추출 완료');
+  assert.ok(pdf.units.some((u) => u.loc === '1페이지' && u.text.includes('위험성 결정')), JSON.stringify(pdf.units));
+  const ppt = await extractText(fx('edu.pptx'), 'edu.pptx');
+  assert.ok(ppt.units.some((u) => u.loc === '슬라이드 1' && u.text.includes('컨베이어')));
+  assert.ok(ppt.units.some((u) => /발표자 노트/.test(u.loc)));
+  const docx = await extractText(fx('rule.docx'), 'rule.docx');
+  assert.ok(docx.units.some((u) => u.loc.includes('제1장')));
+  const xlsx = await extractText(fx('ra.xlsx'), 'ra.xlsx');
+  assert.ok(xlsx.units.some((u) => u.loc === '정기평가!A2:C2' && u.text === '파쇄 | 크러셔 끼임 | 방호덮개'));
+  const hwpx = await extractText(fx('rule.hwpx'), 'rule.hwpx');
+  assert.ok(hwpx.units.some((u) => u.loc === '제7조(보호구)'));
+  const hwp = await extractText(fx('sample.hwp'), 'sample.hwp');
+  assert.equal(hwp.status, '추출 완료');
+  assert.ok(hwp.units.some((u) => u.text.includes('안녕하세요')));
+  const txt = await extractText(fx('note.txt'), 'note.txt');
+  assert.ok(txt.units[0].text.includes('제4조'));
+  // 이미지·구형 형식·깨진 파일은 내용을 만들지 않고 상태만 표시
+  assert.equal((await extractText(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0]), 'a.png')).status, 'OCR 필요');
+  assert.equal((await extractText(Buffer.from('xx'), 'a.doc')).status, '변환 필요');
+  const broken = await extractText(Buffer.from('not a zip'), 'b.docx');
+  assert.ok(['수동 확인 필요', '변환 필요'].includes(broken.status), broken.status);
+  assert.equal(broken.units.length, 0);
+  // 관련 부분만 발췌
+  const picked = pickRelevant(xlsx.units, '크러셔 방호덮개', { maxChars: 100 });
+  assert.ok(picked.length >= 1 && picked[0].text.includes('크러셔'));
+});
+
+const crit = (id, data) => ({ id, type: 'criteria', data: { status: '공식 확인 완료', items: [], ...data } });
+
+test('심사기준 비교: 신설·삭제·배점 변경·주제 분류, 총점은 배점 미확인이면 계산 안 함', () => {
+  const A = crit(1, { items: [{ no: '1', item: '사전준비', criteria: '실시규정 작성', points: 10, required: true }, { no: '2', item: '근로자 참여', criteria: '근로자 의견 청취', points: 10 }, { no: '3', item: '폐지항목', points: 5 }] });
+  const B = crit(2, { items: [{ no: '1', item: '사전준비', criteria: '실시규정 작성', points: 15, required: true }, { no: '2', item: '근로자 참여', criteria: '근로자대표 참여 및 의견 청취', points: 10 }, { no: '4', item: '결과 공유', criteria: 'TBM 공유', points: null }], transition: '종전 신청분은 종전 기준' });
+  const d = compareCriteria(A, B);
+  assert.equal(d.added.length, 1); assert.equal(d.removed.length, 1); assert.equal(d.pointsChanged.length, 1);
+  assert.equal(d.totalBefore, 25); assert.equal(d.totalAfter, null);
+  assert.ok(d.topics['근로자 참여기준 변경'].some((x) => x.includes('근로자 참여')));
+  assert.ok(d.topics['결과 공유 관련 변경'].some((x) => x.includes('[신설]')));
+  assert.ok(d.certImpact.some((x) => x.includes('필수 항목 변경')));
+  assert.ok(d.textChanges.some((t) => t.field === '예외 및 경과조치'));
+});
+
+test('심사일 적용 기준: 근거가 부족하면 공식 확인 필요', () => {
+  const v1 = crit(1, { name: '기준', version: 'v1', effectiveAt: '2025-01-01' });
+  const v2 = crit(2, { name: '기준', version: 'v2', effectiveAt: '2026-07-01' });
+  assert.equal(applicableCriteria([v1, v2], {}).state, '공식 확인 필요');
+  let r = applicableCriteria([v1, v2], { auditAt: '2026-03-01' });
+  assert.equal(r.criteria.id, 1); assert.equal(r.state, '판단 근거 있음');
+  r = applicableCriteria([v1, v2], { appliedAt: '2026-05-01', auditAt: '2026-08-01' });
+  assert.equal(r.criteria.id, 1); assert.equal(r.state, '공식 확인 필요'); // 신청~심사 사이에 새 기준 시행
+  r = applicableCriteria([v1, { ...v2, data: { ...v2.data, status: '공식 확인 필요' } }], { auditAt: '2026-09-01' });
+  assert.equal(r.state, '공식 확인 필요');
+  assert.equal(applicableCriteria([], { auditAt: '2026-09-01' }).criteria, null);
+});
+
+test('모의심사 집계: 공식 배점만 사용, 배점 미확인은 점수 제외, 내부 참고용 표시', () => {
+  const c = crit(1, { items: [{ id: 'a', no: '1', area: '사전준비', item: '규정', points: 10, required: true }, { id: 'b', no: '2', area: '실시', item: '참여', points: 20 }, { id: 'c', no: '3', area: '실시', item: '공유', points: null }] });
+  const items = mockItemsFrom(c);
+  assert.equal(items.length, 3); assert.equal(items[2].points, null);
+  items[0].selfScore = 8; items[0].met = '일부 충족';
+  items[1].selfScore = 20; items[1].met = '충족';
+  const s = mockSummary(items, { auditAt: '2027-01-10', today: '2027-01-01' });
+  assert.equal(s.total, 30); assert.equal(s.got, 28); assert.equal(s.rate, 93.3);
+  assert.equal(s.unknownPoints.length, 1); assert.equal(s.daysToAudit, 9);
+  assert.equal(s.deductions[0].lost, 2);
+  assert.match(s.label, /내부 참고용/);
+  assert.equal(mockSummary([]).total, null);
+});
+
+test('인정 알림 D-day·유효기간 후보(설정 없으면 계산 안 함)', () => {
+  const c = { data: { validUntil: '2027-01-31', auditAt: '2027-01-08', alertDays: [] } };
+  assert.deepEqual(certAlertHits(c, '2027-01-01').map((h) => h.left), [30, 7]);
+  assert.deepEqual(certAlertHits({ data: { ...c.data, alertDays: ['7'] } }, '2027-01-01').map((h) => h.key), ['auditAt']);
+  assert.equal(suggestValidUntil('2024-03-15', {}), '');
+  assert.equal(suggestValidUntil('2024-03-15', { validYears: '3' }), '2027-03-15');
+  assert.equal(suggestValidUntil('2024-03-15', { validYears: '3', minusOneDay: true }), '2027-03-14');
+});
+
+test('심사표 Excel 해석·준비서류 날짜 규칙', () => {
+  const units = [{ loc: 'S!A1:E1', text: '항목번호 | 평가항목 | 평가기준 | 배점 | 확인 증빙' }, { loc: 'S!A2:E2', text: '1 | 사전준비 | 규정 작성 | 10점 | 실시규정' }, { loc: 'S!A3:E3', text: '2 | 공유 | TBM 공유 |  | 회의록' }];
+  const it = itemsFromSheetUnits(units);
+  assert.equal(it.length, 2); assert.equal(it[0].points, 10); assert.equal(it[1].points, null);
+  assert.match(it[0].note, /S!A2:E2/);
+  assert.ok(dateChecks({ data: { writtenAt: '2026-01-10', conductedAt: '2026-01-20' } }).some((x) => x.includes('앞섭니다')));
+  assert.match(dateChecks({ data: {} })[0], /입력되지 않았습니다/);
+});

@@ -190,7 +190,7 @@ export function RaPage() {
   return (
     <div>
       <PageHead crumb="03. 위험성평가" title={section || '위험성평가 업무 지원'} desc="위험성평가 관련 정보·지침·참고자료·후속조치·심사 대비 업무를 통합 관리합니다.">
-        <Link className="btn" to="/certs">인정·재인정심사 관리</Link>
+        <Link className="btn" to="/certs/hub">인정·재인정심사 관리</Link>
         <Link className="btn" to={`/checklists?ctype=${encodeURIComponent('우수사업장 재인정심사 대비')}`}>재인정 대비 체크리스트</Link>
       </PageHead>
       {!section && (
@@ -199,7 +199,7 @@ export function RaPage() {
             const items = ra.filter((r) => r.data.section === s);
             return <button key={s} className="kpi" onClick={() => navigate(`/ra?section=${encodeURIComponent(s)}`)}><div className="k">{s}</div><div className="v">{items.length}<small>건</small></div><div className="s">{items.filter((r) => r.data.reviewFlag).length ? `검토 필요 ${items.filter((r) => r.data.reviewFlag).length}건` : '세부 항목: ' + OPT.raTopics[s].slice(0, 3).join(', ') + '…'}</div></button>;
           })}
-          <button className="kpi" onClick={() => navigate('/certs')}><div className="k">인정·재인정심사</div><div className="v">{store.list('cert').length}<small>건</small></div><div className="s">사업장별 심사 대비 현황</div></button>
+          <button className="kpi" onClick={() => navigate('/certs/hub')}><div className="k">인정·재인정심사</div><div className="v">{store.list('cert').length}<small>건</small></div><div className="s">사업장별 심사 대비 현황</div></button>
         </div>
       )}
       {section && (
@@ -207,17 +207,6 @@ export function RaPage() {
       )}
       <RecordList type="ra" newDefaults={section ? { section, topic: query.topic || '' } : undefined} columns={['title', 'section', 'topic', 'year', 'dueAt']} hideFilters={section ? ['section'] : []}
         cardExtra={(r) => r.data.reviewFlag && <Badge cls="orange">검토 필요</Badge>} />
-    </div>
-  );
-}
-
-export function CertsPage() {
-  const store = useStore();
-  return (
-    <div>
-      <PageHead crumb="03. 위험성평가" title="우수사업장 인정·재인정심사 관리" desc="사업장별 인정·재인정 일정과 준비 현황을 관리합니다. 심사 준비율은 연결된 체크리스트의 실제 완료 여부로 산출하며 공식 심사점수와 구분됩니다." />
-      <RecordList type="cert" columns={['title', 'site', 'kind', 'status', 'auditAt', 'validUntil']} defaultSort="auditAt"
-        cardExtra={(r) => { const c = store.get(r.data.checklistId); const rate = c ? checklistRate(c.data.items) : null; return <div><div className="small muted">내부 준비율</div><Progress value={rate ?? 0} /></div>; }} />
     </div>
   );
 }

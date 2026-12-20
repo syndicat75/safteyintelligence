@@ -13,6 +13,7 @@ import ChecklistRunner from './ChecklistRunner.jsx';
 import { Markdown } from './Markdown.jsx';
 import { SubtaskEditor } from './RecordForm.jsx';
 import { methodType, AutomationBadge } from './sourceMeta.jsx';
+import { CertPanel, CriteriaPanel, MockPanel, CertDocPanel } from '../pages/Cert.jsx';
 
 const AI_TASKS_BY_TYPE = {
   info: ['summarize', 'legal', 'applicability', 'tasks', 'ra', 'edu', 'creative', 'similar'],
@@ -198,22 +199,6 @@ function InboxReflect({ rec }) {
   );
 }
 
-function CertPanel({ rec }) {
-  const store = useStore();
-  const chk = rec.data.checklistId ? store.get(rec.data.checklistId) : null;
-  const rate = chk ? checklistRate(chk.data.items) : null;
-  const today = kstToday();
-  return (
-    <div className="grid g3 mb-16">
-      <div className="card card-b"><div className="small muted">내부 준비율 (체크리스트 완료 기준)</div><div style={{ fontSize: 26, fontWeight: 800 }}>{rate === null ? '-' : `${rate}%`}</div>{chk ? <Link to={`/checklists/${chk.id}`}>{chk.data.title} 점검하기 →</Link> : <span className="small muted">대비 체크리스트를 연결하세요(수정 화면).</span>}<div className="help">공식 심사점수와 무관한 내부 준비 지표입니다.</div></div>
-      <div className="card card-b"><div className="small muted">공식 심사점수 (기관 통보)</div><div style={{ fontSize: 26, fontWeight: 800 }}>{rec.data.officialScore || '미통보'}</div><div className="help">심사기관의 공식 통보 결과만 입력합니다.</div></div>
-      <div className="card card-b"><div className="small muted">주요 일정</div>
-        <div>심사 예정일: <b>{fmtDate(rec.data.auditAt) || '-'}</b> {rec.data.auditAt && rec.data.auditAt >= today && <Badge cls="orange">{dday(rec.data.auditAt)}</Badge>}</div>
-        <div>유효기간 만료: <b>{fmtDate(rec.data.validUntil) || '-'}</b> {rec.data.validUntil && <Badge cls={rec.data.validUntil < today ? 'red' : 'orange'}>{dday(rec.data.validUntil)}</Badge>}</div></div>
-    </div>
-  );
-}
-
 function LawVersions({ rec }) {
   const store = useStore();
   const lawId = rec.type === 'law' ? rec.id : rec.data.lawId;
@@ -370,6 +355,9 @@ export default function RecordDetail({ id }) {
       {rec.type === 'law_change' && <LawChangeAiBar rec={rec} />}
       <SuggestionsPanel rec={rec} />
       {rec.type === 'cert' && <CertPanel rec={rec} />}
+      {rec.type === 'criteria' && <CriteriaPanel key={rec.updatedAt} rec={rec} />}
+      {rec.type === 'mock' && <MockPanel rec={rec} />}
+      {rec.type === 'certdoc' && <CertDocPanel rec={rec} />}
       {rec.type === 'source' && <SourcePanel rec={rec} />}
       {['process', 'equipment', 'hazard', 'chemical'].includes(rec.type) && <MasterRelations rec={rec} />}
       {rec.type === 'task' && (

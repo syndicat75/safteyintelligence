@@ -2,6 +2,7 @@
 import crypto from 'node:crypto';
 import { now, getSettings, allRecords, cachedUsers, bumpState } from './store.js';
 import { fdb } from './firebase.js';
+import { certAlertHits, CERT_CLOSED } from '../shared/cert.js';
 import { kstToday, daysBetween, titleOf, isOverdue, ENTITIES, FLOW_CLOSED } from '../shared/schema.js';
 
 // ───────── 알림 (users/{uid}/notifications) ─────────
@@ -124,13 +125,9 @@ export async function runNotifier({ force = false } = {}) {
     if (r.type === 'task' && isOverdue(r, today)) {
       n += notifyAll('overdue', `${demoTag}기한 초과 업무`, `${title} (완료 예정일 ${d.dueAt})`, linkOf(r), `overdue:${r.id}:${d.dueAt}`);
     }
-    if (r.type === 'cert') {
-      for (const [k, lbl] of [['auditAt', '심사 예정일'], ['validUntil', '인정 유효기간 만료']]) {
-        if (d[k] && d[k] >= today) {
-          const t = thresholdHit(daysBetween(today, d[k]), th);
-          if (t !== null) n += notifyAll('cert', `${demoTag}${lbl} 임박 (D-${daysBetween(today, d[k])})`, title, linkOf(r), `cert:${r.id}:${k}:${d[k]}:${t}`);
-        }
-      }
+    if (r.type === 'cert' && !r.demo && !CERT_CLOSED.includes(d.status)) {
+      // 사업장별 알림 기준(D-180~D-1 중 선택, 비워 두면 전체)
+      for (const h of certAlertHits(r, today)) n += notifyAll('cert', `${h.label} D-${h.left}`, title, linkOf(r), `cert:${r.id}:${h.key}:${h.date}:${h.left}`);
     }
     if (r.type === 'content' && d.dueAt && d.dueAt >= today && !['제작 완료', '배포 완료', '보류'].includes(d.status)) {
       const t = thresholdHit(daysBetween(today, d.dueAt), th);
