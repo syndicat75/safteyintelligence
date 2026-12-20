@@ -98,7 +98,7 @@ const KW = {
   checkpoint: /점검|확인|측정|검사/,
   procedure: /순서|절차|단계|전에|후에|먼저/,
 };
-function sourceLines(recs) {
+export function sourceLines(recs) {
   const L = { purpose: [], law: [], lawChange: [], incident: [], cause: [], hazard: [], rules: [], company: [], ra: [], checklist: [], refs: [], all: [] };
   const add = (k, text, id) => { const t = clip(text, 220); if (t && !L[k].some((x) => x.text === t)) L[k].push({ text: t, id }); if (t && k !== 'refs') L.all.push({ text: t, id }); };
   for (const r of recs) {
@@ -179,8 +179,8 @@ export function buildRuleSlides(meta, recs, blocks) {
 
 // ───────── AI(선택): 발췌문만 전송, 근거 없는 조문 번호 제거 ─────────
 const AI_BLOCKS = ['purpose', 'law', 'lawChange', 'incident', 'cause', 'hazard', 'rules', 'procedure', 'ppe', 'checkpoint', 'emergency', 'company', 'ra', 'quiz', 'summary'];
-const artNums = (t) => [...String(t || '').matchAll(/제\s*(\d+)\s*조(?:\s*의\s*(\d+))?/g)].map((m) => (m[2] ? `${m[1]}-${m[2]}` : m[1]));
-function excerptOf(recs) {
+export const artNums = (t) => [...String(t || '').matchAll(/제\s*(\d+)\s*조(?:\s*의\s*(\d+))?/g)].map((m) => (m[2] ? `${m[1]}-${m[2]}` : m[1]));
+export function excerptOf(recs) {
   const L = sourceLines(recs);
   return Object.entries(L).filter(([k]) => k !== 'all').map(([k, arr]) => (arr.length ? `[${k}]\n${arr.map((x) => `- ${x.text}`).join('\n')}` : '')).filter(Boolean).join('\n\n');
 }

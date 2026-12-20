@@ -17,6 +17,8 @@ import { CertPanel, CriteriaPanel, MockPanel, CertDocPanel } from '../pages/Cert
 import { RegdocPanel, DocImpactPanel, DocDraftPanel, LawDocLink } from '../pages/DocImpact.jsx';
 import { GxSendPanel } from '../pages/Guardians.jsx';
 import { PptPanel } from '../pages/Ppt.jsx';
+import { CreativePanel } from '../pages/Creative.jsx';
+import { KIND_OF_CONTENT_TYPE } from '@shared/creative.js';
 
 const AI_TASKS_BY_TYPE = {
   info: ['summarize', 'legal', 'applicability', 'tasks', 'ra', 'edu', 'creative', 'similar'],
@@ -366,6 +368,8 @@ export default function RecordDetail({ id }) {
       {rec.type === 'docdraft' && <DocDraftPanel rec={rec} />}
       {rec.type === 'law_change' && <LawDocLink rec={rec} />}
       {rec.type === 'ppt' && <PptPanel key={rec.id} rec={rec} />}
+      {rec.type === 'creative' && <CreativePanel key={rec.id} rec={rec} />}
+      {rec.type === 'content' && KIND_OF_CONTENT_TYPE[rec.data.contentType] && store.canEdit && <div className="card card-b mb-16 row between"><span className="small">이 과제와 연결 자료로 {KIND_OF_CONTENT_TYPE[rec.data.contentType]} 초안을 만들 수 있습니다(과제 상태는 자동으로 바뀌지 않음).</span><button className="btn sm" onClick={() => navigate(`/creative/new?contentId=${rec.id}&kind=${encodeURIComponent(KIND_OF_CONTENT_TYPE[rec.data.contentType])}`)}>{KIND_OF_CONTENT_TYPE[rec.data.contentType]} 만들기</button></div>}
       <GxSendPanel rec={rec} />
       {rec.type === 'source' && <SourcePanel rec={rec} />}
       {['process', 'equipment', 'hazard', 'chemical'].includes(rec.type) && <MasterRelations rec={rec} />}

@@ -1,3 +1,4 @@
+import { KIND_OF_CONTENT_TYPE } from '@shared/creative.js';
 import React, { useState } from 'react';
 import { useStore, useRoute, navigate } from '../store.jsx';
 import { api } from '../api.js';
@@ -145,6 +146,7 @@ export function ContentsPage() {
     <div>
       <PageHead crumb="06. 안전보건 콘텐츠 제작" title={t || (query.status === '주제 발굴' ? '콘텐츠 제작 주제' : '전체 콘텐츠 제작 과제')} desc="수집 정보·재해사례·법령 변경사항 상세화면에서 콘텐츠 제작 과제를 바로 등록할 수 있습니다.">
         <Link className="btn" to="/contents/plan">정기교육 연간계획</Link>
+        {KIND_OF_CONTENT_TYPE[t] && <Link className="btn" to={`/creative/new?kind=${encodeURIComponent(KIND_OF_CONTENT_TYPE[t])}`}>{KIND_OF_CONTENT_TYPE[t]} 만들기</Link>}
       </PageHead>
       <RecordList type="content" kanbanField="status" newDefaults={t ? { contentType: t } : query.status ? { status: query.status } : undefined} defaultSort="dueAt" columns={['title', 'contentType', 'status', 'priority', 'dueAt']} />
     </div>

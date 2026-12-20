@@ -443,3 +443,4 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .coltoggle-menu { position: absolute; right: 0; top: 32px; z-index: 30; background: var(--surface); border: 1px solid var(--border); border-radius: 8px; box-shadow: var(--shadow); padding: 8px 10px; display: grid; gap: 4px; min-width: 170px; max-height: 320px; overflow: auto; }
 /* 모바일: 스크롤 래퍼 밖에 있는 표도 화면 밖으로 넘치지 않고 표 안에서 가로 스크롤 */
 @media (max-width: 720px) { table.tbl:not(.table-wrap table) { display: block; overflow-x: auto; max-width: 100%; } }
+@media (max-width: 860px) { .cr-edit, .ppt-edit { grid-template-columns: minmax(0, 1fr) !important; } .cr-edit > div { min-width: 0; } }

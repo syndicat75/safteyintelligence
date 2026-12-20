@@ -88,6 +88,11 @@ function gemMock(req, res, body) {
     ] };
     return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
   }
+  if (sys.includes('홍보물(')) { // 홍보물 문장 초안: 근거에 없는 조문 문장은 서버가 제외
+    gemCalls.push('creative'); gemBodies.push(body);
+    const out = { headline: '청소 전 반드시 정지', sub: '산업안전보건법 제77조 위반', bullets: ['청소·정비 전 운전 정지', '제88조에 따라 처벌', '잠금장치 부착'] };
+    return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
+  }
   if (sys.includes('교육 자료 초안을 만드는')) { // 교육 PPT: 근거에 없는 조문 번호 문장은 서버가 제외해야 함
     gemCalls.push('ppt'); gemBodies.push(body);
     const text = j.contents?.[0]?.parts?.[0]?.text || '';
@@ -1839,4 +1844,134 @@ test('3-E 교육 PPT: 근거 없는 내용 작성 필요 표시·슬라이드 �
     assert.ok(!sm.ai && sm.bullets.every((x) => !x.includes('제99조'))); // 전부 제외되면 규칙 결과 유지
     assert.ok(r.body.ai.dropped >= 2); assert.equal(r.body.record.data.aiUsed, true);
   } finally { p7.kill(); }
+});
+
+test('3-F 홍보물: 포스터(12종·8디자인·7크기·QR·실해상도 A3 3508×4961)·카드뉴스·웹툰(실명·연락처 차단, 면책 고정)·TBM(서명 빈칸·2쪽 검사)·홈페이지(HTML 안전·묶음)·그림 출처·외부 그림 생성 꺼짐·자료실·권한·AI 조문 검증', { timeout: 240000 }, async () => {
+  const { unzipSync } = await import('fflate');
+  const { createRequire } = await import('node:module');
+  const inc = (await call('POST', '/api/records', { type: 'incident', force: true, data: { title: '[시험] 홍보물용 컨베이어 끼임', accidentType: '끼임', occurredAt: '2026-12-02', overview: '컨베이어 하부 청소 중 끼임', directCause: '운전 중 청소', prevention: '청소·정비 전 운전 정지\n잠금장치 및 표지 부착', industries: ['레미콘'] } })).body.record;
+  const cfg = (await call('GET', '/api/creative/config')).body;
+  assert.equal(cfg.kinds.length, 5); assert.equal(cfg.posterTypes.length, 12); assert.equal(cfg.designs.length, 8); assert.equal(cfg.sizes.length, 7); assert.equal(cfg.webtoonSteps.length, 10);
+  assert.deepEqual(cfg.sizes.find((x) => x.key === 'A3').px, [3508, 4961]);
+  assert.equal(cfg.imageGen.available, false); assert.equal(cfg.imageGen.enabled, false);
+  const st = await (await fetch(`${BASE}/api/creative/selftest`)).json(); assert.equal(st.png, true); assert.equal(st.jpg, true); assert.equal(st.pdf, true);
+  const bin = async (u, t = token) => { const res = await fetch(BASE + u, { headers: { Authorization: `Bearer ${t}` } }); return { status: res.status, buf: Buffer.from(await res.arrayBuffer()), check: res.headers.get('x-render-check') }; };
+  const n0 = gemCalls.length;
+  // 포스터: 규칙 초안(근거 문장 그대로)
+  let r = await call('POST', '/api/creatives', { kind: '포스터', title: '컨베이어 청소 전 정지', posterType: '보호구 착용', design: '경고(노랑·검정)', size: 'A3', sourceIds: [inc.id] });
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(gemCalls.length, n0);
+  const P = r.body.record; let spec = r.body.spec;
+  assert.equal(P.data.status, '초안(검토 전)'); assert.equal(spec.picto, 'helmet');
+  assert.deepEqual(spec.bullets, ['청소·정비 전 운전 정지', '잠금장치 및 표지 부착']);
+  assert.ok(!JSON.stringify(spec).match(/제\d+조/));
+  // QR: http(s)만 허용
+  r = await call('PUT', `/api/creatives/${P.id}/spec`, { spec: { ...spec, qr: { url: 'javascript:alert(1)' } } }); assert.equal(r.body.spec.qr.url, '');
+  r = await call('PUT', `/api/creatives/${P.id}/spec`, { spec: { ...spec, qr: { url: 'https://example.com/safety' } } }); assert.equal(r.body.spec.qr.url, 'https://example.com/safety');
+  // 실해상도: A3 300dpi
+  let o = await bin(`/api/creatives/${P.id}/out?format=png`);
+  assert.equal(o.status, 200); assert.equal(o.buf.readUInt32BE(16), 3508); assert.equal(o.buf.readUInt32BE(20), 4961);
+  const chk = JSON.parse(decodeURIComponent(o.check)); assert.equal(chk.dpi, 300); assert.equal(chk.allMatch, true);
+  o = await bin(`/api/creatives/${P.id}/out?format=jpg`); assert.equal(o.buf[0], 0xff); assert.equal(o.buf[1], 0xd8);
+  const { PDFDocument } = createRequire(import.meta.url)('pdf-lib');
+  const pdfInfo = async (buf) => { const d = await PDFDocument.load(buf); return { pages: d.getPageCount(), size: Object.values(d.getPage(0).getSize()).map((v) => Math.round(v)) }; };
+  o = await bin(`/api/creatives/${P.id}/out?format=pdf`); assert.equal(o.buf.slice(0, 4).toString(), '%PDF');
+  assert.deepEqual((await pdfInfo(o.buf)).size, [842, 1191]); // A3 = 297×420mm
+  assert.equal((await bin(`/api/creatives/${P.id}/out?format=docx`)).status, 400);
+  // 그림: 저해상도 PNG 첨부 → 출처·이용 조건·해상도 경고
+  const { Resvg } = createRequire(import.meta.url)('@resvg/resvg-js');
+  const tiny = new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="150"><rect width="200" height="150" fill="#1F5FD1"/></svg>').render().asPng();
+  const pf = (await call('POST', '/api/files/prepare', { recordId: P.id, files: [{ name: '현장.png', size: tiny.length }] })).body.files[0];
+  assert.equal((await storageUpload(pf.path, tiny, token)).status, 200);
+  await call('POST', '/api/files/commit', { recordId: P.id, files: [{ id: pf.id, path: pf.path, name: '현장.png' }] });
+  assert.ok((await call('GET', '/api/creative/images')).body.items.some((x) => x.id === pf.id));
+  r = await call('PUT', `/api/creatives/${P.id}/spec`, { spec: { ...r.body.spec, image: { fileId: pf.id, caption: '현장' } } });
+  const kinds = r.body.issues.map((x) => x.kind);
+  assert.ok(kinds.includes('그림 출처') && kinds.includes('그림 이용 조건') && kinds.includes('그림 해상도 낮음'), JSON.stringify(kinds));
+  o = await bin(`/api/creatives/${P.id}/out?format=png`); assert.equal(o.status, 200); assert.equal(o.buf.readUInt32BE(16), 3508);
+  // 7가지 크기 모두 실제 픽셀 일치(작은 화면용 2종은 PNG로 확인)
+  for (const size of ['SNS 정사각', '모니터 가로']) {
+    await call('PUT', `/api/creatives/${P.id}/spec`, { spec: { ...r.body.spec, size } });
+    o = await bin(`/api/creatives/${P.id}/out?format=png`); const want = cfg.sizes.find((x) => x.key === size).px;
+    assert.deepEqual([o.buf.readUInt32BE(16), o.buf.readUInt32BE(20)], want);
+  }
+  // 외부 그림 생성: 꺼짐·미연동 → 생성 안 함(가짜 결과 없음)
+  r = await call('POST', `/api/creatives/${P.id}/image-generate`, { count: 2 });
+  assert.equal(r.status, 409); assert.equal(r.body.generated, 0); assert.equal(r.body.state.available, false); assert.match(r.body.prompt, /실제 사진처럼 보이지 않게/);
+  assert.equal((await call('PUT', '/api/creative/image-settings', { enabled: true, costPerImage: -1 })).status, 400);
+  r = await call('PUT', '/api/creative/image-settings', { enabled: true, costPerImage: 50, provider: '시험' }); assert.equal(r.body.available, false); assert.equal(r.body.costPerImage, 50);
+  r = await call('POST', `/api/creatives/${P.id}/image-generate`, { count: 2 }); assert.equal(r.status, 409); assert.equal(r.body.estimate.total, 100); assert.equal(r.body.generated, 0);
+  await call('PUT', '/api/creative/image-settings', { enabled: false, costPerImage: null });
+  await call('PUT', '/api/settings', { imageGen: { enabled: true } }); // 일반 설정 API로는 못 바꿈
+  assert.equal((await call('GET', '/api/creative/config')).body.imageGen.enabled, false);
+  // 자료실 등록: 초안 확인 → 확인 필요 항목 확인 → PDF·PNG 2개
+  r = await call('POST', `/api/creatives/${P.id}/library`, {}); assert.equal(r.status, 409); assert.match(r.body.error, /검토 전 초안/);
+  r = await call('POST', `/api/creatives/${P.id}/library`, { confirmDraft: true }); assert.equal(r.status, 409); assert.match(r.body.error, /확인이 필요한 항목/);
+  r = await call('POST', `/api/creatives/${P.id}/library`, { confirmDraft: true, confirmIssues: true }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(r.body.files, ['pdf', 'png']); assert.equal(r.body.record.data.status, '자료실 등록');
+  assert.equal((await call('GET', '/api/bootstrap')).body.files.filter((f) => f.record_id === r.body.doc.id).length, 2);
+
+  // 카드뉴스: 카드별 PNG·ZIP·PDF
+  r = await call('POST', '/api/creatives', { kind: '카드뉴스', title: '끼임 예방 카드뉴스', sourceIds: [inc.id] });
+  const C = r.body.record; const nCards = r.body.spec.cards.length; assert.ok(nCards >= 4);
+  assert.deepEqual(r.body.spec.cards[1].body, ['2026-12-02 [끼임] [시험] 홍보물용 컨베이어 끼임', '컨베이어 하부 청소 중 끼임']);
+  o = await bin(`/api/creatives/${C.id}/out?format=zip`); const z = unzipSync(new Uint8Array(o.buf)); assert.equal(Object.keys(z).length, nCards);
+  o = await bin(`/api/creatives/${C.id}/out?format=png&page=2`); assert.equal(o.buf.readUInt32BE(16), 1080);
+  o = await bin(`/api/creatives/${C.id}/out?format=pdf`); assert.equal((await pdfInfo(o.buf)).pages, nCards);
+
+  // 웹툰: 실명·연락처 차단, 면책 문구 고정
+  r = await call('POST', '/api/creatives', { kind: '웹툰', title: '컨베이어 웹툰', sourceIds: [inc.id] });
+  const Wt = r.body.record; spec = r.body.spec;
+  assert.deepEqual(spec.characters.map((c) => c.name), ['작업자 A', '관리감독자 B']); assert.equal(spec.cuts.length, 5);
+  r = await call('PUT', `/api/creatives/${Wt.id}/spec`, { spec: { ...spec, disclaimer: '면책 없음', characters: [{ name: '홍길동', role: 'x' }] } });
+  assert.match(r.body.spec.disclaimer, /가상의 장면/); assert.ok(r.body.issues.some((x) => x.kind === '개인정보 의심'));
+  assert.equal((await call('POST', `/api/creatives/${Wt.id}/library`, { confirmDraft: true, confirmIssues: true })).status, 422);
+  r = await call('PUT', `/api/creatives/${Wt.id}/spec`, { spec: { ...spec, cuts: [{ scene: '전화', lines: [{ who: '작업자 A', text: '010-1234-5678로 연락' }] }] } });
+  assert.ok(r.body.issues.some((x) => x.kind === '개인정보 의심'));
+  r = await call('PUT', `/api/creatives/${Wt.id}/spec`, { spec });
+  assert.ok(!r.body.issues.some((x) => x.kind === '개인정보 의심'));
+  o = await bin(`/api/creatives/${Wt.id}/out?format=png`); assert.equal(o.buf.readUInt32BE(16), 1080);
+
+  // TBM: A4 1쪽·서명 빈칸, 항목이 많으면 2쪽 초과 경고, DOCX
+  r = await call('POST', '/api/creatives', { kind: 'TBM 자료', title: '컨베이어 작업 TBM', sourceIds: [inc.id] });
+  const T = r.body.record; spec = r.body.spec;
+  assert.ok(spec.rules.includes('청소·정비 전 운전 정지')); assert.equal(spec.dateText, '');
+  o = await bin(`/api/creatives/${T.id}/out?format=pdf`);
+  assert.deepEqual(await pdfInfo(o.buf), { pages: 1, size: [595, 842] });
+  o = await bin(`/api/creatives/${T.id}/out?format=docx`); assert.equal(o.buf.slice(0, 2).toString(), 'PK');
+  const docXml = Buffer.from(unzipSync(new Uint8Array(o.buf))['word/document.xml']).toString('utf8');
+  assert.ok(docXml.includes('서명') && !docXml.includes('관리자')); // 사람 이름 자동 입력 없음
+  const long = Array.from({ length: 10 }, (_, i) => `긴 안전수칙 ${i} — 청소·정비 전 반드시 운전을 정지하고 잠금장치를 체결한 뒤 표지를 부착한다`);
+  r = await call('PUT', `/api/creatives/${T.id}/spec`, { spec: { ...spec, rules: long, hazards: long.slice(0, 8), checks: long, attendeeRows: 30 } });
+  assert.ok(r.body.issues.some((x) => x.kind === '2쪽 초과'), JSON.stringify(r.body.issues));
+
+  // 홈페이지: HTML 안전(스크립트·javascript: 링크 없음), 묶음 파일
+  r = await call('POST', '/api/creatives', { kind: '홈페이지 게시글', title: '<script>alert(1)</script> 끼임 예방', sourceIds: [inc.id] });
+  const Hm = r.body.record; spec = r.body.spec;
+  await call('PUT', `/api/creatives/${Hm.id}/spec`, { spec: { ...spec, links: [{ label: '나쁜 링크', url: 'javascript:alert(1)' }, { label: 'KOSHA', url: 'https://www.kosha.or.kr' }] } });
+  o = await bin(`/api/creatives/${Hm.id}/out?format=html`); const html = o.buf.toString('utf8');
+  assert.ok(!html.includes('<script') && html.includes('&lt;script&gt;') && !html.includes('javascript:') && html.includes('https://www.kosha.or.kr'));
+  o = await bin(`/api/creatives/${Hm.id}/out?format=zip`); const hz = unzipSync(new Uint8Array(o.buf));
+  assert.ok(hz['index.html'] && hz['본문.txt'] && hz['안내.txt']); assert.match(Buffer.from(hz['안내.txt']).toString('utf8'), /자동으로 게시하지 않으며/);
+  assert.equal((await bin(`/api/creatives/${Hm.id}/out?format=png`)).status, 400);
+  // 근거 자료 불변
+  assert.equal((await call('GET', '/api/bootstrap')).body.records.find((x) => x.id === inc.id).data.title, inc.data.title);
+  // 사업장 담당자 차단
+  const sTok = await signIn('cert-site@example.com', 'site12345');
+  assert.equal((await call('GET', '/api/creative/config', null, { as: sTok })).status, 403);
+  assert.equal((await bin(`/api/creatives/${P.id}/out?format=png`, sTok)).status, 403);
+  // AI 미연동 서버: 거부
+  assert.notEqual((await call('POST', '/api/creatives', { kind: '포스터', title: 'x', sourceIds: [inc.id], ai: true })).status, 200);
+
+  // AI 문장 초안(모의 Gemini): 근거 없는 조문 문장 제외
+  const P8 = PORT + 95; const B8 = `http://127.0.0.1:${P8}`;
+  const p8 = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(P8), GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` }, stdio: ['ignore', 'ignore', 'inherit'] });
+  try {
+    for (let i = 0; i < 300; i++) { try { await fetch(`${B8}/api/config`); break; } catch { await new Promise((res) => setTimeout(res, 100)); } }
+    const c8 = async (method, url, b) => { const res = await fetch(B8 + url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: b ? JSON.stringify(b) : undefined }); return { status: res.status, body: await res.json().catch(() => ({})) }; };
+    assert.equal((await c8('POST', '/api/creatives', { kind: '포스터', title: 'AI', ai: true })).status, 400); // 근거 없으면 AI 불가
+    r = await c8('POST', '/api/creatives', { kind: '포스터', title: '[시험] AI 포스터', sourceIds: [inc.id], ai: true });
+    assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(gemCalls.filter((g) => g === 'creative').length, 1);
+    assert.equal(r.body.spec.headline, '청소 전 반드시 정지'); assert.deepEqual(r.body.spec.bullets, ['청소·정비 전 운전 정지', '잠금장치 부착']);
+    assert.ok(!r.body.spec.sub.includes('제77조')); assert.ok(r.body.ai.dropped >= 2); assert.equal(r.body.record.data.aiUsed, true);
+  } finally { p8.kill(); }
 });

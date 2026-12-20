@@ -16,6 +16,7 @@ import CalendarPage from './pages/Calendar.jsx';
 import ReportsPage from './pages/Reports.jsx';
 import * as GX from './pages/Guardians.jsx';
 import * as PP from './pages/Ppt.jsx';
+import * as CR from './pages/Creative.jsx';
 import SearchPage from './pages/Search.jsx';
 import SettingsPage from './pages/Settings.jsx';
 import NotificationsPage, { kindOf, openNotification } from './pages/Notifications.jsx';
@@ -53,6 +54,7 @@ const LIST_ROUTES = {
   '/search': SearchPage, '/notifications': NotificationsPage, '/ra': L.RaPage, '/certs': CE.CertsPage, '/certs/hub': CE.CertHubPage, '/certs/improve': CE.CertImprovePage, '/certs/schedule': CE.CertSchedulePage, '/certs/history': CE.CertHistoryPage,
   '/criteria': CE.CriteriaPage, '/criteria/changes': CE.CriteriaChangesPage, '/mocks': CE.MocksPage, '/certdocs': CE.CertDocsPage,
   '/docs/hub': DI.DocHubPage, '/docs/run': DI.DocRunPage, '/docimpacts': DI.DocImpactsPage, '/docdrafts': DI.DocDraftsPage, '/docs/stricter': DI.StricterPage, '/docs/extract': DI.ExtractPage, '/ai': L.AiListPage,
+  '/creative/new': CR.CreativeNewPage, '/creatives': CR.CreativeListPage, '/creative/images': CR.CreativeImagesPage,
   '/ppt/new': PP.PptWizardPage, '/ppts': PP.PptListPage, '/ppt/topics': PP.PptTopicsPage,
   '/guardians': GX.GxHubPage, '/guardians/settings': GX.GxSettingsPage, '/guardians/sites': GX.GxSitesPage, '/guardians/map': GX.GxMapPage, '/guardians/outbox': GX.GxOutboxPage, '/guardians/inbox': GX.GxInboxPage, '/guardians/files': GX.GxFilesPage, '/guardians/log': GX.GxLogPage,
   '/base': B.BaseHome, '/base/company': B.CompanyPage, '/base/legal': B.LegalPage, '/base/cert': B.CertStatusPage, '/sites': B.SitesPage,
