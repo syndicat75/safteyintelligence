@@ -41,10 +41,14 @@ async function geminiOnce(path, body, timeoutMs) {
   if (!res.ok) { const err = apiError('Gemini', res.status, j.error?.message); err.retryable = [500, 502, 503].includes(res.status) || (res.status === 429 && !/quota|per day/i.test(j.error?.message || '')); err.apiStatus = res.status; throw err; }
   return j;
 }
+import { AsyncLocalStorage } from 'node:async_hooks';
+const autoAttempt = new AsyncLocalStorage();
+export const singleAutoAttempt = fn => autoAttempt.run(true,fn);
+
 async function gemini(path, body, started = Date.now()) {
   const left = () => AI_BUDGET_MS - (Date.now() - started);
   try { return await geminiOnce(path, body, body ? left() : 15000); } catch (e) {
-    if (!e.retryable || left() < 15000) throw e;
+    if ((body && autoAttempt.getStore()) || !e.retryable || left() < 15000) throw e;
     await new Promise((r) => setTimeout(r, 800));
     return geminiOnce(path, body, body ? left() : 15000);
   }
@@ -125,7 +129,7 @@ async function runGemini(system, userText, opts = {}) {
       lastErr = e;
       const quota = e.apiStatus === 429; const busy = e.apiStatus === 503 || e.apiStatus === 500;
       if (quota && /quota|per day/i.test(e.message)) exhausted.set(model, Date.now() + 3 * 3600 * 1000);
-      if (!(quota || busy) || AI_BUDGET_MS - (Date.now() - started) < 30000) break;
+      if (autoAttempt.getStore() || !(quota || busy) || AI_BUDGET_MS - (Date.now() - started) < 30000) break;
       if (!fbAdded && i === order.length - 1) { fbAdded = true; order.push(...(await fallbacks()).filter((m) => !order.includes(m))); }
     }
   }
@@ -212,6 +216,8 @@ export async function recordAiUsage({ ok, kind = 'manual', model = '', quota = f
     const { FieldValue } = await import('firebase-admin/firestore');
     const d = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
     const patch = { [`days.${d}.calls`]: FieldValue.increment(1), [`days.${d}.${kind}`]: FieldValue.increment(1), [`months.${d.slice(0, 7)}.calls`]: FieldValue.increment(1), lastAt: new Date().toISOString(), lastModel: model || null };
+    // 자동 요청은 전송 직전 reserveAuto에서 원자적으로 차감한다.
+    if (kind === 'auto') delete patch[`days.${d}.auto`];
     if (!ok) patch[`days.${d}.fail`] = FieldValue.increment(1);
     if (impact) patch[`days.${d}.impact`] = FieldValue.increment(1); // 당사 영향 분석 호출(자동·수동 중 일부)
     if (tokens?.in) patch[`days.${d}.tokensIn`] = FieldValue.increment(tokens.in);

@@ -1101,6 +1101,7 @@ export const MENU = [
       { label: '전체 정보', path: '/info' },
       ...OPT.infoTypes.map((t) => ({ label: t === '위험성평가' ? '위험성평가 관련 정보' : t, path: t === '중대재해 및 산업재해 사례' ? '/incidents' : `/info?infoTypes=${encodeURIComponent(t)}` })),
       { label: '자동 정보 수집함', path: '/inbox' },
+      { label: 'AI 자동 분석 관리센터', path: '/ai-center', adminOnly: true },
     ],
   },
   {

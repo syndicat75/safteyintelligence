@@ -155,6 +155,10 @@ vercel.json             배포 설정
 | Vercel 시스템 | `VERCEL_PROJECT_PRODUCTION_URL`(Auth 승인 도메인 자동 등록) |
 
 ## 9. AI 처리 규칙 (`server/ai3.js`)
+
+- 자동 분석은 server/collect/plan.js에서 신규·누적·법령 분류와 순환 순서를 계산한다. routes.js의 dailyJob이 수집과 영향 분석 예산을 나눈다. server/collect/analyze.js의 trackedQueue가 영향 처리와 동일한 잠금을 사용한다.
+- meta/ai_usage의 days[한국 날짜].auto 및 slots를 Gemini 요청 전에 트랜잭션으로 차감한다. recordAiUsage는 자동 요청을 중복 차감하지 않는다. 자동 분석은 생성 요청 한 번만 허용한다. 수동 단건 분석과 별도 AI 기능은 기존 정책을 사용한다.
+- meta/ai_queue.runs에 최근 100회 시작·종료를 기록한다. 원문·계정·오류 전문은 저장하지 않는다. GET /api/ai/center는 관리자 전용이다. 기존 /api/ai/queue/run의 지정 모드와 영향 실행도 관리자만 사용한다. 수집함 일반 실행은 기존 편집자 권한 유지.
 1. 개인정보 가림(`maskPII`·`maskKnown`) → 2. 입력 길이 제한(`maxInputChars`) → 3. 캐시(`ai_cache`) 확인 → 4. 기능별 일일 한도(`limits3`: aiDaily 30, docDaily 20, pptDaily 10, imageDaily 0, warnPercent 80) → 5. 대용량 입력 확인(`confirmLarge`, 409 반환 후 화면에서 확인·재시도) → 6. 호출.
 - `autoAnalyze=false` 면 수집·영향 분석 자동 AI 중단.
 - 결과의 조문 번호·숫자·인용은 근거 원문에 없으면 서버에서 제거. '민감' 보안 등급 문서는 AI 전송 차단.

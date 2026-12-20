@@ -7,8 +7,9 @@ import { OPT, ENTITIES, titleOf } from '../shared/schema.js';
 import { computeImpact, IMPACT_TARGETS } from '../shared/impact.js';
 import { allRecords, getRecord, createRecord, updateRecord, commit, getSettings, now, addHistory } from './store.js';
 import { maskKnown } from './privacy.js';
-import { aiStatus, runGeminiJson, recordAiUsage, recordAiReuse, maskPII } from './ai.js';
-import { allowFor, aiUsage, DEFAULT_AI_LIMIT } from './collect/analyze.js';
+import { aiStatus, singleAutoAttempt, runGeminiJson, recordAiUsage, recordAiReuse, maskPII } from './ai.js';
+import { allowFor, aiUsage, trackedQueue, reserveAuto } from './collect/analyze.js';
+import { limitOf } from './collect/plan.js';
 
 export const DEFAULT_IMPACT_DAILY = 5;
 const MASTER = ['process', 'equipment', 'hazard'];
@@ -138,9 +139,11 @@ export async function runImpact(target, { kind = 'auto', budgetMs = 90000, userI
     return { impact: imp, reused: true };
   }
   if (!rule.needsAi && !force) return { impact: updateRecord(imp.id, { status: '미분석' }, { userId, action: 'impact-status', extra: { skipReason: rule.gaps.length ? rule.gaps.join(', ') : `규칙 기반 관련성 '${rule.relevance}' — AI 분석 대상 아님` } }), reused: false };
+  if (kind === 'auto' && !await reserveAuto(['impact'],limitOf(getSettings()))) return {impact:imp,blocked:true};
   imp = updateRecord(imp.id, { status: '분석 중' }, { userId, action: 'impact-status' });
   try {
-    const r = await analyzeImpactAi(target, rule, { budgetMs });
+    const analyze = () => analyzeImpactAi(target, rule, { budgetMs });
+    const r = await (kind === 'auto' ? singleAutoAttempt(analyze) : analyze());
     await recordAiUsage({ ok: true, kind, impact: true, model: r.model, tokens: r.tokens });
     const wasReviewed = ['검토 완료', '검토 중'].includes(imp.data.reviewStatus) && imp.data.ai;
     imp = updateRecord(imp.id, {
@@ -158,7 +161,11 @@ export async function runImpact(target, { kind = 'auto', budgetMs = 90000, userI
 }
 
 // 정기 작업: 최근 자료 중 관련성 있는 것을 대기열에 넣고(AI 호출 없음), 남은 하루 한도 안에서 분석
-export async function processImpactQueue({ budgetMs = 60000, days = 30 } = {}) {
+export function processImpactQueue(opts = {}) {
+  return trackedQueue('impact', () => impactInner(opts), opts.budgetMs);
+}
+async function impactInner({ budgetMs = 60000, days = 30, max = Infinity } = {}) {
+  const started = Date.now();
   const settings = getSettings();
   const sites = allRecords({ type: 'site' }).filter((s) => !s.demo && s.data.opStatus !== '비활성(폐쇄·매각 등)');
   if (!sites.length) return { stoppedBy: '사업장 기준정보 미등록 — 당사 영향 분석 대상 없음', analyzed: 0, queued: 0 };
@@ -181,12 +188,12 @@ export async function processImpactQueue({ budgetMs = 60000, days = 30 } = {}) {
   if (settings.aiAutoEnabled === false || settings.limits3?.autoAnalyze === false) return { stoppedBy: 'AI 자동 분석 사용 안 함(관리자 설정)', analyzed: 0, queued, stale };
   const usage = await aiUsage();
   if (usage.blockedUntil && usage.blockedUntil > now()) return { stoppedBy: '무료 사용량 초과 대기 중', analyzed: 0, queued, stale };
-  const limit = Number(settings.aiDailyLimit ?? DEFAULT_AI_LIMIT);
+  const limit = limitOf(settings);
   const impLimit = Number(settings.impactDailyLimit ?? DEFAULT_IMPACT_DAILY);
-  const usedImp = Number(usage.today.impact || 0);
-  let remaining = Math.min(Math.max(0, limit - (usage.today.auto || 0)), Math.max(0, impLimit - usedImp));
+  const usedImp = Number(usage.today.slots?.impact ?? usage.today.impact ?? 0);
+  let remaining = Math.min(max, Math.max(0, limit - (usage.today.auto || 0)), Math.max(0, impLimit - usedImp));
   const queue = allRecords({ type: 'impact' }).filter((r) => ['분석 대기', '재분석 필요'].includes(r.data.status)).sort((a, b) => (a.data.status === '분석 대기' ? -1 : 1) - (b.data.status === '분석 대기' ? -1 : 1) || String(b.createdAt).localeCompare(String(a.createdAt)));
-  const started = Date.now();
+  if (budgetMs < 45000) return {stoppedBy:'영향 분석 시간 부족',analyzed:0,queued,stale};
   let analyzed = 0; let reused = 0; let failed = 0; let stoppedBy = null;
   for (const imp of queue) {
     const target = getRecord(imp.data.targetId);
@@ -196,20 +203,14 @@ export async function processImpactQueue({ budgetMs = 60000, days = 30 } = {}) {
     if (remaining <= 0) { stoppedBy = `하루 영향 분석 한도(${impLimit}건) 또는 전체 AI 한도 도달 — 남은 자료는 다음 실행에서 분석`; break; }
     const r = await runImpact(target, { kind: 'auto', budgetMs: callMs });
     await commit();
+    if (r.blocked) { stoppedBy='자동 한도 또는 무료 사용량 대기'; break; }
     if (r.reused) { reused++; continue; }
-    if (r.error) { failed++; if (r.error.quota || r.error.status === 429) { stoppedBy = '무료 사용량 초과 — 다음 실행에서 처리'; break; } continue; }
-    if (r.impact.data.status === '완료') { analyzed++; remaining--; await countImpact(); }
+    if (r.error) { failed++; remaining--; if (r.error.quota || r.error.status === 429) { stoppedBy = '무료 사용량 초과 — 다음 실행에서 처리'; break; } continue; }
+    if (r.impact.data.status === '완료') { analyzed++; remaining--; }
   }
   return { analyzed, reused, failed, queued, stale, stoppedBy };
 }
-async function countImpact() {
-  try {
-    const { fdb } = await import('./firebase.js');
-    const { FieldValue } = await import('firebase-admin/firestore');
-    const d = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
-    await fdb().doc('meta/ai_usage').update({ [`days.${d}.impact`]: FieldValue.increment(1) });
-  } catch (e) { console.error('impact count failed', e.message); }
-}
+// 영향 분석 횟수는 recordAiUsage에서 한 번만 집계한다.
 
 // 담당자 검토: AI 결과와 다른 판단도 저장(재분석해도 유지)
 export function reviewImpact(imp, { reviewStatus, decision, reviewNote, siteDecisions } = {}, userId) {
@@ -259,7 +260,8 @@ export function registerImpactRoutes(app, { wrap, requireEditor }) {
   // 관리자: 영향 분석 대기열 지금 실행(정기 작업과 같은 한도 적용)
   app.post('/api/impact-queue/run', requireEditor, wrap(async (req, res) => {
     if (req.user.role !== 'admin') return res.status(403).json({ error: '관리자만 실행할 수 있습니다.' });
-    res.json(await processImpactQueue({ budgetMs: 100000 }));
+    const max = req.body?.max == null ? Infinity : Math.max(1, Math.min(5,Math.floor(Number(req.body.max)||1)));
+    res.json(await processImpactQueue({ budgetMs: 100000, max }));
   }));
   app.post('/api/impact/:targetId/review', requireEditor, wrap(async (req, res) => {
     const target = getRecord(req.params.targetId);

@@ -26,6 +26,7 @@ import AuthPage from './pages/Auth.jsx';
 import { InstallButton } from './components/InstallApp.jsx';
 import { InboxPage, InboxDetail, BriefingPage } from './pages/Monitor.jsx';
 import { RecsPage } from './pages/Recs.jsx';
+import AiCenter from './pages/AiCenter.jsx';
 import * as B from './pages/Base.jsx';
 import * as CE from './pages/Cert.jsx';
 import * as DI from './pages/DocImpact.jsx';
@@ -51,6 +52,7 @@ function useTheme() {
 
 // ───────── 라우팅 ─────────
 const LIST_ROUTES = {
+  '/ai-center': AiCenter,
   '/': Dashboard, '/info': L.InfoPage, '/incidents': L.IncidentsPage, '/inbox': InboxPage, '/briefing': BriefingPage, '/recs': RecsPage, '/changes': L.ChangesPage, '/changes/compare': ComparePage,
   '/laws': L.LawsPage, '/contents': L.ContentsPage, '/contents/plan': L.EduPlanPage, '/tasks': L.TasksPage, '/calendar': CalendarPage, '/events': L.EventsPage,
   '/checklists': L.ChecklistsPage, '/reports': ReportsPage, '/library': L.LibraryPage, '/sources': L.SourcesPage, '/settings': SettingsPage,
@@ -134,7 +136,7 @@ function Sidebar({ onNavigate }) {
               </a>
               {sec.children && isOpen && (
                 <div className="nav-sub">
-                  {sec.children.map((c) => <a key={c.path + c.label} href={c.path} className={`nav-item ${isActive(c.path, path, search) ? 'active' : ''}`} onClick={go(c.path)}>{c.label}</a>)}
+                  {sec.children.filter(c=>!c.adminOnly || store.isAdmin).map((c) => <a key={c.path + c.label} href={c.path} className={`nav-item ${isActive(c.path, path, search) ? 'active' : ''}`} onClick={go(c.path)}>{c.label}</a>)}
                 </div>
               )}
             </div>

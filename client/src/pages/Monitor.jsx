@@ -68,7 +68,7 @@ function StatusLine({ st }) {
           <div className="small mt-4">수집함 분석 완료 0건 · 대기 {ai.waiting}건 · 미대상 {ai.ineligible}건 · 실패 {ai.failed}건.
             {!ai.enabled ? ' AI 연결을 확인하세요.' : !ai.autoEnabled ? ' 일반 및 자동 모니터링 설정에서 자동 분석 허용 여부를 확인하세요.' :
               (today.auto || 0) >= ai.dailyLimit ? ' 오늘 자동 분석 한도에 도달했습니다.' :
-              ' 법령 변경을 먼저 처리합니다. 미대상 자료는 관련성 및 원문 유무를 확인하세요.'}
+              ' 법령·신규·누적을 번갈아 처리합니다. 미대상 자료는 관련성 및 원문 유무를 확인하세요.'}
           </div>
         )}
         <div className="small muted mt-4">{st.schedule}</div>
@@ -231,6 +231,7 @@ export function InboxPage() {
       <PageHead crumb="02. 산업안전보건 정보 모니터링" title="자동 정보 수집함" desc="공식 RSS·Open API·공개 게시판에서 자동 수집한 자료입니다. 수집 즉시 분류되어 02 메뉴에 '검토 전 초안'으로 반영되고, AI 분석 초안이 함께 연결됩니다. 담당자가 검토 후 정식 등록해야 확정 정보가 됩니다.">
         {store.canEdit && <button className="btn primary" disabled={!!busy} onClick={runAll}>{busy === 'collect' ? <><Spinner /> 수집 중…</> : '지금 전체 수집'}</button>}
         {store.canEdit && st?.ai?.enabled && <button className="btn" disabled={!!busy} onClick={() => runAi(5)} title="대기 중인 자료를 중요도 순으로 최대 5건 분석">{busy === 'ai' ? <><Spinner /> 분석 중…</> : 'AI 분석 실행(5건)'}</button>}
+        {store.isAdmin && <button className="btn" onClick={()=>navigate('/ai-center')}>AI 자동 분석 관리센터</button>}
         {store.canEdit && <button className="btn" onClick={() => setAddUrl(true)}>URL로 추가</button>}
         <Link className="btn" to="/briefing">중요 정보 브리핑</Link>
         <Link className="btn" to="/sources">수집처 관리</Link>
@@ -788,7 +789,7 @@ export function MonitorSettings() {
   if (!st || !kws) return <Spinner />;
   async function save(extra = {}) {
     try {
-      await api.put('/api/settings', { keywords: kws, excludeKeywords: exclude, aiAutoEnabled: aiAuto, aiDailyLimit: Math.max(0, Math.min(100, Number(limit) || 0)), impactDailyLimit: Math.max(0, Math.min(50, Number(impLimit) || 0)), aiAllowedModels: fams, collectorEnabled: col, ...extra });
+      await api.put('/api/settings', { keywords: kws, excludeKeywords: exclude, aiAutoEnabled: aiAuto, aiDailyLimit: Math.max(0, Math.min(15, Number(limit) || 0)), impactDailyLimit: Math.max(0, Math.min(50, Number(impLimit) || 0)), aiAllowedModels: fams, collectorEnabled: col, ...extra });
       await store.reload(); reload(); store.toast('자동 모니터링 설정을 저장했습니다.');
     } catch (e) { store.toast(e.message, 'error'); }
   }
@@ -825,7 +826,7 @@ export function MonitorSettings() {
         <div className="small mb-8">오늘 사용: 자동 {usage?.today?.auto || 0}건 · 수동 {usage?.today?.manual || 0}건 · 실패 {usage?.today?.fail || 0}건 / 이번 달 {usage?.month?.calls || 0}건 · 최근 모델 {usage?.lastModel || '-'}{usage?.quotaHitAt ? ` · 마지막 사용량 초과 ${fmtDateTime(usage.quotaHitAt)}` : ''}</div>
       )}
       <label className="row"><input type="checkbox" checked={aiAuto} onChange={(e) => setAiAuto(e.target.checked)} disabled={!store.isAdmin} /> 수집 후 자동 AI 분석 (중요도 높은 순)</label>
-      <label className="row mt-8">하루 최대 자동 분석 <input className="input sm" type="number" min={0} max={100} style={{ width: 80 }} value={limit} onChange={(e) => setLimit(e.target.value)} disabled={!store.isAdmin} /> 건 <span className="small muted">무료 등급 일일 한도(모델별 약 20회 내외)보다 낮게 유지하세요. 초과분은 대기열에 보관 후 다음 실행에서 우선 처리합니다.</span></label>
+      <label className="row mt-8">하루 최대 자동 분석 <input className="input sm" type="number" min={0} max={15} style={{ width: 80 }} value={limit} onChange={(e) => setLimit(e.target.value)} disabled={!store.isAdmin} /> 건 <span className="small muted">앱 상한 15건이며 공급자 무료 할당량이 더 낮을 수 있습니다. 초과분은 대기열에 보관 후 다음 실행에서 우선 처리합니다.</span></label>
       <label className="row mt-8">그중 당사 영향 분석 최대 <input className="input sm" type="number" min={0} max={50} style={{ width: 80 }} value={impLimit} onChange={(e) => setImpLimit(e.target.value)} disabled={!store.isAdmin} /> 건 <span className="small muted">사업장이 등록되어 있고 규칙 비교로 관련성이 확인된 자료만 분석합니다. 같은 원문·같은 기준정보면 재분석하지 않습니다.</span></label>
       <div className="row mt-8" style={{ gap: 12 }}>
         <span className="small">허용 모델:</span>

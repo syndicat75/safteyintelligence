@@ -1,8 +1,9 @@
 // 자동 정보 모니터링 API: 수집 실행·상태, AI 분석 대기열, 자동 정보 수집함 일괄 처리·후속 업무 생성
 import { fdb } from '../firebase.js';
 import { now, getSettings, allRecords, getRecord, createRecord, updateRecord, link, commit , saveSnapshot } from '../store.js';
+import { plan, limitOf } from './plan.js';
 import { processImpactQueue } from '../impact.js';
-import { kstToday } from '../../shared/schema.js';
+import { kstToday, kstDateOf } from '../../shared/schema.js';
 import { env } from '../env.js';
 import { aiStatus, recordAiUsage } from '../ai.js';
 import { safeFetch, extractMeta } from '../netguard.js';
@@ -54,12 +55,18 @@ export async function dailyJob({ totalMs = 270000 } = {}) {
   const lawStages = refreshLawStages(); // 시행일이 지난 조문 반영(시행 예정 → 일부 시행 → 시행 중)
   await commit();
   const reflected = await ensureReflected({ budgetMs: 25000 }).catch((e) => ({ error: e.message }));
-  const left = totalMs - (Date.now() - started);
-  // 사업장 기준정보가 있으면 당사 영향 분석 시간(약 55초)을 남긴다
-  const impactReserve = allRecords({ type: 'site' }).some((x) => !x.demo) ? 55000 : 0;
-  const ai = left - impactReserve > 70000 ? await processAiQueue({ budgetMs: left - 15000 - impactReserve }).catch((e) => ({ error: e.message })) : { stoppedBy: '시간 부족 — 다음 실행에서 분석' };
-  const left2 = totalMs - (Date.now() - started);
-  const impact = impactReserve && left2 > 45000 ? await processImpactQueue({ budgetMs: left2 - 8000 }).catch((e) => ({ error: e.message })) : { stoppedBy: impactReserve ? '시간 부족 — 다음 실행에서 분석' : '사업장 기준정보 미등록' };
+// 시간이 짧으면 법령·신규·누적을 함께 처리하는 첫 묶음을 먼저 확보한다.
+  const left = () => totalMs - (Date.now()-started);
+  const sites = allRecords({type:'site'}).some(r=>!r.demo && r.data.opStatus !== '비활성(폐쇄·매각 등)');
+  const settings = getSettings();
+  const reserve = sites && left() >= 125000 ? Math.min(3,Math.max(0,Number(settings.impactDailyLimit ?? 5)),Math.floor(limitOf(settings)/4)) : 0;
+  const run = (trigger, slots) => processAiQueue({trigger,reserve:slots,budgetMs:Math.max(0,left()-15000-(slots?55000:0))})
+    .catch(()=>({stoppedBy:'분석 처리 오류'}));
+  const ai = await run('cron',reserve);
+  const impact = sites ? await processImpactQueue({budgetMs:Math.max(0,left()-8000),max:3}).catch(()=>({stoppedBy:'영향 분석 오류'}))
+    : {stoppedBy:'사업장 기준정보 미등록'};
+  if (reserve && !ai.busy && !ai.failed && ai.stoppedBy?.includes('배정분') && !impact.failed && !impact.busy && left() > 71000)
+    ai.extra = await run('spill',0);
   await nb.flush();
   const notified = await runNotifier({ force: true });
   const snapshot = await saveSnapshot().catch((e) => ({ error: e.message })); // 다음 콜드 스타트가 컬렉션 전체 대신 스냅샷을 읽도록 갱신
@@ -191,7 +198,7 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
     const inbox = allRecords({ type: 'inbox' });
     res.json({
       statuses, meta, schedule: CRON_DESC, env: collectEnv(),
-      ai: { enabled: aiStatus().enabled, model: aiStatus().model, autoEnabled: s.aiAutoEnabled !== false && s.limits3?.autoAnalyze !== false, dailyLimit: Number(s.aiDailyLimit ?? DEFAULT_AI_LIMIT), allowed: s.aiAllowedModels || ['flash', 'flash-lite'], usage, queue: queueSnap.exists ? queueSnap.data() : null, ...inboxAiCounts(inbox) },
+      ai: { enabled: aiStatus().enabled, model: aiStatus().model, autoEnabled: s.aiAutoEnabled !== false && s.limits3?.autoAnalyze !== false, dailyLimit: limitOf(s), allowed: s.aiAllowedModels || ['flash', 'flash-lite'], usage, queue: queueSnap.exists ? {...queueSnap.data(),runs:undefined} : null, ...inboxAiCounts(inbox) },
       keywords: { defaults: DEFAULT_KEYWORD_GROUPS, current: s.keywords || defaultKeywords(), exclude: s.excludeKeywords || [] },
     });
   }));
@@ -221,10 +228,27 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
     res.json({ ok: true, message: '다음 수집 때 최초 수집 기간 전체를 다시 확인합니다(이미 등록된 자료는 제외).' });
   }));
 
+  app.get('/api/ai/center', requireAdmin, wrap(async (req,res) => {
+    const inbox=allRecords({type:'inbox'}).filter(r=>!r.demo && r.data.status!=='제외');
+    const {lanes, hold, duplicates, failed} = plan(inbox,allRecords({type:'law_change'}));
+    const [usage, snap] = await Promise.all([aiUsage(),fdb().doc('meta/ai_queue').get()]);
+    const s=getSettings();
+    const counts=Object.fromEntries(Object.entries(lanes).map(([k,v])=>[k,v.length]));
+    counts.impact=allRecords({type:'impact'}).filter(r=>!r.demo && ['분석 대기','재분석 필요'].includes(r.data.status)).length;
+    const day=kstToday();
+    const completed=inbox.filter(r=>r.data.aiStatus==='완료');
+    const stats={total:inbox.length,completed:completed.length,newToday:inbox.filter(r=>r.data.collectedAt===day).length,
+      analyzedToday:completed.filter(r=>r.data.ai?.at && !r.data.ai.reusedFrom && kstDateOf(r.data.ai.at)===day).length};
+    res.json({counts,stats,hold,duplicates,failed,usage,limit:limitOf(s),runs:snap.data()?.runs||[],
+      enabled:aiStatus().enabled && s.aiAutoEnabled!==false && s.limits3?.autoAnalyze!==false});
+  }));
   // AI 분석 대기열
   app.post('/api/ai/queue/run', requireEditor, wrap(async (req, res) => {
     const max = req.body?.max != null ? Math.max(1, Math.min(Number(req.body.max) || 5, 20)) : null;
-    res.json(await processAiQueue({ budgetMs: 200000, max }));
+    const mode = req.body?.mode || 'all';
+    if (!['all','fresh','backlog','law'].includes(mode)) return res.status(400).json({error:'잘못된 분류'});
+    if (mode !== 'all' && req.user.role !== 'admin') return res.status(403).json({error:'관리자 전용'});
+    res.json(await processAiQueue({ budgetMs:200000, max:max===null?null:Math.floor(max), mode }));
   }));
   app.post('/api/inbox/:id/analyze', requireEditor, wrap(async (req, res) => {
     const inb = getRecord(req.params.id);

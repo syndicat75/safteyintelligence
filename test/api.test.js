@@ -72,6 +72,11 @@ function gemMock(req, res, body) {
   const j = JSON.parse(body || '{}');
   const sys = j.systemInstruction?.parts?.[0]?.text || '';
   const law = sys.includes('법령 개정 분석');
+  if (body.includes('두 보도의 공통 사건')) {
+    gemCalls.push('pair');
+    const out={'1':{summary:'첫 번째 기사'},'2':{summary:'두 번째 기사'}};
+    return res.end(JSON.stringify({modelVersion:'gemini-2.5-flash', candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(out)}]}}]}));
+  }
   if (sys.includes('인정심사 준비를 돕는')) { // 모의심사 증빙 검토
     gemCalls.push('cert'); gemBodies.push(body);
     const text = j.contents?.[0]?.parts?.[0]?.text || '';
@@ -1022,6 +1027,41 @@ test('법령 1년 이력 소급 수집·개정 전후 비교·비교 불가 표�
     assert.equal((await c2('POST', `/api/records/${byMst['1004'].id}/suggestions/${ti}/accept`, {})).body.already, true);
     assert.equal((await c2('GET', '/api/bootstrap')).body.records.filter((r) => ['task', 'event'].includes(r.type)).length, before + 2);
     assert.ok(!JSON.stringify(an.body).includes('test-gem-key'));
+    const center = async () => (await c2('GET','/api/ai/center')).body;
+    const beforeQueue = await center();
+    assert.equal(beforeQueue.runs[0].law,1);
+    assert.equal(beforeQueue.usage.today.slots.law,1);
+    const day = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Seoul'}).format(new Date());
+    for (const collectedAt of [day,'2020-01-01']) {
+      const added = await c2('POST','/api/records',{type:'inbox',force:true,data:{title:'[시험] 대기열 '+collectedAt,summary:'레미콘 설비 점검 공지 본문',collectedAt,priority:'중요',status:'검토 대기'}});
+      assert.equal(added.status,200);
+      await c2('POST','/api/inbox/bulk',{ids:[added.body.record.id],action:'queue'});
+    }
+    for (const mode of ['fresh','backlog']) {
+      const run = await c2('POST','/api/ai/queue/run',{max:1,mode});
+      assert.equal(run.body[mode],1,JSON.stringify(run.body));
+    }
+    const afterQueue = await center();
+    assert.equal(afterQueue.usage.today.auto,beforeQueue.usage.today.auto+2);
+    assert.equal(afterQueue.runs[0].backlog,1);
+    const pairIds=[];
+    for(const title of ['사고 소식 A','사고 소식 B']){
+      const add=await c2('POST','/api/records',{type:'inbox',force:true,data:{title,category:'뉴스',collectedAt:day,publishedAt:day,priority:'긴급',
+        summary:'공장 설비 안전 점검 작업 끼임 사고 사고현장 현장조사 '+title,aiStatus:'대기'}});
+      pairIds.push(add.body.record.id);
+    }
+    const paired=await c2('POST','/api/ai/queue/run',{mode:'fresh'});
+    assert.equal(paired.body.pairs,1,JSON.stringify(paired.body));
+    const stored=(await c2('GET','/api/bootstrap')).body.records.filter(x=>pairIds.includes(x.id));
+    assert.deepEqual(new Set(stored.map(x=>x.data.ai.summary)),new Set(['첫 번째 기사','두 번째 기사']));
+    assert.equal(gemCalls.filter(x=>x==='pair').length,1);
+    await c2('PUT','/api/settings',{aiDailyLimit:0});
+    try {
+      const calls=gemCalls.length;
+      await c2('POST','/api/ai/queue/run',{max:5});
+      assert.equal(gemCalls.length,calls);
+      assert.match((await center()).runs[0].stoppedBy,/한도|대기 자료|처리 대상/);
+    } finally { await c2('PUT','/api/settings',{aiDailyLimit:15}); }
   } finally { p2.kill(); }
 });
 
@@ -1252,6 +1292,7 @@ test('2-D 사업장 업무: 배정 미리보기·중복 방지·사업장 권한
   const as = (m, u, b) => call(m, u, b, { as: st });
   const sb = (await as('GET', '/api/bootstrap')).body;
   assert.equal(sb.user.role, 'site');
+  assert.equal((await as('GET','/api/ai/center')).status,403);
   assert.deepEqual(sb.records.filter((r) => r.type === 'site').map((r) => r.id), [A.id]);
   assert.deepEqual(sb.records.filter((r) => r.type === 'task').map((r) => r.id), [kid(A).id]); // 공통 업무·다른 사업장 업무는 보이지 않음
   assert.ok(!sb.records.some((r) => ['regdoc', 'impact', 'inbox', 'company', 'contractor'].includes(r.type)));
