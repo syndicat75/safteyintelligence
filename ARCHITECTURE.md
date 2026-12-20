@@ -57,7 +57,7 @@ shared/                 서버·화면 공통 로직 (schema.js = 자료 유형�
 client/src/             화면
   App.jsx               라우팅
   api.js                서버 호출(postLarge = 대용량 확인 후 재시도)
-  store.jsx             브라우저 캐시·10초 증분 동기화
+  store.jsx             브라우저 캐시·30초 증분 동기화
   pages/                메뉴별 화면(Dashboard·Lists·Cert·DocImpact·Guardians·Ppt·Creative·ExecReport·Assistant·Settings 등)
   components/           RecordDetail(상세·바로 처리 버튼·배지)·RecordForm·RecordList·Panels(첨부)·UsagePanel(비용) 등
 test/                   node:test 시험 (api.test.js 통합, phase3.test.js 단위, ai/dashboard/markdown)
