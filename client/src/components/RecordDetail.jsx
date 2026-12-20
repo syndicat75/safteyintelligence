@@ -15,6 +15,7 @@ import { SubtaskEditor } from './RecordForm.jsx';
 import { methodType, AutomationBadge } from './sourceMeta.jsx';
 import { CertPanel, CriteriaPanel, MockPanel, CertDocPanel } from '../pages/Cert.jsx';
 import { RegdocPanel, DocImpactPanel, DocDraftPanel, LawDocLink } from '../pages/DocImpact.jsx';
+import { GxSendPanel } from '../pages/Guardians.jsx';
 
 const AI_TASKS_BY_TYPE = {
   info: ['summarize', 'legal', 'applicability', 'tasks', 'ra', 'edu', 'creative', 'similar'],
@@ -363,6 +364,7 @@ export default function RecordDetail({ id }) {
       {rec.type === 'docimpact' && <DocImpactPanel rec={rec} />}
       {rec.type === 'docdraft' && <DocDraftPanel rec={rec} />}
       {rec.type === 'law_change' && <LawDocLink rec={rec} />}
+      <GxSendPanel rec={rec} />
       {rec.type === 'source' && <SourcePanel rec={rec} />}
       {['process', 'equipment', 'hazard', 'chemical'].includes(rec.type) && <MasterRelations rec={rec} />}
       {rec.type === 'task' && (

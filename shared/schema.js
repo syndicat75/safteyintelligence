@@ -1097,6 +1097,21 @@ export const MENU = [
       { label: '텍스트 추출 현황', path: '/docs/extract' },
     ],
   },
-  { no: '14', label: '정보 수집처 관리', path: '/sources' },
-  { no: '15', label: '환경설정', path: '/settings' },
+  {
+    no: '14', label: '세이프티 가디언스 연동', path: '/guardians', children: [
+      { label: '연동 현황', path: '/guardians' },
+      { label: '연동 설정·연결 시험', path: '/guardians/settings' },
+      { label: '사업장 매핑', path: '/guardians/sites' },
+      { label: '자료 ID 매핑', path: '/guardians/map' },
+      { label: '전송 승인 대기', path: '/guardians/outbox?status=' + encodeURIComponent('승인 대기') },
+      { label: '전송 이력', path: '/guardians/outbox' },
+      { label: '수신 자료 검토', path: '/guardians/inbox' },
+      { label: '충돌 검토', path: '/guardians/inbox?status=' + encodeURIComponent('충돌 검토') },
+      { label: '오류·재시도', path: '/guardians/outbox?status=' + encodeURIComponent('전송 실패') },
+      { label: '파일 내보내기·가져오기', path: '/guardians/files' },
+      { label: '연동 기록·상대측 준비사항', path: '/guardians/log' },
+    ],
+  },
+  { no: '15', label: '정보 수집처 관리', path: '/sources' },
+  { no: '16', label: '환경설정', path: '/settings' },
 ];

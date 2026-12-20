@@ -53,12 +53,12 @@ export async function safeFetch(urlStr, { timeoutMs = 10000, maxBytes = 2 * 1024
       }
       const buf = Buffer.concat(chunks);
       const ctype = res.headers.get('content-type') || '';
-      if (binary && !/(text|json|xml)/i.test(ctype)) return { ok: res.ok, status: res.status, url, contentType: ctype, buffer: buf, text: '' };
+      if (binary && !/(text|json|xml)/i.test(ctype)) return { ok: res.ok, status: res.status, url, contentType: ctype, buffer: buf, text: '', headers: Object.fromEntries(res.headers) };
       let charset = (/charset=([\w-]+)/i.exec(ctype) || [])[1];
       if (!charset) charset = (/<meta[^>]+charset=["']?([\w-]+)/i.exec(buf.toString('latin1').slice(0, 4000)) || [])[1] || (/encoding=["']([\w-]+)/i.exec(buf.toString('latin1').slice(0, 300)) || [])[1] || 'utf-8';
       let text;
       try { text = new TextDecoder(charset.toLowerCase()).decode(buf); } catch { text = buf.toString('utf8'); }
-      return { ok: res.ok, status: res.status, url, contentType: ctype, text, buffer: binary ? buf : undefined };
+      return { ok: res.ok, status: res.status, url, contentType: ctype, text, buffer: binary ? buf : undefined, headers: Object.fromEntries(res.headers) };
     } finally {
       clearTimeout(timer);
     }

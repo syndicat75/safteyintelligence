@@ -113,7 +113,37 @@ function gemMock(req, res, body) {
   } : { summary: '자료 요약', importance: '일반', safetyRelevance: '보통', categories: [], industries: [] };
   return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
 }
+// ───── 세이프티 가디언스 모의 서버(상대측 연동 규격 구현: 서명 검증·응답 서명·중복키) ─────
+import crypto from 'node:crypto';
+const GX_SECRET = 'test-gx-secret';
+const sgState = { received: [], keys: new Map(), nonces: new Set(), badSig: false, reject: false };
+const gxH = (s) => crypto.createHash('sha256').update(s).digest('hex');
+function sgHandle(req, res) {
+  let b = ''; req.on('data', (c) => { b += c; });
+  req.on('end', () => {
+    const path = req.url.split('?')[0];
+    const ts = req.headers['x-si-timestamp']; const nonce = req.headers['x-si-nonce'];
+    const expect = crypto.createHmac('sha256', GX_SECRET).update(`${req.method}\n${path}\n${ts}\n${nonce}\n${gxH(b)}`).digest('hex');
+    const send = (status, obj) => {
+      const body = JSON.stringify(obj); const rts = Math.floor(Date.now() / 1000);
+      const sig = sgState.badSig ? 'x'.repeat(64) : crypto.createHmac('sha256', GX_SECRET).update(`${status}\n${rts}\n${gxH(body)}`).digest('hex');
+      res.writeHead(status, { 'Content-Type': 'application/json', 'X-SG-Timestamp': String(rts), 'X-SG-Signature': sig }); res.end(body);
+    };
+    if (expect !== req.headers['x-si-signature'] || sgState.nonces.has(nonce)) return send(401, { error: 'bad signature' });
+    sgState.nonces.add(nonce);
+    if (path.endsWith('/si/v1/ping')) return send(200, { ok: true, schema: 'si-sg/1' });
+    if (path.endsWith('/si/v1/inbound')) {
+      const env = JSON.parse(b);
+      if (sgState.reject) return send(200, { results: [{ idempotencyKey: env.idempotencyKey, result: 'rejected', reason: '모의 거부' }] });
+      const dup = sgState.keys.has(env.idempotencyKey);
+      if (!dup) { sgState.keys.set(env.idempotencyKey, `SG-${sgState.keys.size + 1}`); sgState.received.push(env); }
+      return send(200, { results: [{ idempotencyKey: env.idempotencyKey, result: dup ? 'duplicate' : 'accepted', sgId: sgState.keys.get(env.idempotencyKey) }] });
+    }
+    send(404, {});
+  });
+}
 const feedServer = http.createServer((req, res) => {
+  if (req.url.startsWith('/sg/')) return sgHandle(req, res);
   if (req.url.startsWith('/drf/')) return drfMock(req, res);
   if (req.url.startsWith('/gem/')) { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => gemMock(req, res, b)); return; }
   if (req.url === '/feed.xml') { res.writeHead(200, { 'Content-Type': 'application/rss+xml; charset=utf-8' }); return res.end(feedXml); }
@@ -1560,4 +1590,154 @@ test('3-C 사내 문서 영향: 후보 검색·원본 보존·위치 검증·담
     // 민감 문서는 AI 초안 불가
     assert.equal((await c5('POST', `/api/docimpacts/${rs.id}/draft`, { kind: '요약본', ai: true })).status, 400);
   } finally { p5.kill(); }
+});
+
+test('3-D 세이프티 가디언스 연동: 기본 꺼짐·승인 전 전송 불가·서명·중복 방지·ID 매핑·수신 검토(자동 반영 없음)·충돌 선택·개인정보 제거·파일 대체·권한', { timeout: 120000 }, async () => {
+  // 기본 상태: 연동 정보 없음·꺼짐 (연결 확인됨 표시 없음)
+  let r = await call('GET', '/api/guardians/status');
+  assert.equal(r.status, 200);
+  assert.equal(r.body.state.enabled, false); assert.equal(r.body.state.configured, false); assert.equal(r.body.state.level, 'none');
+  assert.equal(r.body.sendTypes.length, 11); assert.equal(r.body.recvTypes.length, 10);
+  assert.ok(!JSON.stringify(r.body).includes('test-gx-secret'));
+  // 서명 없는 수신 거부
+  assert.equal((await call('POST', '/api/guardians/inbound', { schema: 'si-sg/1' }, { as: '' })).status, 401);
+
+  const site = (await call('POST', '/api/records', { type: 'site', data: { name: '연동 시험 공장', industry: '레미콘', mgrSafety: '홍길동' } })).body.record;
+  const task = (await call('POST', '/api/records', { type: 'task', data: { title: '[시험] 연동 조치 요청', site: site.id, details: '안전난간 보수 요청. 담당 010-1234-5678', flow: '조치 요청', memo: '내부 메모 — 보내지 않음' } })).body.record;
+  const ev = (await call('POST', '/api/records', { type: 'event', data: { title: '[시험] 합동 안전점검', kind: '기타 안전보건 일정', date: '2099-03-02' } })).body.record;
+
+  const P6 = PORT + 85; const B6 = `http://127.0.0.1:${P6}`;
+  const p6 = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(P6), GUARDIANS_API_URL: `http://127.0.0.1:${FEED_PORT}/sg`, GUARDIANS_SHARED_SECRET: GX_SECRET }, stdio: ['ignore', 'ignore', 'inherit'] });
+  try {
+    for (let i = 0; i < 80; i++) { try { await fetch(`${B6}/api/config`); break; } catch { await new Promise((res) => setTimeout(res, 100)); } }
+    const c6 = async (method, url, b, { raw, as } = {}) => { const t = as === undefined ? token : as; const res = await fetch(B6 + url, { method, headers: { 'Content-Type': 'application/json', ...(t ? { Authorization: `Bearer ${t}` } : {}) }, body: b ? JSON.stringify(b) : undefined }); return raw ? res : { status: res.status, body: await res.json().catch(() => ({})) }; };
+    const signed = async (method, path, obj, { secret = GX_SECRET, nonce = crypto.randomUUID(), ts = Math.floor(Date.now() / 1000) } = {}) => {
+      const body = obj ? JSON.stringify(obj) : '';
+      const sig = crypto.createHmac('sha256', secret).update(`${method}\n${path}\n${ts}\n${nonce}\n${gxH(body)}`).digest('hex');
+      const res = await fetch(B6 + path, { method, headers: { 'Content-Type': 'application/json', 'X-SI-Timestamp': String(ts), 'X-SI-Nonce': nonce, 'X-SI-Signature': sig }, body: body || undefined });
+      return { status: res.status, body: await res.json().catch(() => ({})) };
+    };
+    r = await c6('GET', '/api/guardians/status');
+    assert.equal(r.body.state.configured, true); assert.equal(r.body.state.level, 'off');
+    assert.ok(!JSON.stringify(r.body).includes(GX_SECRET));
+
+    // 전송 요청 미리보기: 메모·개인정보 제외, 사업장 미매핑 경고
+    r = await c6('GET', `/api/guardians/preview/${task.id}`);
+    assert.deepEqual(r.body.types.map((t) => t.type), ['action_request']);
+    assert.ok(!('memo' in r.body.preview.payload)); assert.match(r.body.preview.payload.details, /\[전화 가림\]/);
+    assert.ok(r.body.preview.warnings.some((w) => /매핑/.test(w)));
+    // 사업장 매핑(중복 연결 차단)
+    assert.equal((await c6('PUT', `/api/guardians/sites/${site.id}`, { sgId: 'W1', sgName: '제1사업장' })).status, 200);
+    const site2 = (await c6('POST', '/api/records', { type: 'site', data: { name: '연동 시험 공장2', industry: '석산' } })).body.record;
+    assert.equal((await c6('PUT', `/api/guardians/sites/${site2.id}`, { sgId: 'W1' })).status, 409);
+
+    // 요청 → (승인 전) 전송 불가
+    r = await c6('POST', '/api/guardians/outbox', { recordId: task.id, type: 'action_request' });
+    assert.equal(r.status, 200); const ob = r.body.id;
+    assert.equal(r.body.item.targets[0].sgId, 'W1');
+    assert.equal((await c6('POST', '/api/guardians/outbox', { recordId: task.id, type: 'action_request' })).status, 409); // 같은 내용 중복 요청
+    r = await c6('POST', `/api/guardians/outbox/${ob}/send`);
+    assert.equal(r.status, 400); // 연동 꺼짐
+    // 사업장 담당자·조회 전용은 연동 기능 사용 불가
+    const st = await signIn('cert-site@example.com', 'site12345');
+    assert.equal((await c6('GET', '/api/guardians/status', null, { as: st })).status, 403);
+    // 연동 켜기(유형별 허용) → 연결 시험(상대 서명 확인)
+    await c6('PUT', '/api/guardians/settings', { enabled: true, send: { action_request: true, calendar_event: true }, recv: { workplace: true, improvement_status: true, accident_report: true, calendar_progress: true } });
+    r = await c6('GET', '/api/guardians/status'); assert.equal(r.body.state.level, 'untested'); assert.doesNotMatch(r.body.state.label, /연동 완료|성공/);
+    sgState.badSig = true;
+    r = await c6('POST', '/api/guardians/test'); assert.equal(r.body.result.ok, false); assert.equal(r.body.state.level, 'fail');
+    sgState.badSig = false;
+    r = await c6('POST', '/api/guardians/test'); assert.equal(r.body.result.ok, true, JSON.stringify(r.body)); assert.equal(r.body.state.level, 'ok');
+    // 승인 전에는 여전히 전송 안 됨
+    r = await c6('POST', `/api/guardians/outbox/${ob}/send`);
+    assert.equal(r.body.results[0].result, 'skip'); assert.equal(sgState.received.length, 0);
+    // 승인 → 전송 → 매핑 생성
+    assert.equal((await c6('POST', `/api/guardians/outbox/${ob}/approve`)).status, 200);
+    r = await c6('POST', `/api/guardians/outbox/${ob}/send`);
+    assert.equal(r.body.results[0].result, 'sent', JSON.stringify(r.body));
+    assert.equal(sgState.received.length, 1);
+    const sent = sgState.received[0];
+    assert.equal(sent.schema, 'si-sg/1'); assert.equal(sent.direction, 'si→sg'); assert.ok(!JSON.stringify(sent).includes('내부 메모')); assert.ok(!JSON.stringify(sent).includes('010-1234'));
+    r = await c6('GET', '/api/guardians/map');
+    const tmap = r.body.items.find((m) => m.siId === String(task.id)); assert.equal(tmap.sgId, 'SG-1');
+    // 이미 전송된 항목은 다시 보내지 않음
+    r = await c6('POST', `/api/guardians/outbox/${ob}/send`); assert.equal(r.body.results[0].result, 'skip');
+    // 상대 거부 → 전송 실패(재시도 가능)
+    const ob2 = (await c6('POST', '/api/guardians/outbox', { recordId: ev.id, type: 'calendar_event' })).body.id;
+    await c6('POST', `/api/guardians/outbox/${ob2}/approve`);
+    sgState.reject = true;
+    r = await c6('POST', '/api/guardians/send-approved'); assert.equal(r.body.results[0].result, 'failed');
+    sgState.reject = false;
+    r = await c6('GET', '/api/guardians/outbox?status=' + encodeURIComponent('전송 실패')); assert.equal(r.body.items.length, 1);
+    r = await c6('POST', `/api/guardians/outbox/${ob2}/send`); assert.equal(r.body.results[0].result, 'sent');
+
+    // 수신: 서명 오류·재사용 nonce·오래된 시각 거부
+    const wp = { schema: 'si-sg/1', direction: 'sg→si', type: 'workplace', idempotencyKey: 'sg:workplace:W1:v2', source: { system: 'safety-guardians', id: 'W1', version: 'v2' }, payload: { name: '제1사업장(변경)', industry: '레미콘', managerPhone: '010-1111-2222', address: '서울시 어딘가 1' } };
+    assert.equal((await signed('POST', '/api/guardians/inbound', wp, { secret: 'wrong' })).status, 401);
+    assert.equal((await signed('POST', '/api/guardians/inbound', wp, { ts: Math.floor(Date.now() / 1000) - 3600 })).status, 401);
+    const n1 = crypto.randomUUID();
+    r = await signed('POST', '/api/guardians/inbound', wp, { nonce: n1 });
+    assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.results[0].result, 'accepted');
+    assert.ok(r.body.results[0].dropped.includes('managerPhone') && r.body.results[0].dropped.includes('address'));
+    assert.equal((await signed('POST', '/api/guardians/inbound', wp, { nonce: n1 })).status, 401); // 재전송 차단
+    r = await signed('POST', '/api/guardians/inbound', wp); assert.equal(r.body.results[0].result, 'duplicate'); // 중복키
+    // 허용 안 된 유형 거부
+    r = await signed('POST', '/api/guardians/inbound', { ...wp, type: 'safety_goal', idempotencyKey: 'sg:goal:1' }); assert.equal(r.body.results[0].result, 'rejected');
+    // 자동 반영 없음: 사업장명 그대로, 충돌 검토로 대기
+    let boot = (await c6('GET', '/api/bootstrap')).body.records;
+    assert.equal(boot.find((x) => x.id === site.id).data.name, '연동 시험 공장');
+    r = await c6('GET', '/api/guardians/inbox');
+    const wi = r.body.items.find((x) => x.type === 'workplace');
+    assert.equal(wi.status, '충돌 검토'); assert.equal(wi.conflict.diffs[0].key, 'name'); assert.ok(!JSON.stringify(wi).includes('010-1111'));
+    // 충돌 항목 선택 없이 반영 불가 → 유지(si) 선택 → 이름 그대로
+    assert.equal((await c6('POST', `/api/guardians/inbox/${wi.id}/decide`, { action: 'apply' })).status, 400);
+    r = await c6('POST', `/api/guardians/inbox/${wi.id}/decide`, { action: 'apply', fields: { name: 'si' } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    boot = (await c6('GET', '/api/bootstrap')).body.records;
+    assert.equal(boot.find((x) => x.id === site.id).data.name, '연동 시험 공장');
+    assert.equal((await c6('POST', `/api/guardians/inbox/${wi.id}/decide`, { action: 'apply', fields: { name: 'sg' } })).status, 409); // 이미 처리
+    // 개선조치 이행: 매핑된 업무에 반영(본사 최종 완료는 자동 아님)
+    r = await signed('POST', '/api/guardians/inbound', { items: [
+      { schema: 'si-sg/1', direction: 'sg→si', type: 'improvement_status', idempotencyKey: 'sg:imp:SG-1:1', source: { id: 'IMP-9', version: '1' }, payload: { workplaceId: 'W1', requestKey: 'SG-1', status: '최종완료', completedAt: '2099-03-01', actionSummary: '안전난간 교체 완료' } },
+      { schema: 'si-sg/1', direction: 'sg→si', type: 'accident_report', idempotencyKey: 'sg:acc:1', source: { id: 'ACC-1', version: '1' }, payload: { workplaceId: 'W1', accidentDate: '2099-02-01', accidentType: '끼임', summary: '협착 사고', victimName: '김철수', birthDate: '1980-01-01' } },
+    ] });
+    assert.deepEqual(r.body.results.map((x) => x.result), ['accepted', 'accepted']);
+    r = await c6('GET', '/api/guardians/inbox?status=' + encodeURIComponent('검토 대기'));
+    const ii = r.body.items.find((x) => x.type === 'improvement_status'); const ai = r.body.items.find((x) => x.type === 'accident_report');
+    assert.ok(!JSON.stringify(ai).includes('김철수') && !JSON.stringify(ai).includes('1980'));
+    assert.equal(ai.siteId, site.id);
+    r = await c6('POST', `/api/guardians/inbox/${ii.id}/decide`, { action: 'apply' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const t2 = (await c6('GET', '/api/bootstrap')).body.records.find((x) => x.id === task.id);
+    assert.equal(t2.data.flow, '조치결과 제출'); assert.match(t2.data.result, /안전난간 교체 완료/);
+    assert.ok(JSON.stringify((await c6('GET', `/api/records/${task.id}/history`)).body).includes('guardians-sync'));
+    // 반영 대상 없는 유형은 참고 보관만
+    assert.equal((await c6('POST', `/api/guardians/inbox/${ai.id}/decide`, { action: 'apply' })).status, 400);
+    assert.equal((await c6('POST', `/api/guardians/inbox/${ai.id}/decide`, { action: 'keep' })).body.status, '참고 보관');
+
+    // 파일 대체: 연동 끄고도 내보내기·가져오기
+    await c6('PUT', '/api/guardians/settings', { enabled: false });
+    assert.equal((await signed('POST', '/api/guardians/inbound', { ...wp, idempotencyKey: 'sg:x:1' })).status, 403);
+    const ob3 = (await c6('POST', '/api/guardians/outbox', { recordId: site.id, type: 'action_request' })).status;
+    assert.equal(ob3, 400); // 사업장 자료는 보낼 수 없는 유형
+    const inf = (await c6('POST', '/api/records', { type: 'info', data: { title: '[시험] 공지', summary: '요약' } })).body.record;
+    const ob4 = (await c6('POST', '/api/guardians/outbox', { recordId: inf.id, type: 'safety_notice' })).body.id;
+    await c6('POST', `/api/guardians/outbox/${ob4}/approve`);
+    const ex = await c6('GET', '/api/guardians/export?format=json', null, { raw: true });
+    const exj = await ex.json(); assert.equal(exj.count, 1); assert.equal(exj.items[0].type, 'safety_notice');
+    const xl = await c6('GET', '/api/guardians/export?format=xlsx&mark=1', null, { raw: true });
+    assert.equal(Buffer.from(await xl.arrayBuffer()).slice(0, 2).toString(), 'PK');
+    r = await c6('GET', '/api/guardians/outbox?status=' + encodeURIComponent('파일로 전달')); assert.equal(r.body.items.length, 1);
+    r = await c6('POST', '/api/guardians/import', { items: [{ schema: 'si-sg/1', direction: 'sg→si', type: 'safety_goal', idempotencyKey: 'sgfile:goal:1', source: { id: 'G1' }, payload: { workplaceId: 'W1', year: '2099', goalTitle: '무재해', rate: 80, signature: 'x' } }] });
+    assert.equal(r.body.results[0].result, 'accepted'); assert.ok(r.body.results[0].dropped.includes('signature'));
+    const tpl = await c6('GET', '/api/guardians/import-template', null, { raw: true }); assert.equal(tpl.status, 200);
+    // 기록
+    r = await c6('GET', '/api/guardians/log');
+    const acts = r.body.items.map((x) => x.action);
+    for (const a of ['approve', 'send-ok', 'send-fail', 'receive', 'inbox-apply', 'test', 'export-mark']) assert.ok(acts.includes(a), a);
+    assert.ok(!JSON.stringify(r.body).includes(GX_SECRET));
+    // 일반 설정 API로는 연동 설정을 바꿀 수 없음
+    await c6('PUT', '/api/settings', { guardians: { enabled: true } });
+    assert.equal((await c6('GET', '/api/guardians/status')).body.state.enabled, false);
+  } finally { p6.kill(); }
 });

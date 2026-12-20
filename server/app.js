@@ -25,6 +25,7 @@ import { reclassifyPreview, reclassifyApply } from './reclassify.js';
 import { DEFAULT_LIMITS3 } from './ai3.js';
 import { registerCertRoutes, normalizeMock } from './certs.js';
 import { registerDocImpactRoutes } from './docimpact.js';
+import { registerGuardiansRoutes, registerGuardiansPublic } from './guardians.js';
 import { fileText } from './doctext.js';
 import { usageCtx, flushUsage, usageReport, pendingUsage } from './usage.js';
 import { stateField } from './store.js';
@@ -49,7 +50,7 @@ app.use((req, _res, next) => {
   }
   next();
 });
-app.use(express.json({ limit: '4mb' }));
+app.use(express.json({ limit: '4mb', verify: (req, _res, buf) => { if (req.url.startsWith('/api/guardians/')) req.rawBody = buf; } }));
 app.use((req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'same-origin');
@@ -153,6 +154,9 @@ app.post('/api/auth/setup', wrap(async (req, res) => {
   const signIn = await ensureAuthConfig();
   res.json({ ok: true, rules, signIn });
 }));
+
+// 세이프티 가디언스 서버 간 연동(로그인 대신 HMAC 서명으로 인증)
+registerGuardiansPublic(app, { wrap });
 
 app.use('/api', (req, res, next) => (req.path.startsWith('/auth/') ? next() : requireAuth(req, res, next)));
 
@@ -531,6 +535,7 @@ registerReviewRoutes(app, { wrap, requireEditor, requireAdmin });
 registerTaskRoutes(app, { wrap, requireEditor, requireAdmin });
 registerCertRoutes(app, { wrap, requireEditor, requireAdmin });
 registerDocImpactRoutes(app, { wrap, requireEditor, requireAdmin });
+registerGuardiansRoutes(app, { wrap, requireEditor, requireAdmin });
 app.get('/api/collect/logs', wrap(async (req, res) => {
   res.json({ logs: await collectLogs(req.query.sourceId ? Number(req.query.sourceId) : null) });
 }));
@@ -582,7 +587,7 @@ app.delete('/api/saved-searches/:id', wrap(async (req, res) => {
 // ───────── 환경설정 ─────────
 app.put('/api/settings', requireAdmin, wrap(async (req, res) => {
   const patch = {};
-  for (const [k, v] of Object.entries(req.body || {})) if (k in DEFAULT_SETTINGS) patch[k] = v;
+  for (const [k, v] of Object.entries(req.body || {})) if (k in DEFAULT_SETTINGS && k !== 'guardians') patch[k] = v; // 연동 설정은 전용 API에서만
   if ('costConfig' in patch) { // 단가·경고 기준: 알려진 키만, 숫자 또는 빈 값만 저장
     const c = {}; const src = patch.costConfig || {};
     for (const k of Object.keys(DEFAULT_SETTINGS.costConfig)) { const v = String(src[k] ?? '').trim(); c[k] = k === 'currency' ? (['USD', 'KRW'].includes(v) ? v : 'USD') : v === '' || !Number.isFinite(Number(v)) || Number(v) < 0 ? '' : String(Number(v)); }

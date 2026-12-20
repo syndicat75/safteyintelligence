@@ -60,11 +60,13 @@
 - [x] 초안 7종(신구조문 대비표=규칙, 그 밖은 규칙 또는 AI 선택), Word(DOCX) 내려받기, 관리자 승인·반려 — 승인해도 현행 원본 자동 교체 없음
 - [x] 보안 등급 '민감' 문서는 AI 전송·AI 초안 차단, 사업장 담당자 접근 불가
 
-### 3-3 세이프티 가디언스 연동 (3-D)
-- [ ] 상대 시스템 소스/API 접근 가능 여부 확인
-- [ ] 연동 관리 메뉴 11종, 송신 11종·수신 10종 표준 데이터 구조
-- [ ] 서버 간 인증(HMAC 등), 중복 방지(멱등키), 원본 ID 보존, 충돌 관리자 검토, 이력
-- [ ] 기본 비활성화, 관리자 승인 자료만 전송, Excel/JSON 대체 수단, 모의 테스트
+### 3-3 세이프티 가디언스 연동 (3-D) — 구현 및 모의 테스트 완료 / 외부 시스템 연동 대기
+- [x] 상대 시스템 확인(읽기 전용): `safety-guardians` 저장소는 비어 있음(커밋 없음), `safety-guardians-external-edition` v1.0.0은 브라우저→Firestore 직접 저장 구조로 **서버 간 연동 API 없음**(서버 함수는 AI·Drive·푸시·캘린더용, Firebase ID 토큰 인증). → 상대측 필요 작업 목록 작성(`docs/GUARDIANS_INTEGRATION.md`, 화면 '연동 기록·상대측 준비사항')
+- [x] 연동 관리 메뉴 11종(메뉴 14), 보내는 자료 11종·받는 자료 10종 표준 봉투 `si-sg/1`(`shared/guardians.js`, 필드 화이트리스트)
+- [x] 서버 간 인증 HMAC-SHA256(시각 5분·nonce 1회·본문 해시) + 상대 응답 서명 확인, 중복 방지(Idempotency-Key), 사업장·자료 ID 매핑, 충돌 시 관리자 항목별 선택, 연동 기록(gx_log)
+- [x] 기본 꺼짐·유형별 허용, 승인된 자료만 전송(요청→승인→전송), 수신 자료 자동 반영 없음, 본사 '최종 완료' 자동 처리 없음, 개인정보·메모·비공개 필드 제외
+- [x] JSON·Excel 내보내기/가져오기(연동 꺼져 있어도 사용), 모의 가디언스 서버로 통합 테스트
+- [x] 실제 연결 시험(상대 서명 확인) 성공 기록이 없으면 '연결 확인됨' 미표시, '연동 완료' 문구 없음
 
 ### 3-4 교육 PPT 자동 제작 (3-E)
 - [ ] 마법사 6단계, 제작 대상 12종, 기본 구성 22요소(관리자 변경 가능)
@@ -111,16 +113,21 @@
 |---|---|---|---|
 | 3-A | ✅ 분석 완료 | (이 문서) | 위 분석 결과 참고 |
 | 3-B | ✅ 구현·모의 테스트 완료 | `c255614` | 운영 화면 확인 필요(운영에 사업장·심사 자료 없음 → 실제 데이터 등록은 담당자) |
-| 3-C | ✅ 구현·모의 테스트 완료 | (3-C 커밋) | 운영에 사내 문서 0건 → 실제 문서 등록 후 검증 필요 |
+| 3-C | ✅ 구현·모의 테스트 완료 | `10fdfab` | 운영에 사내 문서 0건 → 실제 문서 등록 후 검증 필요 |
+| 3-D | ✅ 구현·모의 테스트 완료 / 외부 시스템 연동 대기 | (3-D 커밋) | 상대 시스템에 연동 API 없음 → 상대측 구현·공유 비밀키 등록 후 연결 시험 필요 |
 
 ## 수정 파일
 - 3-B: `shared/schema.js`(cert 확장, criteria·mock·certdoc, rows 필드형, MENU), `shared/cert.js`(신규), `server/certs.js`(신규), `server/extract.js`·`server/doctext.js`·`server/ai3.js`(신규), `server/cmaps/`(pdf.js 한글 CMap), `server/app.js`(preSave·파일 추출 API·설정 검증), `server/store.js`(certRules·limits3 기본값, 파일 메타), `server/jobs.js`(인정 알림), `server/access.js`, `client/src/pages/Cert.jsx`(신규), `client/src/App.jsx`, `client/src/components/RecordDetail.jsx`, `client/src/pages/Lists.jsx`, `client/src/pages/Settings.jsx`, `vercel.json`(includeFiles), `package.json`(fflate·cfb·unpdf)
 - 3-C: `shared/schema.js`(regdoc 확장, docimpact·docdraft, MENU 13), `shared/impact.js`(DOC_HINTS export), `server/docimpact.js`(신규), `server/app.js`, `client/src/pages/DocImpact.jsx`(신규), `client/src/App.jsx`, `client/src/components/RecordDetail.jsx`, `client/src/pages/Base.jsx`, `package.json`(docx)
 
+- 3-D: `shared/guardians.js`(신규), `server/guardians.js`(신규), `server/netguard.js`(응답 헤더 반환), `server/app.js`(원문 본문 보존·연동 라우트·일반 설정 API에서 연동 설정 차단), `server/store.js`(guardians 기본값=꺼짐), `shared/schema.js`(MENU 14, 정보 수집처 15·환경설정 16으로 번호 이동), `client/src/pages/Guardians.jsx`(신규), `client/src/App.jsx`, `client/src/components/RecordDetail.jsx`('세이프티 가디언스로 보내기'), `docs/GUARDIANS_INTEGRATION.md`(신규)
+
 ## 테스트 결과
 - 3단계 착수 시점 전체 테스트 47/47 통과(에뮬레이터).
 - 3-B: 전체 54/54 통과 — 신규 단위 테스트 6(`test/phase3.test.js`: 형식별 추출·기준 비교·적용기준·모의심사 집계·알림·심사표 해석) + 통합 1(`3-B 인정·재인정`: 공식 기준 제한·배점 강제·사유 필수·이력·AI 미호출·준비서류·Excel·사업장 권한·모의 Gemini 검토·마스킹·캐시). 브라우저(에뮬레이터) 화면 11종 + 모바일 확인, 페이지 오류 없음.
 - 3-C: 전체 56/56 통과 — 단위 1(조문 추출·후보 검색·AI 위치 검증·강화기준 완화 차단) + 통합 1(규칙 대조·결정 이력·원본 보존·버전·권한·모의 Gemini 대조·민감 문서 차단·대비표·DOCX·승인 후 원본 불변). 브라우저 화면 8종 오류 없음.
+
+- 3-D: 전체 57/57 통과 — 통합 1(`3-D 세이프티 가디언스 연동`: 기본 꺼짐·비밀값 비노출·미리보기 개인정보 제외·사업장 매핑 중복 차단·중복 요청 차단·승인 전 전송 불가·연결 시험(가짜 응답 서명 실패/정상 성공)·전송·ID 매핑·상대 거부→실패→재전송·수신 서명 오류/시각 초과/nonce 재사용/중복키·허용 안 된 유형 거부·자동 반영 없음·충돌 항목 선택·개선조치 반영(최종 완료 자동 아님)·참고 보관·연동 꺼짐 시 수신 차단·JSON/Excel 내보내기·파일 가져오기·기록·일반 설정 API 우회 차단·사업장 담당자 차단). 모의 가디언스 서버는 테스트 안에서만 동작(운영 연결 아님). 브라우저 화면 10종 + 모바일, 오류 없음.
 
 ## 발견된 오류 / 해결한 오류
 - 업종 오분류(건설 사고) → 분류 규칙 보완·재분류 도구(`1cf79fb`, `67f1ed6`).
@@ -128,5 +135,7 @@
 ## 외부 설정 필요사항
 - 3-B: 환경설정 > 일반 > '위험성평가 인정 유효기간·신청 가능 기간'에 공식 기준값 입력(미입력 시 계산 안 함). 공식 심사기준 원문 등록·항목 입력은 담당자.
 
+- 3-D: 세이프티 가디언스 쪽 연동 API 구현(`docs/GUARDIANS_INTEGRATION.md`) 후, 양쪽 Vercel 서버 환경변수에 같은 공유 비밀키 등록 — 이쪽: `GUARDIANS_API_URL`(가디언스 배포 주소), `GUARDIANS_SHARED_SECRET`(32자 이상 임의값). 그 다음 연동 설정에서 켜고 '연결 시험' → 성공 시에만 '연결 시험 성공' 표시.
+
 ## 다음 작업 시작 위치
-- 3-D 세이프티 가디언스 연동: 상대 시스템 접근 가능 여부 확인 → 연동 설정 화면·표준 데이터 구조·API 인터페이스·모의 테스트·상대 측 필요 작업 목록(기본 비활성).
+- 3-E 교육 PPT 자동 제작: 마법사 6단계·대상 12종·구성 22요소, 편집, PPTX(편집 가능 객체, Noto Sans KR, 4:3/16:9)·PDF, 자료실 등록, 넘침 검사, 주제 추천.

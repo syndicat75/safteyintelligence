@@ -12,6 +12,7 @@ import { ENTITIES, sanitize, validate } from '../shared/schema.js';
 export const now = () => new Date().toISOString();
 
 export const DEFAULT_SETTINGS = {
+  guardians: { enabled: false, send: {}, recv: {}, lastTest: null }, // 세이프티 가디언스 연동(기본 꺼짐)
   alertDays: [30, 14, 7, 1],
   unreviewedDays: 3,
   reportDay: 5,
