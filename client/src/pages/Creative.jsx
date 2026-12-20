@@ -33,7 +33,7 @@ export function CreativeNewPage() {
   const { query } = useRoute();
   const content = query.contentId ? store.get(query.contentId) : null;
   const [cfg, setCfg] = useState(null);
-  const [f, setF] = useState(() => ({ kind: CREATIVE_KINDS.includes(query.kind) ? query.kind : (content && KIND_OF_CONTENT_TYPE[content.data.contentType]) || '포스터', title: query.title || content?.data.title || '', orgName: store.settings.orgName || '', dateText: '', posterType: '안전수칙 안내', design: '네이비 기본', size: 'A3', industries: [] }));
+  const [f, setF] = useState(() => ({ kind: CREATIVE_KINDS.includes(query.kind) ? query.kind : (content && KIND_OF_CONTENT_TYPE[content.data.contentType]) || '포스터', title: query.title || content?.data.title || '', orgName: store.settings.orgName || '', dateText: '', posterType: POSTER_TYPES[query.posterType] ? query.posterType : '안전수칙 안내', design: '네이비 기본', size: 'A3', industries: [] }));
   const [src, setSrc] = useState(() => new Set([...String(query.sources || '').split(',').map(Number).filter(Boolean), ...(content ? store.linkedIds(content.id).filter((id) => SRC_TYPES.includes(store.get(id)?.type)) : [])]));
   const [q, setQ] = useState(''); const [qt, setQt] = useState('');
   const [busy, setBusy] = useState(false);

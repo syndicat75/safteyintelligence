@@ -331,7 +331,7 @@ export function CertPanel({ rec }) {
         <button className="btn sm" onClick={() => navigate('/certdocs')}>증빙서류 확인</button>
         <button className="btn sm" onClick={() => navigate('/certs/improve')}>부족사항 분석</button>
         <button className="btn sm" onClick={() => store.openForm({ type: 'task', links: [rec.id], defaults: { title: `[개선조치] ${d.title}`.slice(0, 200), taskType: '재인정심사 준비', status: '미착수', site: d.site || null, startAt: today, memo: d.improvements || '' } })}>개선조치 등록</button>
-        <button className="btn sm" onClick={report}>심사 준비보고서</button>
+        <button className="btn sm" onClick={report}>심사 준비보고서 작성</button>
       </div>}
       {mocks.length > 0 && <div className="small">모의심사: {mocks.map((m) => { const s = mockSummary(m.data.items); return <Link key={m.id} to={`/mocks/${m.id}`}>{fmtDate(m.data.mockAt)} {s.rate != null ? `${s.rate}%` : ''} · </Link>; })}</div>}
     </div>

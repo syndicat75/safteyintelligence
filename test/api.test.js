@@ -2323,3 +2323,43 @@ test('3-I 비용·보안: 위험 파일 이름·내용 차단, 중복 해시 경
     assert.equal(az.status, 200, JSON.stringify(az.body)); assert.match(String(az.body.stoppedBy), /관리자 설정|사업장 기준정보 미등록/); assert.equal(gemCalls.length, n1);
   } finally { p9.kill(); await call('PUT', '/api/settings', { limits3: {} }); }
 });
+
+test('3-J 통합 시나리오(모의): 법령 개정→사내문서 대조→대비표→교육 PPT→보고서 반영 / 중대재해→위험성평가 검토 업무→전파 포스터·TBM→업무비서 검색 / 사업장 권한·자동 배정 없음', { timeout: 180000 }, async () => {
+  const { statusBadges } = await import('../shared/status.js');
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+  // 시나리오 1: 법령 개정
+  const law = (await call('POST', '/api/records', { type: 'law', data: { name: '[시험J] 산업안전보건기준에 관한 규칙', kind: '시행규칙' } })).body.record;
+  const lc = (await call('POST', '/api/records', { type: 'law_change', force: true, data: { title: '[시험J] 컨베이어 비상정지장치 규칙 개정', lawId: law.id, articles: '제192조', effectiveAt: '2099-03-01', before: '사업주는 컨베이어에 비상정지장치를 설치하여야 한다.', after: '사업주는 컨베이어에 비상정지장치를 설치하고 매월 작동 여부를 점검하여야 한다.', keyChanges: '컨베이어 비상정지장치 월 점검 의무', reviewStatus: '검토 중' } })).body.record;
+  assert.deepEqual(statusBadges(lc), ['담당자 검토 전']);
+  const rd = (await call('POST', '/api/records', { type: 'regdoc', data: { status: '사용 중', title: '[시험J] 컨베이어 안전작업 지침', docKind: '작업표준', articleRefs: ['제192조'], security: '사내 한정', keywords: ['컨베이어', '비상정지장치'] } })).body.record;
+  const text = '제3조(비상정지장치) 컨베이어 비상정지장치는 분기 1회 작동 여부를 점검한다.\n제4조(청소) 청소 전 운전을 정지한다.';
+  const p = (await call('POST', '/api/files/prepare', { recordId: rd.id, files: [{ name: '지침.txt', size: Buffer.byteLength(text) }] })).body.files[0];
+  await storageUpload(p.path, text, token); await call('POST', '/api/files/commit', { recordId: rd.id, files: [{ id: p.id, path: p.path, name: '지침.txt' }] });
+  const n0 = gemCalls.length;
+  let r = (await call('POST', '/api/docimpact/run', { lawChangeId: lc.id, regdocIds: [rd.id], ai: false })).body;
+  const res = r.results[0]; assert.equal(res.status, '일부 변경 검토', JSON.stringify(r));
+  r = await call('POST', `/api/docimpacts/${res.id}/draft`, { kind: '신구조문 대비표' }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.record.data.status, '초안(검토 전)');
+  const fileAfter = (await call('GET', '/api/bootstrap')).body.files.find((f) => f.id === p.id); assert.equal(fileAfter.size, Buffer.byteLength(text)); // 원본 불변
+  r = await call('POST', '/api/ppts', { title: '[시험J] 컨베이어 비상정지장치 개정 교육', target: '근로자 정기교육', sourceIds: [lc.id], blocks: ['cover', 'law', 'rules', 'closing'], durationMin: 30 });
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.record.data.status, '초안(검토 전)');
+  const er = (await call('POST', '/api/execreports', { kind: '수시 보고(특정 주제)', from: `${today.slice(0, 7)}-01`, to: today, title: '[시험J] 법령 대응 보고' })).body.record;
+  r = await call('POST', '/api/assistant/to-report', { reportId: er.id, itemKey: 'law_response', text: `${lc.code} 컨베이어 비상정지장치 개정 대응`, refIds: [lc.id], confirm: true }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(gemCalls.length, n0); // 규칙 처리만(AI 호출 없음)
+  // 시나리오 2: 동종업종 중대재해
+  const inc = (await call('POST', '/api/records', { type: 'incident', force: true, data: { title: '[시험J] 레미콘 공장 컨베이어 끼임 사망', industries: ['레미콘'], occurredAt: today, accidentType: '끼임', overview: '컨베이어 청소 중 끼임', prevention: '청소 전 운전 정지 및 잠금', causeStatus: '조사 중' } })).body.record;
+  r = await call('POST', '/api/records', { type: 'task', links: [inc.id], data: { title: `[위험성평가 검토] ${inc.data.title}`, taskType: '위험성평가 반영', status: '미착수' } }); assert.equal(r.status, 200);
+  const task = r.body.record; assert.ok(!task.data.assignee); // 자동 배정 없음
+  r = await call('POST', '/api/creatives', { kind: '포스터', title: '[사고사례 전파] 컨베이어 끼임', posterType: '재해사례 경고', design: '네이비 기본', size: 'A3', sourceIds: [inc.id] }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.record.data.status, '초안(검토 전)');
+  r = await call('POST', '/api/creatives', { kind: 'TBM 자료', title: '[시험J] 컨베이어 TBM', sourceIds: [inc.id] }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  // 업무비서: 두 시나리오 자료 검색
+  r = await call('POST', '/api/assistant/search', { question: '컨베이어 비상정지장치 관련 법령 개정과 사고사례' }); assert.equal(r.status, 200);
+  const hitIds = r.body.hits.map((h) => h.id); assert.ok(hitIds.includes(lc.id) && hitIds.includes(inc.id));
+  // 사업장 담당자: 본사 초안·보고서·사내 문서 비노출, 생성 기능 403
+  const sTok = await signIn('cert-site@example.com', 'site12345');
+  const sb = (await call('GET', '/api/bootstrap', null, { as: sTok })).body.records.map((x) => x.id);
+  assert.ok(!sb.includes(rd.id) && !sb.includes(er.id) && !sb.includes(task.id));
+  assert.equal((await call('POST', '/api/creatives', { kind: '포스터', title: 'x', sourceIds: [inc.id] }, { as: sTok })).status, 403);
+  assert.equal((await call('POST', '/api/docimpact/run', { lawChangeId: lc.id, regdocIds: [rd.id] }, { as: sTok })).status, 403);
+});

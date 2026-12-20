@@ -4,7 +4,7 @@ import { useStore, useRoute, navigate } from '../store.jsx';
 import { api } from '../api.js';
 import { PageHead, Badge, Link, Modal } from '../components/ui.jsx';
 import { ANSWER_PARTS, LEGAL_KEYS, ORIGIN_LABEL } from '@shared/assistant.js';
-import { OPT, ENTITIES } from '@shared/schema.js';
+import { OPT, ENTITIES, titleOf } from '@shared/schema.js';
 
 const CRUMB = '15. 안전보건 AI 업무비서';
 const RECENT_KEY = 'si:assistantRecent';
@@ -68,6 +68,14 @@ function ActionModal({ kind, data, onClose, onDone }) {
     <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} /> 내용을 확인했고 등록합니다.</label>
     {data.includesAi && <label className="row" style={{ gap: 6 }}><input type="checkbox" checked={okAi} onChange={(e) => setOkAi(e.target.checked)} /> AI 초안(검토 전) 문장이 포함된 것을 확인했습니다.</label>}
   </Modal>;
+}
+
+// 상세화면 '보고서 반영': 작성 중인 경영진 보고서의 참고 메모로 추가(확인 후 등록, 집계·담당자 작성 칸 불변)
+export function ReportNoteModal({ rec, onClose }) {
+  const store = useStore();
+  const text = `${rec.code} ${titleOf(rec)}${rec.data.effectiveAt ? ` (시행 ${rec.data.effectiveAt})` : ''}${rec.data.occurredAt ? ` (발생 ${rec.data.occurredAt})` : ''}`;
+  const data = { init: { itemKey: rec.type === 'incident' ? 'incidents' : 'law_response', text }, textKey: 'text', refIds: [rec.id], question: titleOf(rec), includesAi: false };
+  return <ActionModal kind="to-report" data={data} onClose={onClose} onDone={() => { store.toast('보고서 참고 메모에 추가했습니다.'); onClose(); }} />;
 }
 
 export function AssistantPage() {

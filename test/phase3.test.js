@@ -121,3 +121,16 @@ test('3-C 문서 대조: 조문 추출·후보 검색·AI 위치 검증(없는 �
   assert.equal(statusFromRows([]), '관련 내용 없음(후보)');
   assert.equal(statusFromRows([v.rows[1]]), '사내 강화기준 유지');
 });
+
+test('3-J 상태 배지 9종: 기록된 값으로만 판단(근거 없으면 배지 없음)', async () => {
+  const { statusBadges, STATUS_BADGES } = await import('../shared/status.js');
+  assert.equal(STATUS_BADGES.length, 9);
+  assert.deepEqual(statusBadges({ type: 'law_change', data: {} }), []);
+  assert.deepEqual(statusBadges({ type: 'law_change', createdBy: null, data: { autoFrom: 3, draftState: '자동 반영(검토 전 초안)', aiStatus: '대기' } }), ['자동수집', 'AI 분석 대기', '담당자 검토 전']);
+  assert.deepEqual(statusBadges({ type: 'incident', data: { autoFrom: 3, draftState: '정식 등록(담당자 확인)', aiStatus: '완료', causeStatus: '확정' } }), ['자동수집', 'AI 분석 완료', '담당자 검토 완료', '공식 확정자료']);
+  assert.deepEqual(statusBadges({ type: 'info', data: { sourceStale: true, reviewStatus: '검토 완료' } }), ['담당자 검토 완료', '원문 변경', '재검토 필요']);
+  assert.deepEqual(statusBadges({ type: 'inbox', data: { status: '검토 대기', aiStatus: '실패' } }), ['자동수집', '담당자 검토 전', '오류 발생']);
+  assert.deepEqual(statusBadges({ type: 'criteria', data: { status: '공식 확인 필요' } }), []);
+  assert.ok(statusBadges({ type: 'execreport', data: { status: '확정' } }).includes('공식 확정자료'));
+  assert.ok(statusBadges({ type: 'info', data: { reviewStatus: '추가 확인 필요' } }).includes('재검토 필요'));
+});

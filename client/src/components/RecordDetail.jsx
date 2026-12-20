@@ -20,6 +20,8 @@ import { PptPanel } from '../pages/Ppt.jsx';
 import { CreativePanel } from '../pages/Creative.jsx';
 import { ExecPanel } from '../pages/ExecReport.jsx';
 import { KIND_OF_CONTENT_TYPE } from '@shared/creative.js';
+import { statusBadges, STATUS_CLS, STATUS_HELP } from '@shared/status.js';
+import { ReportNoteModal } from '../pages/Assistant.jsx';
 
 const AI_TASKS_BY_TYPE = {
   info: ['summarize', 'legal', 'applicability', 'tasks', 'ra', 'edu', 'creative', 'similar'],
@@ -319,9 +321,7 @@ export default function RecordDetail({ id }) {
             {rec.data.taskType && <span className="badge outline">{rec.data.taskType}</span>}
             {overdue && <Badge cls="red">기한 초과</Badge>}
             {rec.data.isTemplate && <Badge cls="indigo">템플릿</Badge>}
-            {rec.data.changed && <Badge cls="orange">원문 변경 감지</Badge>}
-            {rec.data.draftState === AUTO_DRAFT && <Badge cls="orange">자동 반영(검토 전 초안)</Badge>}
-            {rec.data.sourceStale && <Badge cls="red">원문 변경 — 재확인 필요</Badge>}
+            {statusBadges(rec).map((b) => <span key={b} title={STATUS_HELP[b]} data-status={b}><Badge cls={STATUS_CLS[b]}>{b}</Badge></span>)}
             <span className="small muted">등록 {fmtDateTime(rec.createdAt)} {store.userName(rec.createdBy)} · 수정 {fmtDateTime(rec.updatedAt)} {store.userName(rec.updatedBy)}</span>
           </div>
         </div>
@@ -356,6 +356,25 @@ export default function RecordDetail({ id }) {
         </div>
       )}
 
+      {store.canEdit && rec.type === 'law_change' && <div className="card card-b mb-16" data-testid="quick-actions"><div className="small muted mb-8">바로 처리</div><div className="row wrap" style={{ gap: 6 }}>
+        <button className="btn sm" onClick={() => setTab('analysis')}>신구조문 비교</button>
+        <button className="btn sm" onClick={() => setTab('impact')}>당사 영향 분석</button>
+        <button className="btn sm" onClick={() => navigate(`/docs/run?lc=${rec.id}`)}>사내 문서 대조</button>
+        <button className="btn sm" onClick={() => setTab('apply')}>관련 사업장 확인</button>
+        <button className="btn sm" onClick={newTask}>후속조치 등록</button>
+        <button className="btn sm" onClick={() => navigate(`/ppt/new?sources=${rec.id}`)}>교육자료 제작</button>
+        <button className="btn sm" onClick={() => setModal('to-report')}>보고서 반영</button>
+      </div></div>}
+      {store.canEdit && rec.type === 'incident' && <div className="card card-b mb-16" data-testid="quick-actions"><div className="small muted mb-8">바로 처리</div><div className="row wrap" style={{ gap: 6 }}>
+        <button className="btn sm" onClick={() => setTab('use')}>유사설비 확인</button>
+        <button className="btn sm" onClick={() => store.openForm({ type: 'task', links: [rec.id], defaults: { title: `[위험성평가 검토] ${titleOf(rec)}`.slice(0, 200), taskType: '위험성평가 반영', industries: rec.data.industries || [], status: '미착수', startAt: kstToday(), memo: `유사 재해 위험요인이 위험성평가에 반영되어 있는지 검토\n근거: ${rec.code} ${titleOf(rec)}` } })}>위험성평가 검토</button>
+        <button className="btn sm" onClick={() => store.openForm({ type: 'task', links: [rec.id], defaults: { title: `[특별점검] ${titleOf(rec)}`.slice(0, 200), taskType: '현장 적용 검토', industries: rec.data.industries || [], status: '미착수', startAt: kstToday(), memo: `유사 설비·작업 특별점검\n근거: ${rec.code} ${titleOf(rec)}` } })}>특별점검 등록</button>
+        <button className="btn sm" onClick={() => navigate(`/creative/new?kind=${encodeURIComponent('TBM 자료')}&sources=${rec.id}`)}>TBM 자료 제작</button>
+        <button className="btn sm" onClick={() => navigate(`/creative/new?kind=${encodeURIComponent('웹툰')}&sources=${rec.id}`)}>웹툰 제작</button>
+        <button className="btn sm" onClick={() => navigate(`/creative/new?kind=${encodeURIComponent('포스터')}&sources=${rec.id}`)}>포스터 제작</button>
+        <button className="btn sm" onClick={() => navigate(`/ppt/new?sources=${rec.id}`)}>교육 PPT 제작</button>
+        <button className="btn sm" onClick={() => navigate(`/creative/new?kind=${encodeURIComponent('포스터')}&posterType=${encodeURIComponent('재해사례 경고')}&title=${encodeURIComponent(`[사고사례 전파] ${titleOf(rec).replace(/^\[DEMO\]\s*/, '')}`.slice(0, 80))}&sources=${rec.id}`)}>사고사례 전파자료 작성</button>
+      </div><div className="small muted mt-8">만든 자료는 모두 '초안(검토 전)'으로 저장되며 담당자 검토 후 사용합니다. 업무 등록은 입력 화면에서 확인 후 저장됩니다(자동 배정 없음).</div></div>}
       <DraftPanel rec={rec} />
       {rec.type === 'inbox' && <InboxReflect rec={rec} />}
       {rec.type === 'law_change' && <LawChangeAiBar rec={rec} />}
@@ -416,6 +435,7 @@ export default function RecordDetail({ id }) {
         </div>
       </div>
       {modal === 'memo' && <QuickMemo rec={rec} onClose={() => setModal(null)} />}
+      {modal === 'to-report' && <ReportNoteModal rec={rec} onClose={() => setModal(null)} />}
       {modal === 'flag' && <FlagChecklistModal rec={rec} onClose={() => setModal(null)} />}
       {modal === 'link' && <LinkPicker rec={rec} onClose={() => setModal(null)} />}
       {modal === 'link-task' && <LinkPicker rec={rec} types={['task']} onClose={() => setModal(null)} />}
