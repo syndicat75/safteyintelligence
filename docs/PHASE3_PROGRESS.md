@@ -120,7 +120,7 @@
 | 3-B | ✅ 구현·모의 테스트 완료 | `c255614` | 운영 화면 확인 필요(운영에 사업장·심사 자료 없음 → 실제 데이터 등록은 담당자) |
 | 3-C | ✅ 구현·모의 테스트 완료 | `10fdfab` | 운영에 사내 문서 0건 → 실제 문서 등록 후 검증 필요 |
 | 3-D | ✅ 구현·모의 테스트 완료 / 외부 시스템 연동 대기 | `d28fe2f` | 상대 시스템에 연동 API 없음 → 상대측 구현·공유 비밀키 등록 후 연결 시험 필요 |
-| 3-E | ✅ 구현·파일 생성 검증 완료 | (3-E 커밋) | 운영에 PPT 0건 → 실제 자료로 작성·검토는 담당자 |
+| 3-E | ✅ 구현·파일 생성 검증 완료 | `86dbb19`, `13b9ddb`, `c966544` | 운영 배포 후 `/api/ppt/selftest`로 운영 서버의 PPTX·PDF 생성 확인. 운영에 PPT 0건 → 실제 자료 작성·검토는 담당자 |
 
 ## 수정 파일
 - 3-B: `shared/schema.js`(cert 확장, criteria·mock·certdoc, rows 필드형, MENU), `shared/cert.js`(신규), `server/certs.js`(신규), `server/extract.js`·`server/doctext.js`·`server/ai3.js`(신규), `server/cmaps/`(pdf.js 한글 CMap), `server/app.js`(preSave·파일 추출 API·설정 검증), `server/store.js`(certRules·limits3 기본값, 파일 메타), `server/jobs.js`(인정 알림), `server/access.js`, `client/src/pages/Cert.jsx`(신규), `client/src/App.jsx`, `client/src/components/RecordDetail.jsx`, `client/src/pages/Lists.jsx`, `client/src/pages/Settings.jsx`, `vercel.json`(includeFiles), `package.json`(fflate·cfb·unpdf)
@@ -140,6 +140,7 @@
 
 ## 발견된 오류 / 해결한 오류
 - 업종 오분류(건설 사고) → 분류 규칙 보완·재분류 도구(`1cf79fb`, `67f1ed6`).
+- 3-E 배포 오류(운영 약 5~8분 API 중단, 2026-12-20 09:50~09:57 KST 무렵): 배포 환경 Node가 pptxgenjs의 ESM 파일을 CommonJS로 읽어 서버 초기화 실패 → CommonJS 빌드를 필요할 때만 불러오도록 수정(`13b9ddb`), `--no-experimental-detect-module`로 배포 환경 재현 확인, 운영 정상화 확인. 데이터 변경 없음(초기화 단계 실패로 요청 처리 전 중단).
 - 3-E: 목차 18개 넘침 → 2단 배치·16pt. '비상정지장치'가 비상 대응으로 잘못 분류 → 키워드 범위 축소. PDF 한글 일부 누락(pdf-lib 부분 글꼴) → 전체 글꼴 포함. PDF 띄어쓰기 과다 → 단어별 위치 계산.
 
 ## 외부 설정 필요사항
