@@ -1,3 +1,4 @@
+import {age} from '../../shared/flow36.js';
 import { kstToday, kstDateOf } from '../../shared/schema.js';
 import { holdReason } from '../../shared/aiState.js';
 
@@ -30,7 +31,7 @@ export function plan(inbox, laws, today = kstToday()) {
   const lanes = { law: [], fresh: [], backlog: [] };
   const hold = [], duplicates = [], failed = [], seen = new Map(), news = new Map();
   const day = r => r.data.collectedAt || kstDateOf(r.createdAt);
-  const pending = inbox.filter(r => !r.demo && r.data.status !== '제외');
+  const pending = inbox.filter(r => !r.deletedAt && !r.demo && r.data.status !== '제외');
   for (const r of pending) {
     const d = r.data;
     if (d.aiStatus === '실패') failed.push(r.id);
@@ -50,6 +51,11 @@ export function plan(inbox, laws, today = kstToday()) {
     rank(b.data)-rank(a.data) || fit(b.data)-fit(a.data) ||
     (lane === 'backlog' ? day(a).localeCompare(day(b)) : 0) ||
     (b.data.score||0)-(a.data.score||0) || b.id-a.id);
+  // 누적 기본 몫 중 한 자리는 최장 대기에 배정한다. 긴급 자료는 첫 순서를 유지한다.
+  const list=lanes.backlog;
+  const oldest=list.filter(r=>age(r,today)>30).sort((a,b)=>day(a).localeCompare(day(b))||a.id-b.id)[0];
+  const reserved=list[0]?.data.priority==='긴급'?1:0;
+  if(oldest&&list.indexOf(oldest)>reserved)list.splice(reserved,0,...list.splice(list.indexOf(oldest),1));
   return { lanes, hold, duplicates, failed };
 }
 

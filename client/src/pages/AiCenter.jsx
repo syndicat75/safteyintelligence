@@ -120,10 +120,7 @@ export default function AiCenter(){
   const blocked=Date.parse(usage.blockedUntil)>Date.now();
   const running=runs.some(r=>r.running && Date.parse(r.deadline)>Date.now());
   const disabled=busy || running || !left || blocked || !enabled;
-  const week=runs.filter(r=>kstDate(r.at)>=addDays(kstToday(),-6));
-  const pastDays=new Set(week.map(r=>kstDate(r.at))).size;
-  const processed=week.reduce((sum,r)=>sum+(r.backlog||0),0);
-  const estimate=processed && pastDays>=2 ? Math.ceil(counts.backlog*pastDays/processed) : null;
+  const {week,month,current,series,average,max:oldest,long,excluded}=data.flow;
   async function run(mode){
     const max=Math.min(5,left);
     if(!await store.confirm(labels[mode]+' · 자동 분석 한도 안에서 최대 '+max+'건을 요청합니다. Gemini 사용량이 발생하고 운영 자료에 검토 전 초안이 저장됩니다. 계속할까요?'))return;
@@ -154,7 +151,16 @@ export default function AiCenter(){
       <p className="small muted">오늘 요청 {usage.today.slots?.[k]||0}건 · 기본 배정 {shares[k]}건</p>
       <button className="btn sm" disabled={disabled || (!counts[k] && k!=='impact')} onClick={()=>run(k)}>{k==='impact'?'영향 분석 실행':'우선 처리'}</button>
     </section>)}</div>
-    <p className="small muted">수집함 대기 {counts.fresh+counts.backlog+hold.length}건 중 보류 {hold.length}건 · 누적 소진 예상 {estimate?estimate+'일 (최근 7일 실행일 평균, 새 유입 제외)':'산정 자료 부족'}.
+    <section className="card">
+      <h3>대기 흐름 · 수집함 기준</h3>
+      <p>오늘 유입 {current.inflow}건 · 분석 {current.done-current.reuse}건 · 재사용 {current.reuse}건 · 현재 제외 {excluded}건 · 대기 평균 {average??'—'}일 / 최장 {oldest??'—'}일</p>
+      <p>오늘 자동 요청 {used}회 · 남은 자동 {left}회 / 월간 {data.monthlyLeft??'미설정'} · 지연 사유 {runs[0]?.stoppedBy||'기록 없음'}</p>
+      {[week,month].map((x,i)=><div key={x.from}>{x.from} ~ {x.to} · {x.ready?<span>일평균 유입 {(x.inflow/(i?30:7)).toFixed(2)} / 완료 {(x.done/(i?30:7)).toFixed(2)} · 순증감 {x.inflow-x.done}건</span>:'자료 부족'} · {x.estimate}</div>)}
+      <p className="small muted">현재 남아 있는 자료로 추정합니다. 대기 ÷ (하루 완료 − 유입), 올림. 재사용 포함, 삭제·제외 제외. 아래는 하루 마지막 실행 대기와 오늘 현재값입니다. —는 기록 없음입니다.</p>
+      <div className="row" style={{flexWrap:'wrap'}}>{series.map(x=><div key={x.day}>{x.day.slice(5)} <meter min="0" max={Math.max(1,...series.map(y=>y.wait||0))} value={x.wait||0}/> {x.wait??'—'}</div>)}</div>
+      <details><summary>15일 이상 장기 대기 {long.length}건 · 30일 초과 중 최장 대기 우선 배정</summary>{long.slice(0,30).map(x=><div key={x.id}>자료 #{x.id} · {x.days}일</div>)}</details>
+    </section>
+    <p className="small muted">수집함 대기 {counts.fresh+counts.backlog+hold.length}건 중 보류 {hold.length}건 · 예상 해소 {week.estimate}.
     일일 15건 기준이며 빈 몫은 다른 분야에 배정합니다. 실제 요청은 시간과 공급자 할당량에 따라 줄어듭니다. 분야별 기록은 관리센터 도입 이후부터 집계합니다.</p>
     <SelectPanel data={data} busy={busy} load={load} setNotice={setNotice}/>
     <Trend usage={usage}/>

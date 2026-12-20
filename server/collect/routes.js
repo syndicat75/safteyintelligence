@@ -1,3 +1,4 @@
+import {flow} from '../../shared/flow36.js';
 // 자동 정보 모니터링 API: 수집 실행·상태, AI 분석 대기열, 자동 정보 수집함 일괄 처리·후속 업무 생성
 import { fdb } from '../firebase.js';
 import { monthLeft } from '../aiQuota.js';
@@ -291,7 +292,7 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
     const failReasons={}; for(const r of all) if(r.data.aiStatus==='실패'){const k=String(r.data.aiError||'사유 기록 없음').replace(/\d{2,}/g,'#').slice(0,80); failReasons[k]=(failReasons[k]||0)+1;}
     const changed=all.filter(r=>aiStateOf(r.data,env3)==='changed').map(r=>r.id);
     const tok=tokenAvg(completed);
-    res.json({counts,stats,hold,duplicates,failed,usage,limit,monthlyLeft:monthLeft(s,usage),runs:qd.runs||[],
+    res.json({flow:flow(all,qd.runs||[],day),counts,stats,hold,duplicates,failed,usage,limit,monthlyLeft:monthLeft(s,usage),runs:qd.runs||[],
       enabled:aiStatus().enabled && s.aiAutoEnabled!==false && s.limits3?.autoAnalyze!==false,
       states, changed, failReasons, lastDoneAt, nextCronAt:nextAnalysisAt().toISOString(), stopRequestedAt:qd.stopRequestedAt||null,
       api:{ configured:aiStatus().enabled, model:aiStatus().model, lastModel:usage.lastModel, lastAt:usage.lastAt, todayFail:usage.today.fail||0, todayCalls:usage.today.calls||0,

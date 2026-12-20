@@ -301,7 +301,7 @@ async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=
   async function finish(rec,ai,reused=false) {
     const patch = {aiStatus:'완료'};
     if ((PRI[ai.importance] || 0) >= 3) patch.important = true;
-    const saved = reused ? {...ai,sourceUrl:rec.data.url || '',contentHash:rec.data.contentHash || null,reviewed:false,reusedFrom:true} : ai;
+    const saved = reused ? {...ai,sourceUrl:rec.data.url || '',contentHash:rec.data.contentHash || null,reviewed:false,reusedFrom:true,reusedAt:now()} : ai;
     const updated = updateRecord(rec.id,patch,{action:'ai-auto',extra:{ai:saved,aiError:null,aiTries:0}});
     await reflectInbox(updated).catch(() => {result.reflectFailed = (result.reflectFailed||0)+1;});
   }
