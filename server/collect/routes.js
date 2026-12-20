@@ -1,14 +1,15 @@
 // 자동 정보 모니터링 API: 수집 실행·상태, AI 분석 대기열, 자동 정보 수집함 일괄 처리·후속 업무 생성
 import { fdb } from '../firebase.js';
-import { now, getSettings, allRecords, getRecord, createRecord, updateRecord, link, commit , saveSnapshot } from '../store.js';
-import { plan, limitOf } from './plan.js';
+import { now, getSettings, setSettings, allRecords, getRecord, createRecord, updateRecord, link, commit , saveSnapshot } from '../store.js';
+import { plan, limitOf, reuseKey, holdReason } from './plan.js';
+import { aiStateOf, aiStateCounts } from '../../shared/aiState.js';
 import { processImpactQueue } from '../impact.js';
 import { kstToday, kstDateOf } from '../../shared/schema.js';
 import { env } from '../env.js';
 import { aiStatus, recordAiUsage } from '../ai.js';
 import { safeFetch, extractMeta } from '../netguard.js';
-import { runCollection, collectStatusAll, collectMeta, requestRecollect, getBody, saveItems, isAutoMethod, adapterFor, CRON_DESC } from './runner.js';
-import { processAiQueue, analyzeInbox, aiUsage, DEFAULT_AI_LIMIT, analyzeLawChange, lawAiPatch, lawSuggestions } from './analyze.js';
+import { runCollection, nextCronAt, collectStatusAll, collectMeta, requestRecollect, getBody, saveItems, isAutoMethod, adapterFor, CRON_DESC } from './runner.js';
+import { processAiQueue, requestAiStop, analyzeInbox, aiUsage, DEFAULT_AI_LIMIT, analyzeLawChange, lawAiPatch, lawSuggestions } from './analyze.js';
 import { backfillLawHistory } from './laws.js';
 import { defaultKeywords, DEFAULT_KEYWORD_GROUPS } from './keywords.js';
 import { htmlToText } from './net.js';
@@ -228,6 +229,41 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
     res.json({ ok: true, message: '다음 수집 때 최초 수집 기간 전체를 다시 확인합니다(이미 등록된 자료는 제외).' });
   }));
 
+  const aiEnv=(s,usage,limit)=>({aiEnabled:aiStatus().enabled, autoEnabled:s.aiAutoEnabled!==false && s.limits3?.autoAnalyze!==false,
+    quotaBlocked:!!usage.blockedUntil && usage.blockedUntil>now(), limitLeft:Math.max(0,limit-(usage.today.auto||0))});
+  const tokenAvg=(done)=>{const xs=done.map(r=>r.data.ai?.tokens).filter(t=>t&&(t.in||t.out)).slice(-50);
+    return {n:xs.length, in:xs.length?Math.round(xs.reduce((a,t)=>a+(t.in||0),0)/xs.length):null, out:xs.length?Math.round(xs.reduce((a,t)=>a+(t.out||0),0)/xs.length):null};};
+  const num=(v)=>(v===''||v==null||!Number.isFinite(Number(v))?null:Number(v));
+  // 단가(관리자 입력)가 있을 때만 금액을 계산한다. 없으면 null — 임의 단가를 쓰지 않는다.
+  function costOf(s,usage,tin,tout){
+    const c=s.costConfig||{}; const pin=num(c.aiInPer1M), pout=num(c.aiOutPer1M);
+    if(pin==null||pout==null) return {rated:false, note:'AI 토큰 단가가 입력되지 않아 금액을 계산하지 않습니다(사용량·비용 화면에서 공식 요금표 단가 입력).'};
+    const ti=tin??(usage.today.tokensIn||0), to=tout??(usage.today.tokensOut||0);
+    return {rated:true, amount:Math.round(((ti/1e6)*pin+(to/1e6)*pout)*10000)/10000, basis:`입력 ${ti.toLocaleString()} 토큰 × ${pin}/100만 + 출력 ${to.toLocaleString()} 토큰 × ${pout}/100만`};
+  }
+  function estimateFor(idsIn,usage){
+    const s=getSettings(); const limit=limitOf(s); const ids=[...new Set(idsIn.map(Number).filter(Boolean))];
+    const inbox=allRecords({type:'inbox'}).filter(r=>!r.demo);
+    const done=new Set(inbox.filter(r=>r.data.aiStatus==='완료' && r.data.ai?.contentHash && r.data.ai.contentHash===r.data.contentHash).map(r=>reuseKey(r.data)).filter(Boolean));
+    const rows=ids.map(id=>getRecord(id)).filter(r=>r && r.type==='inbox' && !r.demo && !r.deletedAt);
+    const skip=[], requeue=[]; let reuse=0, calls=0;
+    for(const r of rows){
+      const d=r.data;
+      if(d.status==='제외'){skip.push({id:r.id,why:'수집함에서 제외된 자료'});continue;}
+      const h=holdReason(d); if(h){skip.push({id:r.id,why:`보류: ${h}`});continue;}
+      const st=aiStateOf(d,{});
+      if(st==='done'){skip.push({id:r.id,why:'이미 분석 완료(원문 변경 없음) — 중복 과금 방지'});continue;}
+      if(st==='fail'||st==='changed'||d.aiStatus==='미대상') requeue.push(r.id);
+      const k=reuseKey(d); if(k && done.has(k)) reuse++; else calls++;
+    }
+    const tok=tokenAvg(inbox.filter(r=>r.data.aiStatus==='완료'));
+    const left=Math.max(0,limit-(usage.today.auto||0));
+    const tin=tok.in!=null?tok.in*calls:null, tout=tok.out!=null?tok.out*calls:null;
+    return {selected:ids.length, calls, reuse, skip, requeue, left, overLimit:calls>left,
+      tokens:{in:tin, out:tout, basis:tok.n?`최근 분석 ${tok.n}건 평균(입력 ${tok.in}·출력 ${tok.out} 토큰)`:'최근 토큰 기록 없음 — 추정 불가'},
+      cost: tin!=null ? costOf(s,usage,tin,tout) : {rated:false,note:'토큰 기록이 없어 금액을 추정하지 않습니다.'},
+      note:'무료 등급 모델만 사용하며 유료 모델로 자동 전환하지 않습니다. 같은 본문은 재사용해 새로 호출하지 않습니다.'};
+  }
   app.get('/api/ai/center', requireAdmin, wrap(async (req,res) => {
     const inbox=allRecords({type:'inbox'}).filter(r=>!r.demo && r.data.status!=='제외');
     const {lanes, hold, duplicates, failed} = plan(inbox,allRecords({type:'law_change'}));
@@ -239,9 +275,52 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
     const completed=inbox.filter(r=>r.data.aiStatus==='완료');
     const stats={total:inbox.length,completed:completed.length,newToday:inbox.filter(r=>r.data.collectedAt===day).length,
       analyzedToday:completed.filter(r=>r.data.ai?.at && !r.data.ai.reusedFrom && kstDateOf(r.data.ai.at)===day).length};
-    res.json({counts,stats,hold,duplicates,failed,usage,limit:limitOf(s),runs:snap.data()?.runs||[],
-      enabled:aiStatus().enabled && s.aiAutoEnabled!==false && s.limits3?.autoAnalyze!==false});
+    const limit=limitOf(s), qd=snap.data()||{};
+    const env3=aiEnv(s,usage,limit);
+    const all=allRecords({type:'inbox'}).filter(r=>!r.demo && !r.deletedAt);
+    const states=aiStateCounts(all,env3);
+    const lastDoneAt=completed.map(r=>r.data.ai?.at).filter(Boolean).sort().pop()||null;
+    const failReasons={}; for(const r of all) if(r.data.aiStatus==='실패'){const k=String(r.data.aiError||'사유 기록 없음').replace(/\d{2,}/g,'#').slice(0,80); failReasons[k]=(failReasons[k]||0)+1;}
+    const changed=all.filter(r=>aiStateOf(r.data,env3)==='changed').map(r=>r.id);
+    const tok=tokenAvg(completed);
+    res.json({counts,stats,hold,duplicates,failed,usage,limit,runs:qd.runs||[],
+      enabled:aiStatus().enabled && s.aiAutoEnabled!==false && s.limits3?.autoAnalyze!==false,
+      states, changed, failReasons, lastDoneAt, nextCronAt:nextCronAt().toISOString(), stopRequestedAt:qd.stopRequestedAt||null,
+      api:{ configured:aiStatus().enabled, model:aiStatus().model, lastModel:usage.lastModel, lastAt:usage.lastAt, todayFail:usage.today.fail||0, todayCalls:usage.today.calls||0,
+        // 설정 여부와 실제 호출 성공을 구분한다: 최근 호출 기록이 있어야 '최근 호출 성공'으로 본다
+        verified: !!usage.lastAt, paused: s.aiAutoEnabled===false || s.limits3?.autoAnalyze===false },
+      tokens:{ avgIn:tok.in, avgOut:tok.out, samples:tok.n, todayIn:usage.today.tokensIn||0, todayOut:usage.today.tokensOut||0 },
+      cost: costOf(s, usage) });
   }));
+  // 선택 분석 전 예상: 호출 건수·재사용·토큰·비용(단가가 입력된 경우만). AI를 호출하지 않는다.
+  app.post('/api/ai/center/estimate', requireAdmin, wrap(async (req,res) => {
+    res.json(estimateFor(req.body?.ids || [], await aiUsage()));
+  }));
+  // 선택 분석 실행: 관리자 확인(confirm) 후 최대 5건, 일일 자동 한도 안에서만. 실패·재분석 필요 자료는 대기로 다시 등록한 뒤 처리.
+  app.post('/api/ai/center/run', requireAdmin, wrap(async (req,res) => {
+    const ids=[...new Set((req.body?.ids||[]).map(Number).filter(Boolean))];
+    if(!ids.length) return res.status(400).json({error:'분석할 자료를 선택하세요.'});
+    if(ids.length>5) return res.status(400).json({error:'한 번에 최대 5건까지 선택할 수 있습니다(무료 한도·실행 시간 보호).'});
+    const est=estimateFor(ids, await aiUsage());
+    if(req.body?.confirm!==true) return res.status(409).json({error:'예상 호출 건수를 확인한 뒤 실행하세요.', estimate:est});
+    for(const id of est.requeue) updateRecord(id,{aiStatus:'대기'},{userId:req.user.uid,action:'ai-requeue',extra:{aiTries:0}});
+    await commit();
+    const r=await processAiQueue({trigger:'select',onlyIds:ids,max:Math.min(5,ids.length),budgetMs:200000});
+    res.json({...r, estimate:est});
+  }));
+  // 재분석 필요(원문 변경) 자료를 대기열에 다시 등록만 한다(즉시 분석하지 않음)
+  app.post('/api/ai/center/requeue-changed', requireAdmin, wrap(async (req,res) => {
+    const s=getSettings(); const env3=aiEnv(s,await aiUsage(),limitOf(s));
+    const ids=allRecords({type:'inbox'}).filter(r=>!r.demo && aiStateOf(r.data,env3)==='changed').map(r=>r.id).slice(0,200);
+    if(req.body?.confirm!==true) return res.json({preview:true,count:ids.length});
+    for(const id of ids) updateRecord(id,{aiStatus:'대기'},{userId:req.user.uid,action:'ai-requeue',extra:{aiTries:0}});
+    await commit(); res.json({count:ids.length});
+  }));
+  // 자동 분석 일시 중지·재개(환경설정의 '수집 후 자동 AI 분석'과 같은 값)와 실행 중 작업 중지 요청
+  app.post('/api/ai/center/pause', requireAdmin, wrap(async (req,res) => {
+    await setSettings({aiAutoEnabled: req.body?.paused!==true}); res.json({paused:req.body?.paused===true});
+  }));
+  app.post('/api/ai/center/stop', requireAdmin, wrap(async (req,res) => { await requestAiStop(); res.json({ok:true,message:'다음 묶음 전에 멈춥니다. 이미 보낸 요청은 결과를 받은 뒤 저장합니다.'}); }));
   // AI 분석 대기열
   app.post('/api/ai/queue/run', requireEditor, wrap(async (req, res) => {
     const max = req.body?.max != null ? Math.max(1, Math.min(Number(req.body.max) || 5, 20)) : null;

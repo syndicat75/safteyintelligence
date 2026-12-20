@@ -2475,3 +2475,82 @@ test('AI 업무 추천 통합: 저장된 법령 AI 결과 소급·확인 후 업
     assert.equal(gemCalls.length, nGem); // 처리·소급 동안 Gemini 호출 없음
   } finally { p9.kill(); }
 });
+
+test('3.5-D AI 분석 관리센터: 상태 구분·예상(호출 없음)·확인 후 선택 분석·완료 자료 재과금 방지·원문 변경 재분석·일시 중지·중지 요청·관리자 전용', { timeout: 180000 }, async () => {
+  const PD = PORT + 96; const BD = `http://127.0.0.1:${PD}`;
+  const pd = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(PD), GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` }, stdio: ['ignore', 'ignore', 'inherit'] });
+  try {
+    for (let i = 0; i < 300; i++) { try { await fetch(`${BD}/api/config`); break; } catch { await new Promise((res) => setTimeout(res, 100)); } }
+    const cd = async (method, url, b, as = token) => { const res = await fetch(BD + url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${as}` }, body: b ? JSON.stringify(b) : undefined }); return { status: res.status, body: await res.json().catch(() => ({})) }; };
+    await cd('PUT', '/api/settings', { aiDailyLimit: 15, aiAutoEnabled: true });
+    const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+    const mk = async (title, extra = {}) => (await cd('POST', '/api/records', { type: 'inbox', force: true, data: { title, summary: `${title} — 레미콘 공장 믹서트럭 정비 작업 시 끼임 위험 점검 공지 본문`, collectedAt: day, priority: '일반', status: '검토 대기', aiStatus: '대기', contentHash: 'h-' + title, ...extra } })).body.record;
+    const a = await mk('[시험D] 선택 분석 A'); const b = await mk('[시험D] 선택 분석 B');
+    const ex = await mk('[시험D] 제외 자료', { status: '제외' });
+    const held = await mk('[시험D] 제목만', { summary: '[시험D] 제목만' }); // 본문이 제목뿐 → 원문 확인 보류
+    // 관리센터 상태: AI 호출 없이 저장값으로만 집계
+    const n0 = gemCalls.length;
+    let c = (await cd('GET', '/api/ai/center')).body;
+    assert.ok(c.states.wait >= 2, JSON.stringify(c.states)); assert.ok(c.states.excluded >= 2);
+    assert.equal(c.states.target + c.states.excluded, c.states.wait + c.states.running + c.states.done + c.states.fail + c.states.excluded + c.states.changed + c.states.quota + c.states.setup);
+    assert.equal(c.api.configured, true); assert.equal(c.api.paused, false);
+    assert.ok(c.nextCronAt && c.tokens && c.cost);
+    assert.ok(!JSON.stringify(c).includes('test-gem-key'));
+    // 예상: 제외·보류는 건너뛰고 호출 수만 셈, AI 호출 없음
+    let e = (await cd('POST', '/api/ai/center/estimate', { ids: [a.id, b.id, ex.id, held.id] })).body;
+    assert.equal(e.calls, 2, JSON.stringify(e)); assert.equal(e.skip.length, 2);
+    assert.ok(e.skip.some((s) => s.id === held.id && /보류/.test(s.why)));
+    assert.equal(gemCalls.length, n0);
+    // 실행: 확인 없으면 409(예상 포함), 6건 이상 거부, 빈 선택 거부
+    let r = await cd('POST', '/api/ai/center/run', { ids: [a.id, b.id] });
+    assert.equal(r.status, 409); assert.equal(r.body.estimate.calls, 2); assert.equal(gemCalls.length, n0);
+    assert.equal((await cd('POST', '/api/ai/center/run', { ids: [1, 2, 3, 4, 5, 6], confirm: true })).status, 400);
+    assert.equal((await cd('POST', '/api/ai/center/run', { ids: [], confirm: true })).status, 400);
+    // 일시 중지 중에는 확인해도 분석하지 않음
+    assert.equal((await cd('POST', '/api/ai/center/pause', { paused: true })).body.paused, true);
+    c = (await cd('GET', '/api/ai/center')).body; assert.equal(c.api.paused, true); assert.ok(c.states.setup >= 2, JSON.stringify(c.states));
+    r = await cd('POST', '/api/ai/center/run', { ids: [a.id], confirm: true });
+    assert.match(r.body.stoppedBy, /중지/); assert.equal(gemCalls.length, n0);
+    await cd('POST', '/api/ai/center/pause', { paused: false });
+    // 실행 전에 받은 중지 요청은 새 실행을 막지 않는다(이후 실행 중인 작업만 멈춤)
+    assert.equal((await cd('POST', '/api/ai/center/stop', {})).status, 200);
+    assert.ok((await cd('GET', '/api/ai/center')).body.stopRequestedAt);
+    r = await cd('POST', '/api/ai/center/run', { ids: [a.id, b.id, ex.id], confirm: true });
+    assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.analyzed, 2, JSON.stringify(r.body));
+    const calls1 = gemCalls.length; assert.ok(calls1 > n0 && calls1 <= n0 + 2);
+    const get = async (id) => (await cd('GET', '/api/bootstrap')).body.records.find((x) => x.id === id);
+    assert.equal((await get(a.id)).data.aiStatus, '완료'); assert.equal((await get(ex.id)).data.aiStatus, '대기'); // 제외 자료는 분석하지 않음
+    // 완료 자료를 다시 선택해도 재호출하지 않음(중복 과금 방지)
+    e = (await cd('POST', '/api/ai/center/estimate', { ids: [a.id] })).body;
+    assert.equal(e.calls, 0); assert.match(e.skip[0].why, /중복 과금/);
+    r = await cd('POST', '/api/ai/center/run', { ids: [a.id], confirm: true });
+    assert.equal(r.body.analyzed, 0); assert.equal(gemCalls.length, calls1);
+    // 원문 변경 → 재분석 필요: 실제 수집 경로(RSS)로 수집·분석 후, 자동 분석을 끈 상태에서 원문이 바뀌면 대기열에 넣지 않고 '재분석 필요'로 표시
+    const item = (d) => rss([{ t: '[시험D] 아스콘 플랜트 화재 예방 안내', l: 'https://example.org/d/1', d, at: `${day} 08:00:00` }]);
+    feedXml = item('아스콘 플랜트 버너 점검 중 화재 예방을 위한 안전수칙과 소화설비 점검 방법 안내');
+    const src = (await cd('POST', '/api/records', { type: 'source', data: { name: '[시험D] 피드', method: 'RSS/Atom 자동', feedUrl: `http://127.0.0.1:${FEED_PORT}/feed.xml`, active: true, collectConfig: '{"org":"테스트기관","category":"기관 공지"}' } })).body.record;
+    assert.equal((await cd('POST', `/api/sources/${src.id}/collect`, {})).body.added, 1);
+    const fr = (await cd('GET', '/api/bootstrap')).body.records.find((x) => x.type === 'inbox' && x.data.url === 'https://example.org/d/1');
+    assert.equal(fr.data.aiStatus, '대기'); assert.ok(fr.data.contentHash);
+    r = await cd('POST', '/api/ai/center/run', { ids: [fr.id], confirm: true }); assert.equal(r.body.analyzed, 1, JSON.stringify(r.body));
+    const calls2 = gemCalls.length;
+    await cd('POST', '/api/ai/center/pause', { paused: true });
+    feedXml = item('아스콘 플랜트 버너 점검 중 화재 예방을 위한 안전수칙과 소화설비 점검 방법 안내(개정: 가스 누설 경보기 점검 추가)');
+    assert.equal((await cd('POST', `/api/sources/${src.id}/collect`, {})).body.changed, 1);
+    await cd('POST', '/api/ai/center/pause', { paused: false });
+    c = (await cd('GET', '/api/ai/center')).body; assert.ok(c.changed.includes(fr.id), JSON.stringify(c.changed)); assert.ok(c.states.changed >= 1);
+    assert.equal((await get(fr.id)).data.aiStatus, '완료'); // 이전 분석은 남아 있되 '재분석 필요'로 구분
+    r = await cd('POST', '/api/ai/center/requeue-changed', {}); assert.equal(r.body.preview, true); assert.ok(r.body.count >= 1);
+    assert.equal((await get(fr.id)).data.aiStatus, '완료'); // 미리보기는 변경 없음
+    e = (await cd('POST', '/api/ai/center/estimate', { ids: [fr.id] })).body; assert.equal(e.calls, 1); assert.deepEqual(e.requeue, [fr.id]);
+    r = await cd('POST', '/api/ai/center/requeue-changed', { confirm: true }); assert.ok(r.body.count >= 1);
+    assert.equal((await get(fr.id)).data.aiStatus, '대기'); assert.equal(gemCalls.length, calls2); // 다시 등록만, 즉시 분석 안 함
+    await cd('PATCH', `/api/records/${src.id}`, { data: { active: false } });
+    // 관리자 전용: 일반 사용자(편집 권한)도 403
+    assert.equal((await cd('POST', '/api/users', { email: 'ctr-editor@example.com', name: '센터 편집자', password: 'editor1234', role: 'user' })).status, 200);
+    const et = await signIn('ctr-editor@example.com', 'editor1234');
+    for (const [m, u] of [['GET', '/api/ai/center'], ['POST', '/api/ai/center/estimate'], ['POST', '/api/ai/center/run'], ['POST', '/api/ai/center/requeue-changed'], ['POST', '/api/ai/center/pause'], ['POST', '/api/ai/center/stop']])
+      assert.equal((await cd(m, u, m === 'POST' ? { ids: [b.id], confirm: true, paused: true } : undefined, et)).status, 403, u);
+    assert.equal((await cd('GET', '/api/ai/center')).body.api.paused, false);
+  } finally { pd.kill(); }
+});

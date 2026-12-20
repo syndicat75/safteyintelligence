@@ -2,11 +2,12 @@ import React, { useState, useEffect } from 'react';
 import { api } from '../api.js';
 import { useStore, navigate } from '../store.jsx';
 import { addDays, kstToday, kstDate, fmtDateTime } from '../util.js';
-import { PageHead } from '../components/ui.jsx';
+import { PageHead, Badge } from '../components/ui.jsx';
+import { AI_STATES, aiStateOf } from '@shared/aiState.js';
 import './AiCenter.css';
 
 const labels = { law:'법령 변경', fresh:'오늘 신규', backlog:'누적 자료', impact:'당사 영향',
-  cron:'정기 분석', all:'균형 처리', spill:'잔여 한도 활용' };
+  cron:'정기 분석', all:'균형 처리', spill:'잔여 한도 활용', select:'선택 분석' };
 const shares = { law:4, fresh:4, backlog:4, impact:3 };
 const reason = r => r.running ? (Date.parse(r.deadline)<Date.now()?'종료 응답 없음 · 시간 초과 여부 확인':'실행 중')
   : r.stoppedBy || (r.reflectFailed?'초안 반영 확인 필요':r.failed?'일부 실패':'완료');
@@ -25,6 +26,71 @@ function Trend({ usage }) {
       <small>{points[i]||''}</small><i style={{height:Math.max(2,points[i]*76/peak),opacity:points[i]?1:0.2}}/>
     </div>)}</div>
     <div className="row small muted"><span className="grow">{days[0]}</span>{days.at(-1)}</div>
+  </section>;
+}
+
+const PRI={긴급:4,중요:3,일반:2,참고:1};
+function StatusPanel({ data }) {
+  const { states:st, stats, api:a, tokens:t, cost, lastDoneAt, nextCronAt, failReasons } = data;
+  const cell=(label,v,testid,sub)=><div className="ai-stat" data-testid={testid}><span className="small muted">{label}</span><b>{v}</b>{sub&&<span className="small muted">{sub}</span>}</div>;
+  const apiState=!a.configured?<Badge cls="orange">설정 미완료</Badge>:a.paused?<Badge cls="gray">자동 분석 일시 중지</Badge>:a.verified?<Badge cls="green">설정됨 · 최근 호출 기록 있음</Badge>:<Badge cls="orange">설정됨 · 호출 기록 없음(연결 미확인)</Badge>;
+  return <section className="card card-b" data-testid="ai-status-panel"><h3>분석 상태 현황</h3>
+    <div className="ai-stats">
+      {cell('전체 수집자료',st.target+st.excluded,'ai-st-total','수집함 전체(제외 포함)')}
+      {cell('AI 분석 대상',st.target,'ai-st-target','제외 자료 뺀 전체')}
+      {cell('분석 완료',st.done,'ai-st-done')}
+      {cell('미분석',st.unanalyzed,'ai-st-unanalyzed','대기+한도 대기+설정 미완료+재분석 필요')}
+      {cell('분석 실패',st.fail,'ai-st-fail')}
+      {cell('분석 제외',st.excluded,'ai-st-excluded')}
+      {cell('오늘 분석',stats.analyzedToday,'ai-st-today','재사용 제외')}
+      {cell('최근 분석 완료',lastDoneAt?fmtDateTime(lastDoneAt):'없음','ai-st-last')}
+      {cell('다음 정기 분석',fmtDateTime(nextCronAt),'ai-st-next','06:10 KST 목표(지연 가능)')}
+    </div>
+    <div className="row mt-8" style={{flexWrap:'wrap',gap:6}}>{Object.entries(AI_STATES).filter(([k])=>k!=='running'&&st[k]).map(([k,v])=><span key={k} title={v.help}><Badge cls={v.cls}>{v.label} {st[k]}</Badge></span>)}</div>
+    <div className="ai-api mt-8 small"><div>AI API 연결: {apiState} · 모델 {a.model||'-'}{a.lastModel&&a.lastModel!==a.model?` (최근 사용 ${a.lastModel})`:''} · 최근 호출 {a.lastAt?fmtDateTime(a.lastAt):'없음'} · 오늘 호출 {a.todayCalls}회(실패 {a.todayFail})</div>
+      <div>사용 토큰: 분석 1건 평균 {t.avgIn!=null?`입력 ${t.avgIn.toLocaleString()} · 출력 ${t.avgOut.toLocaleString()}`:'기록 없음'}{t.samples?` (최근 ${t.samples}건)`:''} · 오늘 입력 {t.todayIn.toLocaleString()} · 출력 {t.todayOut.toLocaleString()}</div>
+      <div>오늘 예상 비용: {cost.rated?<b>{cost.amount} <span className="muted">({cost.basis}) — 앱 추정치, 실제 청구액 아님</span></b>:<span className="muted">{cost.note}</span>}</div></div>
+    {Object.keys(failReasons).length>0&&<details className="mt-8"><summary className="small"><b>분석 실패 원인</b></summary><ul className="plain small">{Object.entries(failReasons).map(([k,n])=><li key={k}>{n}건 — {k}</li>)}</ul></details>}
+  </section>;
+}
+
+function SelectPanel({ data, busy, load, setNotice }) {
+  const store=useStore();
+  const [tab,setTab]=useState('wait'), [sel,setSel]=useState([]), [est,setEst]=useState(null);
+  const env={};
+  const pool=store.list('inbox').filter(r=>!r.demo && r.data.status!=='제외');
+  const lists={
+    wait: pool.filter(r=>r.data.aiStatus==='대기'),
+    fail: pool.filter(r=>r.data.aiStatus==='실패'),
+    changed: pool.filter(r=>aiStateOf(r.data,env)==='changed'),
+  };
+  const rows=lists[tab].slice().sort((a,b)=>(PRI[b.data.priority]||0)-(PRI[a.data.priority]||0)||String(b.data.collectedAt||'').localeCompare(String(a.data.collectedAt||''))).slice(0,60);
+  const toggle=id=>{setEst(null);setSel(x=>x.includes(id)?x.filter(y=>y!==id):x.length>=5?x:[...x,id]);};
+  async function estimate(){ try{ setEst(await api.post('/api/ai/center/estimate',{ids:sel})); }catch(e){store.toast(e.message,'error');} }
+  async function runSel(){
+    const e=est||await api.post('/api/ai/center/estimate',{ids:sel});
+    setEst(e);
+    if(!e.calls && !e.reuse){store.toast('분석할 자료가 없습니다(제외·보류·이미 완료).','error');return;}
+    const ok=await store.confirm(`선택 ${e.selected}건 · 새 AI 호출 예상 ${e.calls}건 · 재사용 ${e.reuse}건 · 제외 ${e.skip.length}건\n오늘 남은 자동 분석 ${e.left}건${e.overLimit?' — 한도를 넘는 자료는 내일로 넘어갑니다':''}.\n${e.cost.rated?`예상 비용 ${e.cost.amount} (앱 추정)`:e.cost.note}\nGemini 무료 등급 사용량이 발생하고 검토 전 초안이 저장됩니다. 실행할까요?`,{ok:'선택 분석 실행'});
+    if(!ok)return;
+    await load(async()=>{const r=await api.post('/api/ai/center/run',{ids:sel,confirm:true}); setSel([]); setEst(null); setNotice(`선택 분석: 분석 ${r.analyzed}건 · 재사용 ${r.reused||0}건 · 실패 ${r.failed||0}건 · ${r.stoppedBy||'완료'}`);});
+  }
+  return <section className="card card-b" data-testid="ai-select-panel"><h3>선택 분석·재분석</h3>
+    <p className="small muted">자료를 골라(최대 5건) 예상 호출 건수를 확인한 뒤 실행합니다. 이미 분석했고 원문이 바뀌지 않은 자료는 다시 호출하지 않습니다. 개별 자료는 수집함 상세의 [AI 분석]으로도 실행할 수 있습니다.</p>
+    <div className="row" style={{flexWrap:'wrap',gap:6}}>
+      {Object.entries({wait:'미분석(대기)',fail:'분석 실패',changed:'재분석 필요'}).map(([k,l])=><button key={k} data-testid={`ai-sel-tab-${k}`} className={'btn sm '+(tab===k?'primary':'')} onClick={()=>{setTab(k);setSel([]);setEst(null);}}>{l} {lists[k].length}</button>)}
+      <span className="grow"/>
+      <button className="btn sm" disabled={busy||!sel.length} onClick={estimate} data-testid="ai-sel-estimate">예상 확인</button>
+      <button className="btn sm primary" disabled={busy||!sel.length} onClick={runSel} data-testid="ai-sel-run">선택 분석 실행 ({sel.length})</button>
+      {tab==='changed'&&lists.changed.length>0&&<button className="btn sm" disabled={busy} data-testid="ai-requeue-changed" onClick={async()=>{const p=await api.post('/api/ai/center/requeue-changed',{});if(await store.confirm(`재분석 필요 ${p.count}건을 대기열에 다시 등록합니다(즉시 분석하지 않음). 계속할까요?`))load(async()=>{const r=await api.post('/api/ai/center/requeue-changed',{confirm:true});setNotice(`재분석 필요 ${r.count}건을 대기열에 등록했습니다.`);});}}>전체 대기 등록</button>}
+    </div>
+    {est&&<div className="notice info mt-8 small" data-testid="ai-sel-estimate-box">새 호출 예상 {est.calls}건 · 재사용 {est.reuse}건 · 제외 {est.skip.length}건 · 오늘 남은 한도 {est.left}건{est.overLimit?' (한도 초과분은 다음 날)':''}<br/>토큰: {est.tokens.in!=null?`입력 약 ${est.tokens.in.toLocaleString()} · 출력 약 ${est.tokens.out.toLocaleString()}`:'추정 불가'} — {est.tokens.basis}<br/>비용: {est.cost.rated?`약 ${est.cost.amount} (앱 추정)`:est.cost.note}{est.skip.length>0&&<ul className="plain">{est.skip.map(x=><li key={x.id}>{store.get(x.id)?.code||x.id}: {x.why}</li>)}</ul>}</div>}
+    <div className="table-wrap mt-8"><table className="tbl compact"><tbody>{rows.map(r=><tr key={r.id}>
+      <td className="chk"><input type="checkbox" aria-label="선택" checked={sel.includes(r.id)} disabled={!sel.includes(r.id)&&sel.length>=5} onChange={()=>toggle(r.id)}/></td>
+      <td className="nowrap"><button className="btn xs" onClick={()=>navigate('/inbox/'+r.id)}>{r.code}</button></td>
+      <td>{r.data.priority&&<Badge v={r.data.priority}/>} {r.data.title}{tab==='fail'&&r.data.aiError&&<div className="small muted">{String(r.data.aiError).slice(0,120)}</div>}</td>
+      <td className="hide-sm small nowrap">{r.data.collectedAt||''}</td></tr>)}</tbody></table>
+      {!rows.length&&<p className="small muted">해당 자료가 없습니다.</p>}{lists[tab].length>60&&<p className="small muted">우선순위 순 상위 60건만 표시합니다.</p>}</div>
   </section>;
 }
 
@@ -75,8 +141,13 @@ export default function AiCenter(){
         <strong>{left}건 남음</strong><progress max={limit||1} value={used}/>
         <div>{!enabled?'연결과 자동 분석 설정을 확인하세요':blocked?'무료 한도 대기 · '+fmtDateTime(usage.blockedUntil):running?'분석 실행 중':!left?'일일 한도 도달':'법령·신규·누적을 번갈아 처리합니다'}</div>
       </div>
-      <button className="btn" disabled={disabled} onClick={()=>run('all')}>균형 처리 · 최대 5건</button>
+      <div className="col" style={{gap:6}}>
+        <button className="btn" disabled={disabled} onClick={()=>run('all')}>균형 처리 · 최대 5건</button>
+        <button className="btn sm" data-testid="ai-pause" disabled={busy} onClick={async()=>{const paused=!data.api.paused; if(await store.confirm(paused?'정기 자동 분석을 일시 중지합니다(수집은 계속). 계속할까요?':'정기 자동 분석을 다시 켭니다. 계속할까요?'))load(async()=>{await api.post('/api/ai/center/pause',{paused});setNotice(paused?'자동 분석을 일시 중지했습니다.':'자동 분석을 재개했습니다.');});}}>{data.api.paused?'자동 분석 재개':'자동 분석 일시 중지'}</button>
+        {running&&<button className="btn sm" data-testid="ai-stop" onClick={async()=>{const r=await api.post('/api/ai/center/stop',{});setNotice(r.message);}}>실행 중 작업 중지</button>}
+      </div>
     </section>
+    <StatusPanel data={data}/>
     <div className="row"><b>수집함 {stats.total}건</b> · 누적 완료 {stats.completed}건 · 오늘 수집 {stats.newToday}건 · 오늘 신규 분석 {stats.analyzedToday}건 (재사용 제외)</div>
     <div className="ai-lanes">{Object.keys(shares).map(k=><section key={k} className="card card-b">
       <b>{labels[k]}</b><strong>{counts[k]}건</strong>
@@ -85,6 +156,7 @@ export default function AiCenter(){
     </section>)}</div>
     <p className="small muted">수집함 대기 {counts.fresh+counts.backlog+hold.length}건 중 보류 {hold.length}건 · 누적 소진 예상 {estimate?estimate+'일 (최근 7일 실행일 평균, 새 유입 제외)':'산정 자료 부족'}.
     일일 15건 기준이며 빈 몫은 다른 분야에 배정합니다. 실제 요청은 시간과 공급자 할당량에 따라 줄어듭니다. 분야별 기록은 관리센터 도입 이후부터 집계합니다.</p>
+    <SelectPanel data={data} busy={busy} load={load} setNotice={setNotice}/>
     <Trend usage={usage}/>
     <section className="card card-b"><h3>실행 이력과 중단 사유</h3>
       <div className="table-wrap"><table className="tbl"><thead><tr>{['시작','구분','법령','신규','누적','영향','재사용','실패','소요','결과'].map(s=><th key={s}>{s}</th>)}</tr></thead>

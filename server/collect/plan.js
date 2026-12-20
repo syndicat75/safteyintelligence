@@ -1,4 +1,5 @@
 import { kstToday, kstDateOf } from '../../shared/schema.js';
+import { holdReason } from '../../shared/aiState.js';
 
 export const caps = { law: 4, fresh: 4, backlog: 4, impact: 3 };
 export const limitOf = s => Math.max(0, Math.min(15, Math.floor(Number(s.aiDailyLimit ?? 15)) || 0));
@@ -17,11 +18,7 @@ export function related(a,b) {
   return common.length>=6 && common.length>=0.65*Math.max(x.size,y.size) &&
     common.some(w=>/사고|끼임|추락|사망|붕괴|화재|폭발|재해/.test(w));
 }
-export function holdReason(d) {
-  if (d.imageOnly || d.titleOnly || !norm(d.summary) || norm(d.summary) === norm(d.title)) return '원문 확인';
-  if (d.relevance === '낮음' && rank(d) < 3) return '관련성 검토';
-  return '';
-}
+export { holdReason };
 // 뉴스는 날짜·본문 전체·첨부가 같은 경우에만 공유한다. 제목만 일치하면 후보로 표시한다.
 export function reuseKey(d) {
   const body = norm(d.summary);

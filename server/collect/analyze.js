@@ -268,11 +268,19 @@ export async function trackedQueue(mode, fn, budgetMs = 200000) {
   } finally { if (locked) await aiRelease(owner); }
 }
 
+// 관리자 '작업 중지': 실행 중인 분석은 다음 묶음 전에 멈춘다(이미 보낸 요청은 끝까지 받는다). 묶음마다 문서 1건만 읽는다.
+async function stopRequested(since) {
+  const s = await fdb().doc('meta/ai_queue').get().catch(() => null);
+  const at = s?.data()?.stopRequestedAt;
+  return !!at && at > since;
+}
+export async function requestAiStop() { await fdb().doc('meta/ai_queue').set({ stopRequestedAt: now() }, { merge: true }); }
+
 export function processAiQueue(opts = {}) {
   return trackedQueue(opts.trigger || opts.mode || 'all', () => processAiQueueInner(opts), opts.budgetMs);
 }
 
-async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=0}={}) {
+async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=0,onlyIds=null}={}) {
   const settings = getSettings();
   const started = Date.now();
   const result = { analyzed:0, law:0, fresh:0, backlog:0, reused:0, failed:0, stoppedBy:null };
@@ -287,7 +295,10 @@ async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=
   let remaining = Math.min(max ?? available,available);
   const inbox = allRecords({type:'inbox'});
   const {lanes,hold} = plan(inbox,allRecords({type:'law_change'}));
+  // 관리자 선택 분석: 고른 자료만 남긴다(법령 분야 제외, 선택 순서와 관계없이 우선순위 정렬 유지)
+  if (onlyIds) { const pick = new Set(onlyIds.map(Number)); for (const k of Object.keys(lanes)) lanes[k] = k === 'law' ? [] : lanes[k].filter(r => pick.has(r.id)); }
   const queue = order(lanes,usage.today.slots,mode);
+  const runStarted = now();
   const done = new Map();
   for (const {data:d,demo} of inbox) {
     if (!demo && d.ai?.contentHash && d.ai.contentHash === d.contentHash && d.aiStatus === '완료') done.set(reuseKey(d),d.ai);
@@ -302,6 +313,7 @@ async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=
   let i = 0;
   while (i < queue.length && !result.stoppedBy) {
     if (Date.now()-started > budgetMs-10000) { result.stoppedBy='실행 시간 부족'; break; }
+    if (i > 0 && await stopRequested(runStarted)) { result.stoppedBy='관리자 중지 요청 — 남은 자료는 대기 유지'; break; }
     const batch = [];
     while (i < queue.length && batch.length < AI_CONCURRENCY) {
       const {rec,lane} = queue[i];

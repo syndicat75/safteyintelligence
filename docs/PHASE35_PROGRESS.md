@@ -4,7 +4,7 @@
 > 기준: origin/main `fe35239` · 작업 브랜치 `claude/phase35-1797750871` · main 병합·운영 배포·운영 규칙 배포·운영 데이터 일괄 변경은 **별도 승인 후**.
 
 ## 현재 단계
-- 3.5-A 진행 중 → 이후 C → D → E/F → G/L/M → B/H/I/J/K → 문서·최종 보고 순.
+- A·C·D 완료 → E/F 진행 중 → G/L/M → B/H/I/J/K → 문서·최종 보고 순.
 
 ## 세부 작업계획 (실제 구현 상태 기준)
 | 단계 | 기존 구현(재사용) | 이번에 할 일 |
@@ -39,21 +39,35 @@
 - 시험: `test/phase35.test.js` 상태 판정(운영 로그의 실제 문구 401·SERVICE_KEY·LIMITED·시간 초과 포함).
 - 정기 실행 시각: 앱 기록상 12/20 정기 수집 로그 07:08 KST(06:10 목표, Vercel Hobby 지연). Vercel 쪽 호출 로그는 연결 계정에서 프로젝트 조회 불가로 미확인.
 
+### 3.5-D AI 분석 흐름 검증·관리센터 보강
+- **흐름 확인(코드 기준)**: 수집(`runner.js` saveItems, AI 연동·자동 분석 허용 시 `aiStatus='대기'`, 아니면 `'미대상'`) → 매일 정기 작업(`dailyJob`: 수집 최대 150초 → 메뉴 반영 25초 → 남은 시간으로 AI 대기열) → `processAiQueue`(분야 law/fresh/backlog 순환, 일일 자동 한도 최대 15, 3건씩 병렬, 묶음마다 45초 이상 남아야 시작) → 자료별 `data.ai` 저장 → 메뉴 반영(reflect) → 추천 목록(`shared/recs.js`, AI 재호출 없음).
+- **'AI 분석 결과 0건'처럼 보이는 원인(운영 기록 기준)**: ① 정기 작업 280초 중 수집이 앞부분을 쓰고 법령 분석이 먼저 돌아 수집함 분석까지 시간이 닿지 않음(12/20 기록: 법령 7건 후 '실행 시간 한도 도달', 수집함 0건) ② 대기 451건 대비 하루 처리 3~9건 ③ AI 미연동 시기에 수집된 자료는 `미대상`이라 대기열에 없음 ④ 원문만/관련성 낮음 자료는 보류. 무료 한도 차단은 없었음. → 관리센터에서 상태별로 구분 표시하고, 관리자가 선택 분석으로 중요 자료를 먼저 처리할 수 있게 함. 정기 작업 시간 배분 변경은 실제 운영 측정(12/21 첫 정기 실행 확인) 후 결정(미변경).
+- 신규 `shared/aiState.js`: 자료별 AI 상태 판정(분석 대기·진행 중·완료·실패·제외·재분석 필요·사용량 제한으로 대기·설정 미완료)과 집계(분석 대상·미분석). 보류 규칙(`holdReason`)을 이 파일로 옮겨 대기열(`plan.js`)과 화면이 같은 규칙을 씀(동작 동일, plan.js 는 재수출).
+- `/api/ai/center` 지표 추가: 상태별 건수, 재분석 필요 목록, 실패 사유별 건수, 마지막 분석 완료·다음 정기 실행 예정, API 상태(키 설정 여부와 '최근 호출 기록'을 구분), 평균·오늘 토큰, 비용(단가 미입력이면 추정하지 않음), 중지 요청 시각.
+- 새 관리자 전용 API: `estimate`(AI 호출 없이 예상 호출·재사용·건너뜀·토큰·비용), `run`(최대 5건, `confirm:true` 없으면 409+예상치, 완료·제외·보류 자료는 건너뜀 → 중복 과금 방지, 실패·재분석 필요는 대기로 되돌린 뒤 처리), `requeue-changed`(미리보기 → 확인 후 대기 등록만), `pause`(자동 분석 일시 중지/재개 = 기존 설정 `aiAutoEnabled`), `stop`(실행 중 작업은 다음 묶음 전에 멈춤, 이미 보낸 요청 결과는 저장).
+- 화면(`AiCenter.jsx`): 현황 패널(전체·분석 대상·완료·미분석·실패·제외·오늘·마지막·다음 실행, 상태 배지, API·토큰·비용·실패 사유), 선택 분석 패널(대기/실패/재분석 필요 탭, 최대 5건 선택 → 예상 확인 → 확인창 → 실행), 일시 중지·재개, 실행 중 중지 버튼.
+- 시험: 단위(상태 판정 16가지·집계 일치), 통합(에뮬레이터·모의 Gemini: 예상 시 호출 0, 확인 없으면 409, 6건 이상·빈 선택 400, 일시 중지 시 미실행, 실행 전 중지 요청은 새 실행을 막지 않음, 2건 분석·제외 자료 미분석, 완료 자료 재실행 시 호출 0, **실제 RSS 수집 경로로 원문 변경 → 재분석 필요 → 미리보기 무변경 → 확인 후 대기 등록(호출 0)**, 일반 사용자 6개 API 모두 403).
+- 발견·수정: 보류 자료(본문이 제목뿐·관련성 낮음)가 화면에서 '분석 대기'로 세어지던 문제 → '분석 제외'로 구분.
+- **미검증**: 실제 Gemini 호출(모의 응답으로만 시험), 운영 화면에서의 표시(운영 배포 전).
+
 ## 작업 중인 내용
 - (없음 — 다음 단계 시작 전)
 
 ## 수정한 파일
+- 3.5-D: `shared/aiState.js`(신규), `server/collect/plan.js`(holdReason 이동), `server/collect/analyze.js`(선택 분석·중지 요청), `server/collect/routes.js`(관리센터 지표·API 5종), `client/src/pages/AiCenter.jsx`·`.css`, `test/phase35.test.js`, `test/api.test.js`(시험 1건 추가)
 - 3.5-C: `shared/sourceHealth.js`(신규), `server/collect/runner.js`, `server/collect/routes.js`, `client/src/pages/Monitor.jsx`, `client/src/components/RecordDetail.jsx`, `test/phase35.test.js`(신규)
 - 3.5-A: `server/extract.js`(cmapDirOf 분리), `test/phase3.test.js`(시험 1건 추가), `test/fixtures/docs/cid-korean.pdf`, `test/fixtures/mkcid.mjs`(생성 스크립트)
 
 ## 발견·해결·미해결 오류
 | 번호 | 내용 | 상태 |
 |---|---|---|
+| D-1 | 보류 자료(제목뿐·관련성 낮음)가 관리센터에서 '분석 대기'로 집계 | 수정(분석 제외로 구분) |
 
 ## 관리자 확인사항
 - (최종 보고에서 모아 정리)
 
 ## 다음 작업 시작 위치
-- 3.5-D: `server/collect/analyze.js`(processAiQueue), `server/collect/routes.js`(/api/ai/center), `client/src/pages/AiCenter.jsx`, `server/ai.js`(Gemini 호출).
+- 3.5-E/F: `shared/recs.js`(P1~P4·법적 구분·기한 3종·원문 정보·확정/피드백 반영), `server/recs.js`(추가 전환·확정·피드백·재분석), `client/src/pages/Recs.jsx`(AI 업무 대응센터).
 
 ## 관련 커밋
+- 3.5-A `37b9f52` · 3.5-C `ba08673` · 3.5-D (이 커밋)

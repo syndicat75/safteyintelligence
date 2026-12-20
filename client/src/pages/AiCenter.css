@@ -17,3 +17,7 @@
 .ai-review span {flex-basis:45%;overflow-wrap:anywhere}
 @media(max-width:960px){.ai-lanes{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:540px){.ai-quota{padding:16px}.ai-lanes .card-b{padding:12px}.ai-bars{gap:1px}.ai-bars small{font-size:8px}.ai-center .card{min-width:0}}
+.ai-stats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:8px}
+.ai-stat{display:flex;flex-direction:column;gap:2px;padding:8px 10px;border:1px solid var(--line,#e3e8f0);border-radius:8px;min-width:0}
+.ai-stat b{font-size:18px;overflow-wrap:anywhere}
+.ai-api>div{margin-top:2px;overflow-wrap:anywhere}
