@@ -216,13 +216,30 @@ export async function recordAiUsage({ ok, kind = 'manual', model = '', quota = f
     if (impact) patch[`days.${d}.impact`] = FieldValue.increment(1); // 당사 영향 분석 호출(자동·수동 중 일부)
     if (tokens?.in) patch[`days.${d}.tokensIn`] = FieldValue.increment(tokens.in);
     if (tokens?.out) patch[`days.${d}.tokensOut`] = FieldValue.increment(tokens.out);
-    if (quota) { patch.quotaHitAt = new Date().toISOString(); patch.blockedUntil = new Date(Date.now() + 3 * 3600 * 1000).toISOString(); }
+    if (model) { // 모델별 사용량(필드 이름에 쓸 수 없는 문자는 _ 로)
+      const mk = String(model).replace(/[^\w-]/g, '_').slice(0, 60);
+      patch[`days.${d}.models.${mk}.calls`] = FieldValue.increment(1);
+      if (tokens?.in) patch[`days.${d}.models.${mk}.in`] = FieldValue.increment(tokens.in);
+      if (tokens?.out) patch[`days.${d}.models.${mk}.out`] = FieldValue.increment(tokens.out);
+    }
+    if (quota) { patch.quotaHitAt = new Date().toISOString(); patch.blockedUntil = new Date(Date.now() + 3 * 3600 * 1000).toISOString(); patch[`days.${d}.limitHits.quota`] = FieldValue.increment(1); }
     await fdb().doc('meta/ai_usage').update(patch).catch(async (e) => {
       if (e.code !== 5 && !/NOT_FOUND|No document/i.test(e.message)) throw e;
       await fdb().doc('meta/ai_usage').set({ days: {}, months: {} });
       await fdb().doc('meta/ai_usage').update(patch);
     });
   } catch (e) { console.error('ai usage record failed', e.message); }
+}
+// 한도 도달(실행 시도가 관리자 한도·무료 한도 대기로 거부됨) 기록 — 최근 한도 초과 이력용
+export async function recordLimitHit(kind, reason) {
+  try {
+    const { fdb } = await import('./firebase.js');
+    const { FieldValue } = await import('firebase-admin/firestore');
+    const d = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+    const k = String(kind || 'etc').replace(/[^\w-]/g, '_').slice(0, 40);
+    const patch = { [`days.${d}.limitHits.${k}`]: FieldValue.increment(1), lastLimit: { at: new Date().toISOString(), kind: k, reason: String(reason || '').slice(0, 200) } };
+    await fdb().doc('meta/ai_usage').update(patch).catch(async () => { await fdb().doc('meta/ai_usage').set({ days: {}, months: {} }, { merge: true }); await fdb().doc('meta/ai_usage').update(patch); });
+  } catch (e) { console.error('limit hit record failed', e.message); }
 }
 // 기존 분석 결과 재사용 건수(AI 호출 없이 처리) 기록
 export async function recordAiReuse(n) {

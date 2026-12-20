@@ -2,7 +2,7 @@
 // 원칙: 원본 문서는 바꾸지 않음 · AI 결과는 검토 전 초안 · 문서에 없는 위치는 표시하지 않음 · 사내 강화기준 완화 권고 금지
 import React, { useEffect, useState } from 'react';
 import { useStore, useRoute, navigate } from '../store.jsx';
-import { api } from '../api.js';
+import { api, postLarge } from '../api.js';
 import { OPT, fmtDate, kstToday, daysBetween, download, titleOf } from '../util.js';
 import RecordList from '../components/RecordList.jsx';
 import { PageHead, Badge, Link, Empty, DemoBadge, Modal } from '../components/ui.jsx';
@@ -66,7 +66,7 @@ export function DocRunPage() {
   const run = async () => {
     if (ai && !(await store.confirm('선택한 문서에서 법령 변경과 관련된 부분만 발췌해(개인정보 가림) AI로 비교합니다. 보안 등급 "민감" 문서는 보내지 않습니다. 진행할까요?'))) return;
     setBusy(true);
-    try { const r = await api.post('/api/docimpact/run', { lawChangeId: lc, regdocIds: [...sel], ai }); await store.sync(); setRes(r.results); store.toast('대조를 마쳤습니다. 결과는 담당자 확인 전 후보입니다.'); } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
+    try { let r = await api.post('/api/docimpact/run', { lawChangeId: lc, regdocIds: [...sel], ai }); const big = (r.results || []).filter((x) => x.needConfirmLarge); if (big.length && window.confirm(`${big.length}건의 문서가 1회 최대 입력량을 넘습니다(최대 ${Number(big[0].max).toLocaleString()}자).\n앞부분만 잘라 AI로 보내 다시 분석할까요?`)) { const r2 = await api.post('/api/docimpact/run', { lawChangeId: lc, regdocIds: big.map((x) => x.regdocId), ai, confirmLarge: true }); r = { ...r, results: [...r.results.filter((x) => !x.needConfirmLarge), ...r2.results] }; } await store.sync(); setRes(r.results); store.toast('대조를 마쳤습니다. 결과는 담당자 확인 전 후보입니다.'); } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
   };
   const docs = store.list('regdoc');
   return (
@@ -184,7 +184,7 @@ export function DocImpactPanel({ rec }) {
     }
   };
   const confirmDone = async () => { try { const x = await api.patch(`/api/records/${rec.id}`, { data: { status: '담당자 확인 완료', reviewedAt: kstToday() } }); store.patchRecord(x.record); store.toast('담당자 확인 완료로 바꿨습니다.'); } catch (e) { store.toast(e.message, 'error'); } };
-  const draft = async () => { try { const x = await api.post(`/api/docimpacts/${rec.id}/draft`, { kind, ai: useAi }); await store.sync(); navigate(`/docdrafts/${x.record.id}`); } catch (e) { store.toast(e.message, 'error'); } };
+  const draft = async () => { try { const x = await postLarge(`/api/docimpacts/${rec.id}/draft`, { kind, ai: useAi }); await store.sync(); navigate(`/docdrafts/${x.record.id}`); } catch (e) { store.toast(e.message, 'error'); } };
   const JC = { '수정 필요 후보': 'orange', '누락 후보': 'red', '사내 강화기준(유지)': 'blue', '일치(조치 불필요 후보)': 'green', '판단 불가': 'gray' };
   return (
     <div className="mb-16">

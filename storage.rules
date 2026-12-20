@@ -11,7 +11,8 @@ service firebase.storage {
 
     // 첨부파일: 서버가 발급한 경로(files/{recordId}/{fileId})에만 새로 업로드 가능
     match /files/{recordId}/{fileId} {
-      allow read: if active();
+      // 직접 읽기는 본사 계정만. 사업장 계정은 서버가 권한을 확인한 뒤 발급하는 15분 서명 URL로만 내려받는다
+      allow read: if active() && request.auth.token.role in ['admin', 'user', 'viewer'];
       allow create: if editor()
         && resource == null
         && request.resource.size < 50 * 1024 * 1024;

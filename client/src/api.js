@@ -41,3 +41,15 @@ export const api = {
     return res.blob();
   },
 };
+
+// 대용량 작업 사전 확인: 서버가 409(needConfirmLarge)로 답하면 사용자에게 묻고 확인 시 confirmLarge:true로 다시 요청한다.
+export function largeConfirmText(b) {
+  return `입력 자료가 ${Number(b?.chars || 0).toLocaleString()}자로 1회 최대 입력(${Number(b?.max || 0).toLocaleString()}자)을 넘습니다.\n앞부분만 잘라 AI로 보내 분석할까요? (취소하면 실행하지 않습니다)`;
+}
+export async function postLarge(url, body) {
+  try { return await api.post(url, body); } catch (e) {
+    if (!(e instanceof ApiError) || e.status !== 409 || !e.body?.needConfirmLarge) throw e;
+    if (!window.confirm(largeConfirmText(e.body))) throw new ApiError('대용량 작업을 취소했습니다.', 409, e.body);
+    return api.post(url, { ...body, confirmLarge: true });
+  }
+}

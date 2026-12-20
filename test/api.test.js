@@ -2236,3 +2236,90 @@ test('3-H AI 업무비서: 검색 대상 14종·질문 해석·7단 답변·법�
     assert.equal((await c8('POST', '/api/assistant/ai', { question: '존재하지않는단어쿼크' })).status, 409);
   } finally { p8.kill(); }
 });
+
+test('3-I 비용·보안: 위험 파일 이름·내용 차단, 중복 해시 경고, 비용 요약(추정·청구 미연결·0원 표시 금지), Storage 실측 권한, 대용량 입력 사전 확인, 자동분석 끄기', { timeout: 180000 }, async () => {
+  const host = (await call('POST', '/api/records', { type: 'info', data: { title: '[시험I] 첨부 보안 시험' } })).body.record;
+  // 1) 이름 검사: 이중 확장자·방향 제어 문자·빈 파일 거부
+  let p = (await call('POST', '/api/files/prepare', { recordId: host.id, files: [{ name: '보고서.exe.pdf', size: 10 }, { name: 'abc\u202Efdp.exe', size: 10 }, { name: 'empty.txt', size: 0 }, { name: 'ok.txt', size: 5 }] })).body.files;
+  assert.match(p[0].rejected, /이중 확장자/); assert.match(p[1].rejected, /제어 문자/); assert.match(p[2].rejected, /빈 파일/); assert.ok(!p[3].rejected);
+  // 2) 내용 검사: 실행 파일(MZ)을 pdf로 위장, docx가 zip이 아님 → 등록 거부 + Storage에서 삭제
+  p = (await call('POST', '/api/files/prepare', { recordId: host.id, files: [{ name: '위장.pdf', size: 64 }, { name: '가짜.docx', size: 20 }] })).body.files;
+  assert.equal((await storageUpload(p[0].path, `MZ${'\0'.repeat(62)}`, token)).status, 200);
+  assert.equal((await storageUpload(p[1].path, 'this is not a zip!!!', token)).status, 200);
+  let cm = await call('POST', '/api/files/commit', { recordId: host.id, files: p.map((x) => ({ id: x.id, path: x.path, name: x.name })) });
+  assert.equal(cm.status, 200); assert.deepEqual(cm.body.ids, []);
+  assert.match(cm.body.rejected[0].reason, /실행 파일/); assert.match(cm.body.rejected[1].reason, /일치하지 않습니다/);
+  assert.ok(!(await call('GET', '/api/bootstrap')).body.files.some((f) => p.some((x) => x.id === f.id)));
+  // 3) 중복 해시: 같은 내용이면 prepare가 알려 줌(등록 여부는 사용자가 결정)
+  const hash = crypto.createHash('sha256').update('dup-content').digest('hex');
+  p = (await call('POST', '/api/files/prepare', { recordId: host.id, files: [{ name: '원본.txt', size: 11, hash }] })).body.files;
+  assert.equal(p[0].duplicate, null);
+  assert.equal((await storageUpload(p[0].path, 'dup-content', token)).status, 200);
+  cm = await call('POST', '/api/files/commit', { recordId: host.id, files: [{ id: p[0].id, path: p[0].path, name: '원본.txt', hash }] }); assert.deepEqual(cm.body.ids, [p[0].id]);
+  const p2 = (await call('POST', '/api/files/prepare', { recordId: host.id, files: [{ name: '사본.txt', size: 11, hash }] })).body.files;
+  assert.equal(p2[0].duplicate.id, p[0].id); assert.equal(p2[0].duplicate.sameRecord, true);
+  // 사업장 담당자는 볼 수 없는 자료의 중복 정보를 받지 않음(자기 업무 첨부 경로로 확인)
+  const sTok = await signIn('cert-site@example.com', 'site12345');
+  assert.equal((await call('POST', '/api/files/prepare', { recordId: host.id, files: [{ name: 'x.txt', size: 11, hash }] }, { as: sTok })).status, 403);
+  // Storage 직접 읽기: 본사 계정만(사업장 계정은 서버 서명 URL만) — 공개 URL 없음
+  const rd = (t) => fetch(`http://${ST}/v0/b/${BUCKET}/o/${encodeURIComponent(p[0].path)}?alt=media`, { headers: t ? { Authorization: `Firebase ${t}` } : {} });
+  assert.equal((await rd(token)).status, 200); assert.equal((await rd(sTok)).status, 403); assert.equal((await rd()).status, 403);
+
+  // 4) 비용 요약: 추정치, 실제 청구 미연결, 단가 없으면 총액 null(0원 아님), 이미지 0건(실제), 한도 4종
+  await call('PUT', '/api/settings', { costConfig: { currency: 'USD' } });
+  let u = (await call('GET', '/api/admin/usage')).body; const s = u.summary;
+  assert.equal(s.billing.connected, false); assert.match(s.billing.note, /Firebase 콘솔/);
+  assert.equal(s.estimate.total, null); assert.ok(s.estimate.missing.length === 3); assert.equal(s.budget.ratio, null);
+  assert.equal(s.images.generated, 0); assert.equal(s.images.service, false);
+  assert.deepEqual(s.limitUse.map((l) => l.key), ['aiDaily', 'docDaily', 'pptDaily', 'imageDaily']);
+  assert.equal(s.daily.length, 7 * 2); assert.ok(s.storage.files >= 1 && s.storage.bytes >= 11);
+  assert.ok(Array.isArray(s.hits) && Array.isArray(s.models) && Array.isArray(s.kinds));
+  // 단가를 모두 넣으면 추정 총액·예산 대비 사용률 계산
+  await call('PUT', '/api/settings', { costConfig: { currency: 'USD', fsReadPer100k: '0.06', fsWritePer100k: '0.18', aiInPer1M: '0.1', aiOutPer1M: '0.4', storagePerGB: '0.026', monthlyBudget: '10' } });
+  u = (await call('GET', '/api/admin/usage')).body.summary;
+  assert.equal(typeof u.estimate.total, 'number'); assert.equal(typeof u.budget.ratio, 'number'); assert.match(u.estimate.note, /실제 청구액 아님/);
+  await call('PUT', '/api/settings', { costConfig: { currency: 'USD' } });
+  // 권한: 관리자만
+  assert.equal((await call('GET', '/api/admin/usage', null, { as: sTok })).status, 403);
+  assert.equal((await call('GET', '/api/admin/usage/storage', null, { as: sTok })).status, 403);
+  const sa = await call('GET', '/api/admin/usage/storage'); assert.equal(sa.status, 200, JSON.stringify(sa.body)); assert.ok(sa.body.count >= 1 && sa.body.bytes >= 11);
+
+  // 5) 대용량 작업 사전 확인: 1회 최대 입력 초과 시 409(needConfirmLarge) → 확인 후 실행(앞부분만 전송)
+  await call('PUT', '/api/settings', { limits3: { maxInputChars: 300, confirmLarge: true } });
+  const cd = (await call('POST', '/api/records', { type: 'certdoc', data: { title: '[시험I] 긴 준비서류', docType: '위험성평가 실시규정', status: '미등록' } })).body.record;
+  const long = '제1조(목적) 위험성평가 실시규정 시험 문장입니다. '.repeat(40);
+  const pf = (await call('POST', '/api/files/prepare', { recordId: cd.id, files: [{ name: '긴문서.txt', size: Buffer.byteLength(long) }] })).body.files[0];
+  assert.equal((await storageUpload(pf.path, long, token)).status, 200);
+  await call('POST', '/api/files/commit', { recordId: cd.id, files: [{ id: pf.id, path: pf.path, name: '긴문서.txt' }] });
+  const P9 = PORT + 98; const B9 = `http://127.0.0.1:${P9}`;
+  const p9 = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(P9), GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` }, stdio: ['ignore', 'ignore', 'inherit'] });
+  try {
+    for (let i = 0; i < 300; i++) { try { await fetch(`${B9}/api/config`); break; } catch { await new Promise((res) => setTimeout(res, 100)); } }
+    const c9 = async (method, url, b) => { const res = await fetch(B9 + url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: b ? JSON.stringify(b) : undefined }); return { status: res.status, body: await res.json().catch(() => ({})) }; };
+    const n0 = gemCalls.length;
+    let r = await c9('POST', `/api/certdocs/${cd.id}/check`, {});
+    assert.equal(r.status, 409, JSON.stringify(r.body)); assert.equal(r.body.needConfirmLarge, true); assert.equal(r.body.max, 300); assert.ok(r.body.chars > 300);
+    assert.equal(gemCalls.length, n0); // 확인 전에는 AI 호출 없음
+    r = await c9('POST', `/api/certdocs/${cd.id}/check`, { confirmLarge: true });
+    assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(gemCalls.length, n0 + 1);
+    assert.ok(gemBodies[gemBodies.length - 1].length < 6000, '잘라서 전송');
+    // 모델별 사용량 기록
+    const us = (await c9('GET', '/api/admin/usage')).body.summary;
+    assert.ok(us.models.length >= 1 && us.kinds.some((k) => k.kind === 'certdoc'));
+    // 관리자 한도 도달 → 429 + 한도 초과 이력(새 입력은 AI 호출 없이 거부)
+    await call('PUT', '/api/settings', { limits3: { docDaily: 0 } });
+    const cd2 = (await call('POST', '/api/records', { type: 'certdoc', data: { title: '[시험I] 한도 시험 서류', docType: '위험성평가 실시규정', status: '미등록' } })).body.record;
+    const pf2 = (await call('POST', '/api/files/prepare', { recordId: cd2.id, files: [{ name: '짧은문서.txt', size: Buffer.byteLength('제2조(적용) 한도 시험용 다른 문장입니다.') }] })).body.files[0];
+    await storageUpload(pf2.path, '제2조(적용) 한도 시험용 다른 문장입니다.', token);
+    await call('POST', '/api/files/commit', { recordId: cd2.id, files: [{ id: pf2.id, path: pf2.path, name: '짧은문서.txt' }] });
+    const n1 = gemCalls.length;
+    r = await c9('POST', `/api/certdocs/${cd2.id}/check`, {});
+    assert.equal(r.status, 429, JSON.stringify(r.body)); assert.equal(gemCalls.length, n1);
+    const us2 = (await c9('GET', '/api/admin/usage')).body.summary;
+    assert.ok(us2.hits.some((h) => h.kind === 'certdoc')); assert.match(us2.lastLimit.reason, /한도/);
+    // 자동 분석 끄기: 영향 분석 대기열 실행이 관리자 설정으로 중단(AI 호출 없음)
+    await call('PUT', '/api/settings', { limits3: { autoAnalyze: false } });
+    const az = await c9('POST', '/api/impact-queue/run', {});
+    assert.equal(az.status, 200, JSON.stringify(az.body)); assert.match(String(az.body.stoppedBy), /관리자 설정|사업장 기준정보 미등록/); assert.equal(gemCalls.length, n1);
+  } finally { p9.kill(); await call('PUT', '/api/settings', { limits3: {} }); }
+});

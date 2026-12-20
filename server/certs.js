@@ -200,7 +200,7 @@ export function registerCertRoutes(app, { wrap, requireEditor }) {
       const system = `당신은 위험성평가 인정심사 준비서류를 점검하는 도우미입니다. 문서에 적힌 내용의 형식적 일관성만 점검하고, 실제 실시·참여·서명 여부를 확정하지 않습니다.\n${AI_RULES}`;
       const schema = `{"checks":[{"check":"작성일·실시일 일치|문서 간 날짜 관계|참여자 기록 누락|확인·승인란 작성|위험요인-개선대책 연결|개선 전후 위험성 일관성|감소대책 완료 증빙|결과 공유기록|관련 문서 간 내용 불일치|최신 기준 반영","result":"확인됨|불일치 의심|누락 의심|확인 불가","detail":"근거(문서 위치 포함)"}],"summary":"요약","suggestStatus":"등록 완료|최신성 확인 필요|내용 보완 필요|기준 확인 필요"}`;
       const input = `<자료>\n[점검 대상] ${d.code} ${d.data.docType}\n문서 기재 작성일: ${d.data.writtenAt || '미입력'} / 실시일: ${d.data.conductedAt || '미입력'} / 승인일: ${d.data.approvedAt || '미입력'}\n${usable.map((t) => `--- ${t.name}\n${unitsToText(t.units, 5000)}`).join('\n')}\n[관련 준비서류 발췌]\n${rel.join('\n').slice(0, 3000)}\n</자료>`;
-      ai = await aiJson({ kind: 'certdoc', system, input, schema });
+      ai = await aiJson({ kind: 'certdoc', system, input, schema, confirmedLarge: req.body?.confirmLarge === true });
     }
     const lines = [
       `[점검일 ${kstToday()}] ※ 문서 기재 내용의 형식 점검 결과이며 실제 실시·참여·서명 사실을 확정하지 않습니다.`,

@@ -30,7 +30,7 @@ export async function aiUsage() {
   const d = kstToday();
   const days = u.days || {}; const months = u.months || {};
   const recentDays = Object.keys(days).sort().slice(-31).map((k) => ({ date: k, ...days[k] }));
-  return { today: days[d] || { calls: 0 }, month: months[d.slice(0, 7)] || { calls: 0 }, recentDays, blockedUntil: u.blockedUntil || null, quotaHitAt: u.quotaHitAt || null, lastModel: u.lastModel || null, lastAt: u.lastAt || null };
+  return { today: days[d] || { calls: 0 }, month: months[d.slice(0, 7)] || { calls: 0 }, recentDays, blockedUntil: u.blockedUntil || null, quotaHitAt: u.quotaHitAt || null, lastLimit: u.lastLimit || null, lastModel: u.lastModel || null, lastAt: u.lastAt || null };
 }
 
 const SYSTEM = `당신은 레미콘·석산·아스콘 업종 기업의 산업안전보건 담당자를 돕는 분석 도우미입니다.
@@ -234,7 +234,7 @@ export async function processAiQueue(opts = {}) {
 async function processAiQueueInner({ budgetMs = 120000, max = null } = {}) {
   const settings = getSettings();
   if (!aiStatus().enabled) return { stoppedBy: 'AI 미연동(GEMINI_API_KEY 없음)', analyzed: 0 };
-  if (settings.aiAutoEnabled === false) return { stoppedBy: 'AI 자동 분석 사용 안 함', analyzed: 0 };
+  if (settings.aiAutoEnabled === false || settings.limits3?.autoAnalyze === false) return { stoppedBy: 'AI 자동 분석 사용 안 함(관리자 설정)', analyzed: 0 };
   const started = Date.now();
   const usage = await aiUsage();
   if (usage.blockedUntil && usage.blockedUntil > now()) return { stoppedBy: `무료 사용량 초과로 ${usage.blockedUntil.slice(11, 16)}(UTC)까지 대기`, analyzed: 0 };

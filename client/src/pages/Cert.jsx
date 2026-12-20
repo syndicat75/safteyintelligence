@@ -2,7 +2,7 @@
 // 원칙: 공식 기준에 등록된 배점만 사용 · AI 결과는 '검토 전 초안' · 모의심사는 내부 참고용(인정 보장 아님)
 import React, { useMemo, useState } from 'react';
 import { useStore, useRoute, navigate } from '../store.jsx';
-import { api } from '../api.js';
+import { api, postLarge } from '../api.js';
 import { OPT, titleOf, fmtDate, kstToday, dday, daysBetween, download } from '../util.js';
 import RecordList from '../components/RecordList.jsx';
 import { PageHead, Badge, Progress, Link, Empty, DemoBadge, Modal } from '../components/ui.jsx';
@@ -490,7 +490,7 @@ export function CertDocPanel({ rec }) {
   const check = async (ai) => {
     if (ai && !(await store.confirm('첨부 문서의 텍스트(개인정보 마스킹)를 AI로 보내 형식 점검합니다. 결과는 검토 전 초안입니다. 진행할까요?'))) return;
     setBusy(true);
-    try { const r = await api.post(`/api/certdocs/${rec.id}/check`, { ai }); store.patchRecord(r.record); store.toast(r.cached ? '이전 점검 결과를 재사용했습니다.' : '점검 결과를 기록했습니다.'); } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
+    try { const r = await postLarge(`/api/certdocs/${rec.id}/check`, { ai }); store.patchRecord(r.record); store.toast(r.cached ? '이전 점검 결과를 재사용했습니다.' : '점검 결과를 기록했습니다.'); } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
   };
   const extract = async (f) => { try { const r = await api.post(`/api/files/${f.id}/extract`, {}); await store.sync([rec.id]); setView({ name: f.original_name, ...r }); } catch (e) { store.toast(e.message, 'error'); } };
   const show = async (f) => { try { setView({ name: f.original_name, ...(await api.get(`/api/files/${f.id}/text`)) }); } catch (e) { store.toast(e.message, 'error'); } };

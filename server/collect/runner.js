@@ -106,7 +106,7 @@ export async function saveItems(src, items, { onNew, onChanged } = {}) {
   const settings = getSettings();
   const idx = indexes();
   const cfg = parseConfig(src);
-  const aiOn = aiStatus().enabled && settings.aiAutoEnabled !== false;
+  const aiOn = aiStatus().enabled && settings.aiAutoEnabled !== false && settings.limits3?.autoAnalyze !== false;
   const today = kstToday();
   let added = 0; let changed = 0; let skipped = 0;
   for (const it of items.slice(0, 500)) {

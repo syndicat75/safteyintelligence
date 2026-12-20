@@ -70,7 +70,7 @@ export function ConfirmHost() {
   const done = (v) => { confirmState.resolve(v); setConfirmState(null); };
   return (
     <Modal title={confirmState.title || '확인'} onClose={() => done(false)} size="sm"
-      footer={<><button className="btn" onClick={() => done(false)}>취소</button><button className={`btn ${confirmState.danger ? 'danger' : 'primary'}`} autoFocus onClick={() => done(true)}>{confirmState.ok || '확인'}</button></>}>
+      footer={<><button className="btn" onClick={() => done(false)}>{confirmState.cancel || '취소'}</button><button className={`btn ${confirmState.danger ? 'danger' : 'primary'}`} autoFocus onClick={() => done(true)}>{confirmState.ok || '확인'}</button></>}>
       <div className="pre">{confirmState.message}</div>
     </Modal>
   );

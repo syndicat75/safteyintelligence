@@ -30,7 +30,7 @@ export const DEFAULT_SETTINGS = {
   // 비용 추정용 단가·경고 기준(관리자 입력). 비어 있으면 비용·한도를 추정하지 않는다(임의 단가·한도 사용 금지)
   certRules: { validYears: '', minusOneDay: false, applyWindowDays: '', note: '' }, // 인정 유효기간·신청가능기간: 공식 기준을 관리자가 입력(빈 값이면 계산 안 함)
   limits3: {},
-  costConfig: { currency: 'USD', fsReadPer100k: '', fsWritePer100k: '', fsReadDailyWarn: '', fsWriteDailyWarn: '', aiInPer1M: '', aiOutPer1M: '', aiDailyCallWarn: '', monthlyBudget: '' },
+  costConfig: { currency: 'USD', fsReadPer100k: '', fsWritePer100k: '', fsReadDailyWarn: '', fsWriteDailyWarn: '', aiInPer1M: '', aiOutPer1M: '', aiDailyCallWarn: '', monthlyBudget: '', storagePerGB: '' },
   aiAllowedModels: ['flash', 'flash-lite'], // 자동 분석 허용 모델 계열(무료 등급). Pro 등 유료 위주 모델은 사용하지 않음
 };
 
@@ -257,7 +257,9 @@ export async function setSettings(patch) {
   C.settings = { ...getSettings(), ...patch };
 }
 export async function bumpState(field) {
-  await STATE().set({ [field]: Date.now() }, { merge: true });
+  const v = Date.now();
+  await STATE().set({ [field]: v }, { merge: true });
+  C.state = { ...(C.state || {}), [field]: v }; // 같은 인스턴스의 다음 요청(동기화 생략 구간)에서도 바로 반영
 }
 
 // ───────── records ─────────
@@ -438,7 +440,7 @@ export function allFilesMeta() {
   const out = [];
   for (const f of C.files.values()) {
     if (f.deleted) continue;
-    out.push({ id: f.id, record_id: f.record_id, original_name: f.original_name, mime: f.mime, size: f.size, uploaded_by: f.uploaded_by, uploaded_at: f.uploaded_at, storage_path: f.storage_path, fileHash: f.fileHash || null, extract: f.extract || null, duplicateOf: f.duplicateOf || null });
+    out.push({ id: f.id, record_id: f.record_id, original_name: f.original_name, mime: f.mime, size: f.size, uploaded_by: f.uploaded_by, uploaded_at: f.uploaded_at, storage_path: f.storage_path, fileHash: f.fileHash || null, uploadHash: f.uploadHash || null, extract: f.extract || null, duplicateOf: f.duplicateOf || null });
   }
   return out;
 }

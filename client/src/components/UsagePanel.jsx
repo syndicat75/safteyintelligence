@@ -12,7 +12,52 @@ const FIELDS = [
   ['fsReadDailyWarn', 'Firestore 일 읽기 경고 기준(건)'], ['fsWriteDailyWarn', 'Firestore 일 쓰기 경고 기준(건)'],
   ['aiInPer1M', 'Gemini 입력 단가(100만 토큰당)'], ['aiOutPer1M', 'Gemini 출력 단가(100만 토큰당)'],
   ['aiDailyCallWarn', 'Gemini 일 호출 경고 기준(회)'], ['monthlyBudget', '월 예산 경고 기준(추정 비용)'],
+  ['storagePerGB', 'Storage 저장 단가(GB·월당)'],
 ];
+const bytes = (b) => (b == null ? '-' : b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(2)}GB` : b >= 1024 ** 2 ? `${(b / 1024 ** 2).toFixed(1)}MB` : `${Math.round(b / 1024)}KB`);
+const PART = { firestore: 'Firestore', ai: 'Gemini', storage: 'Storage' };
+
+// 3-I 비용 관리 요약(13개 항목). 실제 청구 정보는 연결되지 않았으므로 '확인 불가'로 두고 0원으로 표시하지 않는다.
+function CostSummary({ s, cur }) {
+  const store = useStore();
+  const [st, setSt] = useState(null); const [busy, setBusy] = useState(false);
+  const m = (v) => (v == null ? '확인 불가' : `${cur === 'KRW' ? '₩' : '$'}${Number(v).toFixed(cur === 'KRW' ? 0 : 4)}`);
+  const last7 = s.daily.slice(-7);
+  const loadStorage = async () => { setBusy(true); try { setSt(await api.get('/api/admin/usage/storage')); } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); } };
+  return (
+    <div className="mb-16" data-testid="cost-summary">
+      <h3>비용 관리 요약</h3>
+      <div className="notice warn mb-8"><div><b>실제 청구 정보: 연결 안 됨</b> — {s.billing.note} 아래 값은 모두 <b>앱 내부 계측 추정치</b>이며, 단가가 비어 있으면 비용을 계산하지 않습니다(0원으로 표시하지 않음).</div></div>
+      <div className="grid g2" style={{ gap: 12 }}>
+        <div className="card card-b"><div className="card-title">① AI 일별 요청 현황 (최근 7일, 추정)</div>
+          <table className="tbl compact"><thead><tr><th>날짜</th><th>요청</th><th>실패</th><th>⑦ 캐시 재사용</th></tr></thead><tbody>{last7.map((d) => <tr key={d.date}><td className="nowrap">{d.date.slice(5)}</td><td>{d.calls}</td><td>{d.fail}</td><td>{d.reused}</td></tr>)}</tbody></table>
+          <div className="small muted">캐시 재사용: 오늘 {s.reuse.today}건 · 14일 {s.reuse.d14}건(AI 호출 없이 기존 결과 사용)</div></div>
+        <div className="card card-b"><div className="card-title">② 모델별 토큰 사용량 (14일, 추정)</div>
+          {s.models.length ? <table className="tbl compact"><thead><tr><th>모델</th><th>호출</th><th>입력</th><th>출력</th></tr></thead><tbody>{s.models.map((x) => <tr key={x.model}><td className="small">{x.model}</td><td>{x.calls}</td><td>{x.in.toLocaleString()}</td><td>{x.out.toLocaleString()}</td></tr>)}</tbody></table> : <div className="small muted">모델별 기록 없음(이번 단계부터 기록)</div>}</div>
+        <div className="card card-b"><div className="card-title">③ 분석 유형별 사용량 (14일 / 오늘)</div>
+          {s.kinds.length ? <table className="tbl compact"><tbody>{s.kinds.map((k) => <tr key={k.kind}><td>{k.label}</td><td>{k.calls}</td><td className="small muted">오늘 {k.today}</td></tr>)}</tbody></table> : <div className="small muted">기록 없음</div>}
+          <div className="small mt-8">{s.limitUse.map((l) => <div key={l.key}>{l.label}: 오늘 {l.used} / 한도 {l.max}{l.pct != null ? ` (${l.pct}%)` : ''} {l.warn && <Badge cls="orange">경고 기준 도달</Badge>}</div>)}</div></div>
+        <div className="card card-b"><div className="card-title">④ 문서 분석 · ⑤ 교육자료 · ⑥ 이미지 생성 (14일)</div>
+          <div className="small">사내문서 법령 대조 {s.work.docAnalyses.reduce((n, d) => n + d.docimpact, 0)}건 · 준비서류 AI 점검 {s.work.docAnalyses.reduce((n, d) => n + d.certdoc, 0)}건</div>
+          <div className="small">교육 PPT {s.work.edu.reduce((n, d) => n + d.ppt, 0)}건 · 웹툰·포스터·카드뉴스 등 {s.work.edu.reduce((n, d) => n + d.creative, 0)}건 (DEMO 제외, 생성일 기준)</div>
+          <div className="small">이미지 생성 <b>{s.images.generated}건</b> — {s.images.note} (설정: {s.images.enabled ? '켜짐' : '꺼짐'}, 일일 한도 {s.images.daily})</div></div>
+        <div className="card card-b"><div className="card-title">⑧ Firestore 읽기 · ⑨ 쓰기 추정량 (이번 달)</div>
+          <div className="small">읽기 {s.firestore.monthReads.toLocaleString()}건 · 쓰기 {s.firestore.monthWrites.toLocaleString()}건</div><div className="small muted">{s.firestore.note}</div></div>
+        <div className="card card-b"><div className="card-title">⑩ Storage 사용량</div>
+          <div className="small">업로드 파일 {s.storage.files}개 · {bytes(s.storage.bytes)} <span className="muted">({s.storage.basis})</span></div>
+          {st ? <div className="small">버킷 실측: {st.count}개 · {bytes(st.bytes)}{st.partial ? ' (일부만 조회)' : ''} — {Object.entries(st.byPrefix).map(([k, v]) => `${k} ${bytes(v)}`).join(', ')}</div> : <button className="btn xs mt-8" disabled={busy} onClick={loadStorage}>{busy ? '조회 중…' : '버킷 실측 조회(목록 조회 비용 발생)'}</button>}</div>
+        <div className="card card-b"><div className="card-title">⑪ 예상 비용 · ⑫ 예산 대비 사용률 ({s.estimate.month})</div>
+          <div className="small">{Object.entries(s.estimate.parts).map(([k, v]) => <span key={k} className="mr-8">{PART[k]} {m(v)}</span>)}</div>
+          <div className="small">합계(추정): <b>{m(s.estimate.total)}</b> {s.estimate.missing.length > 0 && <span className="muted">— {s.estimate.note} (미입력: {s.estimate.missing.map((k) => PART[k]).join(', ')})</span>}</div>
+          <div className="small">월 예산: {s.budget.monthly != null ? m(s.budget.monthly) : '미설정'} · 사용률: {s.budget.ratio != null ? `${s.budget.ratio}%` : '계산 불가'} {s.budget.ratio != null && s.budget.ratio >= s.budget.warnPercent && <Badge cls="red">비용 경고 기준({s.budget.warnPercent}%) 도달</Badge>}</div></div>
+        <div className="card card-b"><div className="card-title">⑬ 최근 한도 초과 이력 (14일)</div>
+          {s.hits.length ? <table className="tbl compact"><tbody>{s.hits.map((h) => <tr key={h.date + h.kind}><td className="nowrap">{h.date}</td><td>{h.label}</td><td>{h.count}회</td></tr>)}</tbody></table> : <div className="small muted">기록된 한도 초과 없음</div>}
+          {s.lastLimit && <div className="small muted">마지막: {fmtDateTime(s.lastLimit.at)} · {s.lastLimit.reason}</div>}
+          {s.blockedUntil && s.blockedUntil > new Date().toISOString() && <div className="small"><Badge cls="red">대기 중</Badge> {fmtDateTime(s.blockedUntil)}까지 Gemini 자동 대기(유료 전환 없음)</div>}</div>
+      </div>
+    </div>
+  );
+}
 
 export default function UsagePanel() {
   const store = useStore();
@@ -45,6 +90,7 @@ export default function UsagePanel() {
   return (
     <div>
       <div className="notice info mb-16"><div><b>앱 내부 계측 추정치입니다.</b> 서버가 직접 센 Firestore 문서 읽기·쓰기와 Gemini 호출·토큰 수이며, 실제 청구액·잔여 무료 한도와 다를 수 있습니다. 정확한 값은 Firebase 콘솔(사용량·결제)과 Google AI Studio에서 확인하세요. 단가·경고 기준은 비워 두면 비용·한도를 추정하지 않습니다. 유료 API·유료 모델로 자동 전환하지 않습니다.</div></div>
+      {u.summary && <CostSummary s={u.summary} cur={cur} />}
       {warns.length > 0 && <div className="notice warn mb-16"><div><b>경고</b><ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{warns.map((w) => <li key={w}>{w}</li>)}</ul></div></div>}
       <div className="stat-strip mb-16">
         <span>오늘 Firestore 읽기<b>{last ? last.reads.toLocaleString() : '기록 없음'}</b></span><span>쓰기<b>{last ? last.writes.toLocaleString() : '-'}</b></span><span>전체 로드<b>{last ? last.fullLoads : '-'}</b></span>

@@ -23,6 +23,7 @@ import { webConfig, envReport, env, adminCredentials } from './env.js';
 import { deployRules } from './rules.js';
 import { reclassifyPreview, reclassifyApply } from './reclassify.js';
 import { DEFAULT_LIMITS3 } from './ai3.js';
+import { costSummary, storageActual } from './costsummary.js';
 import { registerCertRoutes, normalizeMock } from './certs.js';
 import { registerDocImpactRoutes } from './docimpact.js';
 import { registerGuardiansRoutes, registerGuardiansPublic } from './guardians.js';
@@ -65,6 +66,28 @@ app.use((req, res, next) => {
 const memUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 4 * 1024 * 1024 } });
 const ALLOWED_EXT = /\.(pdf|pptx?|docx?|xlsx?|csv|hwpx?|png|jpe?g|gif|webp|bmp|txt|zip)$/i;
 const MAX_FILE = 50 * 1024 * 1024;
+// 위험한 파일 이름: 실행 파일 확장자가 이름 중간에 있거나(이중 확장자), 방향 제어·제어 문자로 확장자를 속이는 경우
+const DANGER_EXT = /\.(exe|com|bat|cmd|scr|pif|msi|msp|dll|cpl|jar|js|jse|vbs|vbe|wsf|wsh|hta|ps1|psm1|lnk|reg|sh|apk|app|dmg|iso|img|vhdx?)(\.|$)/i;
+// eslint-disable-next-line no-control-regex
+const BAD_CHARS = /[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+export function fileNameProblem(name) {
+  if (!name) return '파일 이름 없음';
+  if (BAD_CHARS.test(name)) return '파일 이름에 허용되지 않는 제어 문자 포함';
+  if (DANGER_EXT.test(name)) return '실행 파일 형식이 포함된 이름(이중 확장자)';
+  if (!ALLOWED_EXT.test(name)) return '허용되지 않는 파일 형식';
+  return '';
+}
+// 업로드된 내용의 앞부분(매직 바이트)으로 실행 파일 여부와 확장자 일치 여부 확인
+export function contentProblem(name, head) {
+  const b = head || Buffer.alloc(0);
+  const hex = b.subarray(0, 8).toString('hex');
+  if (hex.startsWith('4d5a') || hex.startsWith('7f454c46') || /^(cafebabe|feedface|feedfacf|cffaedfe|cefaedfe)/.test(hex) || b.subarray(0, 2).toString() === '#!') return '실행 파일 내용으로 확인되어 등록하지 않았습니다';
+  const ext = (String(name).match(/\.(\w+)$/) || [])[1]?.toLowerCase() || '';
+  const zipLike = ['docx', 'pptx', 'xlsx', 'hwpx', 'zip'];
+  if (zipLike.includes(ext) && b.length >= 4 && !hex.startsWith('504b')) return `확장자(.${ext})와 실제 내용이 일치하지 않습니다`;
+  if (ext === 'pdf' && b.length >= 4 && !b.subarray(0, 1024).toString('latin1').includes('%PDF')) return '확장자(.pdf)와 실제 내용이 일치하지 않습니다';
+  return '';
+}
 const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
 
 // ───────── 공개 엔드포인트 (Firestore 동기화 불필요) ─────────
@@ -404,29 +427,40 @@ app.post('/api/files/prepare', fileWriter, wrap(async (req, res) => {
   const out = [];
   for (const f of files.slice(0, 20)) {
     const name = String(f.name || '').slice(0, 200);
-    if (!ALLOWED_EXT.test(name)) { out.push({ name, rejected: '허용되지 않는 파일 형식' }); continue; }
+    const why = fileNameProblem(name);
+    if (why) { out.push({ name, rejected: why }); continue; }
     if (Number(f.size) > MAX_FILE) { out.push({ name, rejected: '50MB 초과' }); continue; }
+    if (!(Number(f.size) > 0)) { out.push({ name, rejected: '빈 파일' }); continue; }
+    // 중복파일 해시 확인(브라우저가 계산한 SHA-256): 같은 내용이 이미 있으면 알려 주고, 등록 여부는 사용자가 정한다
+    const hash = /^[a-f0-9]{64}$/.test(String(f.hash || '')) ? String(f.hash) : null;
+    const same = hash ? allFilesMeta().find((x) => (x.fileHash === hash || x.uploadHash === hash) && (!isSiteUser(req.user) || canSee(req.user, getRecord(x.record_id)))) : null;
+    const duplicate = same ? { id: same.id, name: same.original_name, recordId: same.record_id, code: getRecord(same.record_id)?.code || '', sameRecord: Number(same.record_id) === Number(recordId) } : null;
     const id = await allocId();
-    out.push({ name, id, path: `files/${Number(recordId) || 0}/${id}-${crypto.randomBytes(6).toString('hex')}` });
+    out.push({ name, id, path: `files/${Number(recordId) || 0}/${id}-${crypto.randomBytes(6).toString('hex')}`, duplicate });
   }
   res.json({ files: out });
 }));
 app.post('/api/files/commit', fileWriter, wrap(async (req, res) => {
   const { recordId, files = [] } = req.body || {};
   const rid = Number(recordId) || null;
-  const saved = [];
-  for (const f of files) {
+  const saved = []; const rejected = [];
+  for (const f of files.slice(0, 20)) {
     const p = String(f.path || '');
     if (!p.startsWith(`files/${rid || 0}/${Number(f.id)}-`)) continue;
     const [meta] = await fbucket().file(p).getMetadata().catch(() => [null]);
     if (!meta) continue;
     const name = String(f.name || '').slice(0, 200);
-    putFile({ id: Number(f.id), record_id: rid, original_name: name, storage_path: p, mime: meta.contentType || f.mime || 'application/octet-stream', size: Number(meta.size) || 0, uploaded_by: req.user.uid, uploaded_at: now() });
+    // 이름·내용 재확인: 문제가 있으면 Storage에서 지우고 등록하지 않음
+    let why = fileNameProblem(name) || (Number(meta.size) > MAX_FILE ? '50MB 초과' : '');
+    if (!why) { const [head] = await fbucket().file(p).download({ start: 0, end: 1023 }).catch(() => [null]); why = contentProblem(name, head); }
+    if (why) { await fbucket().file(p).delete().catch(() => {}); rejected.push({ name, reason: why }); continue; }
+    const uploadHash = /^[a-f0-9]{64}$/.test(String(f.hash || '')) ? String(f.hash) : null;
+    putFile({ id: Number(f.id), record_id: rid, original_name: name, storage_path: p, mime: meta.contentType || f.mime || 'application/octet-stream', size: Number(meta.size) || 0, uploaded_by: req.user.uid, uploaded_at: now(), ...(uploadHash ? { uploadHash } : {}) });
     if (rid) addHistory(rid, req.user.uid, 'file', [{ field: '_file', from: '', to: name }]);
     saved.push(Number(f.id));
   }
   await commit();
-  res.json({ ids: saved, files: allFilesMeta() });
+  res.json({ ids: saved, rejected, files: isSiteUser(req.user) ? allFilesMeta().filter((x) => x.record_id && canSee(req.user, getRecord(x.record_id))) : allFilesMeta() });
 }));
 // 다운로드·미리보기 주소: 15분간 유효한 서명 URL (에뮬레이터에서는 브라우저 SDK 주소 사용)
 async function signedUrl(path, { filename, inline } = {}) {
@@ -713,8 +747,10 @@ app.get('/api/admin/usage', requireAdmin, wrap(async (req, res) => {
   const [days, snap] = await Promise.all([usageReport(fdb, 14), fdb().doc('meta/snap').get()]);
   const sm = snap.exists ? snap.data() : null;
   const ai = await aiUsage().catch(() => null);
-  res.json({ days, ai, cost: getSettings().costConfig || {}, pending: pendingUsage(), snapshot: sm && { rev: sm.rev, chunks: sm.chunks, bytes: sm.bytes, records: sm.records, at: sm.at }, stamp: stateStamp() });
+  res.json({ days, ai, cost: getSettings().costConfig || {}, summary: costSummary({ ai, fsDays: days }), pending: pendingUsage(), snapshot: sm && { rev: sm.rev, chunks: sm.chunks, bytes: sm.bytes, records: sm.records, at: sm.at }, stamp: stateStamp() });
 }));
+// Storage 실측(버킷 목록 조회 — 관리자가 누를 때만, 10분 캐시)
+app.get('/api/admin/usage/storage', requireAdmin, wrap(async (req, res) => { res.json(await storageActual(fbucket())); }));
 // 재해사례 업종 재분류: preview(변경 없음) → 관리자가 고른 id만 apply
 app.post('/api/admin/reclassify-industries', requireAdmin, wrap(async (req, res) => {
   if (req.body?.apply) return res.json(await reclassifyApply(req.body.ids, req.user.uid));
@@ -731,7 +767,16 @@ app.get('/api/admin/diagnostics', requireAdmin, wrap(async (req, res) => {
 }));
 
 // ───────── 월간 보고서 ─────────
+// 보고서 목록: 접속(bootstrap)마다 컬렉션 전체를 읽지 않도록 reportsRev·usersRev가 같으면 10분간 재사용(쓰기 시 reportsRev 증가)
+let reportListCache = null;
 async function reportList() {
+  const st = stateStamp(); const key = `${st.reportsRev}:${st.usersRev}`;
+  if (reportListCache && reportListCache.key === key && Date.now() - reportListCache.t < 600e3) return reportListCache.v;
+  const v = await reportListLoad();
+  reportListCache = { key, t: Date.now(), v };
+  return v;
+}
+async function reportListLoad() {
   const names = new Map(cachedUsers().map((u) => [u.uid, u.name]));
   const snap = await fdb().collection('reports').get();
   return snap.docs.map((d) => {
@@ -831,7 +876,7 @@ app.use('/api', (_req, res) => res.status(404).json({ error: '요청한 기능�
 app.use((err, _req, res, _next) => {
   const status = err.status || (err.code === 'LIMIT_FILE_SIZE' ? 413 : 500);
   if (status >= 500 && status !== 503) console.error(err);
-  res.status(status).json({ error: status === 413 ? '파일 크기가 허용 범위를 초과했습니다.' : status >= 500 && status !== 503 && !err.expose ? `서버 오류가 발생했습니다: ${err.message}` : err.message });
+  res.status(status).json({ error: status === 413 ? '파일 크기가 허용 범위를 초과했습니다.' : status >= 500 && status !== 503 && !err.expose ? `서버 오류가 발생했습니다: ${err.message}` : err.message, ...(err.needConfirmLarge ? { needConfirmLarge: true, chars: err.chars, max: err.max } : {}) });
 });
 
 export default app;

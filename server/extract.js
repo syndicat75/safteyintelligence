@@ -190,11 +190,31 @@ function fromTxt(buf) {
   return finish(s.split(/\r?\n/).map((line) => { tr.feed(line); return { loc: tr.loc() || '', text: line }; }), '텍스트');
 }
 
+// 비정상 압축파일(압축 폭탄·손상) 차단: 압축을 풀기 전에 목차만 읽어 항목 수·풀린 크기·압축률을 확인한다
+export const ZIP_LIMITS = { entries: 5000, total: 200 * 1024 * 1024, entry: 80 * 1024 * 1024, ratio: 200 };
+export function zipProblem(buf) {
+  let n = 0; let total = 0; let bad = '';
+  try {
+    unzipSync(new Uint8Array(buf), { filter: (f) => {
+      n += 1; total += Number(f.originalSize) || 0;
+      if (/(^|\/)\.\.(\/|$)|^\//.test(f.name)) bad = '압축 안에 상위 경로(../)를 가리키는 항목이 있습니다.';
+      else if (Number(f.originalSize) > ZIP_LIMITS.entry) bad = `압축 안의 한 항목이 ${Math.round(ZIP_LIMITS.entry / 1048576)}MB를 넘습니다.`;
+      else if (f.size > 0 && f.originalSize / f.size > ZIP_LIMITS.ratio && f.originalSize > 10 * 1024 * 1024) bad = '압축률이 비정상적으로 높습니다(압축 폭탄 의심).';
+      return false;
+    } });
+  } catch (e) { return `압축 구조를 읽을 수 없습니다(손상 또는 비정상 파일): ${String(e.message || e).slice(0, 80)}`; }
+  if (bad) return `${bad} 자동 추출하지 않았습니다.`;
+  if (n > ZIP_LIMITS.entries) return `압축 항목이 ${n}개로 너무 많아 자동 추출하지 않았습니다.`;
+  if (total > ZIP_LIMITS.total) return `압축을 풀면 ${Math.round(total / 1048576)}MB로 너무 커서 자동 추출하지 않았습니다.`;
+  return '';
+}
+
 export async function extractText(buf, name) {
   const e = ext(name);
   if (!buf || !buf.length) return fail('수동 확인 필요', e || '알 수 없음', '빈 파일입니다.');
   if (buf.length > EXTRACT_MAX_BYTES) return fail('수동 확인 필요', e, `파일이 ${Math.round(EXTRACT_MAX_BYTES / 1048576)}MB를 넘어 자동 추출하지 않습니다.`);
   try {
+    if (['docx', 'pptx', 'xlsx', 'hwpx'].includes(e)) { const why = zipProblem(buf); if (why) return fail('수동 확인 필요', e.toUpperCase(), why); }
     switch (e) {
       case 'pdf': return await fromPdf(buf);
       case 'docx': return fromDocx(buf);

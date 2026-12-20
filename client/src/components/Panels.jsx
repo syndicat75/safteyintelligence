@@ -7,6 +7,9 @@ import { Badge, DemoBadge, Empty, Modal, Spinner } from './ui.jsx';
 import { Markdown, markdownToPlain } from './Markdown.jsx';
 
 // ───────── 첨부파일 ─────────
+async function sha256(file) {
+  try { if (!crypto?.subtle || file.size > 50 * 1024 * 1024) return null; const b = await crypto.subtle.digest('SHA-256', await file.arrayBuffer()); return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join(''); } catch { return null; }
+}
 const PREVIEW = /^(application\/pdf|image\/(png|jpeg|gif|webp|bmp)|text\/plain)$/;
 export function Attachments({ rec }) {
   const store = useStore();
@@ -21,15 +24,22 @@ export function Attachments({ rec }) {
     setBusy(true);
     const arr = [...list];
     try {
-      const prep = await api.post('/api/files/prepare', { recordId: rec.id, files: arr.map((f) => ({ name: f.name, size: f.size, mime: f.type })) });
+      // 중복 확인용 SHA-256(브라우저에서 계산, 파일 내용은 서버로 보내지 않음)
+      const hashes = [];
+      for (let i = 0; i < arr.length; i++) { setProgress(`${i + 1}/${arr.length} 중복 확인 중`); hashes.push(await sha256(arr[i])); }
+      const prep = await api.post('/api/files/prepare', { recordId: rec.id, files: arr.map((f, i) => ({ name: f.name, size: f.size, mime: f.type, hash: hashes[i] })) });
       const ok = []; const rejected = [];
+      const dups = prep.files.filter((p) => p.duplicate && !p.rejected);
+      const skipDup = dups.length > 0 && !(await store.confirm(`같은 내용의 파일이 이미 등록되어 있습니다.\n${dups.map((p) => `· ${p.name} → ${p.duplicate.sameRecord ? '이 자료' : p.duplicate.code || '다른 자료'}의 '${p.duplicate.name}'`).join('\n')}\n\n그래도 업로드할까요? (취소하면 중복 파일만 건너뜁니다)`, { ok: '그래도 업로드', cancel: '중복 건너뛰기' }));
       for (let i = 0; i < prep.files.length; i++) {
         const p = prep.files[i]; const file = arr[i];
         if (p.rejected) { rejected.push(`${p.name}(${p.rejected})`); continue; }
+        if (p.duplicate && skipDup) { rejected.push(`${p.name}(중복 건너뜀)`); continue; }
         await uploadTo(p.path, file, (x) => setProgress(`${i + 1}/${arr.length} 업로드 중 ${Math.round(x * 100)}%`));
-        ok.push({ id: p.id, path: p.path, name: file.name, mime: file.type });
+        ok.push({ id: p.id, path: p.path, name: file.name, mime: file.type, hash: hashes[i] });
       }
       const r = ok.length ? await api.post('/api/files/commit', { recordId: rec.id, files: ok }) : { ids: [] };
+      for (const x of r.rejected || []) rejected.push(`${x.name}(${x.reason})`);
       store.toast(`${r.ids.length}개 파일이 업로드되었습니다.${rejected.length ? ` (제외: ${rejected.join(', ')})` : ''}`, rejected.length ? 'warn' : 'ok');
       await store.sync();
     } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); setProgress(''); }

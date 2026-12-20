@@ -178,7 +178,7 @@ export async function processImpactQueue({ budgetMs = 60000, days = 30 } = {}) {
   }
   await commit();
   if (!aiStatus().enabled) return { stoppedBy: 'AI 미연동(GEMINI_API_KEY 없음)', analyzed: 0, queued, stale };
-  if (settings.aiAutoEnabled === false) return { stoppedBy: 'AI 자동 분석 사용 안 함', analyzed: 0, queued, stale };
+  if (settings.aiAutoEnabled === false || settings.limits3?.autoAnalyze === false) return { stoppedBy: 'AI 자동 분석 사용 안 함(관리자 설정)', analyzed: 0, queued, stale };
   const usage = await aiUsage();
   if (usage.blockedUntil && usage.blockedUntil > now()) return { stoppedBy: '무료 사용량 초과 대기 중', analyzed: 0, queued, stale };
   const limit = Number(settings.aiDailyLimit ?? DEFAULT_AI_LIMIT);

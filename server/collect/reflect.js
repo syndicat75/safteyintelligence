@@ -242,7 +242,7 @@ export function confirmDraft(rec, userId) {
 // 재분류 → 메뉴 반영 → 기존 AI 결과 연동 → 미분석 자료 대기열 등록 → 중복 확인 → 이력 기록. 시간 예산 안에서 나눠 처리(cursor).
 export async function reflectAll({ budgetMs = 200000, userId = null, cursor = 0, queueAi = true } = {}) {
   const started = Date.now();
-  const aiOn = aiStatus().enabled && getSettings().aiAutoEnabled !== false;
+  const aiOn = aiStatus().enabled && getSettings().aiAutoEnabled !== false && getSettings().limits3?.autoAnalyze !== false;
   const items = allRecords({ type: 'inbox' }).filter((r) => r.id > (Number(cursor) || 0)).sort((a, b) => a.id - b.id);
   const counts = { total: items.length, created: 0, updated: 0, linked: 0, unchanged: 0, stale: 0, skipped: 0, queued: 0, failed: 0, info: 0, incident: 0 };
   const errors = []; let last = Number(cursor) || 0; let done = true; let n = 0;

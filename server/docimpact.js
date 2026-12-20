@@ -89,7 +89,7 @@ export function statusFromRows(rows) {
   return '일부 변경 검토';
 }
 
-async function analyzeOne(lc, regdoc, { ai, userId }) {
+async function analyzeOne(lc, regdoc, { ai, userId, confirmedLarge = false }) {
   const lawArticle = `${lawNameOf(lc)} ${lc.data.articles || ''}`.trim();
   const base = { title: `[문서 대조] ${regdoc.data.title} ← ${lc.data.title}`.slice(0, 200), lawChangeId: lc.id, regdocId: regdoc.id, effectiveAt: lc.data.effectiveAt || '', priority: lc.data.priority || '일반', analyzedAt: now() };
   const f = currentFile(regdoc);
@@ -113,7 +113,7 @@ async function analyzeOne(lc, regdoc, { ai, userId }) {
   const input = `<자료>\n${lawPart}\n\n[사내 문서: ${regdoc.data.docKind || ''} ${regdoc.data.title}]\n${docPart}\n${regdoc.data.stricter ? `\n[담당자가 지정한 사내 강화기준]\n${regdoc.data.stricter.slice(0, 1000)}` : ''}\n</자료>`;
   const system = `당신은 법령 개정 내용과 사내 규정 문서를 대조하는 검토 도우미입니다. 문서 발췌(U번호)마다 개정 법령과 비교해 수정이 필요해 보이는 곳만 찾습니다.\n- quote에는 해당 U 발췌의 문장을 글자 그대로 인용합니다(바꾸거나 요약하지 않음).\n- 법령상 의무(obligation)와 사내가 법령보다 엄격하게 정한 기준(stricter)을 구분합니다. 사내 기준이 법령보다 엄격하면 완화를 권고하지 않습니다.\n- 법령에 새로 생긴 의무가 문서에 없으면 judgement를 '누락 후보'로 하고 가장 관련 있는 U를 지정합니다.\n${AI_RULES}`;
   const schema = `{"rows":[{"unit":"U번호","quote":"발췌 원문 그대로","lawArticle":"관련 조문","lawBefore":"개정 전(자료에 있을 때만)","lawAfter":"개정 후(자료에 있을 때만)","judgement":"${OPT.docJudgement.join('|')}","obligation":"법령상 의무(자료 근거)","stricter":false,"suggestion":"수정 제안","basis":"판단 근거","needsCheck":"담당자 확인 필요사항"}],"summary":"요약"}`;
-  const r = await aiJson({ kind: 'docimpact', system, input, schema });
+  const r = await aiJson({ kind: 'docimpact', system, input, schema, confirmedLarge });
   const v = validateAiRows(r.data.rows, picked, { stricterText: regdoc.data.stricter });
   const rows = v.rows.length ? v.rows : ruleRows;
   return { ...fb, status: v.rows.length ? statusFromRows(v.rows) : '일부 변경 검토', method: `AI 비교(${r.model}${r.cached ? ', 재사용' : ''}) + 위치 검증`, rows,
@@ -181,7 +181,7 @@ export function registerDocImpactRoutes(app, { wrap, requireEditor, requireAdmin
       const rd = getRecord(id);
       if (!rd || rd.type !== 'regdoc' || rd.deletedAt) { results.push({ regdocId: id, error: '문서가 없습니다.' }); continue; }
       let out;
-      try { out = await analyzeOne(lc, rd, { ai: !!ai, userId: req.user.uid }); } catch (e) { results.push({ regdocId: id, error: e.message }); continue; }
+      try { out = await analyzeOne(lc, rd, { ai: !!ai, userId: req.user.uid, confirmedLarge: req.body?.confirmLarge === true }); } catch (e) { results.push({ regdocId: id, error: e.message, ...(e.needConfirmLarge ? { needConfirmLarge: true, chars: e.chars, max: e.max } : {}) }); continue; }
       const prev = allRecords({ type: 'docimpact' }).find((d) => Number(d.data.lawChangeId) === lc.id && Number(d.data.regdocId) === rd.id);
       if (prev && ['담당자 확인 완료', '개정 반영 완료'].includes(prev.data.status) && Number(prev.data.fileId) === Number(out.fileId)) { results.push({ regdocId: id, id: prev.id, skipped: '담당자 확인 완료 — 같은 파일은 다시 분석하지 않음' }); continue; }
       if (prev) {
@@ -231,7 +231,7 @@ export function registerDocImpactRoutes(app, { wrap, requireEditor, requireAdmin
     if (kind !== '신구조문 대비표' && req.body?.ai) {
       if (rd?.data.security === '민감(AI 전송 안 함)') return bad(res, '보안 등급이 "민감"인 문서는 AI 초안을 만들 수 없습니다. 규칙 초안을 사용하세요.');
       const system = `당신은 사내 안전보건 문서 개정 업무를 돕는 작성 도우미입니다. 제공된 대조 결과만으로 '${kind}' 초안을 작성합니다(${DRAFT_GUIDE[kind]}). 사내 강화기준은 유지하며 완화하지 않습니다. 날짜·서명·승인자는 빈칸으로 둡니다.\n${AI_RULES}`;
-      ai = await aiJson({ kind: 'docdraft', system, input: `<자료>\n${body}\n</자료>`, schema: '{"body":"본문(줄바꿈 포함)"}' });
+      ai = await aiJson({ kind: 'docdraft', system, input: `<자료>\n${body}\n</자료>`, schema: '{"body":"본문(줄바꿈 포함)"}', confirmedLarge: req.body?.confirmLarge === true });
       body = `※ AI 작성 초안(검토 전) — ${ai.model}\n${String(ai.data.body || '').slice(0, 12000)}\n\n---\n[근거 대조 결과]\n${body}`;
     }
     const dr = await createRecord('docdraft', { title: `[${kind}] ${rd?.data.title || ''}`.slice(0, 200), kind, status: '초안(검토 전)', impactId: imp.id, regdocId: rd?.id || null, body, table: kind === '신구조문 대비표' ? rows : [] }, { userId: req.user.uid });

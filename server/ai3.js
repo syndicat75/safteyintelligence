@@ -6,7 +6,7 @@
 import crypto from 'node:crypto';
 import { fdb } from './firebase.js';
 import { getSettings, now } from './store.js';
-import { aiStatus, runGeminiJson, recordAiUsage, recordAiReuse, maskPII } from './ai.js';
+import { aiStatus, runGeminiJson, recordAiUsage, recordAiReuse, recordLimitHit, maskPII } from './ai.js';
 import { aiUsage, allowFor } from './collect/analyze.js';
 import { maskKnown } from './privacy.js';
 
@@ -14,7 +14,7 @@ export const DEFAULT_LIMITS3 = { aiDaily: 30, docDaily: 20, pptDaily: 10, imageD
 export const limits3 = () => ({ ...DEFAULT_LIMITS3, ...(getSettings().limits3 || {}) });
 
 // 기능 종류 → 일일 한도 키
-const KIND_LIMIT = { cert: 'aiDaily', certdoc: 'docDaily', docimpact: 'docDaily', docdraft: 'aiDaily', ppt: 'pptDaily', slide: 'pptDaily', creative: 'aiDaily', report3: 'aiDaily', assistant: 'aiDaily', topics: 'aiDaily' };
+export const KIND_LIMIT = { cert: 'aiDaily', certdoc: 'docDaily', docimpact: 'docDaily', docdraft: 'aiDaily', ppt: 'pptDaily', slide: 'pptDaily', creative: 'aiDaily', report3: 'aiDaily', assistant: 'aiDaily', topics: 'aiDaily' };
 
 function err(status, msg) { const e = new Error(msg); e.status = status; e.expose = true; return e; }
 export const inputHash = (kind, input) => crypto.createHash('sha256').update(`${kind}\n${input}`).digest('hex');
@@ -37,14 +37,15 @@ export async function aiGate(kind) {
   const max = Number(lim[key] ?? 0);
   if (max <= 0) return { ok: false, reason: `관리자 설정에서 이 기능의 일일 AI 한도가 0입니다(${key}).`, used, max };
   if (used >= max) return { ok: false, reason: `오늘 이 기능의 AI 사용 한도(${max}건)에 도달했습니다. 내일 다시 사용할 수 있습니다.`, used, max };
-  return { ok: true, used, max };
+  const warn = max > 0 && (used / max) * 100 >= Number(lim.warnPercent ?? 80);
+  return { ok: true, used, max, warn, warnText: warn ? `오늘 이 기능의 AI 사용량이 한도의 ${Math.round((used / max) * 100)}%입니다(경고 기준 ${lim.warnPercent}%).` : '' };
 }
 
 // kind: 기능 종류, system: 지시문, input: 사용자 입력(자료 포함), schema: JSON 형식 안내 문자열
-export async function aiJson({ kind, system, input, schema = '', useCache = true, force = false }) {
+export async function aiJson({ kind, system, input, schema = '', useCache = true, force = false, confirmedLarge = false }) {
   const lim = limits3();
   let text = maskKnown(maskPII(String(input || '')));
-  let cut = false;
+  let cut = false; const fullChars = text.length;
   if (text.length > lim.maxInputChars) { text = text.slice(0, lim.maxInputChars); cut = true; }
   const prompt = `${text}${schema ? `\n\n출력 형식(JSON 하나만):\n${schema}` : ''}`;
   const h = inputHash(kind, `${system}\n${prompt}`);
@@ -54,7 +55,9 @@ export async function aiJson({ kind, system, input, schema = '', useCache = true
     if (c.exists) { await recordAiReuse(1); return { ...c.data().result, cached: true, cachedAt: c.data().at, inputCut: cut, hash: h }; }
   }
   const gate = await aiGate(kind);
-  if (!gate.ok) throw err(429, gate.reason);
+  if (!gate.ok) { if (gate.used !== undefined || /대기/.test(gate.reason)) await recordLimitHit(kind, gate.reason); throw err(429, gate.reason); }
+  // 대용량 작업 사전 확인(관리자 설정): 상한을 넘는 문서 입력은 사용자가 확인해야 앞부분만 잘라 보낸다
+  if (cut && lim.confirmLarge && !confirmedLarge && /^(certdoc|docimpact|docdraft)$/.test(kind)) throw Object.assign(err(409, `입력 자료가 ${fullChars.toLocaleString()}자로 1회 최대 입력(${Number(lim.maxInputChars).toLocaleString()}자)을 넘습니다. 앞부분만 잘라 보내도 되는지 확인 후 다시 실행하세요.`), { needConfirmLarge: true, chars: fullChars, max: lim.maxInputChars });
   let r;
   try { r = await runGeminiJson(system, prompt, { allow: allowFor(getSettings()) }); } catch (e) { await recordAiUsage({ ok: false, kind, quota: !!e.quota }); throw e; }
   await recordAiUsage({ ok: true, kind, model: r.model, tokens: r.tokens });
