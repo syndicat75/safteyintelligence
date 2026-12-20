@@ -32,7 +32,7 @@ export function PptWizardPage() {
   const [blocks, setBlocks] = useState(null);
   const [q, setQ] = useState(''); const [qt, setQt] = useState('');
   const [busy, setBusy] = useState(false);
-  useEffect(() => { api.get('/api/ppt/config').then((c) => { setCfg(c); setBlocks(new Set(c.byTarget?.[f.target] || c.defaults)); }).catch((e) => store.toast(e.message, 'error')); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!store.canEdit) return; api.get('/api/ppt/config').then((c) => { setCfg(c); setBlocks(new Set(c.byTarget?.[f.target] || c.defaults)); }).catch((e) => store.toast(e.message, 'error')); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (cfg) setBlocks(new Set(cfg.byTarget?.[f.target] || cfg.defaults)); }, [f.target]); // eslint-disable-line react-hooks/exhaustive-deps
   const cands = useMemo(() => SRC_TYPES.filter((t) => !qt || t === qt).flatMap((t) => store.list(t)).filter((r) => !q || JSON.stringify([r.code, r.data.title, r.data.name]).includes(q)).slice(0, 200), [q, qt, store]);
   const set = (k, v) => setF({ ...f, [k]: v });
@@ -223,14 +223,14 @@ export function PptTopicsPage() {
   const store = useStore();
   const [d, setD] = useState(null);
   const [crit, setCrit] = useState('');
-  useEffect(() => { api.get('/api/ppt/topics').then(setD).catch((e) => { store.toast(e.message, 'error'); setD({ topics: [], criteria: [] }); }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!store.canEdit) { setD({ topics: [], criteria: [], denied: true }); return; } api.get('/api/ppt/topics').then(setD).catch((e) => { store.toast(e.message, 'error'); setD({ topics: [], criteria: [] }); }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const rows = (d?.topics || []).filter((t) => !crit || t.criterion === crit);
   const make = (t) => navigate(`/ppt/new?title=${encodeURIComponent(t.topic)}&target=${encodeURIComponent(t.target || '')}&sources=${t.sourceIds.join(',')}`);
   return (
     <div>
       <PageHead crumb={CRUMB} title="교육 주제 추천" desc="등록된 법령 변경·재해사례·위험성평가·모의심사·교육 연간계획·기존 교육자료를 규칙으로 비교해 주제를 추천합니다(AI 사용 안 함). 근거 자료가 없는 추천은 '작성 필요'로 시작합니다." />
       <PptNav />
-      {!d ? <div className="muted">분석 중…</div> : <>
+      {d?.denied ? <Empty>교육 주제 추천은 편집 권한(담당자 이상)이 필요합니다.</Empty> : !d ? <div className="muted">분석 중…</div> : <>
         <div className="row mb-8" style={{ gap: 6, flexWrap: 'wrap' }}><button className={`btn xs ${!crit ? 'primary' : ''}`} onClick={() => setCrit('')}>전체 {d.topics.length}</button>{d.criteria.map((c) => <button key={c} className={`btn xs ${crit === c ? 'primary' : ''}`} onClick={() => setCrit(c)}>{c} {d.topics.filter((t) => t.criterion === c).length}</button>)}</div>
         {!rows.length ? <Empty>추천할 주제가 없습니다. 법령 변경·재해사례·교육 연간계획 등이 등록되면 추천됩니다.</Empty> : (
           <div className="card table-wrap"><table className="tbl"><thead><tr><th>우선순위</th><th>주제</th><th>추천 기준</th><th>추천 이유</th><th>근거 자료</th><th>근거 일자</th><th>권장 대상</th><th>업종</th><th>구분</th><th>예상 장수</th><th /></tr></thead>

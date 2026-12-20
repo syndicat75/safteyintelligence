@@ -37,7 +37,7 @@ export function CreativeNewPage() {
   const [src, setSrc] = useState(() => new Set([...String(query.sources || '').split(',').map(Number).filter(Boolean), ...(content ? store.linkedIds(content.id).filter((id) => SRC_TYPES.includes(store.get(id)?.type)) : [])]));
   const [q, setQ] = useState(''); const [qt, setQt] = useState('');
   const [busy, setBusy] = useState(false);
-  useEffect(() => { api.get('/api/creative/config').then(setCfg).catch((e) => store.toast(e.message, 'error')); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!store.canEdit) return; api.get('/api/creative/config').then(setCfg).catch((e) => store.toast(e.message, 'error')); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const cands = useMemo(() => SRC_TYPES.filter((t) => !qt || t === qt).flatMap((t) => store.list(t)).filter((r) => !q || JSON.stringify([r.code, r.data.title, r.data.name]).includes(q)).slice(0, 200), [q, qt, store]);
   const set = (k, v) => setF({ ...f, [k]: v });
   const go = async (ai) => {
@@ -339,6 +339,7 @@ export function CreativeImagesPage() {
   const store = useStore();
   const [lib, setLib] = useState(null); const [cfg, setCfg] = useState(null); const [form, setForm] = useState(null);
   useEffect(() => {
+    if (!store.canEdit) { setLib([]); return; } // 편집 권한 전용 API(3.5-B: 열람자·사업장 오류 알림 방지)
     api.get('/api/creative/images').then((r) => setLib(r.items)).catch((e) => { store.toast(e.message, 'error'); setLib([]); });
     api.get('/api/creative/config').then((c) => { setCfg(c); setForm({ enabled: c.imageGen.enabled, provider: c.imageGen.provider, costPerImage: c.imageGen.costPerImage ?? '', currency: c.imageGen.currency }); }).catch(() => {});
   }, []); // eslint-disable-line react-hooks/exhaustive-deps

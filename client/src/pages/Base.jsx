@@ -197,7 +197,7 @@ export function LegalPage() {
   const [edit, setEdit] = useState(null);
   const sites = store.list('site').filter(isActiveSite);
   const siteKey = sites.map((s) => `${s.id}:${s.updatedAt}`).join(',');
-  useEffect(() => { api.get('/api/base/legal').then(setData).catch((e) => store.toast(e.message, 'error')); }, [siteKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (store.isSiteUser) return; api.get('/api/base/legal').then(setData).catch((e) => store.toast(e.message, 'error')); }, [siteKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const sel = query.site ? sites.filter((s) => String(s.id) === query.site) : sites;
   const rowsOf = (s) => data?.sites.find((x) => x.id === s.id)?.rows || [];
   return (
@@ -206,6 +206,7 @@ export function LegalPage() {
         <select className="input" style={{ width: 220 }} value={query.site || ''} onChange={(e) => navigate(e.target.value ? `/base/legal?site=${e.target.value}` : '/base/legal')}><option value="">전체 사업장</option>{sites.map((s) => <option key={s.id} value={s.id}>{s.data.name}</option>)}</select>
       </PageHead>
       {!sites.length ? <div className="card"><EmptyReason reason="기준정보 미등록" fix="운영 중인 사업장이 없습니다. 사업장을 등록하면 항목별 검토 의견이 표시됩니다." to="/sites" toLabel="사업장 관리" /></div>
+        : store.isSiteUser ? <div className="card"><Empty>본사 담당자 전용 화면입니다(사업장 계정은 조회 권한 없음).</Empty></div>
         : !data ? <div className="card card-b muted">불러오는 중…</div> : (
           <div className="card"><div className="table-wrap sticky-head" style={{ maxHeight: '70vh' }}>
             <table className="tbl compact">
@@ -233,7 +234,8 @@ export function SiteLegal({ site }) {
   const [edit, setEdit] = useState(null);
   const store = useStore();
   const load = () => api.get('/api/base/legal').then((d) => setData(d.sites.find((x) => x.id === site.id)?.rows || [])).catch((e) => store.toast(e.message, 'error'));
-  useEffect(() => { load(); }, [site.id, site.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!store.isSiteUser) load(); }, [site.id, site.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (store.isSiteUser) return <Empty>법정관리 대상 판정은 본사 담당자가 관리합니다(사업장 계정은 조회 권한 없음).</Empty>;
   if (!data) return <div className="muted">불러오는 중…</div>;
   return (
     <div>

@@ -121,8 +121,9 @@ export function generateReport(store, ym, { excludeReported = true, logs = [] } 
 }
 
 function useCollectLogs() {
+  const store = useStore();
   const [logs, setLogs] = useState([]);
-  useEffect(() => { api.get('/api/collect/logs').then((r) => setLogs(r.logs || [])).catch(() => {}); }, []);
+  useEffect(() => { if (store.isSiteUser) return; api.get('/api/collect/logs').then((r) => setLogs(r.logs || [])).catch(() => {}); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return logs;
 }
 

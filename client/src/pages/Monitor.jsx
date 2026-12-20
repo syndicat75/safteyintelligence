@@ -17,9 +17,11 @@ const isPendingReview = (r) => ['검토 대기', '신규'].includes(r.data.statu
 
 // 서버 수집·AI 상태 (값이 아닌 설정 여부만)
 export function useCollectStatus() {
+  const store = useStore();
   const [st, setSt] = useState(null);
   const [err, setErr] = useState('');
-  const load = useCallback(async () => { try { setSt(await api.get('/api/collect/status')); setErr(''); } catch (e) { setErr(e.message); } }, []);
+  // 사업장 계정은 수집 상태 API 권한이 없음 — 호출하지 않음(3.5-B)
+  const load = useCallback(async () => { if (store.isSiteUser) { setErr('사업장 계정은 수집 상태를 볼 수 없습니다.'); return; } try { setSt(await api.get('/api/collect/status')); setErr(''); } catch (e) { setErr(e.message); } }, [store.isSiteUser]);
   useEffect(() => { load(); }, [load]);
   return [st, load, err];
 }
@@ -144,7 +146,7 @@ function ReflectPanel({ onDone }) {
   const [prog, setProg] = useState(null);
   const [hist, setHist] = useState(null);
   const [open, setOpen] = useState(false);
-  const load = useCallback(async () => { try { setHist(await api.get('/api/collect/reflect-runs')); } catch { setHist({ runs: [], meta: {} }); } }, []);
+  const load = useCallback(async () => { if (store.isSiteUser) { setHist({ runs: [], meta: {} }); return; } try { setHist(await api.get('/api/collect/reflect-runs')); } catch { setHist({ runs: [], meta: {} }); } }, [store.isSiteUser]);
   useEffect(() => { load(); }, [load]);
   async function run() {
     if (!window.confirm('수집함의 모든 자료를 다시 분류해 02 메뉴(전체 정보·법령·고시·정책·공지·재해사례·기술지침·AI·위험성평가)에 "검토 전 초안"으로 반영합니다.\n이미 연결된 자료는 중복 생성하지 않고, 담당자가 수정·정식 등록한 자료는 덮어쓰지 않습니다. 진행할까요?')) return;

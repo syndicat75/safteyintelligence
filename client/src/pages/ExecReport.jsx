@@ -34,7 +34,7 @@ export function ExecNewPage() {
   const [cfg, setCfg] = useState(null);
   const [f, setF] = useState({ kind: '월간 업무보고', from: '', to: '', title: '' });
   const [pv, setPv] = useState(null); const [busy, setBusy] = useState(false);
-  useEffect(() => { api.get('/api/execreport/config').then((c) => { setCfg(c); setF((x) => ({ ...x, ...c.kinds[x.kind].defaultPeriod })); }).catch((e) => store.toast(e.message, 'error')); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!store.canEdit) return; api.get('/api/execreport/config').then((c) => { setCfg(c); setF((x) => ({ ...x, ...c.kinds[x.kind].defaultPeriod })); }).catch((e) => store.toast(e.message, 'error')); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const setKind = (kind) => { setF({ ...f, kind, ...cfg.kinds[kind].defaultPeriod }); setPv(null); };
   const preview = async () => { setBusy(true); try { setPv(await api.post('/api/execreport/preview', f)); } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); } };
   const create = async () => { setBusy(true); try { const r = await api.post('/api/execreports', f); await store.sync(); store.toast('보고서를 만들었습니다(작성 중).'); navigate(`/execreports/${r.record.id}`); } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); } };
@@ -63,14 +63,14 @@ export function ExecNewPage() {
 export function ExecItemsPage() {
   const store = useStore();
   const [items, setItems] = useState(null); const [defs, setDefs] = useState([]);
-  useEffect(() => { api.get('/api/execreport/config').then((c) => { setItems(c.items); setDefs(c.defaults); }).catch((e) => store.toast(e.message, 'error')); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!store.canEdit) return; api.get('/api/execreport/config').then((c) => { setItems(c.items); setDefs(c.defaults); }).catch((e) => store.toast(e.message, 'error')); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const move = (i, d) => { const j = i + d; if (j < 0 || j >= items.length) return; const n = items.slice(); [n[i], n[j]] = [n[j], n[i]]; setItems(n); };
   const save = async () => { try { const r = await api.put('/api/execreport/items', { items }); setItems(r.items); store.toast('보고 항목을 저장했습니다. 새로 만드는 보고서부터 적용됩니다.'); } catch (e) { store.toast(e.message, 'error'); } };
   return <div>
     <PageHead crumb={CRUMB} title="월간 보고 항목 설정" desc="월간·분기·반기·연간 업무보고에 들어가는 20개 항목의 이름·사용 여부·순서를 정합니다. 이미 만든 보고서는 바뀌지 않습니다." />
     <ExecNav />
     {!store.isAdmin && <div className="card card-b mb-16 small">관리자만 바꿀 수 있습니다(보기 전용).</div>}
-    {!items ? <div className="muted">불러오는 중…</div> : <div className="card card-b">
+    {!store.canEdit ? <Empty>편집 권한(담당자 이상)이 필요한 화면입니다.</Empty> : !items ? <div className="muted">불러오는 중…</div> : <div className="card card-b">
       <table className="tbl compact"><thead><tr><th>순서</th><th>사용</th><th>항목 이름</th><th>집계 내용</th><th /></tr></thead><tbody>
         {items.map((it, i) => { const d = defs.find((x) => x.key === it.key); return <tr key={it.key}>
           <td>{i + 1}</td>
