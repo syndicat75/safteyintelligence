@@ -14,6 +14,7 @@ import { Markdown } from './Markdown.jsx';
 import { SubtaskEditor } from './RecordForm.jsx';
 import { methodType, AutomationBadge } from './sourceMeta.jsx';
 import { CertPanel, CriteriaPanel, MockPanel, CertDocPanel } from '../pages/Cert.jsx';
+import { RegdocPanel, DocImpactPanel, DocDraftPanel, LawDocLink } from '../pages/DocImpact.jsx';
 
 const AI_TASKS_BY_TYPE = {
   info: ['summarize', 'legal', 'applicability', 'tasks', 'ra', 'edu', 'creative', 'similar'],
@@ -358,6 +359,10 @@ export default function RecordDetail({ id }) {
       {rec.type === 'criteria' && <CriteriaPanel key={rec.updatedAt} rec={rec} />}
       {rec.type === 'mock' && <MockPanel rec={rec} />}
       {rec.type === 'certdoc' && <CertDocPanel rec={rec} />}
+      {rec.type === 'regdoc' && <RegdocPanel rec={rec} />}
+      {rec.type === 'docimpact' && <DocImpactPanel rec={rec} />}
+      {rec.type === 'docdraft' && <DocDraftPanel rec={rec} />}
+      {rec.type === 'law_change' && <LawDocLink rec={rec} />}
       {rec.type === 'source' && <SourcePanel rec={rec} />}
       {['process', 'equipment', 'hazard', 'chemical'].includes(rec.type) && <MasterRelations rec={rec} />}
       {rec.type === 'task' && (

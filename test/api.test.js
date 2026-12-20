@@ -79,6 +79,15 @@ function gemMock(req, res, body) {
     const out = { items: ids.map((id, i) => ({ id, aiStatus: i === 0 ? '충족 근거 확인' : '아무값', opinion: '회의록 발췌 확인', missingEvidence: i ? '참여자 서명 확인 필요' : '', recommend: '', score: 999, refs: ['(CED / 회의록.txt / 제1조)'] })) };
     return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', usageMetadata: { promptTokenCount: 800, candidatesTokenCount: 200 }, candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
   }
+  if (sys.includes('사내 규정 문서를 대조')) {
+    gemCalls.push('docimpact'); gemBodies.push(body);
+    const text = j.contents?.[0]?.parts?.[0]?.text || '';
+    const out = { summary: '결과 공유 조항 보완 필요', rows: [
+      { unit: `U${(text.match(/\[U(\d+)\][^\n]*연 1회 정기적으로/) || [0, 1])[1]}`, quote: '위험성평가는 연 1회 정기적으로 실시한다', lawArticle: '산업안전보건법 제36조', lawAfter: '결과를 근로자에게 알려야 한다', judgement: '누락 후보', obligation: '위험성평가 결과 근로자 공유', stricter: false, suggestion: '결과 공유 조항 신설', basis: '개정 후 제36조', needsCheck: '공유 방법' },
+      { unit: 'U7', quote: '존재하지 않는 문장', judgement: '수정 필요 후보' },
+    ] };
+    return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
+  }
   if (sys.includes('준비서류를 점검')) {
     gemCalls.push('certdoc'); gemBodies.push(body);
     const out = { checks: [{ check: '참여자 기록 누락', result: '누락 의심', detail: '참석자 서명란 비어 있음' }], summary: '참여자 기록 확인 필요', suggestStatus: '내용 보완 필요' };
@@ -1461,4 +1470,94 @@ test('3-B 인정·재인정: 공식 확인 기준만 모의심사, 배점 강제
     assert.match(r.body.record.data.aiReview, /누락 의심/); assert.match(r.body.record.data.aiReview, /실제 실시·참여·서명 사실을 확정하지 않습니다/);
     assert.equal(r.body.record.data.status, '미등록'); // 상태는 담당자가 변경
   } finally { p4.kill(); }
+});
+
+test('3-C 사내 문서 영향: 후보 검색·원본 보존·위치 검증·담당자 결정 유지·초안·승인(원본 불변)·버전·민감 문서 AI 차단·권한', { timeout: 120000 }, async () => {
+  const law = (await call('POST', '/api/records', { type: 'law', data: { name: '산업안전보건법', kind: '법률' } })).body.record;
+  const lc = (await call('POST', '/api/records', { type: 'law_change', force: true, data: { title: '[시험] 산업안전보건법 개정 — 위험성평가 결과 공유', lawId: law.id, articles: '제36조', effectiveAt: '2099-01-01', after: '사업주는 위험성평가 결과를 근로자에게 알려야 한다.', keyChanges: '위험성평가 결과 공유 의무' } })).body.record;
+  const mk = async (data) => (await call('POST', '/api/records', { type: 'regdoc', data: { status: '사용 중', ...data } })).body.record;
+  const A = await mk({ title: '[시험] 위험성평가 실시규정', docKind: '위험성평가 실시규정', articleRefs: ['산업안전보건법 제36조'], security: '사내 한정' });
+  const S = await mk({ title: '[시험] 민감 규정', docKind: '위험성평가 실시규정', articleRefs: ['산업안전보건법 제36조'], security: '민감(AI 전송 안 함)' });
+  const N = await mk({ title: '[시험] 무관 문서', docKind: '안전보건 예산' });
+  const up = async (rec, name, text) => {
+    const p = (await call('POST', '/api/files/prepare', { recordId: rec.id, files: [{ name, size: Buffer.byteLength(text) }] })).body.files[0];
+    assert.equal((await storageUpload(p.path, text, token)).status, 200);
+    await call('POST', '/api/files/commit', { recordId: rec.id, files: [{ id: p.id, path: p.path, name }] });
+    return p.id;
+  };
+  const docText = '제5조(위험성평가 실시) 위험성평가는 연 1회 정기적으로 실시한다.\n제6조(기록) 위험성평가 결과는 5년간 보존한다.';
+  const fA = await up(A, '실시규정.txt', docText);
+  await up(S, '민감.txt', docText);
+  const cand = (await call('GET', `/api/docimpact/candidates/${lc.id}`)).body;
+  const ids = cand.candidates.map((c) => c.id);
+  assert.ok(ids.includes(A.id) && ids.includes(S.id) && !ids.includes(N.id), JSON.stringify(cand));
+  assert.ok(cand.candidates.find((c) => c.id === A.id).strong);
+  // 규칙 대조(AI 없음)
+  const n0 = gemCalls.length;
+  let r = (await call('POST', '/api/docimpact/run', { lawChangeId: lc.id, regdocIds: [A.id, N.id], ai: false })).body;
+  assert.equal(gemCalls.length, n0);
+  const ra = r.results.find((x) => x.regdocId === A.id);
+  assert.equal(ra.status, '일부 변경 검토');
+  assert.equal(r.results.find((x) => x.regdocId === N.id).status, '텍스트 추출 필요'); // 원본 없음
+  let imp = (await call('GET', '/api/bootstrap')).body.records.find((x) => x.id === ra.id);
+  assert.ok(imp.data.rows.length >= 1 && imp.data.rows.every((x) => docText.replace(/\s+/g, '').includes(x.docText.replace(/\s+/g, ''))));
+  assert.match(imp.data.rows[0].loc, /제5조|제6조/);
+  // 담당자 결정 + 이력
+  r = await call('PATCH', `/api/docimpacts/${imp.id}/rows/${imp.data.rows[0].id}`, { decision: '추가 확인' });
+  assert.equal(r.status, 200);
+  assert.equal((await call('PATCH', `/api/docimpacts/${imp.id}/rows/${imp.data.rows[0].id}`, { decision: '아무거나' })).status, 400);
+  assert.ok(JSON.stringify((await call('GET', `/api/records/${imp.id}/history`)).body).includes('docimpact-row'));
+  // 원본 파일 메타는 그대로(내용 변경 없음), 추출 요약만 추가
+  const meta = (await call('GET', '/api/bootstrap')).body.files.find((f) => f.id === fA);
+  assert.equal(meta.extract.status, '추출 완료'); assert.equal(meta.size, Buffer.byteLength(docText));
+  // 새 버전 등록: 이전 파일 보존
+  const fA2 = await up(A, '실시규정_개정.txt', `${docText}\n제7조(공유) 결과를 근로자에게 알린다.`);
+  r = await call('POST', `/api/regdocs/${A.id}/version`, { fileId: fA, version: '1차', revisedAt: '2026-01-01' });
+  assert.equal(r.status, 200);
+  r = await call('POST', `/api/regdocs/${A.id}/version`, { fileId: fA2, version: '2차', revisedAt: '2026-12-01' });
+  assert.equal(r.body.record.data.currentFileId, fA2); assert.equal(r.body.record.data.versions.length, 2);
+  assert.equal((await call('POST', `/api/regdocs/${A.id}/version`, { fileId: fA2 })).status, 400);
+  const files = (await call('GET', '/api/bootstrap')).body.files.filter((f) => f.record_id === A.id);
+  assert.equal(files.length, 2);
+  // 사업장 담당자는 사내 문서·검토를 볼 수 없음
+  const st = await signIn('cert-site@example.com', 'site12345');
+  const sb = (await call('GET', '/api/bootstrap', null, { as: st })).body.records;
+  assert.ok(!sb.some((x) => [A.id, imp.id].includes(x.id)));
+  assert.equal((await call('GET', `/api/docimpact/candidates/${lc.id}`, null, { as: st })).status, 403);
+
+  const P5 = PORT + 80; const B5 = `http://127.0.0.1:${P5}`;
+  const p5 = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(P5), GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` }, stdio: ['ignore', 'ignore', 'inherit'] });
+  try {
+    for (let i = 0; i < 80; i++) { try { await fetch(`${B5}/api/config`); break; } catch { await new Promise((res) => setTimeout(res, 100)); } }
+    const c5 = async (method, url, b, raw) => { const res = await fetch(B5 + url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: b ? JSON.stringify(b) : undefined }); return raw ? res : { status: res.status, body: await res.json().catch(() => ({})) }; };
+    const n1 = gemCalls.filter((g) => g === 'docimpact').length;
+    r = (await c5('POST', '/api/docimpact/run', { lawChangeId: lc.id, regdocIds: [A.id, S.id], ai: true })).body;
+    assert.equal(gemCalls.filter((g) => g === 'docimpact').length, n1 + 1, JSON.stringify(r)); // 민감 문서는 전송 안 함
+    assert.ok(!gemBodies[gemBodies.length - 1].includes('민감 규정'));
+    const rs = r.results.find((x) => x.regdocId === S.id);
+    imp = (await c5('GET', '/api/bootstrap')).body.records.find((x) => x.id === rs.id);
+    assert.match(imp.data.summary, /민감/);
+    const r2 = r.results.find((x) => x.regdocId === A.id);
+    assert.equal(r2.id, ra.id); assert.equal(r2.updated, true);
+    imp = (await c5('GET', '/api/bootstrap')).body.records.find((x) => x.id === ra.id);
+    assert.equal(imp.data.status, '개정 필요 후보');
+    assert.equal(imp.data.rows.length, 1); // 없는 위치(U7) 제외
+    assert.equal(imp.data.rows[0].judgement, '누락 후보'); assert.equal(imp.data.rows[0].ai, true);
+    assert.match(imp.data.summary, /제외/);
+    // 초안: 신구조문 대비표(규칙) → DOCX → 승인(원본 불변)
+    r = await c5('POST', `/api/docimpacts/${imp.id}/draft`, { kind: '신구조문 대비표' });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const dr = r.body.record;
+    assert.equal(dr.data.status, '초안(검토 전)'); assert.equal(dr.data.table.length, 1);
+    assert.equal(dr.data.table[0].proposed, '결과 공유 조항 신설'); assert.equal(dr.data.table[0].effectiveAt, '2099-01-01');
+    const dx = await c5('GET', `/api/docdrafts/${dr.id}/docx`, null, true);
+    assert.equal(dx.status, 200); const buf = Buffer.from(await dx.arrayBuffer()); assert.equal(buf.slice(0, 2).toString(), 'PK');
+    const before = (await c5('GET', '/api/bootstrap')).body.records.find((x) => x.id === A.id);
+    r = await c5('POST', `/api/docdrafts/${dr.id}/approve`, {});
+    assert.equal(r.body.record.data.status, '승인'); assert.match(r.body.note, /바뀌지 않았습니다/);
+    const after = (await c5('GET', '/api/bootstrap')).body.records.find((x) => x.id === A.id);
+    assert.equal(after.data.currentFileId, before.data.currentFileId); assert.equal(after.data.version, before.data.version);
+    // 민감 문서는 AI 초안 불가
+    assert.equal((await c5('POST', `/api/docimpacts/${rs.id}/draft`, { kind: '요약본', ai: true })).status, 400);
+  } finally { p5.kill(); }
 });

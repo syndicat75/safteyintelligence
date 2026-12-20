@@ -24,6 +24,7 @@ import { deployRules } from './rules.js';
 import { reclassifyPreview, reclassifyApply } from './reclassify.js';
 import { DEFAULT_LIMITS3 } from './ai3.js';
 import { registerCertRoutes, normalizeMock } from './certs.js';
+import { registerDocImpactRoutes } from './docimpact.js';
 import { fileText } from './doctext.js';
 import { usageCtx, flushUsage, usageReport, pendingUsage } from './usage.js';
 import { stateField } from './store.js';
@@ -529,6 +530,7 @@ registerImpactRoutes(app, { wrap, requireEditor, requireAdmin });
 registerReviewRoutes(app, { wrap, requireEditor, requireAdmin });
 registerTaskRoutes(app, { wrap, requireEditor, requireAdmin });
 registerCertRoutes(app, { wrap, requireEditor, requireAdmin });
+registerDocImpactRoutes(app, { wrap, requireEditor, requireAdmin });
 app.get('/api/collect/logs', wrap(async (req, res) => {
   res.json({ logs: await collectLogs(req.query.sourceId ? Number(req.query.sourceId) : null) });
 }));

@@ -95,3 +95,29 @@ test('심사표 Excel 해석·준비서류 날짜 규칙', () => {
   assert.ok(dateChecks({ data: { writtenAt: '2026-01-10', conductedAt: '2026-01-20' } }).some((x) => x.includes('앞섭니다')));
   assert.match(dateChecks({ data: {} })[0], /입력되지 않았습니다/);
 });
+
+test('3-C 문서 대조: 조문 추출·후보 검색·AI 위치 검증(없는 위치·인용 제외)·강화기준 완화 차단·상태', async () => {
+  const { articleNums, docCandidates, validateAiRows, statusFromRows } = await import('../server/docimpact.js');
+  assert.deepEqual(articleNums('제36조, 제 36 조의 2 및 제40조'), ['36', '36-2', '40']);
+  const lc = { id: 9, type: 'law_change', data: { title: '산업안전보건법 일부개정 — 위험성평가 결과 공유', articles: '제36조', keyChanges: '위험성평가 결과를 근로자에게 알려야 함', lawId: null } };
+  const rd = (id, data) => ({ id, type: 'regdoc', code: `RDC-${id}`, data: { title: `문서${id}`, status: '사용 중', ...data } });
+  const docs = [rd(1, { docKind: '위험성평가 실시규정' }), rd(2, { docKind: '보호구 지급기준', keywords: ['근로자에게 알려'] }), rd(3, { docKind: '보호구 지급기준' }), rd(4, { docKind: '위험성평가 실시규정', status: '폐지' })];
+  const c = docCandidates(lc, docs);
+  assert.deepEqual(c.map((x) => x.id).sort(), [1, 2]);
+  const picked = [{ loc: '제5조(실시)', text: '위험성평가는 연 1회 정기적으로 실시한다.' }, { loc: '3페이지', text: '평가 결과는 안전관리자가 보관한다. 보존기간은 5년으로 한다.' }];
+  const v = validateAiRows([
+    { unit: 'U1', quote: '위험성평가는 연 1회 정기적으로 실시한다.', judgement: '수정 필요 후보', suggestion: '결과 공유 조항 추가' },
+    { unit: 'U9', quote: '없는 위치', judgement: '누락 후보' },
+    { unit: 'U2', quote: '지어낸 인용문입니다', judgement: '수정 필요 후보' },
+    { unit: 'U2', quote: '보존기간은 5년으로 한다.', judgement: '수정 필요 후보', stricter: true, suggestion: '법정 3년으로 완화' },
+    { unit: 'U1', quote: '정기적으로 실시', judgement: '이상한값' },
+  ], picked);
+  assert.equal(v.dropped, 2);
+  assert.equal(v.rows.length, 3);
+  assert.equal(v.rows[0].loc, '제5조(실시)');
+  assert.equal(v.rows[1].judgement, '사내 강화기준(유지)'); assert.doesNotMatch(v.rows[1].suggestion, /3년으로 완화/);
+  assert.equal(v.rows[2].judgement, '판단 불가');
+  assert.equal(statusFromRows(v.rows), '개정 필요 후보');
+  assert.equal(statusFromRows([]), '관련 내용 없음(후보)');
+  assert.equal(statusFromRows([v.rows[1]]), '사내 강화기준 유지');
+});

@@ -95,6 +95,12 @@ export const OPT = {
     '안전보건 예산', '보호구 지급기준', '비상조치계획', '위험성평가 인정·재인정 준비사항', '기타 관리문서',
   ],
   regDocStatus: ['사용 중', '개정 중', '폐지'],
+  docSecurity: ['일반', '사내 한정', '민감(AI 전송 안 함)'],
+  docImpactStatus: ['분석 대기', '텍스트 추출 필요', '관련 내용 없음(후보)', '일부 변경 검토', '개정 필요 후보', '사내 강화기준 유지', '담당자 확인 완료', '개정 반영 완료'],
+  docJudgement: ['일치(조치 불필요 후보)', '수정 필요 후보', '누락 후보', '사내 강화기준(유지)', '판단 불가'],
+  docDecision: ['', '반영', '반영 안 함', '추가 확인'],
+  docDraftKinds: ['신구조문 대비표', '개정 사유서', '개정안', '검토요청서', '사업장 안내문', '요약본', '교육 반영사항'],
+  docDraftStatus: ['초안(검토 전)', '검토 중', '승인', '반려', '폐기'],
   legalItems: [
     '안전보건관리책임자', '안전관리자', '보건관리자', '안전보건관리담당자', '산업안전보건위원회', '안전보건관리규정', '위험성평가',
     '정기 안전보건교육', '특별안전보건교육', '안전검사', '작업환경측정', '특수건강진단', '근골격계 유해요인조사', '밀폐공간 작업 프로그램',
@@ -221,6 +227,10 @@ export const MOCK_COLS = [
   ['selfScore', 'number'], ['scoreReason', 'text'], ['aiStatus', 'text'], ['aiOpinion', 'text'], ['aiScore', 'number'], ['met', 'text'], ['missingEvidence', 'text'], ['recommend', 'text'],
   ['owner', 'text'], ['dueAt', 'date'], ['improveStatus', 'text'], ['taskId', 'number'], ['fileIds', 'list'], ['docIds', 'list'],
 ];
+
+export const DOC_VER_COLS = [['fileId', 'number'], ['version', 'text'], ['revisedAt', 'date'], ['note', 'text'], ['by', 'text'], ['at', 'text']];
+export const DIMP_COLS = [['id', 'text'], ['loc', 'text'], ['docText', 'text'], ['lawArticle', 'text'], ['lawBefore', 'text'], ['lawAfter', 'text'], ['judgement', 'text'], ['obligation', 'text'], ['stricter', 'bool'], ['suggestion', 'text'], ['basis', 'text'], ['needsCheck', 'text'], ['ai', 'bool'], ['decision', 'text']];
+export const COMP_COLS = [['id', 'text'], ['gubun', 'text'], ['current', 'text'], ['proposed', 'text'], ['reason', 'text'], ['law', 'text'], ['effectiveAt', 'text'], ['opinion', 'text']];
 
 export const ENTITIES = {
   info: {
@@ -748,7 +758,53 @@ export const ENTITIES = {
       F('sites', '적용 사업장', 'sites', { help: '비워 두면 전사 공통 문서로 봅니다.' }),
       F('articleRefs', '관련 법령·조문', 'tags', { help: '예: 산업안전보건법 제36조 — 한 조문씩 입력. 법령 개정 시 이 문서를 영향 후보로 찾는 데 사용합니다.' }),
       F('fileUrl', '문서 위치(사내 URL)', 'url'),
+      F('enactedAt', '제정일', 'date'),
+      F('nextReviewAt', '차기 정기 검토일', 'date', { list: true }),
+      F('owner', '문서 담당자', 'text', { private: true }),
+      F('approver', '승인권자(직책)', 'text'),
+      F('industries', '적용 업종', 'multi', { options: 'industries', filter: true }),
+      F('keywords', '검색 키워드', 'tags', { help: '법령 변경 시 이 문서를 찾을 때 함께 쓰는 단어(예: 컨베이어, LOTO).' }),
+      F('security', '보안 등급', 'select', { options: 'docSecurity', default: '사내 한정', filter: true, help: '"민감"은 외부 AI로 본문을 보내지 않습니다(규칙 비교만).' }),
+      F('stricter', '사내 강화기준(법령보다 엄격한 내용)', 'textarea', { wide: true, help: '법령보다 엄격하게 정한 사내 기준을 적어 두면, 법령 개정 비교 때 완화 권고 대상에서 제외합니다.' }),
+      F('currentFileId', '현행 원본 파일', 'number', { hidden: true }),
+      F('versions', '버전 이력', 'rows', { hidden: true, cols: DOC_VER_COLS }),
+      F('lastAnalyzedAt', '최종 영향 분석일', 'date'),
       F('memo', '메모', 'textarea', { wide: true }),
+    ],
+  },
+  docimpact: {
+    label: '사내 문서 영향 검토', prefix: 'DIM', titleKey: 'title', path: 'docimpacts',
+    fields: [
+      F('title', '검토명', 'text', { required: true, wide: true, group: '기본정보' }),
+      F('lawChangeId', '법령 변경사항', 'ref', { refType: 'law_change', group: '기본정보' }),
+      F('regdocId', '사내 문서', 'ref', { refType: 'regdoc', group: '기본정보', list: true }),
+      F('fileName', '비교한 파일', 'text', { group: '기본정보' }),
+      F('fileId', '파일 ID', 'number', { hidden: true }),
+      F('status', '검토 상태', 'select', { options: 'docImpactStatus', group: '기본정보', list: true, filter: true, default: '분석 대기' }),
+      F('effectiveAt', '법령 시행일', 'date', { group: '기본정보', list: true }),
+      F('priority', '우선순위', 'select', { options: 'priority', group: '기본정보', filter: true, default: '일반' }),
+      F('method', '분석 방식', 'text', { group: '분석' }),
+      F('summary', '검토 요약(검토 전 초안)', 'textarea', { group: '분석', wide: true }),
+      F('rows', '위치별 비교', 'rows', { hidden: true, cols: DIMP_COLS }),
+      F('analyzedAt', '분석 일시', 'text', { group: '분석' }),
+      F('sentChars', 'AI 전송 글자 수', 'number', { group: '분석' }),
+      F('reviewNote', '담당자 검토 의견', 'textarea', { group: '검토', wide: true }),
+      F('reviewedAt', '담당자 확인일', 'date', { group: '검토' }),
+    ],
+  },
+  docdraft: {
+    label: '사내 문서 개정 초안', prefix: 'DDR', titleKey: 'title', path: 'docdrafts',
+    fields: [
+      F('title', '초안명', 'text', { required: true, wide: true, group: '기본정보' }),
+      F('kind', '초안 종류', 'select', { options: 'docDraftKinds', group: '기본정보', list: true, filter: true }),
+      F('status', '상태', 'select', { options: 'docDraftStatus', group: '기본정보', list: true, filter: true, default: '초안(검토 전)' }),
+      F('impactId', '영향 검토', 'ref', { refType: 'docimpact', group: '기본정보' }),
+      F('regdocId', '대상 문서', 'ref', { refType: 'regdoc', group: '기본정보', list: true }),
+      F('body', '본문', 'textarea', { group: '본문', wide: true, rows: 14 }),
+      F('table', '신구조문 대비표', 'rows', { hidden: true, cols: COMP_COLS }),
+      F('approvedBy', '승인자', 'text', { group: '승인', private: true }),
+      F('approvedAt', '승인일', 'date', { group: '승인' }),
+      F('memo', '메모', 'textarea', { group: '승인', wide: true, help: '승인해도 현행 원본 문서는 자동으로 바뀌지 않습니다. 개정본 파일을 사내 문서에 새 버전으로 등록하세요.' }),
     ],
   },
   impact: {
@@ -1029,6 +1085,18 @@ export const MENU = [
       { label: '사내 규정 및 관리문서 목록', path: '/regdocs' },
     ],
   },
-  { no: '13', label: '정보 수집처 관리', path: '/sources' },
-  { no: '14', label: '환경설정', path: '/settings' },
+  {
+    no: '13', label: '사내 문서·규정 영향 분석', path: '/docs/hub', children: [
+      { label: '문서 영향 현황', path: '/docs/hub' },
+      { label: '사내 문서 목록·버전', path: '/regdocs' },
+      { label: '법령 변경 → 문서 대조', path: '/docs/run' },
+      { label: '영향 검토 목록', path: '/docimpacts' },
+      { label: '개정 필요 후보', path: '/docimpacts?status=' + encodeURIComponent('개정 필요 후보') },
+      { label: '개정 초안·승인', path: '/docdrafts' },
+      { label: '사내 강화기준', path: '/docs/stricter' },
+      { label: '텍스트 추출 현황', path: '/docs/extract' },
+    ],
+  },
+  { no: '14', label: '정보 수집처 관리', path: '/sources' },
+  { no: '15', label: '환경설정', path: '/settings' },
 ];
