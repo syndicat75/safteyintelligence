@@ -3,6 +3,7 @@
 import { allRecords, allFilesMeta, getSettings } from './store.js';
 import { limits3, KIND_LIMIT } from './ai3.js';
 import { kstToday, kstDateOf } from '../shared/schema.js';
+import { costAlerts, budgetStep, monthlyUse } from '../shared/costAlert.js';
 
 const KIND_LABEL = { auto: '자동 분석(수집자료)', manual: '수동 분석', impact: '당사 영향 분석', cert: '인정심사', certdoc: '준비서류 점검', docimpact: '사내문서 법령 대조', docdraft: '개정 초안', ppt: '교육 PPT', slide: 'PPT 개별 슬라이드', creative: '홍보물', report3: '업무보고', assistant: 'AI 업무비서', topics: '교육 주제', law: '법령 분석' };
 const NON_KIND = new Set(['calls', 'fail', 'reused', 'tokensIn', 'tokensOut', 'models', 'limitHits', 'impact']);
@@ -64,8 +65,14 @@ export function costSummary({ ai, fsDays }) {
   // 12) 최근 한도 초과 이력
   const hits = [];
   for (const d of [...days].reverse()) for (const [k, n] of Object.entries(aiDays[d]?.limitHits || {})) hits.push({ date: d, kind: k, label: k === 'quota' ? 'Gemini 무료 한도 초과 응답' : `${KIND_LABEL[k] || k} 관리자 한도 도달`, count: n });
+  const ratio = budget && monthEstimate != null ? Math.round((monthEstimate / budget) * 1000) / 10 : null;
+  const st = getSettings();
+  const month = monthlyUse(ai?.month?.calls || 0, lim.aiMonthly);
+  const paused = st.aiAutoEnabled === false || lim.autoAnalyze === false;
+  const alerts = costAlerts({ budgetRatio: ratio, limitUse, month, blockedUntil: ai?.blockedUntil || null, paused });
   return {
     basis: '앱 내부 계측 추정치',
+    alerts, month,
     billing: { connected: false, note: '실제 청구 정보는 연결되어 있지 않습니다. Firebase 콘솔(사용량 및 결제)과 Google AI Studio(결제)에서 확인하세요.' },
     days, daily, models: Object.values(models).sort((a, b) => b.calls - a.calls), kinds: Object.values(kinds).sort((a, b) => b.calls - a.calls),
     limitUse, limits: lim,
@@ -75,7 +82,7 @@ export function costSummary({ ai, fsDays }) {
     firestore: { monthReads: reads, monthWrites: writes, note: '서버가 센 문서 읽기·쓰기(추정). 브라우저 실시간 구독·콘솔 조회는 포함되지 않음' },
     storage,
     estimate: { month: ym, parts, missing, total: monthEstimate, currency: cost.currency || 'USD', note: missing.length ? '단가가 입력되지 않은 항목이 있어 총 예상 비용을 계산하지 않았습니다.' : '입력한 단가 기준 추정치(실제 청구액 아님)' },
-    budget: { monthly: budget, ratio: budget && monthEstimate != null ? Math.round((monthEstimate / budget) * 1000) / 10 : null, warnPercent: Number(lim.warnPercent ?? 80) },
+    budget: { monthly: budget, ratio, step: budgetStep(ratio), warnPercent: Number(lim.warnPercent ?? 80) },
     hits, lastLimit: ai?.lastLimit || null, quotaHitAt: ai?.quotaHitAt || null, blockedUntil: ai?.blockedUntil || null,
   };
 }

@@ -291,7 +291,11 @@ async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=
   const usage = await aiUsage();
   if (usage.blockedUntil > now()) return stop('무료 한도 초과 대기 중');
   const limit = limitOf(settings);
-  const available = Math.max(0,limit-(usage.today.auto||0)-reserve);
+  // 3.5-H 월간 AI 호출 한도(모든 기능 합계, 0·빈 값 = 미설정)
+  const mMax = Number(settings.limits3?.aiMonthly) || 0;
+  const mLeft = mMax > 0 ? Math.max(0, mMax - Number(usage.month?.calls || 0)) : Infinity;
+  if (mLeft <= 0) return stop('월간 AI 한도 도달');
+  const available = Math.max(0,Math.min(mLeft,limit-(usage.today.auto||0)-reserve));
   let remaining = Math.min(max ?? available,available);
   const inbox = allRecords({type:'inbox'});
   const {lanes,hold} = plan(inbox,allRecords({type:'law_change'}));

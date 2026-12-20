@@ -67,7 +67,19 @@ function drfMock(req, res) {
 }
 // Gemini 모의 응답: 법령 분석 요청에는 법령 분석 JSON(원문에 없는 조문 근거·시행일 포함 — 서버가 걸러내는지 확인), 그 외에는 수집 자료 분석 JSON
 const gemCalls = []; const gemBodies = [];
+// 3.5-K 시나리오 10: 장애 주입(mode: http500·quota·drop·badjson·hang, match: 이 문자열이 든 요청에만 적용)
+const gemFault = { mode: null, match: null };
+const gemHung = [];
 function gemMock(req, res, body) {
+  if (gemFault.mode && !req.url.startsWith('/gem/models?') && (!gemFault.match || String(body || '').includes(gemFault.match))) {
+    gemCalls.push(`fault-${gemFault.mode}`);
+    const J = { 'Content-Type': 'application/json' };
+    if (gemFault.mode === 'http500') { res.writeHead(500, J); return res.end('{"error":{"code":500,"message":"internal error (모의)"}}'); }
+    if (gemFault.mode === 'quota') { res.writeHead(429, J); return res.end('{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"You exceeded your current quota, requests per day (모의)"}}'); }
+    if (gemFault.mode === 'drop') return req.socket.destroy();
+    if (gemFault.mode === 'badjson') { res.writeHead(200, J); return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: '형식이 깨진 응답 {{ 요약: ' }] } }] })); }
+    if (gemFault.mode === 'hang') { gemHung.push(res); return; }
+  }
   res.writeHead(200, { 'Content-Type': 'application/json' });
   if (req.url.startsWith('/gem/models?')) return res.end(JSON.stringify({ models: [{ name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] }] }));
   const j = JSON.parse(body || '{}');
@@ -1902,12 +1914,12 @@ test('3-E 교육 PPT: 근거 없는 내용 작성 필요 표시·슬라이드 �
   } finally { p7.kill(); }
 });
 
-test('3-F 홍보물: 포스터(12종·8디자인·7크기·QR·실해상도 A3 3508×4961)·카드뉴스·웹툰(실명·연락처 차단, 면책 고정)·TBM(서명 빈칸·2쪽 검사)·홈페이지(HTML 안전·묶음)·그림 출처·외부 그림 생성 꺼짐·자료실·권한·AI 조문 검증', { timeout: 240000 }, async () => {
+test('3-F 홍보물: 포스터(12종·8디자인·8크기·QR·실해상도 A3 3508×4961)·카드뉴스·웹툰(실명·연락처 차단, 면책 고정)·TBM(서명 빈칸·2쪽 검사)·홈페이지(HTML 안전·묶음)·그림 출처·외부 그림 생성 꺼짐·자료실·권한·AI 조문 검증', { timeout: 240000 }, async () => {
   const { unzipSync } = await import('fflate');
   const { createRequire } = await import('node:module');
   const inc = (await call('POST', '/api/records', { type: 'incident', force: true, data: { title: '[시험] 홍보물용 컨베이어 끼임', accidentType: '끼임', occurredAt: '2026-12-02', overview: '컨베이어 하부 청소 중 끼임', directCause: '운전 중 청소', prevention: '청소·정비 전 운전 정지\n잠금장치 및 표지 부착', industries: ['레미콘'] } })).body.record;
   const cfg = (await call('GET', '/api/creative/config')).body;
-  assert.equal(cfg.kinds.length, 5); assert.equal(cfg.posterTypes.length, 12); assert.equal(cfg.designs.length, 8); assert.equal(cfg.sizes.length, 7); assert.equal(cfg.webtoonSteps.length, 10);
+  assert.equal(cfg.kinds.length, 5); assert.equal(cfg.posterTypes.length, 12); assert.equal(cfg.designs.length, 8); assert.equal(cfg.sizes.length, 8); assert.ok(cfg.sizes.some((z) => z.key === '모바일 세로' && z.px[0] === 1080 && z.px[1] === 1920)); assert.equal(cfg.webtoonSteps.length, 10);
   assert.deepEqual(cfg.sizes.find((x) => x.key === 'A3').px, [3508, 4961]);
   assert.equal(cfg.imageGen.available, false); assert.equal(cfg.imageGen.enabled, false);
   const st = await (await fetch(`${BASE}/api/creative/selftest`)).json(); assert.equal(st.png, true); assert.equal(st.jpg, true); assert.equal(st.pdf, true);
@@ -2646,4 +2658,448 @@ test('3.5-L/M 시스템 상태 진단·초기 설정 도우미 API: 관리자 �
   assert.equal((await call('POST', '/api/users', { email: 'diag-user@example.com', name: '진단 사용자', password: 'user12345', role: 'user' })).status, 200);
   const ut = await signIn('diag-user@example.com', 'user12345');
   assert.equal((await call('GET', '/api/system/diag', undefined, { as: ut })).status, 403);
+});
+
+test('3.5-H 비용 경고·차단: 월간 AI 한도 도달 시 자동·수동 AI 호출 차단(Gemini 미호출)·경고/차단 구분·예산 단계는 단가 없으면 계산 안 함', { timeout: 180000 }, async () => {
+  const PH = PORT + 99; const BH = `http://127.0.0.1:${PH}`;
+  const ph = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(PH), GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` }, stdio: ['ignore', 'ignore', 'inherit'] });
+  try {
+    for (let i = 0; i < 300; i++) { try { await fetch(`${BH}/api/config`); break; } catch { await new Promise((res) => setTimeout(res, 100)); } }
+    const ch = async (method, url, b, as = token) => { const res = await fetch(BH + url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${as}` }, body: b ? JSON.stringify(b) : undefined }); return { status: res.status, body: await res.json().catch(() => ({})) }; };
+    await ch('PUT', '/api/settings', { aiDailyLimit: 15, aiAutoEnabled: true, limits3: { aiMonthly: 0, autoAnalyze: true } });
+    const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+    const mk = async (title) => (await ch('POST', '/api/records', { type: 'inbox', force: true, data: { title, summary: `${title} — 아스콘 플랜트 버너 점검 중 화상 위험 안내 본문`, collectedAt: day, priority: '일반', status: '검토 대기', aiStatus: '대기', contentHash: 'h-' + title } })).body.record;
+    let u = (await ch('GET', '/api/admin/usage')).body;
+    const m0 = u.ai.month.calls || 0;
+    // 미설정이면 월간 사용량만 보여 주고 차단 없음, 단가 없으면 예산 단계 계산 안 함(0원 표시 금지)
+    assert.equal(u.summary.month.set, false); assert.equal(u.summary.budget.ratio, null); assert.equal(u.summary.budget.step.step, null);
+    assert.ok(!u.summary.alerts.some((a) => a.key.startsWith('budget') || a.key.startsWith('month')));
+    // 한도 = 현재 + 1 → 1건은 실행, 그다음은 차단
+    await ch('PUT', '/api/settings', { limits3: { aiMonthly: m0 + 1, autoAnalyze: true } });
+    const a = await mk('[시험H] 월간 한도 A'); const b = await mk('[시험H] 월간 한도 B');
+    const n0 = gemCalls.length;
+    let r = await ch('POST', '/api/ai/center/run', { ids: [a.id], confirm: true });
+    assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.analyzed, 1, JSON.stringify(r.body));
+    assert.equal(gemCalls.length, n0 + 1);
+    u = (await ch('GET', '/api/admin/usage')).body;
+    assert.equal(u.summary.month.blocked, true, JSON.stringify(u.summary.month));
+    const blk = u.summary.alerts.find((x) => x.key === 'month100'); assert.ok(blk); assert.equal(blk.kind, 'block');
+    // 자동(선택) 분석 차단: Gemini 호출 없음, 중지 사유 기록
+    r = await ch('POST', '/api/ai/center/run', { ids: [b.id], confirm: true });
+    assert.equal(r.body.analyzed, 0); assert.match(r.body.stoppedBy || '', /월간/); assert.equal(gemCalls.length, n0 + 1);
+    // 수동 AI 기능도 같은 한도로 차단(화면 안내용 gate)
+    const cfg = (await ch('GET', '/api/creative/config')).body;
+    assert.equal(cfg.ai.ok, false); assert.match(cfg.ai.reason, /월간 한도/);
+    // 예산 단계: 단가·예산을 입력하면 추정치로 계산하되 '알림'일 뿐 차단 아님
+    await ch('PUT', '/api/settings', { costConfig: { currency: 'USD', fsReadPer100k: 0.06, fsWritePer100k: 0.18, aiInPer1M: 1000000, aiOutPer1M: 1000000, storagePerGB: 0.026, monthlyBudget: 0.000001 } });
+    u = (await ch('GET', '/api/admin/usage')).body;
+    if (u.summary.estimate.total > 0) {
+      assert.equal(u.summary.budget.step.step, 100);
+      const ba = u.summary.alerts.find((x) => x.key === 'budget100'); assert.ok(ba); assert.equal(ba.kind, 'alert');
+    }
+    assert.ok(!JSON.stringify(u).includes('test-gem-key'));
+  } finally {
+    await fetch(`${BH}/api/settings`, { method: 'PUT', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ limits3: { aiMonthly: 0, autoAnalyze: true }, costConfig: { currency: 'USD', fsReadPer100k: '', fsWritePer100k: '', fsReadDailyWarn: '', fsWriteDailyWarn: '', aiInPer1M: '', aiOutPer1M: '', aiDailyCallWarn: '', monthlyBudget: '', storagePerGB: '' } }) }).catch(() => {});
+    ph.kill();
+  }
+});
+
+test('3.5-I 권한 전수: 관리자 전용 API 39종 비관리자 403·열람자 쓰기 불가·삭제는 휴지통(복원은 담당자 이상, 영구삭제는 관리자)·사업장 격리(자료·이력·첨부 주소·직접 Storage 읽기)', { timeout: 180000 }, async () => {
+  const mkUser = async (email, role, extra = {}) => { const r = await call('POST', '/api/users', { email, name: `권한시험 ${role}`, password: 'perm12345', role, ...extra }); assert.equal(r.status, 200, JSON.stringify(r.body)); return signIn(email, 'perm12345'); };
+  const sA = (await call('POST', '/api/records', { type: 'site', force: true, data: { name: '[시험I] 사업장 A', industry: '레미콘' } })).body.record;
+  const sB = (await call('POST', '/api/records', { type: 'site', force: true, data: { name: '[시험I] 사업장 B', industry: '아스콘' } })).body.record;
+  const tA = (await call('POST', '/api/records', { type: 'task', force: true, data: { title: '[시험I] A 업무', site: sA.id, status: '진행' } })).body.record;
+  const tB = (await call('POST', '/api/records', { type: 'task', force: true, data: { title: '[시험I] B 업무', site: sB.id, status: '진행' } })).body.record;
+  const doc = (await call('POST', '/api/records', { type: 'content', force: true, data: { title: '[시험I] 사내 내부 문서' } })).body.record;
+  assert.ok(sA && sB && tA && tB && doc);
+  const ut = await mkUser('perm-user@example.com', 'user');
+  const vt = await mkUser('perm-viewer@example.com', 'viewer');
+  const st = await mkUser('perm-site@example.com', 'site', { siteIds: [sA.id] });
+  // 1) 관리자 전용 API: 담당자·열람자·사업장 모두 403 (본문 없이 호출해도 권한 확인이 먼저)
+  const ADMIN = [
+    ['GET', '/api/users'], ['POST', '/api/users'], ['GET', '/api/users/requests'], ['DELETE', '/api/users/requests/x'], ['PUT', '/api/settings'], ['DELETE', '/api/trash'], ['DELETE', `/api/trash/${tA.id}`],
+    ['POST', '/api/admin/demo'], ['DELETE', '/api/admin/demo'], ['POST', '/api/admin/backup'], ['POST', '/api/admin/restore'], ['GET', '/api/admin/usage'], ['GET', '/api/admin/usage/storage'],
+    ['POST', '/api/admin/reclassify-industries'], ['POST', '/api/admin/deploy-rules'], ['GET', '/api/admin/diagnostics'], ['GET', '/api/system/diag'],
+    ['PUT', '/api/assistant/settings'], ['PUT', '/api/creative/image-settings'], ['PUT', '/api/execreport/items'], ['PUT', '/api/ppt/blocks'],
+    ['PUT', '/api/guardians/settings'], ['POST', '/api/guardians/test'], ['POST', '/api/guardians/send-approved'], ['GET', '/api/guardians/log'], ['GET', '/api/guardians/export'], ['POST', '/api/guardians/import'], ['GET', '/api/guardians/import-template'],
+    ['GET', '/api/ai/center'], ['POST', '/api/ai/center/estimate'], ['POST', '/api/ai/center/run'], ['POST', '/api/ai/center/requeue-changed'], ['POST', '/api/ai/center/pause'], ['POST', '/api/ai/center/stop'],
+    ['POST', '/api/collect/probe'], ['POST', '/api/collect/law-diag'], ['POST', '/api/collect/setup'], ['POST', `/api/docdrafts/${doc.id}/approve`], ['POST', `/api/users/requests/x/approve`],
+  ];
+  assert.equal(ADMIN.length, 39);
+  const leaks = [];
+  for (const [m, u] of ADMIN) for (const [who, t] of [['user', ut], ['viewer', vt], ['site', st]]) {
+    const r = await call(m, u, m === 'GET' ? undefined : {}, { as: t });
+    if (r.status !== 403) leaks.push(`${who} ${m} ${u} → ${r.status}`);
+  }
+  assert.deepEqual(leaks, []);
+  // 2) 열람자: 등록·수정·삭제 불가
+  assert.equal((await call('POST', '/api/records', { type: 'info', data: { title: '열람자 등록 시도' } }, { as: vt })).status, 403);
+  assert.equal((await call('PATCH', `/api/records/${doc.id}`, { data: { title: '열람자 수정' } }, { as: vt })).status, 403);
+  assert.equal((await call('DELETE', `/api/records/${doc.id}`, undefined, { as: vt })).status, 403);
+  // 3) 담당자 삭제는 휴지통 이동(복구 가능), 영구 삭제는 관리자만, 휴지통 목록은 본사 계정(사업장 제외)
+  const tmp = (await call('POST', '/api/records', { type: 'info', data: { title: '[시험I] 삭제 시험 자료' } }, { as: ut })).body.record;
+  assert.equal((await call('DELETE', `/api/records/${tmp.id}`, undefined, { as: ut })).status, 200);
+  const tr = (await call('GET', '/api/trash')).body;
+  assert.ok(JSON.stringify(tr).includes('[시험I] 삭제 시험 자료'));
+  assert.equal((await call('DELETE', `/api/trash/${tmp.id}`, undefined, { as: ut })).status, 403);
+  // 휴지통 조회는 본사 계정(관리자·담당자·열람자) 공통, 복원은 담당자 이상, 사업장 계정은 조회 불가
+  assert.equal((await call('GET', '/api/trash', undefined, { as: vt })).status, 200);
+  assert.equal((await call('GET', '/api/trash', undefined, { as: st })).status, 403);
+  assert.equal((await call('POST', `/api/trash/${tmp.id}/restore`, {}, { as: vt })).status, 403);
+  assert.equal((await call('POST', `/api/trash/${tmp.id}/restore`, {}, { as: ut })).status, 200);
+  // 4) 사업장 격리
+  const boot = (await call('GET', '/api/bootstrap', undefined, { as: st })).body;
+  const ids = new Set(boot.records.map((r) => r.id));
+  assert.ok(ids.has(sA.id) && ids.has(tA.id)); assert.ok(!ids.has(sB.id) && !ids.has(tB.id) && !ids.has(doc.id));
+  assert.ok(boot.records.every((r) => r.type !== 'site' || r.id === sA.id));
+  assert.equal((await call('GET', `/api/records/${tB.id}/history`, undefined, { as: st })).status, 404);
+  assert.equal((await call('GET', `/api/records/${tA.id}/history`, undefined, { as: st })).status, 200);
+  assert.equal((await call('POST', '/api/records', { type: 'info', data: { title: '사업장 등록 시도' } }, { as: st })).status, 403);
+  assert.equal((await call('PATCH', `/api/records/${tA.id}`, { data: { status: '완료' } }, { as: st })).status, 403);
+  assert.equal((await call('POST', '/api/export', { type: 'task' }, { as: st })).status, 403);
+  // 첨부: B 사업장 업무 파일은 주소 발급 404, A는 200 — 화면 목록(부트스트랩)과 다운로드 권한 일치
+  const up = async (rec, name) => { const body = `${name} 내용`; const p = (await call('POST', '/api/files/prepare', { recordId: rec.id, files: [{ name, size: Buffer.byteLength(body) }] })).body.files[0]; assert.equal((await storageUpload(p.path, body, token)).status, 200); await call('POST', '/api/files/commit', { recordId: rec.id, files: [{ id: p.id, path: p.path, name }] }); return p; };
+  const fA = await up(tA, '[시험I]A증빙.txt'); const fB = await up(tB, '[시험I]B증빙.txt'); const fD = await up(doc, '[시험I]내부.txt');
+  const boot2 = (await call('GET', '/api/bootstrap', undefined, { as: st })).body;
+  const fids = new Set(boot2.files.map((f) => f.id));
+  assert.ok(fids.has(fA.id)); assert.ok(!fids.has(fB.id) && !fids.has(fD.id));
+  assert.equal((await call('GET', `/api/files/${fA.id}/url`, undefined, { as: st })).status, 200);
+  assert.equal((await call('GET', `/api/files/${fB.id}/url`, undefined, { as: st })).status, 404);
+  assert.equal((await call('GET', `/api/files/${fD.id}/url`, undefined, { as: st })).status, 404);
+  assert.equal((await call('GET', `/api/files/${fB.id}/text`, undefined, { as: st })).status, 403);
+  assert.equal((await call('DELETE', `/api/files/${fA.id}`, undefined, { as: st })).status, 403);
+  // 직접 Storage 읽기: 사업장 계정은 규칙상 불가(서명 URL로만), 본사 열람자는 가능
+  const sget = (path, t) => fetch(`http://${ST}/v0/b/${BUCKET}/o/${encodeURIComponent(path)}?alt=media`, { headers: { Authorization: `Firebase ${t}` } });
+  assert.equal((await sget(fB.path, st)).status, 403);
+  assert.equal((await sget(fA.path, st)).status, 403);
+  assert.equal((await sget(fB.path, vt)).status, 200);
+  // 사업장 계정은 다른 사업장 업무에 증빙 첨부 불가
+  assert.equal((await call('POST', '/api/files/prepare', { recordId: tB.id, files: [{ name: 'x.txt', size: 3 }] }, { as: st })).status, 403);
+});
+
+// ───────── 3.5-K 실제 업무 시나리오 통합 시험(모의자료 [시험K]·규칙 처리, AI 미연동 서버) ─────────
+const kToday = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+const kAdd = (n) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date(Date.now() + n * 864e5));
+async function kSites() {
+  const mk = async (name, industry, equipment = []) => (await call('POST', '/api/records', { type: 'site', force: true, data: { name, industry, equipment } })).body.record;
+  return { R: await mk('[시험K] 레미콘 공장', '레미콘', ['믹서트럭', '벨트컨베이어']), Q: await mk('[시험K] 석산 사업장', '석산', ['컨베이어', '조크러셔']), A: await mk('[시험K] 아스콘 공장', '아스콘', ['버너', '건조드럼']) };
+}
+async function kSiteUser(email, siteIds) {
+  const r = await call('POST', '/api/users', { email, name: '[시험K] 현장담당', password: 'sitek1234', role: 'site', siteIds });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  return signIn(email, 'sitek1234');
+}
+async function kAssignFlow(parent, sites, siteTok, result) {
+  let r = await call('POST', `/api/tasks/${parent.id}/assign`, { mode: 'manual', siteIds: sites.map((s) => s.id), preview: true });
+  assert.equal(r.body.create, sites.length);
+  r = await call('POST', `/api/tasks/${parent.id}/assign`, { mode: 'manual', siteIds: sites.map((s) => s.id) });
+  assert.equal(r.body.created.length, sites.length, JSON.stringify(r.body));
+  const kids = (await call('GET', '/api/bootstrap')).body.records.filter((x) => Number(x.data.parentTask) === parent.id);
+  const mine = kids.find((k) => Number(k.data.site) === sites[0].id);
+  assert.equal((await call('POST', `/api/tasks/${mine.id}/flow`, { to: '접수' }, { as: siteTok })).status, 200);
+  assert.equal((await call('POST', `/api/tasks/${mine.id}/flow`, { to: '조치결과 제출', result }, { as: siteTok })).status, 200);
+  const f = await call('POST', `/api/tasks/${mine.id}/flow`, { to: '최종 완료', note: '본사 확인' });
+  assert.equal(f.body.record.data.flow, '최종 완료');
+  return { kids, mine, progress: (await call('GET', `/api/tasks/${parent.id}/progress`)).body.stats };
+}
+
+test('3.5-K 시나리오 1 위험성평가 지침 개정: 수집→비교→영향→양식 검토→개정사항→업무→사업장 전파 초안→교육자료→이행 확인', { timeout: 120000 }, async () => {
+  const { R, Q } = await kSites();
+  const n0 = gemCalls.length;
+  const law = (await call('POST', '/api/records', { type: 'law', data: { name: '[시험K] 사업장 위험성평가에 관한 지침', kind: '고시' } })).body.record;
+  const lc = (await call('POST', '/api/records', { type: 'law_change', force: true, data: { title: '[시험K] 위험성평가 지침 개정(결과 공유)', lawId: law.id, articles: '제5조', effectiveAt: kAdd(60), before: '사업주는 위험성평가를 실시한다.', after: '사업주는 위험성평가를 실시하고 그 결과를 근로자에게 알려야 한다.', keyChanges: '위험성평가 결과 근로자 공유 의무', industries: ['공통'] } })).body.record;
+  assert.ok(lc.data.before && lc.data.after); // 개정 전후 비교 자료 보존
+  const imp = (await call('GET', `/api/impact/${lc.id}`)).body;
+  assert.ok(imp.rule && Array.isArray(imp.rule.groups)); assert.equal(imp.impact, null); // AI 분석 없이 규칙 결과만
+  const form = (await call('POST', '/api/records', { type: 'regdoc', data: { status: '사용 중', title: '[시험K] 위험성평가 실시 양식', docKind: '서식', articleRefs: ['사업장 위험성평가에 관한 지침 제5조'], security: '사내 한정', keywords: ['위험성평가'] } })).body.record;
+  const text = '제1조(실시) 위험성평가는 연 1회 정기적으로 실시한다.\n제2조(기록) 결과는 기록부에 보관한다.';
+  const p = (await call('POST', '/api/files/prepare', { recordId: form.id, files: [{ name: '양식.txt', size: Buffer.byteLength(text) }] })).body.files[0];
+  await storageUpload(p.path, text, token); await call('POST', '/api/files/commit', { recordId: form.id, files: [{ id: p.id, path: p.path, name: '양식.txt' }] });
+  const di = (await call('POST', '/api/docimpact/run', { lawChangeId: lc.id, regdocIds: [form.id], ai: false })).body;
+  assert.ok(di.results?.length === 1, JSON.stringify(di));
+  // 개정 필요사항 → 담당자 업무(사내 기준 개정) 등록: 대응센터 조치, 확인 필요
+  const today = kToday();
+  const b = (await call('GET', '/api/bootstrap')).body; const m = new Map(b.records.map((x) => [x.id, x]));
+  const { buildRecs } = await import('../shared/recs.js');
+  const recs = buildRecs({ list: (t) => b.records.filter((x) => x.type === t), get: (id) => m.get(Number(id)), today }).recs.filter((x) => x.ownerId === lc.id);
+  if (recs.length) {
+    const key = recs[0].key;
+    assert.equal((await call('POST', '/api/recs/action', { key, action: 'ruleRev' })).status, 409);
+    const rr = await call('POST', '/api/recs/action', { key, action: 'ruleRev', confirm: true }); assert.equal(rr.status, 200, JSON.stringify(rr.body));
+    const nt = await call('POST', '/api/recs/action', { key, action: 'notice' }); assert.match(nt.body.draft, /게시·발송하지 않습니다/); // 사업장 전파 초안(발송 없음)
+  }
+  const parent = (await call('POST', '/api/records', { type: 'task', force: true, links: [lc.id], data: { title: '[시험K] 위험성평가 결과 근로자 공유 절차 시행', workKind: '법령 대응', dueAt: kAdd(30), details: '결과 게시·공유 기록' } })).body.record;
+  assert.ok(!parent.data.assignee);
+  const ppt = await call('POST', '/api/ppts', { title: '[시험K] 위험성평가 결과 공유 교육', target: '관리감독자 교육', sourceIds: [lc.id], blocks: ['cover', 'law', 'rules', 'quiz', 'closing'], durationMin: 30 });
+  assert.equal(ppt.status, 200, JSON.stringify(ppt.body)); assert.equal(ppt.body.record.data.status, '초안(검토 전)');
+  const st = await kSiteUser('k1-site@example.com', [R.id]);
+  const { progress } = await kAssignFlow(parent, [R, Q], st, '휴게실 게시판에 결과 게시, 사진 첨부');
+  assert.equal(progress.total, 2); assert.equal(progress.done, 1); assert.equal(progress.rate, 50);
+  assert.equal(gemCalls.length, n0); // AI 미호출
+});
+
+test('3.5-K 시나리오 2 믹서트럭 승하차 추락: 재해 등록→유사사고 가능성→관련 사업장→점검항목→TBM→PPT→포스터→조치 현황', { timeout: 120000 }, async () => {
+  const { R, Q } = await kSites();
+  const eq = (await call('POST', '/api/records', { type: 'equipment', data: { name: '믹서트럭', industries: ['레미콘'] } })).body.record;
+  const inc = (await call('POST', '/api/records', { type: 'incident', force: true, data: { title: '[시험K] 믹서트럭 승하차 중 떨어짐', industries: ['레미콘'], accidentType: '떨어짐', occurredAt: kToday(), overview: '[모의] 믹서트럭 운전석에서 내리던 중 발판에서 미끄러져 떨어짐', directCause: '발판 미끄럼', prevention: '3점 지지 승하차\n발판 미끄럼 방지 조치', causeStatus: '조사 중' } })).body.record;
+  assert.equal(inc.data.causeStatus, '조사 중'); // 원인 단정 없음
+  const imp = (await call('GET', `/api/impact/${inc.id}`)).body.rule;
+  assert.ok(eq && imp.matched.equipment.some((x) => x.name === '믹서트럭'), JSON.stringify(imp.matched));
+  const g = imp.groups.find((x) => x.siteIds.includes(R.id)); assert.ok(g); assert.equal(g.applicability, '적용 가능성 높음');
+  assert.ok(!imp.groups.some((x) => x.siteIds.includes(Q.id) && x.applicability === '적용 가능성 높음'));
+  const chk = await call('POST', '/api/records', { type: 'checklist', links: [inc.id], data: { title: '[시험K] 믹서트럭 승하차 점검', ctype: '특별점검', site: R.id, dueAt: kAdd(7), items: [{ id: 'i1', text: '발판 미끄럼 방지 상태' }, { id: 'i2', text: '손잡이 고정 상태' }] } });
+  assert.equal(chk.status, 200, JSON.stringify(chk.body));
+  let r = await call('POST', '/api/creatives', { kind: 'TBM 자료', title: '[시험K] 믹서트럭 승하차 TBM', sourceIds: [inc.id] }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  r = await call('POST', '/api/ppts', { title: '[시험K] 믹서트럭 추락 예방', target: '근로자 정기교육', sourceIds: [inc.id], blocks: ['cover', 'incident', 'cause', 'rules', 'quiz', 'closing'], durationMin: 30 }); assert.equal(r.status, 200);
+  r = await call('POST', '/api/creatives', { kind: '포스터', title: '[시험K] 승하차 3점 지지', posterType: '재해사례 경고', design: '네이비 기본', size: 'A3', sourceIds: [inc.id] }); assert.equal(r.status, 200);
+  assert.equal(r.body.record.data.status, '초안(검토 전)');
+  const parent = (await call('POST', '/api/records', { type: 'task', force: true, links: [inc.id], data: { title: '[시험K] 믹서트럭 발판 미끄럼 방지 조치', workKind: '재해 예방', dueAt: kAdd(14) } })).body.record;
+  const st = await kSiteUser('k2-site@example.com', [R.id]);
+  const { progress } = await kAssignFlow(parent, [R], st, '발판 미끄럼 방지 테이프 부착 12대');
+  assert.equal(progress.rate, 100);
+  // 사업장 담당자: 사고사례(공개)·자기 업무만, 포스터 초안·다른 사업장 비노출
+  const sb = (await call('GET', '/api/bootstrap', undefined, { as: st })).body.records;
+  assert.ok(sb.some((x) => x.id === inc.id)); assert.ok(!sb.some((x) => x.id === Q.id || x.id === r.body.record.id));
+});
+
+test('3.5-K 시나리오 3 석산 컨베이어 정비 끼임: 분석→유사공정·설비→예방대책→작업절차 검토→위험성평가 반영 검토→사업장별 배정→개선 확인', { timeout: 120000 }, async () => {
+  const { R, Q, A } = await kSites();
+  await call('POST', '/api/records', { type: 'equipment', data: { name: '컨베이어', industries: ['석산', '아스콘'] } });
+  const inc = (await call('POST', '/api/records', { type: 'incident', force: true, data: { title: '[시험K] 석산 컨베이어 정비 중 끼임', industries: ['석산'], accidentType: '끼임', occurredAt: kToday(), overview: '[모의] 컨베이어 테일풀리 정비 중 운전 재개로 끼임', directCause: '위험에너지 차단 미흡', prevention: '정비 전 전원 차단·잠금(LOTO)\n재가동 전 확인', causeStatus: '확정' } })).body.record;
+  const imp = (await call('GET', `/api/impact/${inc.id}`)).body.rule;
+  assert.ok(imp.matched.equipment.some((x) => x.name === '컨베이어'));
+  assert.equal(imp.groups.find((x) => x.siteIds.includes(Q.id)).applicability, '적용 가능성 높음');
+  const proc = (await call('POST', '/api/records', { type: 'regdoc', data: { status: '사용 중', title: '[시험K] 컨베이어 정비 작업절차서', docKind: '작업표준', security: '사내 한정', keywords: ['컨베이어', '정비'] } })).body.record;
+  const ra = await call('POST', '/api/records', { type: 'ra', links: [inc.id], data: { title: '[시험K] 컨베이어 정비 작업 위험성평가(수시)', site: Q.id, raType: '수시', status: '검토 필요' } });
+  assert.equal(ra.status, 200, JSON.stringify(ra.body));
+  const t = await call('POST', '/api/records', { type: 'task', links: [inc.id, proc.id], data: { title: '[시험K] 정비 작업절차 LOTO 조항 검토', taskType: '사내 기준 개정', status: '미착수' } });
+  assert.equal(t.status, 200); assert.ok(!t.body.record.data.assignee);
+  const parent = (await call('POST', '/api/records', { type: 'task', force: true, links: [inc.id], data: { title: '[시험K] 컨베이어 LOTO 이행 점검', workKind: '특별 안전점검', dueAt: kAdd(10) } })).body.record;
+  const pv = (await call('POST', `/api/tasks/${parent.id}/assign`, { mode: 'equipment', equipment: '컨베이어', preview: true })).body;
+  // 설비 기준 배정 후보: '컨베이어'를 등록한 석산만, 설비 미등록 아스콘·벨트컨베이어만 가진 레미콘은 자동 포함하지 않음
+  assert.ok(pv.sites.some((s) => s.id === Q.id) && !pv.sites.some((s) => s.id === A.id || s.id === R.id), JSON.stringify(pv.sites.map((s) => s.name)));
+  const st = await kSiteUser('k3-site@example.com', [Q.id]);
+  const { progress } = await kAssignFlow(parent, [Q, A], st, '잠금장치 3세트 비치, 정비 전 확인표 사용');
+  assert.equal(progress.done, 1); assert.equal(progress.total, 2);
+});
+
+test('3.5-K 시나리오 4 아스콘 화재·폭발 정보: 수집→관련성→점검항목→관리감독자 확인→교육·전파→조치 결과', { timeout: 120000 }, async () => {
+  const { A, R } = await kSites();
+  const day = kToday();
+  const inbox = (await call('POST', '/api/records', { type: 'inbox', force: true, data: { title: '[시험K] 아스콘 플랜트 버너 화재 예방 안전보건 자료', summary: '[모의] 건조드럼 버너 점화 전 퍼지 미실시로 인한 화재·폭발 위험 안내', collectedAt: day, priority: '일반', status: '검토 대기', aiStatus: '미대상', industries: ['아스콘'] } })).body.record;
+  const info = (await call('POST', '/api/records', { type: 'info', force: true, links: [inbox.id], data: { title: '[시험K] 아스콘 버너 화재·폭발 예방', industries: ['아스콘'], summary: '버너 점화 전 퍼지, 가스 누설 점검' } })).body.record;
+  const imp = (await call('GET', `/api/impact/${info.id}`)).body;
+  assert.ok(imp.rule.industryRows.find((x) => x.industry === '아스콘').relevance !== '관련 없음');
+  const chk = await call('POST', '/api/records', { type: 'checklist', links: [info.id], data: { title: '[시험K] 버너 점화 전 점검(관리감독자 확인)', ctype: '일일점검', site: A.id, items: [{ id: 'b1', text: '점화 전 퍼지 실시' }, { id: 'b2', text: '가스 누설 검지기 작동' }, { id: 'b3', text: '관리감독자 확인 서명' }] } });
+  assert.equal(chk.status, 200);
+  const cn = await call('POST', '/api/creatives', { kind: '카드뉴스', title: '[시험K] 버너 화재 예방 5가지', sourceIds: [info.id] }); assert.equal(cn.status, 200, JSON.stringify(cn.body));
+  const parent = (await call('POST', '/api/records', { type: 'task', force: true, links: [info.id], data: { title: '[시험K] 버너 퍼지 절차 이행 확인', workKind: '정보 전파', dueAt: kAdd(7) } })).body.record;
+  const st = await kSiteUser('k4-site@example.com', [A.id]);
+  const { progress } = await kAssignFlow(parent, [A], st, '점화 전 퍼지 점검표 비치·관리감독자 확인 시행');
+  assert.equal(progress.rate, 100);
+  // 사업장 계정: 수집함 원자료(내부)는 보이지 않음
+  const sb = (await call('GET', '/api/bootstrap', undefined, { as: st })).body.records;
+  assert.ok(!sb.some((x) => x.id === inbox.id) && !sb.some((x) => x.id === R.id));
+});
+
+test('3.5-K 시나리오 5 특별감독 계획 발표: 수집→대상 분석→당사 관련성→준비서류→사업장 체크리스트→업무→경영진 보고', { timeout: 120000 }, async () => {
+  const { R, Q } = await kSites();
+  const info = (await call('POST', '/api/records', { type: 'info', force: true, data: { title: '[시험K] 고용노동부 하반기 특별감독 계획(모의)', industries: ['레미콘', '석산'], summary: '[모의] 끼임·떨어짐 다발 사업장 대상 감독 계획', infoType: '정책·감독' } })).body.record;
+  const imp = (await call('GET', `/api/impact/${info.id}`)).body.rule;
+  assert.ok(['높음', '보통'].includes(imp.relevance) || imp.industryRows.some((x) => x.mentioned), JSON.stringify(imp.relevance));
+  const docs = ['안전보건관리규정', '위험성평가 실시 기록', '정기 안전보건교육 실시 기록', '작업계획서'];
+  const chk = await call('POST', '/api/records', { type: 'checklist', links: [info.id], data: { title: '[시험K] 특별감독 대비 준비서류 점검', ctype: '특별점검', site: R.id, items: docs.map((t, i) => ({ id: `d${i}`, text: t })) } });
+  assert.equal(chk.status, 200); assert.equal(chk.body.record.data.items.length, 4);
+  const parent = (await call('POST', '/api/records', { type: 'task', force: true, links: [info.id], data: { title: '[시험K] 특별감독 대비 서류 점검', workKind: '감독 대비', dueAt: kAdd(20) } })).body.record;
+  const st = await kSiteUser('k5-site@example.com', [R.id]);
+  const { progress } = await kAssignFlow(parent, [R, Q], st, '4종 서류 확인, 작업계획서 1건 보완');
+  assert.equal(progress.done, 1);
+  const er = (await call('POST', '/api/execreports', { kind: '수시 보고(특정 주제)', from: `${kToday().slice(0, 7)}-01`, to: kToday(), title: '[시험K] 특별감독 대비 현황 보고' }));
+  assert.equal(er.status, 200, JSON.stringify(er.body)); assert.ok(er.body.record.data.status);
+  const r = await call('POST', '/api/assistant/to-report', { reportId: er.body.record.id, itemKey: 'law_response', text: `${info.code} 특별감독 대비 서류 점검 진행`, refIds: [info.id], confirm: true });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+});
+
+test('3.5-K 시나리오 6 위험성평가 재인정: 인정정보→공식 기준→일정→모의심사→미흡사항→증빙→개선 배정→완료 확인→결과 보고', { timeout: 120000 }, async () => {
+  const { R } = await kSites();
+  const crit = (await call('POST', '/api/records', { type: 'criteria', data: { name: '[시험K] 재인정 심사표(모의)', version: 'v1', effectiveAt: '2025-01-01', status: '공식 확인 필요', items: [{ id: 'a', no: '1', area: '사전준비', item: '실시규정', criteria: '규정 작성', points: 10, required: true }, { id: 'b', no: '2', area: '실시', item: '근로자 참여', criteria: '의견 청취', points: 10 }] } })).body.record;
+  const cert = (await call('POST', '/api/records', { type: 'cert', data: { title: '[시험K] 레미콘 공장 재인정', site: R.id, kind: '재인정', status: '재인정 준비', auditAt: kAdd(90), alertDays: ['30'] } })).body.record;
+  assert.equal(cert.data.auditAt, kAdd(90)); // 일정 관리
+  assert.equal((await call('POST', '/api/records', { type: 'mock', data: { title: '[시험K] 모의', site: R.id, certId: cert.id, criteriaId: crit.id } })).status, 400); // 공식 확인 전 불가
+  await call('PATCH', `/api/records/${crit.id}`, { data: { status: '공식 확인 완료' } });
+  const mock = (await call('POST', '/api/records', { type: 'mock', data: { title: '[시험K] 모의심사', site: R.id, certId: cert.id, criteriaId: crit.id } })).body.record;
+  const [ia] = mock.data.items;
+  let r = await call('PATCH', `/api/mocks/${mock.id}/items/${ia.id}`, { selfScore: 6, scoreReason: '규정에 결과 공유 절차 없음', met: '일부 충족', owner: '안전팀' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const ev = (await call('POST', '/api/certdocs/seed', { site: R.id, certId: cert.id, preview: false })).body;
+  assert.ok(ev.created?.length >= 1 || ev.todo, JSON.stringify(ev).slice(0, 200));
+  r = await call('POST', `/api/mocks/${mock.id}/tasks`, { itemIds: [ia.id] }); assert.equal(r.body.created.length, 1);
+  assert.equal((await call('POST', `/api/mocks/${mock.id}/tasks`, { itemIds: [ia.id] })).body.created.length, 0); // 중복 없음
+  const task = r.body.created[0];
+  const done = await call('PATCH', `/api/records/${task.id ?? task}`, { data: { status: '완료' } });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  const x = await call('GET', `/api/mocks/${mock.id}/xlsx`, null, { raw: true }); assert.equal(x.status, 200); // 결과 보고서(엑셀)
+  const h = JSON.stringify((await call('GET', `/api/records/${mock.id}/history`)).body); assert.ok(h.includes('규정에 결과 공유 절차 없음'));
+});
+
+test('3.5-K 시나리오 7 사내 안전보건관리규정 영향: 업로드→추출→법령 연결→영향 검토→변경사항→초안→담당자 검토→이력', { timeout: 120000 }, async () => {
+  const law = (await call('POST', '/api/records', { type: 'law', data: { name: '[시험K] 산업안전보건법', kind: '법률' } })).body.record;
+  const lc = (await call('POST', '/api/records', { type: 'law_change', force: true, data: { title: '[시험K] 안전보건관리규정 작성 대상 변경(모의)', lawId: law.id, articles: '제25조', effectiveAt: kAdd(90), before: '상시근로자 100명 이상', after: '상시근로자 50명 이상', keyChanges: '작성 대상 확대' } })).body.record;
+  const rd = (await call('POST', '/api/records', { type: 'regdoc', data: { status: '사용 중', title: '[시험K] 안전보건관리규정', docKind: '안전보건관리규정', articleRefs: ['[시험K] 산업안전보건법 제25조'], security: '사내 한정', keywords: ['안전보건관리규정'] } })).body.record;
+  const text = '제1조(목적) 이 규정은 안전보건관리에 필요한 사항을 정한다.\n제2조(적용) 상시근로자 100명 이상 사업장에 적용한다.';
+  const p = (await call('POST', '/api/files/prepare', { recordId: rd.id, files: [{ name: '규정.txt', size: Buffer.byteLength(text) }] })).body.files[0];
+  await storageUpload(p.path, text, token); await call('POST', '/api/files/commit', { recordId: rd.id, files: [{ id: p.id, path: p.path, name: '규정.txt' }] });
+  const ex = (await call('POST', `/api/files/${p.id}/extract`, {})).body; assert.equal(ex.status, '추출 완료'); assert.ok(ex.units.some((u) => u.text.includes('100명')));
+  const r = (await call('POST', '/api/docimpact/run', { lawChangeId: lc.id, regdocIds: [rd.id], ai: false })).body;
+  const res = r.results[0]; assert.ok(res && res.id, JSON.stringify(r));
+  const dr = await call('POST', `/api/docimpacts/${res.id}/draft`, { kind: '신구조문 대비표' }); assert.equal(dr.status, 200, JSON.stringify(dr.body));
+  assert.equal(dr.body.record.data.status, '초안(검토 전)');
+  const after = (await call('GET', '/api/bootstrap')).body.files.find((f) => f.id === p.id); assert.equal(after.size, Buffer.byteLength(text)); // 원본 불변
+  await call('PATCH', `/api/records/${dr.body.record.id}`, { data: { reviewNote: '[시험K] 50명 기준 반영 필요 — 담당자 검토' } });
+  const h = (await call('GET', `/api/records/${dr.body.record.id}/history`)).body; assert.ok(JSON.stringify(h).length > 2);
+});
+
+test('3.5-K 시나리오 8 월간 업무보고: 집계→법령·재해·중요정보·이행현황·미이행·다음 달 계획→담당자 작성→PDF→확정(불변)→새 판', { timeout: 180000 }, async () => {
+  const today = kToday(); const from = `${today.slice(0, 7)}-01`;
+  const er = await call('POST', '/api/execreports', { kind: '월간 업무보고', from, to: today, title: '[시험K] 월간 안전보건 업무보고' });
+  assert.equal(er.status, 200, JSON.stringify(er.body));
+  const E = er.body.record;
+  let c = (await call('GET', `/api/execreports/${E.id}/content`)).body.content;
+  assert.ok(c && Array.isArray(c.items) && c.items.length >= 5, JSON.stringify(c).slice(0, 300));
+  const labels = c.items.map((i) => i.label).join(' ');
+  for (const w of ['법령', '재해', '주요 안전보건 이슈', '기한 초과', '사업장별 이행', '미수행', '다음 기간']) assert.ok(labels.includes(w), `${w} 항목 없음: ${labels}`); // 미이행=미수행·보류, 다음 달 계획=다음 기간 주요 일정
+  // 담당자 작성 전 확정 → 빈 항목 확인 요구(409)
+  let f = await call('POST', `/api/execreports/${E.id}/finalize`, {}); assert.equal(f.status, 409); assert.ok(f.body.missing.length >= 1);
+  // 담당자 작성 후 확정
+  const items = c.items.map((i) => (i.staff ? { key: i.key, text: `[시험K] ${i.label} — 담당자 작성` } : { key: i.key }));
+  const put = await call('PUT', `/api/execreports/${E.id}/content`, { content: { summary: '[시험K] 이번 달 요약(담당자 작성)', items } });
+  assert.equal(put.status, 200, JSON.stringify(put.body));
+  const pdf = await call('GET', `/api/execreports/${E.id}/out?format=pdf&mode=a4`, null, { raw: true }); assert.equal(pdf.status, 200);
+  f = await call('POST', `/api/execreports/${E.id}/finalize`, {}); assert.equal(f.status, 200, JSON.stringify(f.body));
+  assert.equal(f.body.record.data.status, '확정'); assert.ok(f.body.contentHash);
+  // 확정본은 수정 불가, 다시 확정 불가, 새 판으로만 변경
+  assert.notEqual((await call('PUT', `/api/execreports/${E.id}/content`, { content: { summary: '변경 시도' } })).status, 200);
+  assert.notEqual((await call('POST', `/api/execreports/${E.id}/finalize`, { confirmMissing: true })).status, 200);
+  const nv = await call('POST', `/api/execreports/${E.id}/new-version`, {}); assert.equal(nv.status, 200, JSON.stringify(nv.body));
+  c = (await call('GET', `/api/execreports/${E.id}/content`)).body.content; assert.equal(c.summary, '[시험K] 이번 달 요약(담당자 작성)');
+});
+
+test('3.5-K 시나리오 9 AI 업무비서 질의 10종: 등록자료 근거·권한 범위·최신성·자료 부족 시 응답', { timeout: 180000 }, async () => {
+  const { R, Q } = await kSites();
+  const n0 = gemCalls.length;
+  const QS = ['오늘 내가 확인해야 할 주요 안전보건 정보는?', '우리 회사가 이번 달에 조치해야 할 사항은?', '최근 레미콘 업종의 주요 재해사례는?', '석산 사업장에 전파할 안전정보는?', '최근 변경된 위험성평가 관련 사항은?', '다음 달 시행 예정인 법령은?', '아직 검토하지 않은 중요정보는?', '조치기한을 초과한 사업장은?', '교육자료에 반영할 만한 재해사례는?', '현재 사내 규정 중 개정 검토가 필요한 사항은?'];
+  const st = await kSiteUser('k9-site@example.com', [R.id]);
+  for (const q of QS) {
+    const r = await call('POST', '/api/assistant/search', { question: q });
+    assert.equal(r.status, 200, q);
+    assert.equal(r.body.mode, 'rule'); assert.ok(r.body.asOf); // 기준일 표시
+    assert.ok(Array.isArray(r.body.hits) && r.body.answer, q);
+    for (const h of r.body.hits) assert.ok(h.id && (h.code || h.title), q); // 근거 원문 연결
+    if (!r.body.hits.length) assert.match(JSON.stringify(r.body.answer), /찾지 못했습니다|확인할 수 없는/, q); // 자료 부족 시 지어내지 않음
+    // 사업장 계정: 권한 밖 자료(다른 사업장·사내 문서)는 근거로 나오지 않음
+    const rs = await call('POST', '/api/assistant/search', { question: q }, { as: st });
+    assert.equal(rs.status, 200, q);
+    const sb = new Set((await call('GET', '/api/bootstrap', undefined, { as: st })).body.records.map((x) => x.id));
+    assert.ok(rs.body.hits.every((h) => sb.has(h.id)), `권한 밖 근거: ${q}`);
+    assert.ok(!rs.body.hits.some((h) => h.id === Q.id));
+  }
+  // 다음 달 시행 법령: 미래 시행일 자료를 찾고, 기한 초과 질문은 미완료만
+  const law = (await call('POST', '/api/records', { type: 'law', data: { name: '[시험K] 기준규칙', kind: '시행규칙' } })).body.record;
+  const lc = (await call('POST', '/api/records', { type: 'law_change', force: true, data: { title: '[시험K] 다음 달 시행 개정', lawId: law.id, effectiveAt: kAdd(35), keyChanges: '[모의] 개정' } })).body.record;
+  const r6 = (await call('POST', '/api/assistant/search', { question: '다음 달 시행 예정인 법령은?' })).body;
+  assert.ok(r6.parsed.intents.includes('law_upcoming')); assert.ok(r6.hits.some((h) => h.id === lc.id), JSON.stringify(r6.hits.map((h) => h.title)).slice(0, 300));
+  assert.deepEqual(r6.parsed.terms, []); // '예정인' 같은 서술어가 검색어로 남아 결과를 지우지 않음(3.5-K 발견 결함)
+  // 조치기한 초과: 기한 지난 미완료 업무만
+  const mkT = async (title, dueAt, extra = {}) => (await call('POST', '/api/records', { type: 'task', force: true, data: { title, site: R.id, status: '진행 중', dueAt, ...extra } })).body.record;
+  const tOver = await mkT('[시험K9] 기한 지난 점검', kAdd(-3)); const tLater = await mkT('[시험K9] 기한 남은 점검', kAdd(10)); const tDone = await mkT('[시험K9] 완료된 점검', kAdd(-5), { status: '완료' });
+  const r8 = (await call('POST', '/api/assistant/search', { question: '조치기한을 초과한 사업장은?' })).body;
+  assert.ok(r8.parsed.intents.includes('open_tasks')); const ids8 = r8.hits.map((h) => h.id);
+  assert.ok(ids8.includes(tOver.id) && !ids8.includes(tLater.id) && !ids8.includes(tDone.id), JSON.stringify(r8.hits.map((h) => h.title)));
+  assert.match(JSON.stringify(r8.answer.core), /기한 초과/);
+  // 미검토 중요정보: 검토 완료 자료 제외, 중요 자료 먼저
+  const mkI = async (title, reviewStatus, priority) => (await call('POST', '/api/records', { type: 'info', force: true, data: { title, infoTypes: ['중대재해 및 산업재해 사례'], collectedAt: kToday(), reviewStatus, priority } })).body.record;
+  const iDone = await mkI('[시험K9] 검토 완료 재해 정보', '검토 완료', '중요'); const iNew = await mkI('[시험K9] 미검토 중요 재해 정보', '신규 등록', '중요');
+  const r7 = (await call('POST', '/api/assistant/search', { question: '아직 검토하지 않은 중요정보는?' })).body;
+  const ids7 = r7.hits.map((h) => h.id); assert.ok(ids7.includes(iNew.id) && !ids7.includes(iDone.id), JSON.stringify(r7.hits.map((h) => h.title)));
+  // 전파할 안전정보: 공개 안전정보만(업무·사내 문서 제외)
+  const r4 = (await call('POST', '/api/assistant/search', { question: '석산 사업장에 전파할 안전정보는?' })).body;
+  assert.ok(r4.hits.every((h) => !['task', 'regdoc'].includes(h.type)), JSON.stringify(r4.hits.map((h) => h.type)));
+  assert.equal(gemCalls.length, n0); // 규칙 검색(AI 호출 없음)
+});
+
+test('3.5-K 시나리오 10 AI 장애·사용량 초과(모의): 호출 실패·형식 오류·네트워크 끊김·일부 실패·중복 요청·분석 중 서버 종료·무료 한도 초과 — 기존 자료 보존, 중복 과금·무한 재시도 없음', { timeout: 300000 }, async () => {
+  const PK = PORT + 93; const BK = `http://127.0.0.1:${PK}`;
+  const env = { ...process.env, ...ENV, PORT: String(PK), GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` };
+  const start = async () => { const p = spawn(process.execPath, ['server/dev.js'], { env, stdio: ['ignore', 'ignore', 'inherit'] }); for (let i = 0; i < 300; i++) { try { await fetch(`${BK}/api/config`); break; } catch { await new Promise((res) => setTimeout(res, 100)); } } return p; };
+  const fsDoc = (path) => `http://${FS}/v1/projects/${PROJECT}/databases/(default)/documents/${path}`;
+  const fsClear = async (path, field) => fetch(`${fsDoc(path)}?updateMask.fieldPaths=${field}`, { method: 'PATCH', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: { [field]: { nullValue: null } } }) });
+  // 시험 격리: 앞선 시험들이 오늘 자동 분석 한도(15회)를 소진했을 수 있어 에뮬레이터 사용량 문서를 비우고 시작(운영 자료 아님)
+  await fetch(fsDoc('meta/ai_usage'), { method: 'DELETE', headers: { Authorization: 'Bearer owner' } });
+  let pk = await start();
+  const ck = async (method, url, b) => { const res = await fetch(BK + url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: b ? JSON.stringify(b) : undefined }); return { status: res.status, body: await res.json().catch(() => ({})) }; };
+  const get = async (id) => (await ck('GET', '/api/bootstrap')).body.records.find((x) => x.id === id);
+  try {
+    await ck('PUT', '/api/settings', { aiDailyLimit: 30, aiAutoEnabled: true, limits3: { aiMonthly: 0, autoAnalyze: true } });
+    const day = kToday();
+    const mk = async (title, body) => (await ck('POST', '/api/records', { type: 'inbox', force: true, data: { title, summary: `${title} — ${body}`, collectedAt: day, priority: '일반', status: '검토 대기', aiStatus: '대기', contentHash: 'h-' + title, memo: '담당자 메모 보존 확인' } })).body.record;
+    const run = (ids) => ck('POST', '/api/ai/center/run', { ids, confirm: true });
+    // 1) API 호출 실패(500): 실패 기록·시도 횟수 증가, 자료(메모) 보존, 3회 후 '실패'로 멈춤(무한 재시도 없음)
+    const a = await mk('[시험K10] 레미콘 배처플랜트 점검 안내', '골재 호퍼 상부 추락 방지 점검 본문');
+    gemFault.mode = 'http500'; gemFault.match = null;
+    for (let i = 1; i <= 3; i++) {
+      const n = gemCalls.length; const r = await run([a.id]);
+      assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.analyzed, 0); assert.ok(gemCalls.length - n <= 1, `자동 분석 1회 시도만: ${gemCalls.length - n}`);
+      const x = await get(a.id); assert.equal(x.data.memo, '담당자 메모 보존 확인'); assert.equal(x.data.aiTries, i, JSON.stringify(r.body));
+      assert.equal(x.data.aiStatus, i < 3 ? '대기' : '실패');
+    }
+    let n = gemCalls.length; let r = await (async () => { gemFault.mode = null; return ck('POST', '/api/ai/center/estimate', { ids: [a.id] }); })();
+    assert.equal(gemCalls.length, n); // 예상은 호출 없음
+    // 2) 형식 오류 응답: 결과를 저장하지 않음(가짜 분석 결과 없음)
+    const b = await mk('[시험K10] 석산 발파 작업 안전 공지', '발파 전 대피 확인 절차 본문');
+    gemFault.mode = 'badjson'; r = await run([b.id]); assert.equal(r.body.analyzed, 0);
+    let xb = await get(b.id); assert.ok(!xb.data.ai && xb.data.aiStatus === '대기' && xb.data.aiTries === 1);
+    // 3) 네트워크 끊김
+    gemFault.mode = 'drop'; r = await run([b.id]); assert.equal(r.body.analyzed, 0);
+    xb = await get(b.id); assert.equal(xb.data.aiTries, 2); assert.ok(!xb.data.ai);
+    // 4) 일부 자료만 실패: 성공분은 저장, 실패분은 대기 유지
+    const c = await mk('[시험K10] 아스콘 열매체 보일러 점검', '보일러 압력 확인 본문');
+    const d = await mk('[시험K10] 일부실패대상 자료', '분석 실패 유도 본문');
+    gemFault.mode = 'http500'; gemFault.match = '일부실패대상';
+    r = await run([c.id, d.id]); assert.equal(r.body.analyzed, 1, JSON.stringify(r.body)); assert.equal(r.body.failed, 1);
+    assert.equal((await get(c.id)).data.aiStatus, '완료'); assert.equal((await get(d.id)).data.aiStatus, '대기');
+    gemFault.mode = null; gemFault.match = null;
+    // 5) 같은 자료 중복 분석 요청: 완료 자료는 다시 호출하지 않음(재과금 방지)
+    n = gemCalls.length; r = await run([c.id]); assert.equal(r.body.analyzed, 0); assert.equal(gemCalls.length, n);
+    const est = (await ck('POST', '/api/ai/center/estimate', { ids: [c.id] })).body; assert.equal(est.calls, 0);
+    // 6) 분석 중 서버 종료: 응답 대기 중 서버를 끄고 다시 켬 → 자료 보존(대기), 잠금으로 이중 실행 방지, 잠금 만료 후 1회만 분석
+    const e = await mk('[시험K10] 레미콘 믹서트럭 세척 작업 안내', '드럼 내부 세척 시 잠금 절차 본문');
+    gemFault.mode = 'hang';
+    const pending = run([e.id]).catch(() => null);
+    for (let i = 0; i < 100 && !gemHung.length; i++) await new Promise((res) => setTimeout(res, 100));
+    assert.ok(gemHung.length >= 1, '분석 요청이 진행 중이어야 함');
+    pk.kill('SIGKILL'); await pending; gemHung.splice(0).forEach((x) => x.destroy());
+    gemFault.mode = null;
+    pk = await start();
+    const xe = await get(e.id); assert.equal(xe.data.aiStatus, '대기'); assert.ok(!xe.data.ai); assert.equal(xe.data.memo, '담당자 메모 보존 확인');
+    n = gemCalls.length; r = await run([e.id]);
+    assert.equal(r.body.busy, true, JSON.stringify(r.body)); assert.equal(gemCalls.length, n); // 이전 실행 잠금 유지 중에는 이중 실행 안 함
+    await fetch(fsDoc('meta/ai_lock'), { method: 'DELETE', headers: { Authorization: 'Bearer owner' } }); // 잠금 만료 시점 재현
+    r = await run([e.id]); assert.equal(r.body.analyzed, 1, JSON.stringify(r.body)); assert.equal(gemCalls.length, n + 1);
+    // 7) 무료 한도 초과(429): 대기열 보존·대기 시각 기록·유료 전환 없음, 대기 중에는 추가 호출 없음
+    const f = await mk('[시험K10] 석산 크러셔 정비 안내', '크러셔 정비 전 전원 차단 본문');
+    gemFault.mode = 'quota'; n = gemCalls.length;
+    r = await run([f.id]); assert.equal(r.body.analyzed, 0); assert.match(r.body.stoppedBy || '', /무료|한도/);
+    assert.equal(gemCalls.length - n, 1);
+    const xf = await get(f.id); assert.equal(xf.data.aiStatus, '대기'); assert.ok(!xf.data.aiTries); // 한도 초과는 실패 횟수로 세지 않음
+    const u = (await ck('GET', '/api/admin/usage')).body; assert.ok(u.ai.blockedUntil > new Date().toISOString());
+    assert.ok(u.summary.alerts.some((x) => x.key === 'quota' && x.kind === 'block'));
+    gemFault.mode = null; n = gemCalls.length;
+    r = await run([f.id]); assert.equal(r.body.analyzed, 0); assert.equal(gemCalls.length, n); // 대기 중 재호출 없음
+    assert.ok(!JSON.stringify(u).includes('test-gem-key'));
+  } finally {
+    gemFault.mode = null; gemFault.match = null; gemHung.splice(0).forEach((x) => x.destroy());
+    await fsClear('meta/ai_usage', 'blockedUntil').catch(() => {});
+    await fetch(fsDoc('meta/ai_lock'), { method: 'DELETE', headers: { Authorization: 'Bearer owner' } }).catch(() => {});
+    pk.kill();
+  }
 });

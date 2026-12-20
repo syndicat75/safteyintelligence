@@ -39,7 +39,7 @@ export const DESIGNS = {
   '미니멀 화이트': { bg: '#FFFFFF', band: '', head: '#1B2B4B', text: '#1F2937', accent: '#1B2B4B', sub: '#6B7280', card: '#F3F4F6' },
   '다크 네이비': { bg: '#10203B', band: '#0A1528', head: '#FFFFFF', text: '#E5ECF6', accent: '#4C8DFF', sub: '#A9B6CC', card: '#1A2E52' },
 };
-// 크기 7 — 인쇄용은 300dpi 기준 실제 픽셀
+// 크기 8(3.5-J 모바일 세로 추가) — 인쇄용은 300dpi 기준 실제 픽셀
 export const SIZES = {
   A4: { label: 'A4 (210×297mm)', mm: [210, 297], px: [2480, 3508], print: true },
   A3: { label: 'A3 (297×420mm)', mm: [297, 420], px: [3508, 4961], print: true },
@@ -48,6 +48,7 @@ export const SIZES = {
   B3: { label: 'B3 (364×515mm)', mm: [364, 515], px: [4299, 6083], print: true },
   'SNS 정사각': { label: 'SNS 정사각 (1080×1080px)', mm: null, px: [1080, 1080], print: false },
   '모니터 가로': { label: '모니터·전광판 가로 (1920×1080px)', mm: null, px: [1920, 1080], print: false },
+  '모바일 세로': { label: '모바일 세로 (1080×1920px, 메신저·휴대폰 공유)', mm: null, px: [1080, 1920], print: false }, // 3.5-J
 };
 export const CARD_SIZES = { '정사각 1080': [1080, 1080], '세로 1080×1350': [1080, 1350] };
 export const PRINT_DPI = 300;

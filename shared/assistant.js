@@ -93,6 +93,8 @@ const PARTICLES = ['에서는', '으로는', '에서의', '에서', '으로', '�
 const STOP = new Set([
   '정리해줘', '정리', '알려줘', '알려', '찾아줘', '찾아', '만들어줘', '만들어', '추천해줘', '추천', '분석해줘', '분석', '무엇인가', '무엇', '무엇이', '어떤', '최근', '다음', '이번', '지난달', '지난', '전월', '내', '이내', '우리', '회사', '당사', '비교하여', '비교해', '비교',
   '사항', '변경사항', '변경', '개정', '내용', '현황', '목록', '자료', '법령', '법', '고시', '지침', '사례', '사고사례', '사고', '재해', '사례를', '교육자료', '교육', '업무', '문서', '사내', '수정해야', '수정', '하는', '되는', '시행되는', '시행', '예정', '미치는', '영향', '영향을',
+  // 3.5-K: 질문 서술어·범용어(검색어로 쓰면 자료가 걸러지지 않거나 모두 빠짐)
+  '오늘', '내가', '제가', '확인해야', '확인', '주요', '안전보건', '정보', '안전정보', '전파', '아직', '검토', '검토하지', '중요', '중요정보', '현재', '예정인', '필요한', '초과한', '초과', '조치기한', '기한', '만한', '업종', '재해사례', '사고사례', '조치해야', '사항은', '반영', '달에', '이번달',
   '위험요인', '공장', '관련', '관련된', '수정해야하는', '해줘', '주세요', '대해', '대한', '관하여', '좀', '모든', '전체', '있는', '없는', '필요', '부족사항', '준비', '완료되지', '않은', '미완료', '사업장', '사업장별', '주제', '정기안전보건교육', '정기', '이행률', '개선조치', '개월', '일간', '주간', '달', '월',
 ]);
 const SYN = { 크러셔: ['파쇄기'], 파쇄기: ['크러셔'], 산안법: ['산업안전보건법'], 믹서트럭: ['레미콘 트럭', '트럭믹서'], 트럭믹서: ['믹서트럭'], 컨베이어: ['벨트컨베이어'], 화재예방: ['화재'], 끼임사고: ['끼임'], 정비작업: ['정비'], 승하차: ['승강', '하차'] };
@@ -114,7 +116,7 @@ function stripParticle(w) {
 
 export function parseQuestion(q, today = kstToday()) {
   const text = String(q || '').slice(0, 500);
-  const out = { text, terms: [], industries: [], range: null, rangeLabel: '', future: false, sources: new Set(), intents: new Set(), openOnly: false, applicableOnly: false };
+  const out = { text, terms: [], industries: [], range: null, rangeLabel: '', future: false, sources: new Set(), intents: new Set(), openOnly: false, overdueOnly: false, unreviewedOnly: false, importantFirst: false, applicableOnly: false };
   let m;
   if ((m = text.match(/최근\s*(\d{1,3})\s*(일|주|개월|달|년)/))) {
     const n = Number(m[1]); const from = m[2] === '일' ? addDaysS(today, -n + 1) : m[2] === '주' ? addDaysS(today, -7 * n + 1) : m[2] === '년' ? addMonths(today, -12 * n) : addMonths(today, -n);
@@ -129,7 +131,7 @@ export function parseQuestion(q, today = kstToday()) {
   for (const i of IND) if (text.includes(i)) out.industries.push(i);
   const S = (...k) => k.forEach((x) => out.sources.add(x));
   const has = (re) => re.test(text);
-  if (has(/시행(되는|될|예정)|시행일이?\s*다가/)) { out.intents.add('law_upcoming'); S('law_upcoming'); out.future = true; if (!out.range) { out.range = { from: today, to: addMonths(today, 3) }; out.rangeLabel = '오늘부터 3개월(기본)'; } }
+  if (has(/시행\s*(되는|될|예정)|시행일이?\s*다가/)) { out.intents.add('law_upcoming'); S('law_upcoming'); out.future = true; if (!out.range) { out.range = { from: today, to: addMonths(today, 3) }; out.rangeLabel = '오늘부터 3개월(기본)'; } }
   if (has(/법령|법률|시행령|시행규칙|개정|산업안전보건법|산안법|중대재해처벌법/) && !out.intents.has('law_upcoming')) { out.intents.add('law'); S('law_current', 'law_upcoming'); }
   if (has(/과거\s*법령|연혁|폐지/)) S('law_past');
   if (has(/고시|지침|훈령|예규|공문|정책/)) S('notice');
@@ -142,7 +144,17 @@ export function parseQuestion(q, today = kstToday()) {
   if (has(/인정|재인정|심사|모의\s*심사/)) { out.intents.add('cert'); S('ra'); }
   if (has(/사내\s*문서|사내\s*규정|규정|절차서|관리문서/)) { out.intents.add('regdoc'); S('regdoc'); }
   if (has(/업무|후속\s*조치|조치\s*결과|이행/)) S('siteresult');
-  if (has(/완료되지|미완료|미결|밀린|지연|기한\s*초과/)) { out.openOnly = true; out.intents.add('open_tasks'); S('siteresult'); }
+  if (has(/완료되지|미완료|미결|밀린|지연|기한\S{0,2}\s*(초과|경과|지난|넘)/)) { out.openOnly = true; out.intents.add('open_tasks'); S('siteresult'); }
+  if (has(/기한\S{0,2}\s*(초과|경과|지난|넘)|지연/)) out.overdueOnly = true;
+  if (has(/조치\s*해야|해야\s*할\s*(일|사항|조치)/)) {
+    out.openOnly = true; out.intents.add('open_tasks'); S('siteresult', 'law_upcoming');
+    if (out.rangeLabel === '이번 달') { out.range = { from: monthStart(today), to: monthEnd(today) }; out.rangeLabel = '이번 달(말일까지)'; }
+  }
+  if (has(/검토\s*하지\s*않|미검토|검토\s*전|확인\s*하지\s*않/)) { out.unreviewedOnly = true; out.intents.add('unreviewed'); S('law_current', 'law_upcoming', 'notice', 'interp', 'incident', 'guide', 'cases'); }
+  if (has(/전파|공유할|알려야/)) { out.intents.add('share'); S('incident', 'notice', 'guide', 'law_current', 'law_upcoming'); }
+  if (has(/변경|바뀐/) && has(/위험성\s*평가/)) S('notice', 'law_current', 'law_upcoming');
+  if (has(/중요|긴급/)) out.importantFirst = true;
+  if (/오늘/.test(text) && !out.range) { out.range = { from: addDaysS(today, -6), to: today }; out.rangeLabel = '오늘 기준 최근 7일'; out.intents.add('today'); }
   if (has(/보고서|업무\s*보고/)) S('reports');
   if (has(/교육\s*자료|교안|PPT|포스터|웹툰|카드뉴스|TBM/i)) S('edu');
   if (has(/(교육\s*자료|교안|PPT).*(만들|제작)|(만들|제작).*(교육\s*자료|교안|PPT)/i)) { out.intents.add('make_edu'); S('incident', 'guide'); }
@@ -158,6 +170,7 @@ export function parseQuestion(q, today = kstToday()) {
     let w = stripParticle(w0); w = stripParticle(w);
     if (w.length < 2 || STOP.has(w) || STOP.has(w0) || /^\d+$/.test(w) || IND.includes(w)) continue;
     if (/(해줘|해주세요|알려|정리|찾아|만들|추천|분석|무엇|인가|인지)$/.test(w)) continue;
+    if (w.length >= 3 && /(해야|하지|할|될|된)$/.test(w)) continue; // 서술어(전파할·변경된·반영할 등)
     if (!terms.includes(w)) terms.push(w);
   }
   out.terms = terms.slice(0, 10);
@@ -235,12 +248,14 @@ export function searchRecords(records, parsed, { sources = null, today = kstToda
       if (!ds.some((x) => x >= range.from && x <= range.to)) continue;
     }
     if (parsed.openOnly && r.type === 'task' && isDoneTask(r)) continue;
+    if (parsed.overdueOnly && r.type === 'task' && !(d.dueAt && d.dueAt < today)) continue;
+    if (parsed.unreviewedOnly && (!['law', 'law_change', 'info', 'incident'].includes(r.type) || d.reviewStatus === '검토 완료')) continue;
     const tx = txOf(r);
     let score = 0; const matched = []; let at = null;
     for (const t of terms) { const m = termScore(t, tx); if (m) { score += m.s; matched.push(t); if (!at || m.s > at.s) at = m; } }
     if (terms.length && !matched.length) continue;
     if (parsed.applicableOnly && ['적용 대상', '일부 적용'].includes(d.applicability)) score += 2;
-    if (['긴급', '중요'].includes(d.priority)) score += 0.5;
+    if (['긴급', '중요'].includes(d.priority)) score += parsed.importantFirst ? 2 : 0.5;
     if (d.draftState === '자동 반영(검토 전 초안)') score -= 0.5;
     out.push({ r, score, matched, at, src, dates: recordDates(r) });
   }

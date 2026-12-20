@@ -49,7 +49,7 @@ function CertRules() {
 // 3단계 기능별 AI 사용 한도(무료 등급 보호). 한도 초과 시 대기하며 유료로 전환하지 않음
 function Limits3() {
   const store = useStore();
-  const D = { aiDaily: 30, docDaily: 20, pptDaily: 10, imageDaily: 0, maxInputChars: 12000, autoAnalyze: true, warnPercent: 80, confirmLarge: true };
+  const D = { aiDaily: 30, docDaily: 20, pptDaily: 10, imageDaily: 0, aiMonthly: 0, maxInputChars: 12000, autoAnalyze: true, warnPercent: 80, confirmLarge: true };
   const [l, setL] = useState({ ...D, ...(store.settings.limits3 || {}) });
   const save = async () => { try { await api.put('/api/settings', { limits3: l }); await store.reload(); store.toast('저장되었습니다.'); } catch (e) { store.toast(e.message, 'error'); } };
   const num = (k, lbl) => <label className="small col" style={{ gap: 2 }}>{lbl}<input className="input" style={{ width: 110 }} type="number" min={0} value={l[k]} onChange={(e) => setL({ ...l, [k]: Number(e.target.value) })} /></label>;
@@ -57,7 +57,7 @@ function Limits3() {
     <div className="card card-b"><b>AI 기능별 사용 한도 (관리자)</b>
       <div className="help mb-8">무료 등급 보호용 일일 한도입니다. 한도에 도달하면 다음 날까지 대기하며 유료 모델로 전환하지 않습니다. 외부 이미지 생성은 기본 0(사용 안 함)입니다.</div>
       <div className="row" style={{ gap: 12, alignItems: 'flex-end' }}>
-        {num('aiDaily', '일반 AI 분석/일')}{num('docDaily', '문서 분석/일')}{num('pptDaily', 'PPT 생성/일')}{num('imageDaily', '이미지 생성/일')}{num('maxInputChars', '1회 최대 입력(자)')}{num('warnPercent', '경고 기준(%)')}
+        {num('aiDaily', '일반 AI 분석/일')}{num('docDaily', '문서 분석/일')}{num('pptDaily', 'PPT 생성/일')}{num('imageDaily', '이미지 생성/일')}{num('aiMonthly', '월간 AI 호출 한도(0=미설정)')}{num('maxInputChars', '1회 최대 입력(자)')}{num('warnPercent', '경고 기준(%)')}
       </div>
       <div className="row mt-8">
         <label className="check small"><input type="checkbox" checked={!!l.autoAnalyze} onChange={(e) => setL({ ...l, autoAnalyze: e.target.checked })} /> 자동 분석 허용</label>

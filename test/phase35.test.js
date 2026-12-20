@@ -152,3 +152,66 @@ test('3.5-L/M 시스템 상태 진단 7종 상태·설정됨≠연결 확인·�
   assert.ok(b.lines.every((l) => l.to.startsWith('/')));
   assert.equal(todayBrief({ list: () => [], get: () => null, today }).empty, true);
 });
+
+test('3.5-H 비용 경고 단계 50/80/100·알림과 차단 구분·월간 한도 미설정=제한 없음', async () => {
+  const { budgetStep, monthlyUse, costAlerts } = await import('../shared/costAlert.js');
+  assert.equal(budgetStep(null).step, null);
+  assert.equal(budgetStep(49.9).step, 0); assert.equal(budgetStep(50).step, 50); assert.equal(budgetStep(79).step, 50);
+  assert.equal(budgetStep(80).step, 80); assert.equal(budgetStep(100).step, 100); assert.equal(budgetStep(250).step, 100);
+  assert.deepEqual(monthlyUse(10, 0), { set: false, used: 10, max: null, pct: null, blocked: false });
+  assert.equal(monthlyUse(10, '').set, false);
+  assert.equal(monthlyUse(100, 100).blocked, true); assert.equal(monthlyUse(99, 100).blocked, false);
+  // 예산 단계는 알림만(차단 아님)
+  let al = costAlerts({ budgetRatio: 120 });
+  assert.equal(al.length, 1); assert.equal(al[0].kind, 'alert'); assert.equal(al[0].key, 'budget100');
+  al = costAlerts({ budgetRatio: 85, month: { used: 60, max: 100 } });
+  assert.deepEqual(al.map((a) => [a.key, a.kind]), [['budget80', 'alert'], ['month50', 'alert']]);
+  al = costAlerts({ month: { used: 100, max: 100 }, limitUse: [{ key: 'aiDaily', label: '일일 AI 분석', used: 30, max: 30, pct: 100, warn: true }, { key: 'docDaily', label: '일일 문서 분석', used: 17, max: 20, pct: 85, warn: true }, { key: 'imageDaily', label: '이미지', used: 0, max: 0 }], blockedUntil: '2999-01-01T00:00:00Z', paused: true, nowIso: '2026-12-20T00:00:00Z' });
+  assert.deepEqual(al.map((a) => [a.key, a.kind]), [['month100', 'block'], ['day-aiDaily', 'block'], ['daywarn-docDaily', 'alert'], ['quota', 'block'], ['paused', 'block']]);
+  // 지난 대기 시각은 차단 아님
+  assert.equal(costAlerts({ blockedUntil: '2026-01-01T00:00:00Z', nowIso: '2026-12-20T00:00:00Z' }).length, 0);
+});
+
+test('3.5-K 업무비서 예시 질문 10종 해석: 서술어가 검색어로 남지 않음·기한 초과·미검토·전파·오늘 범위', async () => {
+  const { parseQuestion, searchRecords } = await import('../shared/assistant.js');
+  const T = '2026-12-20';
+  const P = (q) => parseQuestion(q, T);
+  let p = P('오늘 내가 확인해야 할 주요 안전보건 정보는?');
+  assert.deepEqual(p.terms, []); assert.deepEqual(p.range, { from: '2026-12-14', to: T }); assert.ok(p.intents.has('today'));
+  p = P('우리 회사가 이번 달에 조치해야 할 사항은?');
+  assert.deepEqual(p.terms, []); assert.ok(p.openOnly); assert.deepEqual(p.range, { from: '2026-12-01', to: '2026-12-31' }); assert.ok(p.sources.has('law_upcoming') && p.sources.has('siteresult'));
+  p = P('최근 레미콘 업종의 주요 재해사례는?');
+  assert.deepEqual(p.terms, []); assert.deepEqual(p.industries, ['레미콘']); assert.ok(p.sources.has('incident'));
+  p = P('석산 사업장에 전파할 안전정보는?');
+  assert.deepEqual(p.terms, []); assert.deepEqual(p.industries, ['석산']); assert.ok(p.intents.has('share') && p.sources.has('incident') && !p.sources.has('regdoc'));
+  p = P('최근 변경된 위험성평가 관련 사항은?');
+  assert.deepEqual(p.terms, ['위험성평가']); assert.ok(p.sources.has('ra') && p.sources.has('notice') && p.sources.has('law_current'));
+  p = P('다음 달 시행 예정인 법령은?');
+  assert.deepEqual(p.terms, []); assert.ok(p.intents.has('law_upcoming')); assert.deepEqual(p.range, { from: '2027-01-01', to: '2027-01-31' });
+  p = P('아직 검토하지 않은 중요정보는?');
+  assert.deepEqual(p.terms, []); assert.ok(p.unreviewedOnly && p.importantFirst);
+  p = P('조치기한을 초과한 사업장은?');
+  assert.deepEqual(p.terms, []); assert.ok(p.openOnly && p.overdueOnly && p.intents.has('open_tasks'));
+  p = P('교육자료에 반영할 만한 재해사례는?');
+  assert.deepEqual(p.terms, []); assert.ok(p.sources.has('incident'));
+  p = P('현재 사내 규정 중 개정 검토가 필요한 사항은?');
+  assert.deepEqual(p.terms, ['규정']); assert.ok(p.intents.has('regdoc'));
+  // 기존 해석 유지
+  assert.deepEqual(P('레미콘 공장 컨베이어 관련 사고사례를 찾아줘.').terms, ['컨베이어']);
+  assert.ok(P('다음 3개월 내 시행되는 법령은 무엇인가?').sources.has('law_upcoming'));
+
+  // 검색 필터: 기한 초과만·검토 완료 제외·중요 우선
+  const rec = (id, type, data, extra = {}) => ({ id, type, data, createdAt: `${T}T01:00:00Z`, updatedAt: `${T}T01:00:00Z`, ...extra });
+  const recs = [
+    rec(1, 'task', { title: '기한 지난 업무', site: 9, status: '진행 중', dueAt: '2026-12-10' }),
+    rec(2, 'task', { title: '기한 남은 업무', site: 9, status: '진행 중', dueAt: '2026-12-30' }),
+    rec(3, 'task', { title: '완료 업무', site: 9, flow: '최종 완료', dueAt: '2026-12-01' }),
+    rec(4, 'info', { title: '검토 완료 정보', infoTypes: ['중대재해 및 산업재해 사례'], reviewStatus: '검토 완료', priority: '중요' }),
+    rec(5, 'info', { title: '미검토 일반 정보', infoTypes: ['중대재해 및 산업재해 사례'], reviewStatus: '신규 등록', priority: '일반' }),
+    rec(6, 'info', { title: '미검토 중요 정보', infoTypes: ['중대재해 및 산업재해 사례'], reviewStatus: '검토 중', priority: '중요' }),
+  ];
+  let ids = searchRecords(recs, P('조치기한을 초과한 사업장은?'), { today: T }).hits.map((h) => h.r.id);
+  assert.deepEqual(ids, [1]);
+  ids = searchRecords(recs, P('아직 검토하지 않은 중요정보는?'), { today: T }).hits.map((h) => h.r.id);
+  assert.deepEqual(ids, [6, 5]);
+});

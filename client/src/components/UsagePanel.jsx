@@ -28,6 +28,10 @@ function CostSummary({ s, cur }) {
     <div className="mb-16" data-testid="cost-summary">
       <h3>비용 관리 요약</h3>
       <div className="notice warn mb-8"><div><b>실제 청구 정보: 연결 안 됨</b> — {s.billing.note} 아래 값은 모두 <b>앱 내부 계측 추정치</b>이며, 단가가 비어 있으면 비용을 계산하지 않습니다(0원으로 표시하지 않음).</div></div>
+      <div className="card card-b mb-8" data-testid="cost-alerts"><div className="card-title">경고·차단 현황 (50·80·100% 단계)</div>
+        <div className="help">‘알림’은 알리기만 하고 실행을 막지 않습니다. ‘차단’은 실제로 새 AI 호출을 멈춘 항목입니다. 월 예산 단계는 입력한 단가 기반 앱 추정치이므로 차단하지 않습니다.</div>
+        {(s.alerts || []).length ? <ul className="plain">{s.alerts.map((a) => <li key={a.key} data-testid={`cost-alert-${a.key}`} data-kind={a.kind}><Badge cls={a.kind === 'block' ? 'red' : 'orange'}>{a.kind === 'block' ? '차단' : '알림'}</Badge> {a.text}</li>)}</ul> : <div className="small muted">현재 경고·차단 없음{s.budget.ratio == null ? ' (월 예산 단계는 단가·예산 미입력으로 계산하지 않음)' : ''}</div>}
+        <div className="small muted mt-8">월간 AI 호출: {s.month?.set ? `${s.month.used} / ${s.month.max}건 (${s.month.pct}%)` : `${s.month?.used ?? 0}건 · 월간 한도 미설정(환경설정 → 일반 → AI 기능별 사용 한도)`}</div></div>
       <div className="grid g2" style={{ gap: 12 }}>
         <div className="card card-b"><div className="card-title">① AI 일별 요청 현황 (최근 7일, 추정)</div>
           <table className="tbl compact"><thead><tr><th>날짜</th><th>요청</th><th>실패</th><th>⑦ 캐시 재사용</th></tr></thead><tbody>{last7.map((d) => <tr key={d.date}><td className="nowrap">{d.date.slice(5)}</td><td>{d.calls}</td><td>{d.fail}</td><td>{d.reused}</td></tr>)}</tbody></table>
@@ -49,7 +53,7 @@ function CostSummary({ s, cur }) {
         <div className="card card-b"><div className="card-title">⑪ 예상 비용 · ⑫ 예산 대비 사용률 ({s.estimate.month})</div>
           <div className="small">{Object.entries(s.estimate.parts).map(([k, v]) => <span key={k} className="mr-8">{PART[k]} {m(v)}</span>)}</div>
           <div className="small">합계(추정): <b>{m(s.estimate.total)}</b> {s.estimate.missing.length > 0 && <span className="muted">— {s.estimate.note} (미입력: {s.estimate.missing.map((k) => PART[k]).join(', ')})</span>}</div>
-          <div className="small">월 예산: {s.budget.monthly != null ? m(s.budget.monthly) : '미설정'} · 사용률: {s.budget.ratio != null ? `${s.budget.ratio}%` : '계산 불가'} {s.budget.ratio != null && s.budget.ratio >= s.budget.warnPercent && <Badge cls="red">비용 경고 기준({s.budget.warnPercent}%) 도달</Badge>}</div></div>
+          <div className="small">월 예산: {s.budget.monthly != null ? m(s.budget.monthly) : '미설정'} · 사용률: {s.budget.ratio != null ? `${s.budget.ratio}%` : '계산 불가'} {s.budget.step?.step ? <Badge cls={s.budget.step.tone === 'red' ? 'red' : 'orange'}>{s.budget.step.label} · 알림</Badge> : null}</div></div>
         <div className="card card-b"><div className="card-title">⑬ 최근 한도 초과 이력 (14일)</div>
           {s.hits.length ? <table className="tbl compact"><tbody>{s.hits.map((h) => <tr key={h.date + h.kind}><td className="nowrap">{h.date}</td><td>{h.label}</td><td>{h.count}회</td></tr>)}</tbody></table> : <div className="small muted">기록된 한도 초과 없음</div>}
           {s.lastLimit && <div className="small muted">마지막: {fmtDateTime(s.lastLimit.at)} · {s.lastLimit.reason}</div>}
