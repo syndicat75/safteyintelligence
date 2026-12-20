@@ -104,6 +104,11 @@ vercel.json             배포 설정
 - 따라서 **records 1건의 크기가 전체 비용에 곱해짐** → 큰 본문(추출 텍스트·슬라이드·보고서)은 Storage/별도 컬렉션에 두고 필요할 때만 읽음.
 - `store.js` API: `createRecord`, `updateRecord(id, patch, {userId, action})`, `getRecord`, `allRecords({type})`, `getSettings`, `setSettings`, `commit`, `link`, `stateStamp()`, `bumpState(field)`.
 
+### AI 업무 추천(추천 후속조치)
+- 규칙: `shared/recs.js`(`buildRecs`·`filterRecs`·`emptyReasons`) — 서버(`server/recs.js`)와 화면(`client/src/pages/Recs.jsx`)이 같은 함수를 사용. 별도 컬렉션 없이 records 에서 계산.
+- 처리 상태: 원본 자료 `data.recState[추천키] = {status, assignee, created{task,checklist,ra,content,event}, log[]}`. 처리 API `POST /api/recs/action`(편집 권한, 사업장 계정 403). 생성 자료는 `data.origin = {id, kind:'rec', recKey}`.
+- 기존 `aiSuggestions`(수락·거절) 기록은 읽기 전용으로 상태 복원에 사용.
+
 ## 6. Vercel 배포 구조 (`vercel.json`)
 - 함수: `api/index.js` (maxDuration 300초, 리전 `icn1` 서울 — 국내 공공기관 해외 IP 차단 대응).
 - `includeFiles`: `{shared/**,server/cmaps/**,server/fonts/**}`.

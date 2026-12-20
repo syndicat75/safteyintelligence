@@ -25,6 +25,7 @@ import NotificationsPage, { kindOf, openNotification } from './pages/Notificatio
 import AuthPage from './pages/Auth.jsx';
 import { InstallButton } from './components/InstallApp.jsx';
 import { InboxPage, InboxDetail, BriefingPage } from './pages/Monitor.jsx';
+import { RecsPage } from './pages/Recs.jsx';
 import * as B from './pages/Base.jsx';
 import * as CE from './pages/Cert.jsx';
 import * as DI from './pages/DocImpact.jsx';
@@ -50,7 +51,7 @@ function useTheme() {
 
 // ───────── 라우팅 ─────────
 const LIST_ROUTES = {
-  '/': Dashboard, '/info': L.InfoPage, '/incidents': L.IncidentsPage, '/inbox': InboxPage, '/briefing': BriefingPage, '/changes': L.ChangesPage, '/changes/compare': ComparePage,
+  '/': Dashboard, '/info': L.InfoPage, '/incidents': L.IncidentsPage, '/inbox': InboxPage, '/briefing': BriefingPage, '/recs': RecsPage, '/changes': L.ChangesPage, '/changes/compare': ComparePage,
   '/laws': L.LawsPage, '/contents': L.ContentsPage, '/contents/plan': L.EduPlanPage, '/tasks': L.TasksPage, '/calendar': CalendarPage, '/events': L.EventsPage,
   '/checklists': L.ChecklistsPage, '/reports': ReportsPage, '/library': L.LibraryPage, '/sources': L.SourcesPage, '/settings': SettingsPage,
   '/search': SearchPage, '/notifications': NotificationsPage, '/ra': L.RaPage, '/certs': CE.CertsPage, '/certs/hub': CE.CertHubPage, '/certs/improve': CE.CertImprovePage, '/certs/schedule': CE.CertSchedulePage, '/certs/history': CE.CertHistoryPage,

@@ -2363,3 +2363,69 @@ test('3-J 통합 시나리오(모의): 법령 개정→사내문서 대조→대
   assert.equal((await call('POST', '/api/creatives', { kind: '포스터', title: 'x', sourceIds: [inc.id] }, { as: sTok })).status, 403);
   assert.equal((await call('POST', '/api/docimpact/run', { lawChangeId: lc.id, regdocIds: [rd.id] }, { as: sTok })).status, 403);
 });
+
+test('AI 업무 추천 통합: 저장된 법령 AI 결과 소급·확인 후 업무 등록·중복 방지·처리 상태·이력·사업장 조치요청·권한(Gemini 재호출 없음)', { timeout: 180000 }, async () => {
+  const { buildRecs } = await import('../shared/recs.js');
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+  const P9 = PORT + 94; const B9 = `http://127.0.0.1:${P9}`;
+  const p9 = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(P9), GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` }, stdio: ['ignore', 'ignore', 'inherit'] });
+  try {
+    for (let i = 0; i < 300; i++) { try { await fetch(`${B9}/api/config`); break; } catch { await new Promise((res) => setTimeout(res, 100)); } }
+    const c9 = async (method, url, b, as = token) => { const res = await fetch(B9 + url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${as}` }, body: b ? JSON.stringify(b) : undefined }); return { status: res.status, body: await res.json().catch(() => ({})) }; };
+    const recsNow = async () => { const b = (await c9('GET', '/api/bootstrap')).body; const m = new Map(b.records.map((x) => [x.id, x])); return buildRecs({ list: (t) => b.records.filter((x) => x.type === t), get: (id) => m.get(Number(id)), today }).recs; };
+    const law = (await c9('POST', '/api/records', { type: 'law', data: { name: '[시험R] 산업안전보건법 시행규칙', kind: '시행규칙' } })).body.record;
+    const lc = (await c9('POST', '/api/records', { type: 'law_change', force: true, data: { title: '[시험R] 위험성평가 결과 공유 의무 신설', lawId: law.id, articles: '제36조', effectiveAt: '2099-01-01', before: '실시 의무', after: '실시 및 결과 공유 의무' } })).body.record;
+    let r = await c9('POST', `/api/law-changes/${lc.id}/analyze`, {}); assert.equal(r.status, 200, JSON.stringify(r.body));
+    const nGem = gemCalls.length;
+    // 기존 방식(추천 과제 확정)으로 처리한 업무는 소급되어 '업무 등록'으로 보인다
+    const sug = r.body.record.data.aiSuggestions; const ti = sug.findIndex((x) => x.kind === 'task');
+    r = await c9('POST', `/api/records/${lc.id}/suggestions/${ti}/accept`, {}); assert.equal(r.status, 200);
+    const legacyTask = r.body.record;
+    let recs = (await recsNow()).filter((x) => x.ownerId === lc.id);
+    const fol = recs.find((x) => x.title === '위험성평가 절차서 결과 공유 조항 개정');
+    assert.equal(fol.status, '업무 등록'); assert.equal(fol.createdIds.task, legacyTask.id); assert.equal(fol.source, '법령 변경사항 대응 필요사항');
+    const ra = recs.find((x) => x.source === '위험성평가 반영 검토'); assert.equal(ra.status, '미처리');
+    const rule = recs.find((x) => x.source === '사내 규정 및 문서 개정 필요사항'); assert.ok(rule, JSON.stringify(recs.map((x) => x.title)));
+    // 업무 등록: 확인 없이는 거부(409), 확인 후 생성, 다시 눌러도 중복 생성 없음
+    assert.equal((await c9('POST', '/api/recs/action', { key: rule.key, action: 'task' })).status, 409);
+    r = await c9('POST', '/api/recs/action', { key: rule.key, action: 'task', confirm: true }); assert.equal(r.status, 200, JSON.stringify(r.body));
+    const t1 = r.body.created; assert.equal(t1.type, 'task'); assert.equal(t1.data.origin.recKey, rule.key); assert.ok(!t1.data.assignee); assert.equal(r.body.duplicate, false);
+    r = await c9('POST', '/api/recs/action', { key: rule.key, action: 'task', confirm: true }); assert.equal(r.body.duplicate, true); assert.equal(r.body.created.id, t1.id);
+    // 담당자 지정 → 등록된 업무에도 반영
+    const me = (await c9('GET', '/api/bootstrap')).body.user;
+    r = await c9('POST', '/api/recs/action', { key: rule.key, action: 'assign', assignee: me.uid || me.id }); assert.equal(r.status, 200, JSON.stringify(r.body));
+    // 점검표·위험성평가·교육·캘린더 생성(각 1회)
+    for (const [a, t] of [['checklist', 'checklist'], ['ra', 'ra'], ['edu', 'content'], ['calendar', 'event']]) {
+      r = await c9('POST', '/api/recs/action', { key: ra.key, action: a }); assert.equal(r.status, 200, `${a} ${JSON.stringify(r.body)}`); assert.equal(r.body.created.type, t);
+      r = await c9('POST', '/api/recs/action', { key: ra.key, action: a }); assert.equal(r.body.duplicate, true, a);
+    }
+    // 공문 초안: 저장·발송 없음
+    r = await c9('POST', '/api/recs/action', { key: ra.key, action: 'draft' }); assert.match(r.body.draft, /발송하지 않습니다/);
+    // 해당 없음 → 미처리로 되돌리기, 이력 보존
+    r = await c9('POST', '/api/recs/action', { key: fol.key, action: 'na', note: '사내 절차에 이미 반영' }); assert.equal(r.body.state.status, '해당 없음');
+    assert.equal(r.body.state.log[0].action, 'legacy'); // 기존 확정 기록 보존
+    r = await c9('POST', '/api/recs/action', { key: fol.key, action: 'reopen' }); assert.equal(r.body.state.status, '미처리');
+    recs = (await recsNow()).filter((x) => x.ownerId === lc.id);
+    assert.equal(recs.find((x) => x.key === rule.key).status, '업무 등록');
+    assert.equal(recs.find((x) => x.key === fol.key).createdIds.task, legacyTask.id);
+    const hist = (await c9('GET', `/api/records/${lc.id}/history`)).body;
+    assert.ok(JSON.stringify(hist).includes('rec-action'), JSON.stringify(hist).slice(0, 300));
+    // 사업장별 조치요청: 확인 필요, 사업장 업무 생성(같은 사업장 1건)
+    const site = (await c9('POST', '/api/records', { type: 'site', data: { name: '[시험R] 레미콘 공장', industry: '레미콘', active: true } })).body.record;
+    assert.equal((await c9('POST', '/api/recs/action', { key: ra.key, action: 'siteReq', siteIds: [site.id] })).status, 409);
+    r = await c9('POST', '/api/recs/action', { key: ra.key, action: 'siteReq', siteIds: [site.id], confirm: true }); assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.state.status, '조치 요청');
+    const kids = (await c9('GET', '/api/bootstrap')).body.records.filter((x) => x.type === 'task' && Number(x.data.parentTask) === r.body.state.created.task);
+    assert.equal(kids.length, 1); assert.equal(Number(kids[0].data.site), site.id);
+    await c9('POST', '/api/recs/action', { key: ra.key, action: 'siteReq', siteIds: [site.id], confirm: true });
+    assert.equal((await c9('GET', '/api/bootstrap')).body.records.filter((x) => x.type === 'task' && Number(x.data.parentTask) === r.body.state.created.task).length, 1);
+    // 잘못된 키·사업장 계정·조회 계정
+    assert.equal((await c9('POST', '/api/recs/action', { key: 'x:y:z', action: 'done' })).status, 404);
+    const sTok = await signIn('cert-site@example.com', 'site12345');
+    assert.equal((await c9('POST', '/api/recs/action', { key: ra.key, action: 'done' }, sTok)).status, 403);
+    assert.equal((await c9('POST', '/api/users', { email: 'rec-viewer@example.com', name: '추천 조회자', password: 'viewer1234', role: 'viewer' })).status, 200);
+    const vt = await signIn('rec-viewer@example.com', 'viewer1234');
+    assert.equal((await c9('POST', '/api/recs/action', { key: ra.key, action: 'done' }, vt)).status, 403);
+    assert.equal(gemCalls.length, nGem); // 처리·소급 동안 Gemini 호출 없음
+  } finally { p9.kill(); }
+});

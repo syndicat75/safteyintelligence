@@ -37,6 +37,7 @@ import { stateField } from './store.js';
 import { registerImpactRoutes } from './impact.js';
 import { registerReviewRoutes } from './review.js';
 import { registerTaskRoutes, propagateParent } from './tasks.js';
+import { registerRecRoutes } from './recs.js';
 import { siteGuard, filterForUser, canSee, canActOnTask, isSiteUser } from './access.js';
 import { registerBaseRoutes, propagateRename, prepareImportRow, importDuplicates, MASTER_TYPES } from './base.js';
 
@@ -580,6 +581,7 @@ registerBaseRoutes(app, { wrap, requireEditor, requireAdmin });
 registerImpactRoutes(app, { wrap, requireEditor, requireAdmin });
 registerReviewRoutes(app, { wrap, requireEditor, requireAdmin });
 registerTaskRoutes(app, { wrap, requireEditor, requireAdmin });
+registerRecRoutes(app, { wrap, requireEditor });
 registerCertRoutes(app, { wrap, requireEditor, requireAdmin });
 registerDocImpactRoutes(app, { wrap, requireEditor, requireAdmin });
 registerGuardiansRoutes(app, { wrap, requireEditor, requireAdmin });

@@ -6,6 +6,8 @@ import { api } from '../api.js';
 import { nextEffective, fmtDate, fmtDateTime, kstToday, kstDate, addDays, weekStart, daysBetween, dday, entityPath, OPT } from '../util.js';
 import { Badge, Empty, PageHead, Spinner, Tabs, Link, Modal, TagInput } from '../components/ui.jsx';
 import { HistoryPanel, LinkedList } from '../components/Panels.jsx';
+import { RecBriefCard, useRecs, recLink } from './Recs.jsx';
+import { recCounts, isOpenRec } from '@shared/recs.js';
 
 const LAW_CATS = ['법령 변경', '입법·행정예고', '고시·지침'];
 const PRI = { 긴급: 4, 중요: 3, 일반: 2, 참고: 1 };
@@ -75,6 +77,7 @@ const TABS = [
   { key: 'law', label: '법령 변경', f: (r) => LAW_CATS.includes(r.data.category) && r.data.status !== '제외' },
   { key: 'incident', label: '재해사례', f: (r) => r.data.category === '재해사례' && r.data.status !== '제외' },
   { key: 'aiwait', label: 'AI 분석 대기', f: (r) => r.data.aiStatus === '대기' && r.data.status !== '제외' },
+  { key: 'aifail', label: 'AI 분석 실패', f: (r) => r.data.aiStatus === '실패' && r.data.status !== '제외' },
   { key: 'aidone', label: 'AI 분석 완료', f: (r) => r.data.aiStatus === '완료' && r.data.status !== '제외' },
   { key: 'pending', label: '검토 대기', f: (r) => isPendingReview(r) },
   { key: 'reviewed', label: '검토 완료', f: (r) => ['검토 완료', '정식 등록'].includes(r.data.status) },
@@ -507,7 +510,7 @@ export function BriefingPage() {
         <BSection title="인정·재인정 관련 정보" items={b.cert} render={(r) => <BItem key={r.id} r={r} sub={r.data.ai?.certImpact?.reason ? `AI(검토 전): ${r.data.ai.certImpact.reason}` : sub(r)} />} />
         <BSection title="레미콘·석산·아스콘 업종 이슈" items={b.industry} render={(r) => <BItem key={r.id} r={r} sub={`${(r.data.industries || []).join(', ')} · ${sub(r)}`} />} />
         <BSection title="회사 검토가 필요한 정보" note="검토 대기 상태의 중요 후보(기간 무관)" items={b.review} render={(r) => <BItem key={r.id} r={r} sub={sub(r)} right={<Badge v={r.data.priority} />} />} />
-        <BSection title="AI 추천 후속조치" note="AI 제안(검토 전) — 채택 시 수집 자료 상세에서 업무로 생성하세요." items={b.followups} render={(x) => <li key={`${x.r.id}-${x.i}`} onClick={() => navigate(`/inbox/${x.r.id}`)}><div className="wt"><div className="t">{x.f.title}</div><div className="small muted">{x.f.type || ''} · 근거: {x.r.data.title}</div></div><div className="wm">{x.f.priority && <Badge v={x.f.priority} />}</div></li>} />
+        <RecBriefCard />
         <BSection title="교육·콘텐츠 제작 주제" note="AI 제안(검토 전)" items={b.topics} render={(x, i) => <li key={`${x.r.id}-${i}`} onClick={() => navigate(`/inbox/${x.r.id}`)}><div className="wt"><div className="t">{x.t}</div><div className="small muted">근거: {x.r.data.title}</div></div></li>} />
       </div>
     </div>
@@ -535,6 +538,8 @@ export function MonitorDashboard() {
   const setupSrc = statuses.filter((s) => s.lastOk === false && s.needsSetup).length;
   const failSrc = statuses.filter((s) => s.lastOk === false && !s.needsSetup).length;
   const byPri = (a, b) => (PRI[b.data.priority] || 0) - (PRI[a.data.priority] || 0) || b.id - a.id;
+  const { recs } = useRecs();
+  const openRecs = recs.filter(isOpenRec);
   const K = [
     { k: '오늘 신규 정보', v: todayItems.length, to: '/inbox?tab=today' },
     { k: '오늘 중요 정보', v: todayItems.filter((r) => r.data.important).length, to: '/inbox?tab=important', cls: 'warn' },
@@ -543,7 +548,7 @@ export function MonitorDashboard() {
     { k: '미검토 수집 정보', v: inbox.filter(isPendingReview).length, to: '/inbox?tab=pending', cls: 'warn' },
     { k: 'AI 분석 완료', v: inbox.filter((r) => r.data.aiStatus === '완료').length, to: '/inbox?tab=aidone' },
     { k: 'AI 분석 대기', v: inbox.filter((r) => r.data.aiStatus === '대기').length, to: '/inbox?tab=aiwait' },
-    { k: '후속조치 필요', v: inbox.filter((r) => isPendingReview(r) && r.data.ai?.followups?.length).length, s: 'AI 제안 있음·미검토', to: '/briefing' },
+    { k: '후속조치 필요', v: openRecs.length, s: `전체 미처리 · 자료 ${recCounts(openRecs).sources}건 · 추천 ${openRecs.length}건`, to: recLink('open') },
     { k: '수집처 정상', v: st ? okSrc : '-', to: '/sources', cls: 'good' },
     { k: '수집처 실패', v: st ? failSrc : '-', s: setupSrc ? `추가 설정 필요 ${setupSrc}곳 별도` : '', to: '/sources', cls: failSrc ? 'alert' : '' },
   ];
@@ -551,7 +556,7 @@ export function MonitorDashboard() {
   const lawAlerts = [...store.list('law_change').filter((r) => kstDate(r.createdAt) >= addDays(today, -30)), ...recent.filter((r) => LAW_CATS.includes(r.data.category) && !r.data.lawChangeId)].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 6);
   const industryNews = recent.filter((r) => (r.data.industries || []).some((i) => ['레미콘', '석산', '아스콘'].includes(i))).sort(byPri).slice(0, 6);
   const incidents = inbox.filter((r) => r.data.category === '재해사례').sort((a, b) => String(b.data.publishedAt).localeCompare(String(a.data.publishedAt)) || b.id - a.id).slice(0, 6);
-  const followups = recent.flatMap((r) => (r.data.ai?.followups || []).map((f, i) => ({ r, f, i }))).slice(0, 6);
+
   const topics = recent.flatMap((r) => (r.data.ai?.contentTopics || []).map((c, i) => ({ r, c, i }))).slice(0, 6);
   return (
     <div className="mb-16">
@@ -579,8 +584,9 @@ export function MonitorDashboard() {
         <MiniWidget title="주요 중대재해 (자동 수집)" more="/inbox?tab=incident">
           <MList items={incidents} empty="수집된 재해사례가 없습니다." render={(r) => <li key={r.id} onClick={() => navigate(`/inbox/${r.id}`)}><div className="wt"><div className="t">{r.data.title}</div><div className="small muted">발생 {fmtDate(r.data.occurredAt) || '미확인'} · 게시 {fmtDate(r.data.publishedAt) || '미확인'}</div></div></li>} />
         </MiniWidget>
-        <MiniWidget title="AI 추천 후속조치 (검토 전)" more="/briefing?view=week">
-          <MList items={followups} empty="AI 추천 후속조치가 없습니다." render={(x) => <li key={`${x.r.id}-${x.i}`} onClick={() => navigate(`/inbox/${x.r.id}`)}><div className="wt"><div className="t">{x.f.title}</div><div className="small muted">{x.f.type} · {x.r.data.title}</div></div></li>} />
+        <MiniWidget title="AI 추천 후속조치 (전체 미처리)" more={recLink('open')}>
+          <div className="small muted" style={{ padding: '6px 16px 0' }}>자료 {recCounts(openRecs).sources}건 · 추천 업무 {openRecs.length}건</div>
+          <MList items={openRecs.slice(0, 6)} empty="미처리 추천 업무가 없습니다. 원인은 'AI 업무 추천 및 대응전략'에서 확인하세요." render={(r) => <li key={r.key} onClick={() => navigate(recLink('open', { key: r.key }))}><div className="wt"><div className="t">{r.title}</div><div className="small muted">{r.cats[0]} · {r.infoTitle}</div></div><div className="wm"><Badge v={r.priority} /></div></li>} />
         </MiniWidget>
         <MiniWidget title="AI 추천 콘텐츠 주제 (검토 전)" more="/briefing?view=week">
           <MList items={topics} empty="AI 추천 콘텐츠 주제가 없습니다." render={(x) => <li key={`${x.r.id}-${x.i}`} onClick={() => navigate(`/inbox/${x.r.id}`)}><div className="wt"><div className="t">[{x.c.type}] {x.c.topic}</div><div className="small muted">{x.r.data.title}</div></div></li>} />

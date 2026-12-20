@@ -453,3 +453,12 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
 .as-ai { margin-top: 8px; padding: 8px 10px; border-left: 3px solid #f97316; background: var(--surface-2); border-radius: 6px; }
 .as-page .card { padding: 12px 16px; }
 .mr-8 { margin-right: 8px; }
+
+/* AI 업무 추천 */
+.rec-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px; }
+.rec-f { min-width: 0; overflow-wrap: anywhere; }
+ul.plain { margin: 2px 0 0; padding-left: 18px; }
+.rec-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.site-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 6px; max-height: 50vh; overflow: auto; }
+details.card > summary { cursor: pointer; list-style: none; }
+@media (max-width: 720px) { .rec-grid { grid-template-columns: 1fr; } }
