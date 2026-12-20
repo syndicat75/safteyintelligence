@@ -174,7 +174,7 @@
 | 3-G | ✅ 구현·파일 생성 검증 완료 | `9d3161f` | 운영 배포 후 `/api/execreport/config` 401(로그인 필요) 확인. 운영에 보고서 0건 → 실제 작성·확정은 담당자 |
 | 3-H | ✅ 구현·모의 테스트 완료 | `9e24520` | 운영 배포 후 `/api/assistant/config` 401 확인. 실제 질문 답변 품질은 운영 자료로 확인 필요 |
 | 3-I | ✅ 구현·모의 테스트 완료 | `415e444` | 운영 배포 후 `/api/admin/usage/storage` 401 확인. Storage 보안 규칙 강화는 관리자가 '보안 규칙 다시 배포'(외부 연동 상태)를 눌러야 운영에 적용 |
-| 3-J | ✅ 화면 버튼·상태 배지·통합 시나리오 모의 테스트 완료 | (이 커밋) | 운영 로그인 화면 확인은 검증 계정 재설정 후 |
+| 3-J | ✅ 화면 버튼·상태 배지·통합 시나리오 모의 테스트 완료 | `f038ad5` | 운영 로그인 화면 확인은 검증 계정 재설정 후 |
 
 ## 수정 파일
 - 3-B: `shared/schema.js`(cert 확장, criteria·mock·certdoc, rows 필드형, MENU), `shared/cert.js`(신규), `server/certs.js`(신규), `server/extract.js`·`server/doctext.js`·`server/ai3.js`(신규), `server/cmaps/`(pdf.js 한글 CMap), `server/app.js`(preSave·파일 추출 API·설정 검증), `server/store.js`(certRules·limits3 기본값, 파일 메타), `server/jobs.js`(인정 알림), `server/access.js`, `client/src/pages/Cert.jsx`(신규), `client/src/App.jsx`, `client/src/components/RecordDetail.jsx`, `client/src/pages/Lists.jsx`, `client/src/pages/Settings.jsx`, `vercel.json`(includeFiles), `package.json`(fflate·cfb·unpdf)
