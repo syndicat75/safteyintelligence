@@ -303,6 +303,14 @@ function List({ items }) { return items?.length ? <ul style={{ margin: '4px 0 0 
 function AiBlock({ rec, onChange }) {
   const store = useStore();
   const ai = rec.data.ai;
+  const [previous,setPrevious]=useState(null);
+  async function compare(){
+    try{
+      const {history}=await api.get('/api/records/'+rec.id+'/history');
+      const change=history.flatMap(x=>x.changes||[]).find(x=>x.field==='_aiPrevious');
+      setPrevious({id:rec.id,reason:change?.to,old:change?JSON.parse(change.from).analysis:null});
+    }catch(e){store.toast(e.message,'error')}
+  }
   const [busy, setBusy] = useState(false);
   async function analyze() {
     setBusy(true);
@@ -330,6 +338,11 @@ function AiBlock({ rec, onChange }) {
       <div className="card-b">
         <div className="notice warn mb-8 small">AI가 공개 원문을 바탕으로 만든 분석 초안입니다. 법적 의무나 확정 사실이 아니며, 원문과 대조해 담당자가 검토한 뒤 활용하세요. 모델: {ai.model || '-'} · {fmtDateTime(ai.at)}{ai.reusedFrom ? ' · 같은 원문의 기존 분석 재사용' : ''}</div>
         <p style={{ whiteSpace: 'pre-wrap' }}>{ai.summary}</p>
+        <button className="btn sm" onClick={compare}>이전 분석과 비교</button>
+        {previous?.id===rec.id&&(previous.old?<div className="table-wrap"><p>{previous.reason} · 이전 검토 {previous.old.reviewed?'확인':'미확인'}</p>
+        <table className="tbl"><thead><tr><th>항목</th><th>이전</th><th>현재</th></tr></thead><tbody>
+        {Object.entries({at:'분석일',model:'모델',contentHash:'원문 버전',summary:'요약',importance:'중요도',industryRelevance:'업종',legalObligations:'법적 의무',companyActions:'권장 조치',effectiveAt:'시행일',dueAt:'기한',followups:'추천',evidence:'근거'}).map(([k,label])=><tr key={k}><th>{label}</th>{[previous.old,ai].map((v,i)=><td key={i} style={{overflowWrap:'anywhere'}}>{typeof v[k]==='object'?JSON.stringify(v[k]):v[k]||'—'}</td>)}</tr>)}
+        </tbody></table></div>:<p>이전 분석 보관 기록 없음</p>)}
         <div className="kv-grid">
           <KV k="중요도(AI 판단)" v={<><Badge v={ai.importance} /> <span className="small muted">{ai.importanceReason}</span></>} />
           <KV k="산업안전보건 관련성" v={ai.safetyRelevance} />
@@ -712,7 +725,7 @@ export function SourceStatusTable({ st, compact, onChanged }) {
           return (
             <tr key={src.id}>
               <td><Link to={`/sources/${src.id}`}><b>{src.data.name}</b></Link>{!compact && src.data.historyRange && <div className="small muted">과거 자료: {src.data.historyRange}</div>}</td>
-              <td className="hide-sm small"><Badge cls={methodType(src.data.method).cls}>{methodType(src.data.method).label}</Badge><div className="muted">{src.data.method || '수동'} · {s?.auto ? '자동 수집' : '자동 수집 없음'}</div></td>
+              <td className="hide-sm small"><Badge cls={methodType(src.data.method).cls}>{methodType(src.data.method).label}</Badge><div className="muted">{src.data.method || '수동'} · {s?.auto && src.data.active && st?.collectorEnabled!==false ? '정기 수집 대상' : '정기 수집 제외'}</div></td>
               {!compact && <td className="hide-sm small"><AutomationBadge src={src} />{src.data.automationNote && <div className="muted" style={{ maxWidth: 260 }}>{String(src.data.automationNote).slice(0, 90)}{String(src.data.automationNote).length > 90 ? '…' : ''}</div>}</td>}
               <td>{connBadge(src, s, st)}{s?.structureAlert && <div className="mt-4"><span title={s.structureAlert}><Badge cls="red">구조 변경 의심</Badge></span></div>}</td>
               <td className="hide-sm small nowrap">{s?.lastSuccessAt ? fmtDateTime(s.lastSuccessAt) : '-'}</td>

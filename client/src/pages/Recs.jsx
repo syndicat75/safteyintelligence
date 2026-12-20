@@ -5,7 +5,7 @@ import { api } from '../api.js';
 import { fmtDate, fmtDateTime, kstToday, addDays, weekStart, entityPath } from '../util.js';
 import { Badge, PageHead, Modal, Link, Spinner } from '../components/ui.jsx';
 import { useCollectStatus } from './Monitor.jsx';
-import { buildRecs, filterRecs, recCounts, emptyReasons, letterDraft, noticeDraft, isOpenRec, recSummary, nearestDue, REC_CATS, REC_SOURCES, REC_STATUS, REC_PERIODS, REC_ACTIONS, REC_P, REC_LEGAL, LEGAL_HELP, periodLabel } from '@shared/recs.js';
+import { qualityOptions, buildRecs, filterRecs, recCounts, emptyReasons, letterDraft, noticeDraft, isOpenRec, recSummary, nearestDue, REC_CATS, REC_SOURCES, REC_STATUS, REC_PERIODS, REC_ACTIONS, REC_P, REC_LEGAL, LEGAL_HELP, periodLabel } from '@shared/recs.js';
 import { findMasters, textOf } from '@shared/match.js';
 
 const P_CLS = { P1: 'red', P2: 'orange', P3: 'blue', P4: 'gray' };
@@ -148,7 +148,7 @@ export function RecDetail({ r, onClose }) {
         <Field k="권장 완료기한">{r.dueAt ? <>{fmtDate(r.dueAt)} <span className="small muted">({r.dueBasis})</span></> : null}</Field>
         <Field k="예상 산출물">{r.output}</Field>
         <Field k="AI 분석일(추론)">{r.ai ? <>{fmtDateTime(r.aiAt)}{r.model ? <span className="small muted"> · 모델 {r.model}</span> : null}<div className="small muted">추천 이유·해야 할 일·실행방법은 AI 추론(검토 전 초안)입니다. 사실 항목은 위 '원문 정보'를 기준으로 하세요.</div></> : <span className="muted">AI 분석 아님(규칙 기반 · 기준일 {fmtDate(r.aiDate)})</span>}</Field>
-        {r.ai && <Field k="AI 결과 평가">{r.feedback ? <>{r.feedback.useful ? '도움 됨' : '도움 안 됨'} · {store.userName(r.feedback.by)} {fmtDate(r.feedback.at)}{r.feedback.note ? ` — ${r.feedback.note}` : ''}</> : <span className="muted">평가 없음</span>}</Field>}
+        {r.ai && <Field k="AI 결과 평가">{r.feedback ? <>{r.feedback.rating || (r.feedback.useful ? '도움 됨' : '도움 안 됨')} · {store.userName(r.feedback.by)} {fmtDate(r.feedback.at)}{r.feedback.note ? ` — ${r.feedback.note}` : ''}</> : <span className="muted">평가 없음</span>}</Field>}
         {r.links?.length ? <Field k="연결한 기존 자료">{r.links.map((id) => store.get(id)).filter(Boolean).map((x) => <div key={x.id}><a href={entityPath(x)} onClick={(e) => { e.preventDefault(); onClose(); navigate(entityPath(x)); }}>{x.code} {x.data.title || x.data.name}</a></div>)}</Field> : null}
         <Field k="진행상태">{r.status}{r.assignee && ` · 담당자 ${store.userName(r.assignee)}`}{r.from && r.from !== 'saved' ? <div className="small muted">기존 처리 기록에서 소급</div> : null}</Field>
         <Field k="추천 출처">{r.source}</Field>
@@ -208,8 +208,10 @@ export function RecDetail({ r, onClose }) {
         <div className="small muted mt-8">확정값은 AI 추정값과 구분해 저장되고 변경 이력에 남습니다. 법정기한은 공식 원문 값만 표시하며 여기서 입력하지 않습니다.</div>
       </Modal>}
       {modal?.kind === 'feedback' && <Modal title="AI 결과 평가" onClose={() => setModal(null)}>
+        <p>내부 평가만 저장하며 업무 상태는 바뀌지 않습니다.</p>
+        <select className="input" aria-label="분석 품질" value={modal.rating||''} onChange={e=>setModal({...modal,rating:e.target.value})}><option value="">평가 선택</option>{qualityOptions.map(x=><option key={x}>{x}</option>)}</select>
         <textarea className="input" rows={3} placeholder="의견(선택) — 예: 당사 공정과 맞지 않음, 근거 조문 확인 필요" value={modal.v} onChange={(e) => setModal({ ...modal, v: e.target.value })} aria-label="평가 의견" />
-        <div className="row mt-8" style={{ gap: 8 }}><button className="btn primary" disabled={!!busy} onClick={() => act('feedback', { useful: true, note: modal.v })}>도움 됨</button><button className="btn" disabled={!!busy} onClick={() => act('feedback', { useful: false, note: modal.v })}>도움 안 됨</button></div>
+        <button className="btn primary" disabled={!!busy||!modal.rating} onClick={()=>act('feedback',{rating:modal.rating,note:modal.v})}>평가 저장</button>
         <div className="small muted mt-8">평가는 AI 분석 품질 점검용으로만 저장되며 외부로 보내지 않습니다.</div>
       </Modal>}
       {modal?.kind === 'calendar' && <Modal title="캘린더 등록" onClose={() => setModal(null)} footer={<button className="btn primary" disabled={!modal.v || !!busy} onClick={() => act('calendar', { date: modal.v })}>등록</button>}>
@@ -316,6 +318,7 @@ export function RecsPage() {
         </div>
       </div>
       <div className="grid g3 mb-16">
+        <p className="small muted">추천은 제안 단위입니다. 업무 등록·조치 요청 이후의 실제 이행 완료는 업무관리에서 확인합니다.</p>
         <Section testid="rec-sec-now" title="지금 즉시 확인해야 하는 사항" list={S.now} onOpen={onOpen} empty="긴급 미처리 추천 없음" />
         <Section testid="rec-sec-today" title="오늘 해야 할 업무" list={S.today} onOpen={onOpen} empty="오늘까지 기한인 미처리 추천 없음" />
         <Section testid="rec-sec-week" title="이번 주 준비해야 할 업무" list={S.week} onOpen={onOpen} empty={`이번 주(~${fmtDate(weekEnd)}) 기한 추천 없음`} />

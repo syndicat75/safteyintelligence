@@ -3,6 +3,7 @@
 //            사이트 구조 변경 · 네트워크 오류 · 수집 실패 · 사용 중지 · 필수 설정 누락 (+ 수동 관리: 자동 수집 대상 아님)
 export const SOURCE_HEALTH = {
   ok: { label: '정상 수집', cls: 'green' },
+  duplicate: {label:'전체 중복자료',cls:'green'},
   empty: { label: '정상 실행·신규자료 없음', cls: 'green' },
   waiting: { label: '수집 대기', cls: 'blue' },
   running: { label: '수집 진행 중', cls: 'blue' },
@@ -24,6 +25,7 @@ const SETUP_MSG = /설정되지 않았|미설정|주소가 설정|환경변수|�
 
 export const SOURCE_FIX = {
   ok: '조치 필요 없음.',
+  duplicate: '기존 자료와 동일하여 신규 저장하지 않았습니다.',
   empty: '정상입니다. 정보원에 새 게시물이 없었습니다.',
   waiting: '다음 정기 실행(매일 06:10 KST 목표)에서 수집합니다. 바로 확인하려면 [지금 수집]을 누르세요.',
   running: '이전 실행에서 남은 작업을 다음 실행에서 이어서 처리합니다. 기다리거나 [지금 수집]을 누르세요.',
@@ -58,6 +60,7 @@ export function sourceHealth(src, s, opts = {}) {
   if (s.cursor) return pick('running', '이전 실행에서 남은 작업이 있습니다.');
   if (s.lastOk === true) {
     if (s.structureAlert) return pick('structure', s.structureAlert);
+    if(!s.lastNew&&!s.lastChanged&&s.lastSkipped>0)return pick('duplicate',msg);
     return (s.lastNew || 0) > 0 || (s.lastChanged || 0) > 0 ? pick('ok', msg) : pick('empty', msg);
   }
   return pick('waiting', '아직 한 번도 실행되지 않았습니다.');
@@ -67,5 +70,6 @@ export function sourceHealth(src, s, opts = {}) {
 export function healthSummary(rows) {
   const out = {};
   for (const h of rows) out[h.code] = (out[h.code] || 0) + 1;
+  if(out.duplicate)out.empty=(out.empty||0)+out.duplicate;
   return out;
 }

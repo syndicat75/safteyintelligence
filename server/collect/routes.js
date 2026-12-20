@@ -12,7 +12,7 @@ import { aiStatus, recordAiUsage } from '../ai.js';
 import { safeFetch, extractMeta } from '../netguard.js';
 import { nextAnalysisAt } from './schedule.js';
 import { runCollection, collectStatusAll, collectMeta, requestRecollect, getBody, saveItems, isAutoMethod, adapterFor, CRON_DESC } from './runner.js';
-import { processAiQueue, requestAiStop, analyzeInbox, aiUsage, DEFAULT_AI_LIMIT, analyzeLawChange, lawAiPatch, lawSuggestions } from './analyze.js';
+import { aiLease, aiRelease, processAiQueue, requestAiStop, analyzeInbox, aiUsage, DEFAULT_AI_LIMIT, analyzeLawChange, lawAiPatch, lawSuggestions } from './analyze.js';
 import { backfillLawHistory } from './laws.js';
 import { defaultKeywords, DEFAULT_KEYWORD_GROUPS } from './keywords.js';
 import { htmlToText } from './net.js';
@@ -344,17 +344,22 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
     if (!aiStatus().enabled) return res.status(503).json({ error: 'AI가 연동되지 않았습니다(GEMINI_API_KEY 미설정).' });
     const usage = await aiUsage();
     if (usage.blockedUntil && usage.blockedUntil > now()) return res.status(429).json({ error: `무료 사용량 초과로 ${usage.blockedUntil.slice(0, 16).replace('T', ' ')}(UTC)까지 분석을 쉬고 있습니다.` });
+    const owner=globalThis.crypto.randomUUID();
+    if(!await aiLease(330000,owner))return res.status(409).json({error:'다른 분석이 실행 중입니다. 완료 후 확인하세요.'});
+    let payload,status=200;
     try {
       const result = await analyzeInbox(inb);
       await recordAiUsage({ ok: true, kind: 'manual', model: result.model, tokens: result.tokens });
       const rec = updateRecord(inb.id, { aiStatus: '완료' }, { userId: req.user.uid, action: 'ai-manual', extra: { ai: result, aiError: null } });
       await reflectInbox(rec).catch((e) => console.error('reflect', e.message));
       await commit();
-      res.json({ record: rec });
+      payload={record:rec};
     } catch (e) {
       if (!e.notSent) await recordAiUsage({ ok: false, kind: 'manual', quota: !!e.quota });
-      res.status(e.quota ? 429 : e.status && e.status < 600 ? e.status : 502).json({ error: e.quota ? 'Gemini 무료 사용량을 초과했습니다. 잠시 후(또는 내일) 다시 시도하세요. 유료 모델로 자동 전환하지 않습니다.' : e.message });
-    }
+      status=e.quota ? 429 : e.status && e.status < 600 ? e.status : 502;
+      payload={ error: e.quota ? 'Gemini 무료 사용량을 초과했습니다. 잠시 후(또는 내일) 다시 시도하세요. 유료 모델로 자동 전환하지 않습니다.' : e.message };
+    } finally { await aiRelease(owner); }
+    res.status(status).json(payload);
   }));
   app.post('/api/inbox/:id/ai-review', requireEditor, wrap(async (req, res) => {
     const inb = getRecord(req.params.id);
@@ -482,16 +487,21 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
     const chg = getRecord(req.params.id);
     if (!chg || chg.type !== 'law_change') return res.status(404).json({ error: '변경사항이 없습니다.' });
     if (!aiStatus().enabled) return res.status(503).json({ error: 'AI가 연동되지 않았습니다(GEMINI_API_KEY 미설정).' });
+    const owner=globalThis.crypto.randomUUID();
+    if(!await aiLease(330000,owner))return res.status(409).json({error:'다른 분석이 실행 중입니다. 완료 후 확인하세요.'});
+    let payload,status=200;
     try {
       const r = await analyzeLawChange(chg);
       await recordAiUsage({ ok: true, kind: 'manual', model: r.model, tokens: r.tokens });
       const rec = updateRecord(chg.id, lawAiPatch(chg, r), { userId: req.user.uid, action: 'ai-manual', extra: { lawAi: r, aiSuggestions: lawSuggestions(r, chg), aiError: null } });
       await commit();
-      res.json({ record: rec });
+      payload={record:rec};
     } catch (e) {
       if (!e.notSent) await recordAiUsage({ ok: false, kind: 'manual', quota: !!e.quota });
-      res.status(e.quota ? 429 : e.status && e.status < 600 ? e.status : 502).json({ error: e.quota ? 'Gemini 무료 사용량을 초과했습니다. 유료 모델로 자동 전환하지 않습니다.' : e.message });
-    }
+      status=e.quota ? 429 : e.status && e.status < 600 ? e.status : 502;
+      payload={ error: e.quota ? 'Gemini 무료 사용량을 초과했습니다. 유료 모델로 자동 전환하지 않습니다.' : e.message };
+    } finally { await aiRelease(owner); }
+    res.status(status).json(payload);
   }));
 
   // 기존 수집 자료 소급 반영(재분류·메뉴 반영·AI 결과 연동·미분석 자료 대기열 등록·중복 확인·이력) — 시간 예산 안에서 나눠 처리

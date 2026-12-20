@@ -322,6 +322,14 @@ export function updateRecord(id, patch, { userId = null, action = 'update', extr
   const updated = { ...rec, data: next, updatedAt: now(), updatedBy: userId };
   C.records.set(rec.id, updated);
   uow().records.add(rec.id); uncommitted.set(`r:${rec.id}`, Date.now());
+  // 재분석 전의 초안·검토 표시를 같은 이력 쓰기에 보존한다.
+  if(['ai-manual','ai-auto'].includes(action)){
+    for(const k of ['ai','lawAi'])if(extra?.[k]&&rec.data[k]){
+      const old=rec.data[k];
+      changes.push({field:'_aiPrevious',from:JSON.stringify({analysis:old,suggestions:rec.data.aiSuggestions||[]}),
+        to:old.contentHash!==extra[k].contentHash?'원문 변경':'재분석'});
+    }
+  }
   if (!noHistory) addHistory(rec.id, userId, action, changes);
   return updated;
 }

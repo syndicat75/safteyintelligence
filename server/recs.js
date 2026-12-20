@@ -1,3 +1,4 @@
+import {qualityOptions} from '../shared/recs.js';
 // AI 업무 추천 처리 — 추천 목록은 shared/recs.js(저장된 분석 결과만 사용, Gemini 재호출 없음)
 // 처리 상태는 원본 자료의 data.recState[추천키]에 저장하고 변경 이력(history)을 남긴다.
 // - 업무 등록·사업장별 조치요청은 담당자 확인(confirm) 후에만 실행
@@ -138,8 +139,8 @@ export async function recAction(user, body = {}) {
       break;
     }
     case 'feedback':
-      if (typeof body.useful !== 'boolean') throw err('도움이 되었는지(useful: true/false)를 선택하세요.');
-      st.feedback = { useful: body.useful, note: String(note || '').slice(0, 500), at: now(), by: user.uid };
+      if (!qualityOptions.includes(body.rating)&&typeof body.useful !== 'boolean') throw err('도움이 되었는지(useful: true/false)를 선택하세요.');
+      st.feedback = { ...(qualityOptions.includes(body.rating)?{rating:body.rating}:{useful:body.useful}), note: String(note || '').slice(0, 500), at: now(), by: user.uid };
       break;
     case 'done': st.status = '검토 완료'; break;
     case 'na': st.status = '해당 없음'; break;
@@ -148,7 +149,7 @@ export async function recAction(user, body = {}) {
     default: break;
   }
   if (action === 'draft' || action === 'notice') return { ...result, rec: r }; // 초안 작성은 저장하지 않음(발송·게시 기능 없음)
-  st.log.push({ at: now(), by: user.uid, action, from: before, to: st.status, note: String(note || '').slice(0, 1000), ...(result.created ? { createdId: result.created.id, duplicate: result.duplicate } : {}) });
+  st.log.push({ at: now(), by: user.uid, action, ...(action==='feedback'?{feedback:st.feedback}:{}), from: before, to: st.status, note: String(note || '').slice(0, 1000), ...(result.created ? { createdId: result.created.id, duplicate: result.duplicate } : {}) });
   st.log = st.log.slice(-50);
   st.title = r.title; st.updatedAt = now(); st.by = user.uid;
   updateRecord(owner.id, {}, { userId: user.uid, action: 'rec-action', extra: { recState: { ...(owner.data.recState || {}), [key]: st } } });

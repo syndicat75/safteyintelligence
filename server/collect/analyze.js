@@ -196,7 +196,11 @@ export function lawSuggestions(r, chg) {
   for (const f of r.followups || []) out.push({ kind: 'task', title: String(f.title).slice(0, 200), taskType: OPT_TASK.includes(f.type) ? f.type : '법령 적용 검토', priority: ['긴급', '중요', '일반', '참고'].includes(f.priority) ? f.priority : '중요' });
   for (const c of r.contentTopics || []) out.push({ kind: 'content', title: String(c.topic).slice(0, 200), type: c.type || 'TBM' });
   if (['필요', '검토 필요'].includes(r.raNeed)) out.push({ kind: 'ra', title: '위험성평가 반영 검토', reason: String(r.raImpact || '').slice(0, 300), raType: '' });
-  return out;
+  const key=x=>JSON.stringify([x.kind,x.title,x.date||'']);
+  const decisions=new Map((cd.aiSuggestions||[]).filter(x=>x.acceptedId||x.dismissedAt).map(x=>[key(x),x]));
+  const proposals=new Map(out.map(x=>[key(x),x]));
+  for(const [k,x] of decisions)proposals.set(k,x);
+  return [...proposals.values()];
 }
 const OPT_TASK = ['법령 적용 검토', '사내 기준 개정', '안전보건 서식 개정', '위험성평가 반영', '재인정심사 준비', '사업장 안내', '교육자료 제작', '안전보건 콘텐츠 제작', '현장 적용 검토', '추가 정보 조사', '지속 모니터링'];
 
@@ -213,7 +217,7 @@ export function hasPendingContent(batch, rec) {
   return !!hash && batch.some((item) => item.data.contentHash === hash);
 }
 // AI 분석 대기열 실행 잠금: 정기 작업과 수동 실행(또는 여러 서버 인스턴스)이 겹쳐 같은 자료를 두 번 분석하거나 하루 한도를 넘지 않도록 한다
-async function aiLease(ms, owner) {
+export async function aiLease(ms, owner) {
   const ref = fdb().doc('meta/ai_lock');
   return fdb().runTransaction(async (tx) => {
     const s = await tx.get(ref);
@@ -222,7 +226,7 @@ async function aiLease(ms, owner) {
     return true;
   });
 }
-async function aiRelease(owner) {
+export async function aiRelease(owner) {
   const ref = fdb().doc('meta/ai_lock');
   await fdb().runTransaction(async (tx) => { const s = await tx.get(ref); if (s.exists && s.data().owner === owner) tx.delete(ref); }).catch(() => {});
 }
