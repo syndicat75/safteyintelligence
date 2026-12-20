@@ -114,6 +114,9 @@ test('3.5-L/M 시스템 상태 진단 7종 상태·설정됨≠연결 확인·�
   const empty = diagnose({}, now);
   assert.ok(empty.items.every((x) => DIAG_STATES[x.state]));
   assert.equal(st({}, 'cron'), 'norun'); assert.equal(st({}, 'ai'), 'setup'); assert.equal(st({}, 'rules'), 'unknown'); assert.equal(st({}, 'guardians'), 'off');
+  assert.equal(st({}, 'analysis-cron'), 'norun');
+  assert.equal(st({analysisCron:{at:'2026-12-19T22:00:00Z'}}, 'analysis-cron'), 'ok');
+  assert.equal(st({analysisCron:{at:'2026-12-19T22:00:00Z',running:true,deadline:'2026-12-19T22:06:00Z'}}, 'analysis-cron'), 'warn');
   // 키는 있지만 호출 기록 없음 → 확인 불가(정상으로 단정하지 않음), 호출 성공 → 정상, 실패 → 오류
   assert.equal(st({ env: { LAW_API_OC: true } }, 'law'), 'unknown');
   assert.equal(st({ env: { LAW_API_OC: true }, apis: { law: { okAt: '2026-12-19T22:00:00Z' } } }, 'law'), 'ok');

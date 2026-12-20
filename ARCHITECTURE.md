@@ -113,7 +113,7 @@ vercel.json             배포 설정
 - 함수: `api/index.js` (maxDuration 300초, 리전 `icn1` 서울 — 국내 공공기관 해외 IP 차단 대응).
 - `includeFiles`: `{shared/**,server/cmaps/**,server/fonts/**}`.
 - 재작성: `/api/:path*` → `/api?__p=...` (Express 가 경로 복원).
-- Cron: `/api/cron/daily` 매일 `10 21 * * *` UTC = 06:10 KST (Hobby 플랜: 하루 1회, 시간대 안에서 지연 가능). `CRON_SECRET` 으로 인증.
+- 수집은 /api/cron/daily (UTC 21:10), AI는 /api/cron/analysis-morning, analysis-midday, analysis-afternoon (UTC 22:30, 02:30, 07:30)으로 분리했다. 분석은 CRON_SECRET 필수이며 meta/analysis_schedule에 한국 날짜와 시간대별로 시작을 한 번만 기록한다. 같은 예약의 중복 요청은 건너뛴다. 중단된 자료는 다음 시간대에 다시 선별한다.
 - 설치·출력: `npm ci`, `dist/`.
 - 배포 흐름: `main` 에 push → Vercel 자동 빌드·배포(약 2~3분). 문제가 생기면 Vercel Instant Rollback 또는 `git revert`.
 - **배포 환경 주의**: Vercel Node 는 일부 ESM 라이브러리를 CommonJS 로 잘못 읽을 수 있음(3-E 장애 원인). 무거운 라이브러리(pptxgenjs 등)는 `createRequire` 로 **필요할 때만** 불러옴. push 전 아래 초기화 검사를 반드시 통과시킬 것:
@@ -158,13 +158,13 @@ vercel.json             배포 설정
 
 ### 자동 분석과 비용 관리
 - 서버의 GEMINI_API_KEY와 선택 설정 GEMINI_MODEL을 사용한다. 자동 분석은 aiAutoEnabled와 limits3.autoAnalyze 중 하나라도 false이면 중지한다. 기본 허용 계열은 Flash와 Flash-Lite이며 유료 전환을 자동으로 하지 않는다. 한국 날짜 기준 자동 한도는 설정값과 15회 중 작은 값이다. 공급자의 실제 잔여량과 다른 기능의 limits3.aiDaily는 별도다.
-- 15회 기준 법령·신규·누적에 각각 4회, 당사 영향에 3회를 배분한다. 사업장이 있고 125초 이상 남을 때 영향 몫을 확보한다. 남은 시간과 대상에 따라 배분이 달라진다. meta/ai_lock으로 동시 분석을 제한한다. 동일 본문은 결과를 재사용하며 유사 기사 묶음은 자료별 응답을 검사한다. 429가 발생하면 대기 종료 시각을 확인한다.
+- 15회 기준 법령·신규·누적에 각각 4회, 당사 영향에 3회를 배분한다. 실제 사업장이 있으면 첫 묶음 3회 이후 남는 한도에서 당사 영향 몫을 확보한다. 영향 몫이 있으면 85초를 남긴다. 남은 시간과 대상에 따라 배분이 달라진다. meta/ai_lock으로 동시 분석을 제한한다. 동일 본문은 결과를 재사용하며 유사 기사 묶음은 자료별 응답을 검사한다. 429가 발생하면 대기 종료 시각을 확인한다.
 - Firestore 조회 절감은 활성 화면 30초 증분 동기화, 숨김 시 중단, 포커스 복귀 시 5초 이내 중복 억제, 동시 요청 통합을 사용한다. 서버는 meta/state의 변경 번호와 메모리 캐시를 사용한다. 일반 조회의 짧은 캐시에서 수집 상태와 관리센터를 제외한다. 사용량은 모아서 기록하고 대용량 첨부는 Storage로 분리한다. 비용 화면은 입력 단가에 따른 추정치이며 실제 청구 연동과 절감액 검증은 남아 있다.
 
 ### 실행 기록과 공통 AI 처리
 
-- 자동 분석은 server/collect/plan.js에서 신규·누적·법령 분류와 순환 순서를 계산한다. routes.js의 dailyJob이 수집과 영향 분석 예산을 나눈다. server/collect/analyze.js의 trackedQueue가 영향 처리와 동일한 잠금을 사용한다.
-- meta/ai_usage의 days[한국 날짜].auto 및 slots를 Gemini 요청 전에 트랜잭션으로 차감한다. recordAiUsage는 자동 요청을 중복 차감하지 않는다. 자동 분석은 생성 요청 한 번만 허용한다. 수동 단건 분석과 별도 AI 기능은 기존 정책을 사용한다.
+- 자동 분석은 server/collect/plan.js에서 신규·누적·법령 분류와 순환 순서를 계산한다. routes.js의 dailyJob은 수집을 수행하고 analysisJob은 회당 260초 안에서 분석을 진행한다. 예약 분석은 저장 여유 10초 외에 80초가 남지 않으면 다음 묶음을 시작하지 않는다. server/collect/analyze.js의 trackedQueue가 영향 처리와 동일한 잠금을 사용한다.
+- server/aiQuota.js에서 settings/app과 meta/ai_usage를 한 트랜잭션에서 읽고 한국 날짜 기준 months[연월].calls를 차감한다. 자동 요청은 days[날짜].auto 및 slots도 동시에 차감한다. 수동 생성은 재시도·대체 요청도 각각 월간 한도에 포함한다. 중단된 예약은 보수적으로 유지한다. 일별 결과와 토큰은 응답 시 기록하므로 월간 예약 수와 차이가 날 수 있다.
 - meta/ai_queue.runs에 최근 100회 시작·종료를 기록한다. 원문·계정·오류 전문은 저장하지 않는다. GET /api/ai/center는 관리자 전용이다. 기존 /api/ai/queue/run의 지정 모드와 영향 실행도 관리자만 사용한다. 수집함 일반 실행은 기존 편집자 권한 유지.
 1. 개인정보 가림(`maskPII`·`maskKnown`) → 2. 입력 길이 제한(`maxInputChars`) → 3. 캐시(`ai_cache`) 확인 → 4. 기능별 일일 한도(`limits3`: aiDaily 30, docDaily 20, pptDaily 10, imageDaily 0, warnPercent 80, 월간 합계 aiMonthly 0=미설정) → 5. 대용량 입력 확인(`confirmLarge`, 409 반환 후 화면에서 확인·재시도) → 6. 호출.
 - `autoAnalyze=false` 면 수집·영향 분석 자동 AI 중단.
@@ -178,7 +178,7 @@ vercel.json             배포 설정
 | AI 업무 대응센터 | `shared/recs.js`·`server/recs.js` | P1~P4 우선순위·법적 구분 8종·기한 3종·담당자 확정·평가 |
 | 오늘의 업무 브리핑·시스템 진단 | `shared/todayBrief.js`·`shared/sysDiag.js`·`server/diag.js` | 집계 문장, 진단 7종 상태(설정됨 ≠ 연결 확인), 초기 설정 도우미 |
 | 비용 경고 단계 | `shared/costAlert.js` | 예산 50/80/100% **알림**과 월간·일일 한도·무료 한도 초과·일시정지 **차단**을 구분한 목록. `server/costsummary.js` 가 사용, 화면은 `UsagePanel.jsx` '경고·차단 현황' |
-| 월간 AI 한도 | `limits3.aiMonthly`(기본 0 = 미설정) | `server/ai3.js` `aiGate`(수동 AI 기능)와 `server/collect/analyze.js`(자동 분석)가 `meta/ai_usage.month.calls` 로 확인해 도달 시 새 호출 차단. 유료 전환 없음 |
+| 월간 AI 한도 | limits3.aiMonthly (0은 미설정) | 자동·수동·당사 영향·일반 생성 모두 같은 월간 카운터를 사용한다. 기존 캐시 재사용은 차감하지 않는다. |
 | 업무비서 질문 해석 | `shared/assistant.js` `parseQuestion` | 3.5-K에서 서술어·범용어 제외, 기한 초과(`overdueOnly`)·미검토(`unreviewedOnly`)·전파·오늘(최근 7일) 의도 추가 |
 | 모바일 공유 홍보물 | `shared/creative.js` `CR_SIZES['모바일 세로']` | 1080×1920px PNG |
 

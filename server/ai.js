@@ -4,6 +4,7 @@ import { ENTITIES, titleOf } from '../shared/schema.js';
 import { allRecords, getRecord } from './store.js';
 import { env } from './env.js';
 import { maskKnown } from './privacy.js';
+import { reserveManual } from './aiQuota.js';
 
 const provider = () => (env('geminiKey') ? 'gemini' : env('openaiKey') ? 'openai' : null);
 const PROVIDER_LABEL = { gemini: 'Google Gemini', openai: 'OpenAI' };
@@ -27,6 +28,7 @@ const GEMINI_BASE = () => (env('geminiBaseUrl') || 'https://generativelanguage.g
 // 일시 오류(429/500/502/503, 연결 오류)만 남은 시간 안에서 1회 재시도한다.
 const AI_BUDGET_MS = 240000;
 async function geminiOnce(path, body, timeoutMs) {
+  if (body && !autoAttempt.getStore()) await reserveManual();
   const res = await fetch(`${GEMINI_BASE()}${path}`, {
     method: body ? 'POST' : 'GET',
     headers: { 'x-goog-api-key': env('geminiKey'), 'Content-Type': 'application/json' },
@@ -104,7 +106,7 @@ async function generateWith(model, system, userText, started, json = false) {
   const path = `/models/${encodeURIComponent(model)}:generateContent`;
   const thinking = env('geminiThinking') === 'default' ? null : thinkingFor(model);
   try { return await gemini(path, req(thinking), started); } catch (e) {
-    if (!(thinking && e.apiStatus === 400 && /think/i.test(e.message))) throw e;
+    if (autoAttempt.getStore() || !(thinking && e.apiStatus === 400 && /think/i.test(e.message))) throw e;
     return gemini(path, req(null), started);
   }
 }
@@ -151,6 +153,7 @@ async function runGemini(system, userText, opts = {}) {
 const OPENAI_BASE = () => (env('openaiBaseUrl') || 'https://api.openai.com/v1').replace(/\/$/, '');
 const OPENAI_PREFERRED = ['gpt-5.2', 'gpt-5.1', 'gpt-5', 'gpt-5-mini', 'gpt-4.1', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4o-mini'];
 async function openai(path, body) {
+  if (body) await reserveManual();
   const res = await fetch(`${OPENAI_BASE()}${path}`, {
     method: body ? 'POST' : 'GET',
     headers: { Authorization: `Bearer ${env('openaiKey')}`, 'Content-Type': 'application/json' },
@@ -215,8 +218,8 @@ export async function recordAiUsage({ ok, kind = 'manual', model = '', quota = f
     const { fdb } = await import('./firebase.js');
     const { FieldValue } = await import('firebase-admin/firestore');
     const d = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
-    const patch = { [`days.${d}.calls`]: FieldValue.increment(1), [`days.${d}.${kind}`]: FieldValue.increment(1), [`months.${d.slice(0, 7)}.calls`]: FieldValue.increment(1), lastAt: new Date().toISOString(), lastModel: model || null };
-    // 자동 요청은 전송 직전 reserveAuto에서 원자적으로 차감한다.
+    const patch = { [`days.${d}.calls`]: FieldValue.increment(1), [`days.${d}.${kind}`]: FieldValue.increment(1), lastAt: new Date().toISOString(), lastModel: model || null };
+    // 자동 요청은 전송 직전 reserveGeneration에서 원자적으로 차감한다.
     if (kind === 'auto') delete patch[`days.${d}.auto`];
     if (!ok) patch[`days.${d}.fail`] = FieldValue.increment(1);
     if (impact) patch[`days.${d}.impact`] = FieldValue.increment(1); // 당사 영향 분석 호출(자동·수동 중 일부)
@@ -231,7 +234,7 @@ export async function recordAiUsage({ ok, kind = 'manual', model = '', quota = f
     if (quota) { patch.quotaHitAt = new Date().toISOString(); patch.blockedUntil = new Date(Date.now() + 3 * 3600 * 1000).toISOString(); patch[`days.${d}.limitHits.quota`] = FieldValue.increment(1); }
     await fdb().doc('meta/ai_usage').update(patch).catch(async (e) => {
       if (e.code !== 5 && !/NOT_FOUND|No document/i.test(e.message)) throw e;
-      await fdb().doc('meta/ai_usage').set({ days: {}, months: {} });
+      await fdb().doc('meta/ai_usage').set({ lastAt: new Date().toISOString() }, {merge:true});
       await fdb().doc('meta/ai_usage').update(patch);
     });
   } catch (e) { console.error('ai usage record failed', e.message); }
@@ -244,7 +247,7 @@ export async function recordLimitHit(kind, reason) {
     const d = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
     const k = String(kind || 'etc').replace(/[^\w-]/g, '_').slice(0, 40);
     const patch = { [`days.${d}.limitHits.${k}`]: FieldValue.increment(1), lastLimit: { at: new Date().toISOString(), kind: k, reason: String(reason || '').slice(0, 200) } };
-    await fdb().doc('meta/ai_usage').update(patch).catch(async () => { await fdb().doc('meta/ai_usage').set({ days: {}, months: {} }, { merge: true }); await fdb().doc('meta/ai_usage').update(patch); });
+    await fdb().doc('meta/ai_usage').update(patch).catch(async () => { await fdb().doc('meta/ai_usage').set({ lastLimit: patch.lastLimit }, { merge: true }); await fdb().doc('meta/ai_usage').update(patch); });
   } catch (e) { console.error('limit hit record failed', e.message); }
 }
 // 기존 분석 결과 재사용 건수(AI 호출 없이 처리) 기록
@@ -318,7 +321,7 @@ export async function runAi({ task, recordId, question, extraText }) {
   const userText = `${def.prompt}\n${question && task !== 'qa' ? `\n추가 요청: ${question}\n` : ''}${task === 'qa' ? `\n질문: ${question}\n` : ''}\n<자료>\n${material}</자료>`;
 
   let out;
-  try { out = provider() === 'gemini' ? await runGemini(SYSTEM, maskKnown(maskPII(userText))) : await runOpenai(SYSTEM, maskKnown(maskPII(userText))); } catch (e) { await recordAiUsage({ ok: false, kind: 'manual', quota: !!e.quota }); throw e; }
+  try { out = provider() === 'gemini' ? await runGemini(SYSTEM, maskKnown(maskPII(userText))) : await runOpenai(SYSTEM, maskKnown(maskPII(userText))); } catch (e) { if (!e.notSent) await recordAiUsage({ ok: false, kind: 'manual', quota: !!e.quota }); throw e; }
   await recordAiUsage({ ok: true, kind: 'manual', model: out.model, tokens: out.tokens });
   if (!out.output) { const e = new Error('AI 응답이 비어 있습니다. 잠시 후 다시 시도하세요.'); e.status = 502; e.expose = true; throw e; }
   const { output, model } = out;

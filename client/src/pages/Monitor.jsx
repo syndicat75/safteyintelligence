@@ -321,7 +321,7 @@ function AiBlock({ rec, onChange }) {
     </div>
   );
   if (!ai) {
-    return <div className="card">{head}<div className="card-b small muted">{rec.data.imageOnly ? '이 자료는 원문 내용이 이미지로 게시되어 AI 분석 대상이 아닙니다. 원문에서 직접 확인하세요.' : rec.data.aiStatus === '대기' ? 'AI 분석 대기열에 있습니다. 정기 수집 후 무료 사용량 범위 안에서 중요도 순으로 분석됩니다.' : rec.data.aiStatus === '실패' ? `AI 분석 실패: ${rec.data.aiError || ''}` : 'AI 분석 결과가 없습니다.'}</div></div>;
+    return <div className="card">{head}<div className="card-b small muted">{rec.data.imageOnly ? '이 자료는 원문 내용이 이미지로 게시되어 AI 분석 대상이 아닙니다. 원문에서 직접 확인하세요.' : rec.data.aiStatus === '대기' ? 'AI 분석 대기열에 있습니다. 07:30·11:30·16:30 정기 분석에서 한도 안에 신규 중요자료와 누적자료를 순환 처리합니다.' : rec.data.aiStatus === '실패' ? `AI 분석 실패: ${rec.data.aiError || ''}` : 'AI 분석 결과가 없습니다.'}</div></div>;
   }
   const ir = ai.industryRelevance || {};
   return (
@@ -754,7 +754,7 @@ export function EnvStatus({ st }) {
     ['NAVER_CLIENT_ID', '네이버 뉴스 검색 API (선택)', '네이버 클라우드 콘솔 → NAVER API HUB → 검색 API 구독 → Application 등록 후 Client ID/Secret (IAM 키 아님). 기존 개발자센터 키도 호환'],
     ['NAVER_CLIENT_SECRET', '네이버 뉴스 검색 API (선택)', '위와 동일'],
     ['GEMINI_API_KEY', 'Gemini AI 분석', 'Google AI Studio에서 발급(무료 등급)'],
-    ['CRON_SECRET', '정기 작업 호출 보호 (권장)', '임의의 긴 문자열을 Vercel 환경변수로 등록'],
+    ['CRON_SECRET', '정기 분석 인증 (필수)', '임의의 긴 문자열을 Vercel 환경변수로 등록'],
   ];
   return (
     <table className="tbl compact">
@@ -838,7 +838,7 @@ export function MonitorSettings() {
       {!st.ai.enabled ? <div className="notice warn">GEMINI_API_KEY가 설정되지 않아 AI 분석을 사용할 수 없습니다. 자동 수집과 키워드 분류는 AI 없이 동작합니다.</div> : (
         <div className="small mb-8">오늘 사용: 자동 {usage?.today?.auto || 0}건 · 수동 {usage?.today?.manual || 0}건 · 실패 {usage?.today?.fail || 0}건 / 이번 달 {usage?.month?.calls || 0}건 · 최근 모델 {usage?.lastModel || '-'}{usage?.quotaHitAt ? ` · 마지막 사용량 초과 ${fmtDateTime(usage.quotaHitAt)}` : ''}</div>
       )}
-      <label className="row"><input type="checkbox" checked={aiAuto} onChange={(e) => setAiAuto(e.target.checked)} disabled={!store.isAdmin} /> 수집 후 자동 AI 분석 (중요도 높은 순)</label>
+      <label className="row"><input type="checkbox" checked={aiAuto} onChange={(e) => setAiAuto(e.target.checked)} disabled={!store.isAdmin} /> 정기 AI 분석 (수집과 별도 실행, 신규 중요자료 우선)</label>
       <label className="row mt-8">하루 최대 자동 분석 <input className="input sm" type="number" min={0} max={15} style={{ width: 80 }} value={limit} onChange={(e) => setLimit(e.target.value)} disabled={!store.isAdmin} /> 건 <span className="small muted">앱 상한 15건이며 공급자 무료 할당량이 더 낮을 수 있습니다. 초과분은 대기열에 보관 후 다음 실행에서 우선 처리합니다.</span></label>
       <label className="row mt-8">그중 당사 영향 분석 최대 <input className="input sm" type="number" min={0} max={50} style={{ width: 80 }} value={impLimit} onChange={(e) => setImpLimit(e.target.value)} disabled={!store.isAdmin} /> 건 <span className="small muted">사업장이 등록되어 있고 규칙 비교로 관련성이 확인된 자료만 분석합니다. 같은 원문·같은 기준정보면 재분석하지 않습니다.</span></label>
       <div className="row mt-8" style={{ gap: 12 }}>

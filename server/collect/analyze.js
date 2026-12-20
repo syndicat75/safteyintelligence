@@ -5,6 +5,7 @@
 // - 분석 대상은 공개 출처에서 수집한 자료뿐이며, 개인정보로 보이는 값은 가린 뒤 전송한다.
 // - 분석 결과는 '검토 전 AI 초안'으로만 저장한다(법적 의무·확정 사실로 처리하지 않음).
 import { fdb } from '../firebase.js';
+import { monthLeft, reserveGeneration } from '../aiQuota.js';
 import { allRecords, getRecord, updateRecord, getSettings, commit, now } from '../store.js';
 import { aiStatus, singleAutoAttempt, runGeminiJson, recordAiUsage, recordAiReuse, maskPII } from '../ai.js';
 import { getBody } from './runner.js';
@@ -202,18 +203,7 @@ const OPT_TASK = ['법령 적용 검토', '사내 기준 개정', '안전보건 
 import { plan, order, limitOf, reuseKey, related } from './plan.js';
 
 // 호출 전에 같은 문서에 예약한다. 동시 실행·실패·함수 종료에도 차감된 자리는 되돌리지 않는다.
-export async function reserveAuto(lanes, limit) {
-  const day = kstToday(), ref = fdb().doc('meta/ai_usage');
-  return fdb().runTransaction(async tx => {
-    const data = (await tx.get(ref)).data() || {};
-    const today = data.days?.[day] || {};
-    if (data.blockedUntil > now() || (today.auto || 0) + lanes.length > limit) return false;
-    const slots = { ...today.slots };
-    for (const lane of lanes) slots[lane] = (slots[lane] || 0) + 1;
-    tx.set(ref, { days: { [day]: { auto:(today.auto || 0)+lanes.length, slots } } }, {merge:true});
-    return true;
-  });
-}
+// 자동 요청의 일일·월간 예약은 aiQuota.js에서 처리한다.
 
 // 대기열 처리. 반환: { analyzed, reused, failed, stoppedBy }
 const AI_CONCURRENCY = 3;
@@ -280,7 +270,7 @@ export function processAiQueue(opts = {}) {
   return trackedQueue(opts.trigger || opts.mode || 'all', () => processAiQueueInner(opts), opts.budgetMs);
 }
 
-async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=0,onlyIds=null}={}) {
+async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=0,onlyIds=null,trigger}={}) {
   const settings = getSettings();
   const started = Date.now();
   const result = { analyzed:0, law:0, fresh:0, backlog:0, reused:0, failed:0, stoppedBy:null };
@@ -292,16 +282,17 @@ async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=
   if (usage.blockedUntil > now()) return stop('무료 한도 초과 대기 중');
   const limit = limitOf(settings);
   // 3.5-H 월간 AI 호출 한도(모든 기능 합계, 0·빈 값 = 미설정)
-  const mMax = Number(settings.limits3?.aiMonthly) || 0;
-  const mLeft = mMax > 0 ? Math.max(0, mMax - Number(usage.month?.calls || 0)) : Infinity;
+  const mLeft = monthLeft(settings, usage);
+
   if (mLeft <= 0) return stop('월간 AI 한도 도달');
-  const available = Math.max(0,Math.min(mLeft,limit-(usage.today.auto||0)-reserve));
+  const available = Math.max(0, Math.min(mLeft, limit - (usage.today.auto || 0)) - reserve);
+  const scheduled = !!trigger && trigger !== 'select';
   let remaining = Math.min(max ?? available,available);
   const inbox = allRecords({type:'inbox'});
   const {lanes,hold} = plan(inbox,allRecords({type:'law_change'}));
   // 관리자 선택 분석: 고른 자료만 남긴다(법령 분야 제외, 선택 순서와 관계없이 우선순위 정렬 유지)
   if (onlyIds) { const pick = new Set(onlyIds.map(Number)); for (const k of Object.keys(lanes)) lanes[k] = k === 'law' ? [] : lanes[k].filter(r => pick.has(r.id)); }
-  const queue = order(lanes,usage.today.slots,mode);
+  const queue = order(lanes, usage.today.slots, mode, scheduled);
   const runStarted = now();
   const done = new Map();
   for (const {data:d,demo} of inbox) {
@@ -339,12 +330,17 @@ async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=
       batch.push({rec,lane,key,other}); i++;
     }
     if (!batch.length) {
-      if (i<queue.length && !remaining) result.stoppedBy = max != null && max < available ? '이번 실행 요청 건수 도달' : reserve ? '영향 분석 배정분 확보 또는 일일 한도 도달' : '하루 자동 분석 한도 도달';
+      if (i < queue.length && !remaining) {
+        if (max != null && max < available) result.stoppedBy = '이번 실행 요청 건수 도달';
+        else if (reserve) result.stoppedBy = '영향 분석 배정분 확보 또는 일일 한도 도달';
+        else result.stoppedBy = mLeft <= available ? '월간 AI 한도 도달' : '하루 자동 분석 한도 도달';
+      }
       continue;
     }
     const callMs=budgetMs-(Date.now()-started)-10000;
-    if (callMs<45000) { result.stoppedBy='실행 시간 부족 — 다음 실행에서 계속'; break; }
-    if (!await reserveAuto(batch.map(b=>b.lane),limit)) { result.stoppedBy='무료 한도 대기 또는 일일 한도 도달'; break; }
+    if (callMs < (scheduled ? 80000 : 45000)) { result.stoppedBy='실행 시간 부족 — 다음 실행에서 계속'; break; }
+    result.stoppedBy = await reserveGeneration(batch.map(b=>b.lane), limit);
+    if (result.stoppedBy) break;
     remaining-=batch.length;
     const responses=await Promise.allSettled(batch.map(({rec,lane,other})=>
       singleAutoAttempt(() => other?analyzePair(rec,other,callMs):(lane==='law'?analyzeLawChange:analyzeInbox)(rec,{budgetMs:callMs}))));

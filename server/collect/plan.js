@@ -54,11 +54,18 @@ export function plan(inbox, laws, today = kstToday()) {
 }
 
 // 각 분야의 기본 몫까지 순환하고 남는 자리는 대기 중인 분야에 돌린다.
-export function order(lanes, used = {}, mode = 'all') {
+export function order(lanes, used = {}, mode = 'all', scheduled = false) {
   const keys = mode === 'all' ? ['law','fresh','backlog'] : [mode];
   const idx = { law:0, fresh:0, backlog:0 }, result = [];
   const take = lane => result.push({lane, rec:lanes[lane][idx[lane]++]});
-  for (const lane of keys) if (lanes[lane][0]?.data.priority === '긴급') take(lane);
+  // 정기 작업 첫 묶음에는 신규 중요자료와 오래된 대기를 먼저 넣고 법령 몫도 확보한다.
+  if (scheduled && mode === 'all') {
+    const first = rank(lanes.fresh[0]?.data || {}) >= 3
+      ? ['fresh','backlog','law'] : ['law','backlog','fresh'];
+    for (const lane of first) if (lanes[lane].length && (used[lane]||0) < caps[lane]) take(lane);
+  } else {
+    for (const lane of keys) if (lanes[lane][0]?.data.priority === '긴급') take(lane);
+  }
   for (let round=0; round<caps.law; round++) for (const lane of keys)
     if (idx[lane] < lanes[lane].length && idx[lane] + (used[lane]||0) <= round) take(lane);
   while (keys.some(k => idx[k] < lanes[k].length))

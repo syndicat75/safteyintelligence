@@ -62,7 +62,7 @@ export async function aiJson({ kind, system, input, schema = '', useCache = true
   // 대용량 작업 사전 확인(관리자 설정): 상한을 넘는 문서 입력은 사용자가 확인해야 앞부분만 잘라 보낸다
   if (cut && lim.confirmLarge && !confirmedLarge && /^(certdoc|docimpact|docdraft)$/.test(kind)) throw Object.assign(err(409, `입력 자료가 ${fullChars.toLocaleString()}자로 1회 최대 입력(${Number(lim.maxInputChars).toLocaleString()}자)을 넘습니다. 앞부분만 잘라 보내도 되는지 확인 후 다시 실행하세요.`), { needConfirmLarge: true, chars: fullChars, max: lim.maxInputChars });
   let r;
-  try { r = await runGeminiJson(system, prompt, { allow: allowFor(getSettings()) }); } catch (e) { await recordAiUsage({ ok: false, kind, quota: !!e.quota }); throw e; }
+  try { r = await runGeminiJson(system, prompt, { allow: allowFor(getSettings()) }); } catch (e) { if (!e.notSent) await recordAiUsage({ ok: false, kind, quota: !!e.quota }); throw e; }
   await recordAiUsage({ ok: true, kind, model: r.model, tokens: r.tokens });
   const parsed = parseJsonLoose(r.output);
   if (!parsed) throw err(502, 'AI 응답을 해석하지 못했습니다. 다시 시도하세요.');

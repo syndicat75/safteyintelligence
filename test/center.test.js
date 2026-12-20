@@ -1,9 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { plan,order,limitOf,reuseKey,related } from '../server/collect/plan.js';
+import { nextAnalysisAt, analysisHours } from '../server/collect/schedule.js';
+import { readFileSync } from 'node:fs';
 const today='2026-12-20';
 const make=(id,extra={})=>({id,data:{aiStatus:'대기',priority:'일반',collectedAt:today,title:'안전 자료',summary:'공개 자료 본문',...extra}});
 const many=(extra)=>Array.from({length:20},(_,i)=>make(i,extra));
+test('정기 분석 예약은 수집 후 별도 시간대에 하루 한 번씩 실행하고 한국 날짜 경계를 넘긴다',()=>{
+  const {crons} = JSON.parse(readFileSync(new URL('../vercel.json',import.meta.url),'utf8'));
+  assert.deepEqual(crons[0],{path:'/api/cron/daily',schedule:'10 21 * * *'});
+  assert.equal(crons.length,4);
+  for(const [key,hour] of Object.entries(analysisHours)){
+    assert.equal(crons.find(c=>c.path==='/api/cron/analysis-'+key).schedule,'30 '+((hour+15)%24)+' * * *');
+  }
+  let from = new Date('2026-12-20T21:10:00Z');
+  for(const iso of ['20T22:30','21T02:30','21T07:30','21T22:30']){
+    from = nextAnalysisAt(from);
+    assert.equal(from.toISOString(),'2026-12-'+iso+':00.000Z');
+  }
+});
+test('445건 누적과 신규 중요자료 동시 유입 시 첫 두 자리 및 다음 실행의 미사용 몫 확보',()=>{
+  const old = Array.from({length:445},(_,i)=>make(100+i,{collectedAt:'2026-12-18',priority:'긴급'}));
+  const {lanes}=plan([...old,make(1),make(2,{priority:'중요'})],many(),today);
+  const first=order(lanes,{},'all',true);
+  assert.equal(first[0].rec.id,2);
+  assert.deepEqual(first.slice(0,3).map(x=>x.lane),['fresh','backlog','law']);
+  assert.equal(order(lanes,{law:4,fresh:4},'all',true)[0].lane,'backlog');
+  assert.equal(new Set(first.map(x=>x.rec)).size,467);
+});
 test('451건 적체 모의 시험에서 7일간 첫 세 자리와 누적 몫을 매일 확보한다',()=>{
   let old=Array.from({length:451},(_,i)=>make(100+i,{collectedAt:'2026-12-18'}));
   for(let day=0;day<7;day++){

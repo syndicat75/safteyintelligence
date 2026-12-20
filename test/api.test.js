@@ -554,7 +554,22 @@ test('정기 작업(Cron)은 비밀값 없이는 거부', async () => {
   assert.equal((await call('GET', '/api/cron/daily', null, { as: '' })).status, 401);
   assert.equal((await fetch(BASE + '/api/cron/daily', { headers: { 'User-Agent': 'vercel-cron/1.0' } })).status, 401);
   const r = await call('GET', '/api/cron/daily', null, { as: 'test-cron-secret' });
+  assert.ok(r.body.collect && !('ai' in r.body) && !('impact' in r.body));
   assert.equal(r.status, 200, JSON.stringify(r.body));
+});
+
+test('분리된 AI 예약은 인증 필수, 시간대별 하루 한 번 실행하며 재수집하지 않는다', async () => {
+  for (const slot of ['morning','midday','afternoon']) {
+    const url = '/api/cron/analysis-' + slot;
+    assert.equal((await call('GET',url,null,{as:''})).status,401);
+    if (slot !== 'afternoon') continue; // 오전·낮은 아래 모의 Gemini 연결 시험에서 실행한다.
+    const run = () => call('GET',url,null,{as:'test-cron-secret'});
+    const first = await run();
+    assert.equal(first.status,200);
+    assert.ok(first.body.ai && !('collect' in first.body));
+    assert.equal(first.body.ai.analyzed,0);
+    assert.match((await run()).body.skipped,/이미 실행/);
+  }
 });
 
 test('SSRF 방지: 내부 주소 가져오기 거부', async () => {
@@ -2690,6 +2705,31 @@ test('3.5-H 비용 경고·차단: 월간 AI 한도 도달 시 자동·수동 AI
     // 수동 AI 기능도 같은 한도로 차단(화면 안내용 gate)
     const cfg = (await ch('GET', '/api/creative/config')).body;
     assert.equal(cfg.ai.ok, false); assert.match(cfg.ai.reason, /월간 한도/);
+    const records = (await ch('GET','/api/bootstrap')).body.records;
+    const law = records.find(r=>r.type==='law_change' && !r.demo);
+    const inc = records.find(r=>r.type==='incident' && !r.demo);
+    assert.ok(law && inc);
+    for (const [url, body] of [
+      ['/api/inbox/'+b.id+'/analyze',{}],
+      ['/api/law-changes/'+law.id+'/analyze',{}],
+      ['/api/impact/'+inc.id+'/analyze',{force:true}],
+      ['/api/ai/run',{ task:'report', extraText:'월간 제한 확인' }]
+    ]) {
+      const denied = await ch('POST',url,body);
+      assert.equal(denied.status,429,url+' '+denied.body.error);
+      assert.match(denied.body.error,/월간/);
+    }
+    const impact = await ch('POST','/api/impact-queue/run',{max:1});
+    assert.match(impact.body.stoppedBy,/월간/);
+    assert.equal(gemCalls.length,n0+1);
+    assert.equal((await ch('GET','/api/admin/usage')).body.ai.month.calls,m0+1);
+    // 월 잔여 1회에 동시 요청 2건이 도착해도 실제 생성은 한 번만 허용한다.
+    await ch('PUT','/api/settings',{limits3:{aiMonthly:m0+2,autoAnalyze:true}});
+    const c = await mk('[시험H] 월간 한도 C');
+    const concurrent = await Promise.all([b,c].map(rec=>ch('POST','/api/inbox/'+rec.id+'/analyze',{})));
+    assert.deepEqual(concurrent.map(x=>x.status).sort(),[200,429]);
+    assert.equal(gemCalls.length,n0+2);
+    assert.equal((await ch('GET','/api/admin/usage')).body.ai.month.calls,m0+2);
     // 예산 단계: 단가·예산을 입력하면 추정치로 계산하되 '알림'일 뿐 차단 아님
     await ch('PUT', '/api/settings', { costConfig: { currency: 'USD', fsReadPer100k: 0.06, fsWritePer100k: 0.18, aiInPer1M: 1000000, aiOutPer1M: 1000000, storagePerGB: 0.026, monthlyBudget: 0.000001 } });
     u = (await ch('GET', '/api/admin/usage')).body;
@@ -3102,4 +3142,45 @@ test('3.5-K 시나리오 10 AI 장애·사용량 초과(모의): 호출 실패·
     await fetch(fsDoc('meta/ai_lock'), { method: 'DELETE', headers: { Authorization: 'Bearer owner' } }).catch(() => {});
     pk.kill();
   }
+});
+
+test('정기 분석 실경로(모의 Gemini) — 일일 잔여 2회로 신규 중요·누적 처리, 중복 예약과 다음 시간대 추가 호출 방지', {timeout:120000}, async()=>{
+  const port = PORT + 92, base = 'http://127.0.0.1:' + port;
+  const server = spawn(process.execPath,['server/dev.js'],{env:{
+    ...process.env,...ENV,PORT:String(port),GEMINI_API_KEY:'test-gem-key',GEMINI_BASE_URL:'http://127.0.0.1:'+FEED_PORT+'/gem'
+  }, stdio:['ignore','ignore','inherit']});
+  const request = async (method,path,body,auth=token) => {
+    const res = await fetch(base+path, {method,headers:{Authorization:'Bearer '+auth,'Content-Type':'application/json'},body:body && JSON.stringify(body)});
+    assert.ok(res.ok,path+' HTTP '+res.status);
+    return res.json();
+  };
+  try {
+    for(let i=0;i<300;i++){
+      try {await fetch(base+'/api/config');break;} catch {await new Promise(r=>setTimeout(r,100));}
+    }
+    const day=kToday();
+    const seed=await fetch('http://'+FS+'/v1/projects/'+PROJECT+'/databases/(default)/documents/meta/ai_usage',{
+      method:'PATCH',headers:{Authorization:'Bearer owner','Content-Type':'application/json'},
+      body:JSON.stringify({fields:{days:{mapValue:{fields:{[day]:{mapValue:{fields:{auto:{integerValue:'13'}}}}}}}}})
+    });
+    assert.ok(seed.ok);
+    await request('PUT','/api/settings',{aiDailyLimit:30,aiAutoEnabled:true,limits3:{autoAnalyze:true,aiMonthly:0}});
+    for(const collectedAt of [day,'2001-01-01']){
+      const title = '[정기 시험] 레미콘 끼임 '+collectedAt;
+      await request('POST','/api/records',{type:'inbox',force:true,data:{title,collectedAt,priority:'긴급',aiStatus:'대기',
+        status:'검토 대기',summary:title+' 믹서 구동부 잠금 상태 점검 공지 본문',contentHash:title}});
+    }
+    const n=gemCalls.length;
+    const trigger = slot=>request('GET','/api/cron/analysis-'+slot,null,ENV.CRON_SECRET);
+    const results=await Promise.all([trigger('morning'),trigger('morning')]);
+    assert.equal(results.filter(x=>x.skipped).length,1);
+    const {ai}=results.find(x=>x.ai);
+    assert.equal(ai.fresh,1); assert.equal(ai.backlog,1);
+    assert.equal((await trigger('midday')).ai.analyzed,0);
+    const view=await request('GET','/api/ai/center');
+    assert.equal(view.usage.today.auto,15);
+    assert.equal(view.usage.month.calls,2);
+    assert.equal(gemCalls.length-n,2);
+    assert.ok(view.runs.some(x=>x.mode==='morning' && x.fresh===1 && x.backlog===1));
+  } finally { server.kill(); }
 });

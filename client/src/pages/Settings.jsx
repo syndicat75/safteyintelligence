@@ -317,7 +317,7 @@ function Integrations() {
           <tr><td>Google 로그인</td><td>{!authSt ? '확인 중' : authSt.googleSignIn ? <Badge cls="green">사용 중</Badge> : <><Badge cls="gray">꺼짐</Badge> <span className="small muted">Firebase 콘솔 → Authentication → 로그인 방법 → Google → 사용 설정</span></>}</td></tr>
           <tr><td>Storage (첨부파일·백업)</td><td>{ok(health.checks.storage)} <span className="small muted">{health.firebase.bucket}</span></td></tr>
           <tr><td>Authentication (로그인)</td><td>{health.firebase.webConfigComplete ? <Badge cls="green">웹 설정 확인</Badge> : <Badge cls="red">웹 설정 누락</Badge>}</td></tr>
-          <tr><td>정기 작업 (Vercel Cron)</td><td>{health.cron.secretConfigured ? <Badge cls="green">CRON_SECRET 설정됨 · 매일 06:10(KST)</Badge> : <Badge cls="orange">CRON_SECRET 미설정 — Vercel Cron 요청만 하루 1회 허용</Badge>}</td></tr>
+          <tr><td>정기 작업 (Vercel Cron)</td><td>{health.cron.secretConfigured ? <Badge cls="green">CRON_SECRET 설정됨 · 수집 06:10 · 분석 07:30, 11:30, 16:30(KST)</Badge> : <Badge cls="orange">CRON_SECRET 미설정 — 정기 AI 분석 불가</Badge>}</td></tr>
         </tbody></table>}
         {store.isAdmin && <div className="mt-8"><button className="btn sm" onClick={deployRules} disabled={rules?.busy}>보안 규칙 다시 배포</button> {rules && !rules.busy && <span className="small">{rules.error || `Firestore: ${rules.firestore || rules.skipped || '-'} / Storage: ${rules.storage || rules.skipped || '-'}`}</span>}
           <div className="help">사용자별 접근 권한(Firestore·Storage 보안 규칙)을 서버의 서비스 계정으로 배포합니다. 최초 설정 시 자동으로 한 번 실행됩니다.</div></div>}
@@ -333,7 +333,7 @@ function Integrations() {
       </div>
       <div className="card card-b">
         <div className="row between"><h3>자동 정보 모니터링 (수집 API 인증값)</h3>{store.settings.collectorEnabled ? <Badge cls="green">정기 수집 사용</Badge> : <Badge cls="gray">정기 수집 사용 안 함</Badge>}</div>
-        <p className="small">Vercel Cron이 매일 1회(06:10 KST 목표) 공식 RSS·Open API·공개 조회로 정보를 수집해 자동 정보 수집함에 저장하고, 남은 시간에 무료 AI 분석 대기열을 처리합니다(Vercel Hobby 요금제는 하루 1회). 기관 사이트를 로그인·접근제한 우회 방식으로 수집하지 않습니다.</p>
+        <p className="small">한국 시간 06:10에 정보를 수집합니다. 분석은 07:30, 11:30, 16:30에 따로 실행하며 신규 중요자료와 누적 자료를 함께 처리합니다. 실행 시각은 지연될 수 있습니다. 하루 자동 한도(최대 15회)와 전체 AI 월간 한도는 모든 시간대가 공유합니다. 기관 사이트의 로그인·접근 제한은 우회하지 않습니다.</p>
         <CollectEnv />
       </div>
       <div className="card card-b"><h3>외부 발송·게시</h3><p className="small">이 시스템은 이메일·문자 발송, 외부 홈페이지 게시, 외부 시스템 데이터 변경을 수행하지 않습니다. 콘텐츠의 '게시 URL'은 사용자가 직접 게시한 결과를 기록하는 용도입니다.</p></div>

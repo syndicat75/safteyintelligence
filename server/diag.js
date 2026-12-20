@@ -40,6 +40,7 @@ export async function diagFacts() {
   const inbox = allRecords({ type: 'inbox' }).filter((r) => !r.demo && r.data.status !== '제외');
   const runs = qSnap.exists ? qSnap.data().runs || [] : [];
   const lastRun = runs[0] || null;
+  const scheduled = runs.find(r => ['morning','midday','afternoon'].includes(r.mode));
   const ops = opsSnap.exists ? opsSnap.data() : {};
   const cc = s.costConfig || {};
   return {
@@ -52,6 +53,7 @@ export async function diagFacts() {
     apis,
     ai: { configured: aiStatus().enabled, paused: s.aiAutoEnabled === false || s.limits3?.autoAnalyze === false, lastAt: usage?.lastAt || null, lastModel: usage?.lastModel || null,
       blockedUntil: usage?.blockedUntil || null, todayCalls: usage?.today?.calls || 0, todayFail: usage?.today?.fail || 0 },
+    analysisCron: scheduled ? { at:scheduled.at, running:!!scheduled.running, deadline:scheduled.deadline, reason:scheduled.stoppedBy || null } : null,
     aiQueue: { wait: inbox.filter((r) => r.data.aiStatus === '대기').length, fail: inbox.filter((r) => r.data.aiStatus === '실패').length, lastRunAt: lastRun?.at || lastRun?.startedAt || null, lastStop: lastRun?.stoppedBy || null },
     ops: { backupAt: ops.backupAt || null, rulesAt: ops.rulesAt || null, rulesOk: !!ops.rulesOk },
     guardians: !!s.guardians?.enabled,

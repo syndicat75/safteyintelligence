@@ -21,7 +21,7 @@ const normUrl = (u) => String(u || '').trim().replace(/#.*$/, '').replace(/\/$/,
 
 // ───────── 일정 ─────────
 // Vercel Cron: vercel.json "10 21 * * *"(UTC) = 매일 06:10 KST. Hobby 요금제는 하루 1회, 지정한 시(hour) 안에서 실행 시각이 달라질 수 있다.
-export const CRON_DESC = '매일 06:10(KST) 목표 · Vercel Hobby 요금제는 하루 1회이며 실제 실행은 06시대 중 지연될 수 있음';
+export const CRON_DESC = '매일 06:10(KST) 목표 · 수집 하루 1회, AI 분석 07:30·11:30·16:30 별도 실행(지연 가능)';
 export function nextCronAt(from = new Date()) {
   const d = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate(), 21, 10));
   if (d <= from) d.setUTCDate(d.getUTCDate() + 1);

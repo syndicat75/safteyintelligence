@@ -1,5 +1,6 @@
 // 자동 정보 모니터링 API: 수집 실행·상태, AI 분석 대기열, 자동 정보 수집함 일괄 처리·후속 업무 생성
 import { fdb } from '../firebase.js';
+import { monthLeft } from '../aiQuota.js';
 import { now, getSettings, setSettings, allRecords, getRecord, createRecord, updateRecord, link, commit , saveSnapshot } from '../store.js';
 import { plan, limitOf, reuseKey, holdReason } from './plan.js';
 import { aiStateOf, aiStateCounts } from '../../shared/aiState.js';
@@ -8,7 +9,8 @@ import { kstToday, kstDateOf } from '../../shared/schema.js';
 import { env } from '../env.js';
 import { aiStatus, recordAiUsage } from '../ai.js';
 import { safeFetch, extractMeta } from '../netguard.js';
-import { runCollection, nextCronAt, collectStatusAll, collectMeta, requestRecollect, getBody, saveItems, isAutoMethod, adapterFor, CRON_DESC } from './runner.js';
+import { nextAnalysisAt } from './schedule.js';
+import { runCollection, collectStatusAll, collectMeta, requestRecollect, getBody, saveItems, isAutoMethod, adapterFor, CRON_DESC } from './runner.js';
 import { processAiQueue, requestAiStop, analyzeInbox, aiUsage, DEFAULT_AI_LIMIT, analyzeLawChange, lawAiPatch, lawSuggestions } from './analyze.js';
 import { backfillLawHistory } from './laws.js';
 import { defaultKeywords, DEFAULT_KEYWORD_GROUPS } from './keywords.js';
@@ -46,32 +48,38 @@ export function collectEnv() {
   };
 }
 
-// 정기 작업: 수집(시간 예산) → 남은 시간으로 AI 분석 대기열 → 알림
+// 수집은 AI 지연과 무관하게 반영·알림·스냅샷까지 끝낸다.
 export async function dailyJob({ totalMs = 270000 } = {}) {
-  const started = Date.now();
   await ensureCollectSetup().catch((e) => console.error('collect setup', e));
   const nb = await notifyBatch();
-  // AI 분석 시간(약 100초)을 남기도록 수집 시간을 제한 — 브라우저 없이 정기 작업만으로 수집·분석이 매일 이어지게 한다
-  const collect = await runCollection({ trigger: 'cron', budgetMs: Math.min(150000, totalMs - 125000), notify: nb.notify });
-  const lawStages = refreshLawStages(); // 시행일이 지난 조문 반영(시행 예정 → 일부 시행 → 시행 중)
+  const collect = await runCollection({ trigger: 'cron', budgetMs: Math.min(200000, totalMs - 70000), notify: nb.notify });
+  const lawStages = refreshLawStages();
   await commit();
   const reflected = await ensureReflected({ budgetMs: 25000 }).catch((e) => ({ error: e.message }));
-// 시간이 짧으면 법령·신규·누적을 함께 처리하는 첫 묶음을 먼저 확보한다.
-  const left = () => totalMs - (Date.now()-started);
-  const sites = allRecords({type:'site'}).some(r=>!r.demo && r.data.opStatus !== '비활성(폐쇄·매각 등)');
-  const settings = getSettings();
-  const reserve = sites && left() >= 125000 ? Math.min(3,Math.max(0,Number(settings.impactDailyLimit ?? 5)),Math.floor(limitOf(settings)/4)) : 0;
-  const run = (trigger, slots) => processAiQueue({trigger,reserve:slots,budgetMs:Math.max(0,left()-15000-(slots?55000:0))})
-    .catch(()=>({stoppedBy:'분석 처리 오류'}));
-  const ai = await run('cron',reserve);
-  const impact = sites ? await processImpactQueue({budgetMs:Math.max(0,left()-8000),max:3}).catch(()=>({stoppedBy:'영향 분석 오류'}))
-    : {stoppedBy:'사업장 기준정보 미등록'};
-  if (reserve && !ai.busy && !ai.failed && ai.stoppedBy?.includes('배정분') && !impact.failed && !impact.busy && left() > 71000)
-    ai.extra = await run('spill',0);
   await nb.flush();
   const notified = await runNotifier({ force: true });
-  const snapshot = await saveSnapshot().catch((e) => ({ error: e.message })); // 다음 콜드 스타트가 컬렉션 전체 대신 스냅샷을 읽도록 갱신
-  return { collect, lawStages, reflected, ai, impact, notified, snapshot };
+  const snapshot = await saveSnapshot().catch((e) => ({ error: e.message }));
+  return { collect, lawStages, reflected, notified, snapshot };
+}
+
+export async function analysisJob(slot, totalMs = 260000) {
+  const deadline = Date.now() + totalMs;
+  const left = () => Math.max(0, deadline - Date.now());
+  const settings = getSettings();
+  const usage = await aiUsage();
+  const sites = allRecords({type:'site'}).some(r=>!r.demo && r.data.opStatus !== '비활성(폐쇄·매각 등)');
+  const remaining = Math.min(monthLeft(settings, usage), limitOf(settings) - (usage.today.auto || 0));
+  const used = usage.today.slots?.impact ?? usage.today.impact ?? 0;
+  // 이미 배정한 영향 분석은 다음 시간대에 다시 예약하지 않는다.
+  const impactCap = Math.min(3, Number(settings.impactDailyLimit ?? 5), Math.floor(limitOf(settings)/4));
+  const reserve = sites ? Math.max(0, Math.min(impactCap - used, remaining - 3)) : 0;
+  const ai = await processAiQueue({trigger:slot, reserve, budgetMs:left() - (reserve ? 85000 : 0)});
+  if (!sites || remaining <= 0 || ai.busy || ai.failed || ai.stoppedBy?.includes('중지') || left() < 55000)
+    return { ai };
+  const impact = await processImpactQueue({budgetMs:left(), max:Math.max(0,impactCap-used)});
+  if (reserve && !impact.failed && !impact.busy && /배정분|시간 부족/.test(ai.stoppedBy) && left() >= 90000)
+    ai.extra = await processAiQueue({trigger:'spill', budgetMs:left()});
+  return { ai, impact };
 }
 
 function acceptInbox(inb, userId, override = {}) {
@@ -230,7 +238,7 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
   }));
 
   const aiEnv=(s,usage,limit)=>({aiEnabled:aiStatus().enabled, autoEnabled:s.aiAutoEnabled!==false && s.limits3?.autoAnalyze!==false,
-    quotaBlocked:!!usage.blockedUntil && usage.blockedUntil>now(), limitLeft:Math.max(0,limit-(usage.today.auto||0))});
+    quotaBlocked:!!usage.blockedUntil && usage.blockedUntil>now(), limitLeft:Math.min(monthLeft(s,usage), Math.max(0,limit-(usage.today.auto||0)))});
   const tokenAvg=(done)=>{const xs=done.map(r=>r.data.ai?.tokens).filter(t=>t&&(t.in||t.out)).slice(-50);
     return {n:xs.length, in:xs.length?Math.round(xs.reduce((a,t)=>a+(t.in||0),0)/xs.length):null, out:xs.length?Math.round(xs.reduce((a,t)=>a+(t.out||0),0)/xs.length):null};};
   const num=(v)=>(v===''||v==null||!Number.isFinite(Number(v))?null:Number(v));
@@ -257,7 +265,7 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
       const k=reuseKey(d); if(k && done.has(k)) reuse++; else calls++;
     }
     const tok=tokenAvg(inbox.filter(r=>r.data.aiStatus==='완료'));
-    const left=Math.max(0,limit-(usage.today.auto||0));
+    const left=Math.min(monthLeft(s,usage), Math.max(0,limit-(usage.today.auto||0)));
     const tin=tok.in!=null?tok.in*calls:null, tout=tok.out!=null?tok.out*calls:null;
     return {selected:ids.length, calls, reuse, skip, requeue, left, overLimit:calls>left,
       tokens:{in:tin, out:tout, basis:tok.n?`최근 분석 ${tok.n}건 평균(입력 ${tok.in}·출력 ${tok.out} 토큰)`:'최근 토큰 기록 없음 — 추정 불가'},
@@ -283,9 +291,9 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
     const failReasons={}; for(const r of all) if(r.data.aiStatus==='실패'){const k=String(r.data.aiError||'사유 기록 없음').replace(/\d{2,}/g,'#').slice(0,80); failReasons[k]=(failReasons[k]||0)+1;}
     const changed=all.filter(r=>aiStateOf(r.data,env3)==='changed').map(r=>r.id);
     const tok=tokenAvg(completed);
-    res.json({counts,stats,hold,duplicates,failed,usage,limit,runs:qd.runs||[],
+    res.json({counts,stats,hold,duplicates,failed,usage,limit,monthlyLeft:monthLeft(s,usage),runs:qd.runs||[],
       enabled:aiStatus().enabled && s.aiAutoEnabled!==false && s.limits3?.autoAnalyze!==false,
-      states, changed, failReasons, lastDoneAt, nextCronAt:nextCronAt().toISOString(), stopRequestedAt:qd.stopRequestedAt||null,
+      states, changed, failReasons, lastDoneAt, nextCronAt:nextAnalysisAt().toISOString(), stopRequestedAt:qd.stopRequestedAt||null,
       api:{ configured:aiStatus().enabled, model:aiStatus().model, lastModel:usage.lastModel, lastAt:usage.lastAt, todayFail:usage.today.fail||0, todayCalls:usage.today.calls||0,
         // 설정 여부와 실제 호출 성공을 구분한다: 최근 호출 기록이 있어야 '최근 호출 성공'으로 본다
         verified: !!usage.lastAt, paused: s.aiAutoEnabled===false || s.limits3?.autoAnalyze===false },
@@ -343,7 +351,7 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
       await commit();
       res.json({ record: rec });
     } catch (e) {
-      await recordAiUsage({ ok: false, kind: 'manual', quota: !!e.quota });
+      if (!e.notSent) await recordAiUsage({ ok: false, kind: 'manual', quota: !!e.quota });
       res.status(e.quota ? 429 : e.status && e.status < 600 ? e.status : 502).json({ error: e.quota ? 'Gemini 무료 사용량을 초과했습니다. 잠시 후(또는 내일) 다시 시도하세요. 유료 모델로 자동 전환하지 않습니다.' : e.message });
     }
   }));
@@ -480,7 +488,7 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
       await commit();
       res.json({ record: rec });
     } catch (e) {
-      await recordAiUsage({ ok: false, kind: 'manual', quota: !!e.quota });
+      if (!e.notSent) await recordAiUsage({ ok: false, kind: 'manual', quota: !!e.quota });
       res.status(e.quota ? 429 : e.status && e.status < 600 ? e.status : 502).json({ error: e.quota ? 'Gemini 무료 사용량을 초과했습니다. 유료 모델로 자동 전환하지 않습니다.' : e.message });
     }
   }));

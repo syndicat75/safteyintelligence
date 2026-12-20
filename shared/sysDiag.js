@@ -27,9 +27,16 @@ export function diagnose(f, nowIso = new Date().toISOString()) {
   add('cron-secret', '기반', '정기 작업 인증(CRON_SECRET)', f.env?.CRON_SECRET ? 'ok' : 'setup', f.env?.CRON_SECRET ? '설정됨(값은 표시하지 않음)' : '미설정 — 정기 작업 호출이 거부됨', 'Vercel 환경변수 CRON_SECRET 등록');
   // 2) 정기 작업
   const cronH = ago(f.collect?.lastCronAt, nowMs);
-  add('cron', '정기 작업', '매일 정기 작업(06:10 KST, 지연 가능)', cronH == null ? 'norun' : cronH > 36 ? 'warn' : 'ok',
+  add('cron', '정기 작업', '매일 정기 수집(06:10 KST, 지연 가능)', cronH == null ? 'norun' : cronH > 36 ? 'warn' : 'ok',
     cronH == null ? '정기 작업 실행 기록이 없습니다(배포 직후이거나 호출 실패).' : `마지막 정기 실행 ${kst(f.collect.lastCronAt)}${cronH > 36 ? ' — 36시간 넘게 실행 기록 없음' : ''}`,
     cronH == null || cronH > 36 ? 'Vercel 대시보드 → 프로젝트 → Settings → Cron Jobs 에서 실행 기록 확인' : '', '/sources');
+  const job = f.analysisCron;
+  const stale = job?.running && Date.parse(job.deadline) < nowMs;
+  const missed = ago(job?.at, nowMs) > 24;
+  add('analysis-cron', '정기 작업', '정기 분석(07:30·11:30·16:30 KST 목표)',
+    !job ? 'norun' : stale || missed ? 'warn' : 'ok',
+    !job ? '정기 분석 기록이 없습니다.' : kst(job.at) + ' · ' + (stale ? '종료 기록 없음' : job.running ? '실행 중' : job.reason || '완료'),
+    '관리센터에서 시간대별 처리량과 중단 사유를 확인하세요.', '/ai-center');
   // 3) 수집
   if (f.collectorEnabled === false) add('collect', '자동 수집', '자동 수집', 'off', '관리자가 자동 수집을 꺼 두었습니다.', '환경설정에서 다시 켤 수 있습니다.', '/sources');
   else {

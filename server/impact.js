@@ -8,8 +8,9 @@ import { computeImpact, IMPACT_TARGETS } from '../shared/impact.js';
 import { allRecords, getRecord, createRecord, updateRecord, commit, getSettings, now, addHistory } from './store.js';
 import { maskKnown } from './privacy.js';
 import { aiStatus, singleAutoAttempt, runGeminiJson, recordAiUsage, recordAiReuse, maskPII } from './ai.js';
-import { allowFor, aiUsage, trackedQueue, reserveAuto } from './collect/analyze.js';
+import { allowFor, aiUsage, trackedQueue } from './collect/analyze.js';
 import { limitOf } from './collect/plan.js';
+import { monthLeft, reserveGeneration } from './aiQuota.js';
 
 export const DEFAULT_IMPACT_DAILY = 5;
 const MASTER = ['process', 'equipment', 'hazard'];
@@ -139,7 +140,11 @@ export async function runImpact(target, { kind = 'auto', budgetMs = 90000, userI
     return { impact: imp, reused: true };
   }
   if (!rule.needsAi && !force) return { impact: updateRecord(imp.id, { status: '미분석' }, { userId, action: 'impact-status', extra: { skipReason: rule.gaps.length ? rule.gaps.join(', ') : `규칙 기반 관련성 '${rule.relevance}' — AI 분석 대상 아님` } }), reused: false };
-  if (kind === 'auto' && !await reserveAuto(['impact'],limitOf(getSettings()))) return {impact:imp,blocked:true};
+  if (kind === 'auto') {
+    const reason = await reserveGeneration(['impact'], limitOf(getSettings()));
+    if (reason) return { impact:imp, blocked:true, reason };
+  }
+  const previous = imp.data.status;
   imp = updateRecord(imp.id, { status: '분석 중' }, { userId, action: 'impact-status' });
   try {
     const analyze = () => analyzeImpactAi(target, rule, { budgetMs });
@@ -153,6 +158,10 @@ export async function runImpact(target, { kind = 'auto', budgetMs = 90000, userI
     }, { userId, action: kind === 'auto' ? 'impact-ai-auto' : 'impact-ai', extra: { ai: r, ruleAt: { relevance: rule.relevance, groups: rule.groups.map((g) => ({ key: g.key, siteIds: g.siteIds, applicability: g.applicability })) }, aiError: null, aiTries: 0, ...(wasReviewed ? { prevAi: imp.data.ai } : {}) } });
     return { impact: imp, reused: false };
   } catch (e) {
+    if (e.notSent) {
+      imp = updateRecord(imp.id, { status: previous }, { userId, action: 'impact-status' });
+      return { impact: imp, error: e };
+    }
     await recordAiUsage({ ok: false, kind, impact: true, quota: !!e.quota });
     const tries = (imp.data.aiTries || 0) + 1;
     imp = updateRecord(imp.id, { status: e.quota || e.status === 429 ? '분석 대기' : tries >= 3 ? '실패' : '분석 대기' }, { userId, action: 'impact-ai-fail', extra: { aiTries: tries, aiError: String(e.message).slice(0, 300) } });
@@ -188,6 +197,7 @@ async function impactInner({ budgetMs = 60000, days = 30, max = Infinity } = {})
   if (settings.aiAutoEnabled === false || settings.limits3?.autoAnalyze === false) return { stoppedBy: 'AI 자동 분석 사용 안 함(관리자 설정)', analyzed: 0, queued, stale };
   const usage = await aiUsage();
   if (usage.blockedUntil && usage.blockedUntil > now()) return { stoppedBy: '무료 사용량 초과 대기 중', analyzed: 0, queued, stale };
+  if (!monthLeft(settings, usage)) return { stoppedBy:'월간 AI 한도 도달', analyzed:0, queued, stale };
   const limit = limitOf(settings);
   const impLimit = Number(settings.impactDailyLimit ?? DEFAULT_IMPACT_DAILY);
   const usedImp = Number(usage.today.slots?.impact ?? usage.today.impact ?? 0);
@@ -203,7 +213,7 @@ async function impactInner({ budgetMs = 60000, days = 30, max = Infinity } = {})
     if (remaining <= 0) { stoppedBy = `하루 영향 분석 한도(${impLimit}건) 또는 전체 AI 한도 도달 — 남은 자료는 다음 실행에서 분석`; break; }
     const r = await runImpact(target, { kind: 'auto', budgetMs: callMs });
     await commit();
-    if (r.blocked) { stoppedBy='자동 한도 또는 무료 사용량 대기'; break; }
+    if (r.blocked) { stoppedBy=r.reason || '자동 한도 또는 무료 사용량 대기'; break; }
     if (r.reused) { reused++; continue; }
     if (r.error) { failed++; remaining--; if (r.error.quota || r.error.status === 429) { stoppedBy = '무료 사용량 초과 — 다음 실행에서 처리'; break; } continue; }
     if (r.impact.data.status === '완료') { analyzed++; remaining--; }
@@ -254,7 +264,7 @@ export function registerImpactRoutes(app, { wrap, requireEditor }) {
     if (usage.blockedUntil && usage.blockedUntil > now()) return res.status(429).json({ error: '무료 사용량 초과로 잠시 후 다시 시도하세요.' });
     const r = await runImpact(target, { kind: 'manual', userId: req.user.uid, force: !!req.body?.force, budgetMs: 100000 });
     await commit();
-    if (r.error) return res.status(r.error.quota ? 429 : 502).json({ error: `AI 분석 실패: ${r.error.message}`, impact: getRecord(r.impact.id) });
+    if (r.error) return res.status(r.error.quota || r.error.notSent ? 429 : 502).json({ error: `AI 분석 실패: ${r.error.message}`, impact: getRecord(r.impact.id) });
     res.json({ impact: getRecord(r.impact.id), reused: !!r.reused });
   }));
   // 관리자: 영향 분석 대기열 지금 실행(정기 작업과 같은 한도 적용)

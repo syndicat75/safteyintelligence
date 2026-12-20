@@ -11,11 +11,12 @@ import {
 } from './store.js';
 import { fdb, fbucket, firebaseStatus } from './firebase.js';
 import { authenticate, requireAuth, requireEditor, requireAdmin, setupFirstAdmin, isSetupDone, createUser, updateUser, touchLogin, ensureAuthConfig, recordSignupRequest, listSignupRequests, approveSignupRequest, rejectSignupRequest } from './users.js';
-import { ENTITIES, RECORD_TYPES, titleOf, DEFAULT_TAXONOMY } from '../shared/schema.js';
+import { ENTITIES, RECORD_TYPES, titleOf, DEFAULT_TAXONOMY, kstToday } from '../shared/schema.js';
 import { exportRecords, parseImport, templateFor } from './xlsx.js';
 import { collectStatusAll, collectLogs, runNotifier } from './jobs.js';
-import { registerCollectRoutes, dailyJob } from './collect/routes.js';
+import { registerCollectRoutes, dailyJob, analysisJob } from './collect/routes.js';
 import { aiUsage } from './collect/analyze.js';
+import { analysisHours } from './collect/schedule.js';
 import { aiStatus, runAi, AI_TASKS } from './ai.js';
 import { safeFetch, extractMeta } from './netguard.js';
 import { seedDemo, deleteDemo, seedBase } from './seed.js';
@@ -107,7 +108,7 @@ app.get('/api/health', wrap(async (req, res) => {
     firebase: { ...fb, webConfigComplete: !!(wc.apiKey && wc.projectId && wc.appId) },
     checks,
     ai: aiStatus(),
-    cron: { secretConfigured: !!env('cronSecret') },
+    cron: { analysisHoursKst: Object.values(analysisHours), analysisMinute: 30, secretConfigured: !!env('cronSecret') },
     envNames: envReport(), // 설정된 환경변수 "이름"만 표시 (값은 표시하지 않음)
   });
 }));
@@ -122,7 +123,7 @@ app.use('/api', (req, res, next) => usageCtx.run({ feature: `${req.method} ${req
 app.use('/api', wrap(async (req, res, next) => {
   // 조회 요청은 같은 인스턴스에서 2초 이내 재확인 생략(meta/state 반복 읽기 절감). 변경 요청은 항상 최신 상태 확인.
   // 수집 상태는 다른 인스턴스에서 방금 변경한 자동 분석 설정과 대기 건수를 즉시 반영한다.
-  const cacheable = req.method === 'GET' && !['/collect/status','/ai/center'].includes(req.path);
+  const cacheable = req.method === 'GET' && !req.path.startsWith('/cron/') && !['/collect/status','/ai/center'].includes(req.path);
   await sync({ maxAgeMs: cacheable ? 2000 : 0 });
   await flushUsage(fdb); // 1분에 한 번만 저장
   const u = await authenticate(req);
@@ -153,6 +154,27 @@ app.get('/api/cron/daily', wrap(async (req, res) => {
   await flushUsage(fdb, { force: true });
   res.json({ ok: true, at: now(), ...r });
 }));
+
+// 새 분석 예약은 인증된 요청만 허용한다. 중복 전달은 한국 날짜·시간대별 한 번으로 제한한다.
+for (const slot of Object.keys(analysisHours)) {
+  app.get('/api/cron/analysis-' + slot, wrap(async (req, res) => {
+    const secret = env('cronSecret');
+    if (!secret || req.headers.authorization !== 'Bearer ' + secret)
+      return res.status(401).json({ error: 'unauthorized' });
+    const ref = fdb().doc('meta/analysis_schedule');
+    const day = kstToday();
+    const claimed = await fdb().runTransaction(async tx => {
+      if ((await tx.get(ref)).data()?.[slot]?.day === day) return false;
+      tx.set(ref, { [slot]: { day, startedAt: now() } }, { mergeFields: [slot] });
+      return true;
+    });
+    if (!claimed) return res.json({ ok:true, skipped:'이미 실행한 시간대', slot });
+    const result = await analysisJob(slot);
+    await ref.update({ [slot + '.finishedAt']: now() });
+    await flushUsage(fdb, { force:true });
+    res.json({ ok:true, slot, ...result });
+  }));
+}
 
 // ───────── 인증 ─────────
 app.get('/api/auth/state', wrap(async (req, res) => {

@@ -7,7 +7,7 @@ import { AI_STATES, aiStateOf } from '@shared/aiState.js';
 import './AiCenter.css';
 
 const labels = { law:'법령 변경', fresh:'오늘 신규', backlog:'누적 자료', impact:'당사 영향',
-  cron:'정기 분석', all:'균형 처리', spill:'잔여 한도 활용', select:'선택 분석' };
+  morning:'오전 정기 분석', midday:'낮 정기 분석', afternoon:'오후 정기 분석', cron:'정기 분석', all:'균형 처리', spill:'잔여 한도 활용', select:'선택 분석' };
 const shares = { law:4, fresh:4, backlog:4, impact:3 };
 const reason = r => r.running ? (Date.parse(r.deadline)<Date.now()?'종료 응답 없음 · 시간 초과 여부 확인':'실행 중')
   : r.stoppedBy || (r.reflectFailed?'초안 반영 확인 필요':r.failed?'일부 실패':'완료');
@@ -44,7 +44,7 @@ function StatusPanel({ data }) {
       {cell('분석 제외',st.excluded,'ai-st-excluded')}
       {cell('오늘 분석',stats.analyzedToday,'ai-st-today','재사용 제외')}
       {cell('최근 분석 완료',lastDoneAt?fmtDateTime(lastDoneAt):'없음','ai-st-last')}
-      {cell('다음 정기 분석',fmtDateTime(nextCronAt),'ai-st-next','06:10 KST 목표(지연 가능)')}
+      {cell('다음 정기 분석',fmtDateTime(nextCronAt),'ai-st-next','07:30 · 11:30 · 16:30 KST 목표(지연 가능)')}
     </div>
     <div className="row mt-8" style={{flexWrap:'wrap',gap:6}}>{Object.entries(AI_STATES).filter(([k])=>k!=='running'&&st[k]).map(([k,v])=><span key={k} title={v.help}><Badge cls={v.cls}>{v.label} {st[k]}</Badge></span>)}</div>
     <div className="ai-api mt-8 small"><div>AI API 연결: {apiState} · 모델 {a.model||'-'}{a.lastModel&&a.lastModel!==a.model?` (최근 사용 ${a.lastModel})`:''} · 최근 호출 {a.lastAt?fmtDateTime(a.lastAt):'없음'} · 오늘 호출 {a.todayCalls}회(실패 {a.todayFail})</div>
@@ -109,14 +109,14 @@ export default function AiCenter(){
   }
   useEffect(()=>{if(store.isAdmin)load();},[store.isAdmin]);
   if(!store.isAdmin)return <div className="notice warn">관리자만 볼 수 있습니다.</div>;
-  const head=<PageHead title="AI 자동 분석 관리센터" crumb="02. 산업안전보건 정보 모니터링" desc="매일 06:10 정기 수집 후 실행 · 한국 시간">
+  const head=<PageHead title="AI 자동 분석 관리센터" crumb="02. 산업안전보건 정보 모니터링" desc="매일 06:10 수집 · 07:30, 11:30, 16:30 별도 분석 · 한국 시간 기준 목표">
     <button className="btn" onClick={()=>navigate('/inbox?tab=aiwait')}>수집함</button>
     <button className="btn" disabled={busy} onClick={()=>load()}>{busy?'처리 중…':'새로고침'}</button>
   </PageHead>;
   const alert=error && <div role="alert" className="notice warn">{error}</div>;
   if(!data)return <>{head}{alert}</>;
   const {counts,stats,usage,limit,runs,enabled,hold,duplicates,failed}=data;
-  const used=usage.today.auto||0, left=Math.max(0,limit-used);
+  const used=usage.today.auto||0, left=Math.min(data.monthlyLeft ?? Infinity, Math.max(0,limit-used));
   const blocked=Date.parse(usage.blockedUntil)>Date.now();
   const running=runs.some(r=>r.running && Date.parse(r.deadline)>Date.now());
   const disabled=busy || running || !left || blocked || !enabled;
@@ -138,8 +138,8 @@ export default function AiCenter(){
     {notice && <div role="status" className="notice info">{notice}</div>}
     <section className="ai-quota">
       <div className="grow"><div>오늘 자동 분석 · {used} / {limit}건 사용</div>
-        <strong>{left}건 남음</strong><progress max={limit||1} value={used}/>
-        <div>{!enabled?'연결과 자동 분석 설정을 확인하세요':blocked?'무료 한도 대기 · '+fmtDateTime(usage.blockedUntil):running?'분석 실행 중':!left?'일일 한도 도달':'법령·신규·누적을 번갈아 처리합니다'}</div>
+        <strong>{left}건 남음</strong>{data.monthlyLeft != null && <span> · 전체 AI 월 잔여 {data.monthlyLeft}회</span>}<progress max={limit||1} value={used}/>
+        <div>{!enabled?'연결과 자동 분석 설정을 확인하세요':blocked?'무료 한도 대기 · '+fmtDateTime(usage.blockedUntil):running?'분석 실행 중':data.monthlyLeft===0?'월간 AI 한도 도달':!left?'일일 한도 도달':'신규 중요자료·누적·법령을 순환 처리합니다'}</div>
       </div>
       <div className="col" style={{gap:6}}>
         <button className="btn" disabled={disabled} onClick={()=>run('all')}>균형 처리 · 최대 5건</button>

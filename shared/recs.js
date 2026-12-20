@@ -382,7 +382,7 @@ export function emptyReasons({ recs, stats, filtered, period, env }) {
   if (env.blockedUntil && env.blockedUntil > env.nowIso) R('quota', 'AI 사용량 한도 초과', `무료 사용량 초과로 ${String(env.blockedUntil).slice(0, 16).replace('T', ' ')}(UTC)까지 자동 분석이 멈춰 있습니다. 시간이 지나면 다음 실행에서 이어서 분석합니다(유료 전환 없음).`, [['/settings?tab=usage', '사용량·비용'], ['/inbox?tab=aiwait', 'AI 분석 대기 자료']]);
   if (stats.linkErrors.length) R('link', '추천 데이터 연결 오류', `${stats.linkErrors.length}건의 분석 결과가 원본 자료와 연결되지 않았습니다(삭제된 자료 등). 아래 '데이터 점검'에서 확인하세요.`, [['/recs?tab=check', '데이터 점검']]);
   if (env.failed) R('fail', 'AI 분석 실패', `AI 분석이 실패한 자료 ${env.failed}건이 있습니다. 자료 상세에서 다시 분석하거나 원문을 확인하세요.`, [['/inbox?tab=aifail', 'AI 분석 실패 자료']]);
-  if (env.waiting) R('wait', 'AI 분석 대기 중', `AI 분석 대기 자료 ${env.waiting}건 — 매일 06:10 정기 작업 또는 수집함의 'AI 분석' 버튼으로 처리됩니다.`, [['/inbox?tab=aiwait', 'AI 분석 대기 자료']]);
+  if (env.waiting) R('wait', 'AI 분석 대기 중', `AI 분석 대기 자료 ${env.waiting}건 — 매일 07:30·11:30·16:30 정기 분석 또는 수집함의 'AI 분석' 버튼으로 처리됩니다.`, [['/inbox?tab=aiwait', 'AI 분석 대기 자료']]);
   const open = recs.filter(isOpenRec);
   if (recs.length && !open.length) R('alldone', '전체 추천사항 처리 완료', '모든 추천사항이 업무 등록·검토 완료·해당 없음 등으로 처리되었습니다.', [['/recs?period=all', '처리 이력 보기']]);
   else if (recs.length && period !== 'open' && period !== 'all') R('period', '조회기간 내 추천사항 없음', `선택한 기간에 생성된 추천은 없지만 전체 미처리 추천은 ${open.length}건입니다.`, [['/recs?period=open', '전체 미처리 추천 보기']]);

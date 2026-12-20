@@ -20,7 +20,7 @@
 ## 프로젝트 한눈에 보기
 - **Safety Intelligence(세이프티 인텔리전스)**: 레미콘·석산·아스콘 사업장 안전보건 담당자용 산업안전보건 정보 수집·분석·업무관리 웹앱.
 - 운영: https://safteyintelligence.vercel.app — GitHub `main` push 시 Vercel 자동 배포(2~3분).
-- 스택: React 19 + Vite(`client/`) / Express 5(`server/app.js`) → Vercel 함수 `api/index.js` / Firebase Firestore·Auth·Storage / Gemini(무료 등급) / Vercel Cron(매일 06:10 KST).
+- 스택: React 19 + Vite(`client/`) / Express 5(`server/app.js`) → Vercel 함수 `api/index.js` / Firebase Firestore·Auth·Storage / Gemini(무료 등급) / Vercel Cron(수집 06:10, AI 07:30·11:30·16:30 KST 목표).
 - 상세 구조·DB·배포·외부 API·환경변수: `ARCHITECTURE.md`. 현황·알려진 문제: `PROJECT_STATUS.md`. 할 일: `TODO.md`. 이력: `CHANGELOG.md`.
 
 ## 반드시 지킬 운영 원칙
@@ -63,7 +63,7 @@ npm run build
 ```bash
 node --no-experimental-detect-module -e "import('./server/app.js').then(()=>{console.log('INIT OK');process.exit(0)}).catch(e=>{console.error(e);process.exit(1)})"
 ```
-- `npm test` = `node --test test/*.test.js` (에뮬레이터 필요). 2026-12-20 기준 main 99/99 통과(3.5단계 반영). **전체 실행 전 에뮬레이터를 새로 시작**(부분 실행 자료가 남으면 실패).
+- `npm test` = `node --test test/*.test.js` (에뮬레이터 필요). 2026-12-20 기준 103/103 통과(3.5단계 99건 + 수집·분석 분리 4건). **전체 실행 전 에뮬레이터를 새로 시작**(부분 실행 자료가 남으면 실패).
 - 로컬 실행: 에뮬레이터 환경변수(`test/api.test.js` 참고) 지정 후 `npm run build && npm start` → http://localhost:3000.
 - 운영 확인(로그인 없이): 화면 번들 이름이 로컬 `dist/assets` 와 같은지, `/api/health` 200, `/api/ppt/selftest`·`/api/creative/selftest` 통과. 비로그인 `/api/*` 는 없는 경로도 401 이라 401 만으로 배포 확인 불가.
 - 운영 로그인 확인: 운영 검증용 관리자 계정은 평소 잠금. 사용자에게 재설정 요청 → 조회만 → 확인 후 무작위 비밀번호로 다시 잠금.
