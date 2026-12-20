@@ -66,3 +66,10 @@ test('한국시간 월말·윤년·기간과 날짜 미상',()=>{
  assert.equal(query('석산 재해사례').counts.common,1);
  assert.deepEqual(query('석산 관련자료만').hits.map(x=>x.r.id),[3]);
 });
+test('담당자 판정과 이행 최종 확인을 검색에 적용',()=>{
+ const data=[{applicability:'적용 대상 아님'},{followupNeeded:true,priority:'중요'},{flow:'조치결과 제출',doneAt:today},{flow:'최종 완료',doneAt:today}];
+ const find=q=>searchRecords(data.map((x,i)=>({id:i,type:i<2?'info':'task',data:{title:'모의',...x}})),parseQuestion(q,today),{today}).hits.map(x=>x.r.id);
+ assert.deepEqual(find('비해당 처리된 자료'),[0]);
+ assert.deepEqual(find('조치가 필요한 중요정보'),[1]);
+ assert.deepEqual(find('오늘 완료한 업무'),[3]);
+});

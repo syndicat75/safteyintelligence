@@ -12,8 +12,10 @@ function summarize({ai,impact,collect,reflected,snapshot}) {
     stoppedBy:collect.busy?'다른 수집 실행 중':collect.skipped||((collect.pending?.length||rows.some(x=>x.partial))?'실행 시간 부족':'')
   }:{analyzed:sum('analyzed'),fresh:sum('fresh'),backlog:sum('backlog'),reused:sum('reused'),
     failed:sum('failed'),calls:sum('calls'),stoppedBy:parts.map(x=>x.stoppedBy).filter(Boolean).join(' · ')};
+  if(parts.some(x=>x.reflectFailed))r.stoppedBy='원문 반영 실패';
   if(reflected?.error||snapshot?.error)r.stoppedBy='후속 처리 오류';
-  return {...r,code:outcome(r)};
+  const code=outcome(r);
+  return {...r,code};
 }
 
 // 한 예약당 한 번만 시작한다. 전송 여부가 불명확한 묶음은 같은 시간대에 다시 보내지 않는다.

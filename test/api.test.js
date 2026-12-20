@@ -590,7 +590,8 @@ test('백업 → 예시 데이터 일괄 삭제(실제 데이터 유지) → 복
   assert.equal((await call('POST','/api/files/commit',{recordId:infoId,files:[file]})).status,200);
   const bk = await call('POST', '/api/admin/backup', {withFiles:true});
   assert.equal(bk.status, 200, JSON.stringify(bk.body));
-  const recs0 = (await call('GET', '/api/bootstrap')).body.records;
+  const original=(await call('GET','/api/bootstrap')).body;
+  const recs0=original.records;
   const real0 = recs0.filter((r) => !r.demo).length;
   const d = await call('DELETE', '/api/admin/demo');
   assert.ok(d.body.deleted > 0);
@@ -614,6 +615,8 @@ test('백업 → 예시 데이터 일괄 삭제(실제 데이터 유지) → 복
   assert.equal(rs.status, 200, JSON.stringify(rs.body));
   const after = (await call('GET', '/api/bootstrap')).body.records;
   assert.equal(after.length, recs0.length);
+  assert.deepEqual((await call('GET','/api/bootstrap')).body.links.sort(),original.links.sort());
+  assert.ok((await call('GET','/api/records/'+infoId+'/history')).body.history.some(h=>h.action==='update'));
   assert.deepEqual(after.map(r=>[r.id,r.code]).sort(),recs0.map(r=>[r.id,r.code]).sort());
   const restored=await fetch('http://'+ST+'/v0/b/'+BUCKET+'/o/'+encodeURIComponent(file.path)+'?alt=media',{headers:{Authorization:'Firebase '+token}});
   assert.equal(await restored.text(),'hello');
@@ -3137,6 +3140,7 @@ test('3.5-K 시나리오 10 AI 장애·사용량 초과(모의): 호출 실패·
     pk.kill('SIGKILL'); await pending; gemHung.splice(0).forEach((x) => x.destroy());
     gemFault.mode = null;
     pk = await start();
+    assert.ok((await ck('GET','/api/ai/center')).body.usage.today.pendingCount>=1);
     const xe = await get(e.id); assert.equal(xe.data.aiStatus, '대기'); assert.ok(!xe.data.ai); assert.equal(xe.data.memo, '담당자 메모 보존 확인');
     n = gemCalls.length; r = await run([e.id]);
     assert.equal(r.body.busy, true, JSON.stringify(r.body)); assert.equal(gemCalls.length, n); // 이전 실행 잠금 유지 중에는 이중 실행 안 함
@@ -3196,6 +3200,12 @@ test('정기 분석 실경로(모의 Gemini) — 일일 잔여 2회로 신규 �
     assert.equal((await trigger('midday')).ai.analyzed,0);
     const view=await request('GET','/api/ai/center');
     assert.equal(view.usage.today.auto,15);
+    assert.equal(view.usage.today.pendingCount,0);
+    const diag=await request('GET','/api/system/diag');
+    const morning=diag.diag.schedule.find(r=>r.slot==='morning');
+    assert.equal(morning.fresh,1);assert.equal(morning.backlog,1);assert.equal(morning.calls,2);
+    assert.ok(morning.id&&morning.startedAt&&morning.finishedAt);
+    assert.notEqual(morning.state,'error');
     assert.equal(view.usage.month.calls,2);
     assert.equal(gemCalls.length-n,2);
     assert.ok(view.runs.some(x=>x.mode==='morning' && x.fresh===1 && x.backlog===1));

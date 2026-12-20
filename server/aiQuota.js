@@ -9,7 +9,7 @@ export function monthLeft(settings, usage) {
 
 // 모든 생성 요청이 같은 월간 카운터를 사용한다. 자동 묶음은 일일 몫도 한 번에 확보한다.
 // 응답 대기 중 종료돼도 요청이 전달됐을 가능성이 있어 차감을 취소하지 않는다.
-export async function reserveGeneration(lanes = [], limit = 15) {
+export async function reserveGeneration(lanes = [], limit = 15, queueIds = []) {
   const db = fdb(), ref = db.doc('meta/ai_usage');
   return db.runTransaction(async tx => {
     const [usage, config] = await tx.getAll(ref, db.doc('settings/app'));
@@ -27,6 +27,8 @@ export async function reserveGeneration(lanes = [], limit = 15) {
       const slots = { ...today.slots };
       for (const lane of lanes) slots[lane] = (slots[lane] || 0) + 1;
       patch.days = { [day]: { auto, slots } };
+      // 서버가 응답 저장 전에 종료되면 당일 자동 재전송하지 않는다.
+      if(queueIds.length)patch.days[day].pendingIds=[...new Set([...(today.pendingIds||[]),...queueIds])];
     }
     tx.set(ref, patch, { merge: true });
     return null;

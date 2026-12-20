@@ -244,15 +244,16 @@ export function searchRecords(records, parsed, { sources = null, today = kstToda
     const d = r.data || {};
     if(parsed.grades&&!parsed.grades.includes(d.priority))continue;
     if(parsed.review==='검토 완료'&&d.reviewStatus!=='검토 완료')continue;
-    if(parsed.review==='비해당'&&![d.applicability,d.reviewStatus,d.status].includes('비해당'))continue;
-    if(parsed.review==='조치 필요'&&![d.reviewStatus,d.status,d.actionRequired].some(x=>x==='조치 필요'||x===true))continue;
+    if(parsed.review==='비해당'&&![d.applicability,d.reviewStatus,d.status].some(v=>['비해당','적용 대상 아님'].includes(v)))continue;
+    if(parsed.field==='완료일'&&r.type==='task'&&(d.flow?d.flow!=='최종 완료':d.status!=='완료'))continue;
+    if(parsed.review==='조치 필요'&&![d.reviewStatus,d.status,d.actionRequired,d.followupNeeded&&d.followupStatus!=='완료'].some(x=>x==='조치 필요'||x===true))continue;
     const group=relation(d,inds);
     if(parsed.commonOnly&&group!=='전 업종 공통')continue;
     if(inds.length&&!(parsed.directOnly?['직접 관련']:['직접 관련','적용 가능','전 업종 공통']).includes(group))continue;
     if (parsed.openOnly && r.type === 'task' && isDoneTask(r)) continue;
     if (parsed.overdueOnly && r.type === 'task' && !(d.dueAt && d.dueAt < today)) continue;
     if (parsed.unreviewedOnly && (!['law', 'law_change', 'info', 'incident'].includes(r.type) || ['검토 완료','비해당'].includes(d.reviewStatus)) && !(parsed.currentReview&&r.type==='task'&&!isDoneTask(r))) continue;
-    const tx = txOf(r);
+    const tx = terms.length?txOf(r):null;
     let score = 0; const matched = []; let at = null;
     for (const t of terms) { const m = termScore(t, tx); if (m) { score += m.s; matched.push(t); if (!at || m.s > at.s) at = m; } }
     if (terms.length && !matched.length) continue;
@@ -335,7 +336,7 @@ export const hitView = (h, i, { path, txOf = recordText } = {}) => {
 export function ruleAnswer(question, parsed, views, recs, extra = {}, today = kstToday()) {
   const A = { core: [], detail: [], laws: [], company: [], followups: [], references: [], needsCheck: [] };
   const L = (arr, text, refs = []) => arr.push({ text, refs, origin: 'rule' });
-  const scope = [parsed.rangeLabel && `기간: ${parsed.rangeLabel}${parsed.range ? `(${parsed.range.from}~${parsed.range.to})` : ''}`, parsed.industries.length && `업종: ${parsed.industries.join('·')}`, parsed.sources.size && `대상: ${[...parsed.sources].map((s) => SOURCE[s]?.label).join(', ')}`, parsed.terms.length && `검색어: ${parsed.terms.join(', ')}`].filter(Boolean).join(' / ');
+  const scope = [parsed.currentReview?'현재 검토 대상(기간 제한 없음)':parsed.rangeLabel && `기간: ${parsed.rangeLabel}${parsed.range ? `(${parsed.range.from}~${parsed.range.to})` : ''}`, parsed.industries.length && `업종: ${parsed.industries.join('·')}`, parsed.sources.size && `대상: ${[...parsed.sources].map((s) => SOURCE[s]?.label).join(', ')}`, parsed.terms.length && `검색어: ${parsed.terms.join(', ')}`].filter(Boolean).join(' / ');
   for (const c of extra.core || []) A.core.push({ refs: [], ...c, origin: 'rule' });
   if (!views.length) {
     L(A.core, `등록된 자료에서 질문과 일치하는 자료를 찾지 못했습니다.${scope ? ` (${scope})` : ''} 확인할 수 없는 내용은 답하지 않습니다.`);

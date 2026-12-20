@@ -153,6 +153,7 @@ export default function AiCenter(){
     </section>)}</div>
     <section className="card">
       <h3>대기 흐름 · 수집함 기준</h3>
+      {usage.today.pendingCount>0&&<p className="notice warn">처리 중 또는 결과 미확인 {usage.today.pendingCount}건 · 결과 저장 전에는 다시 호출하지 마세요. 종료 기록이 없으면 당일 자동 재시도를 보류합니다.</p>}
       <p>오늘 유입 {current.inflow}건 · 분석 {current.done-current.reuse}건 · 재사용 {current.reuse}건 · 현재 제외 {excluded}건 · 대기 평균 {average??'—'}일 / 최장 {oldest??'—'}일</p>
       <p>오늘 자동 요청 {used}회 · 남은 자동 {left}회 / 월간 {data.monthlyLeft??'미설정'} · 지연 사유 {runs[0]?.stoppedBy||'기록 없음'}</p>
       {[week,month].map((x,i)=><div key={x.from}>{x.from} ~ {x.to} · {x.ready?<span>일평균 유입 {(x.inflow/(i?30:7)).toFixed(2)} / 완료 {(x.done/(i?30:7)).toFixed(2)} · 순증감 {x.inflow-x.done}건</span>:'자료 부족'} · {x.estimate}</div>)}

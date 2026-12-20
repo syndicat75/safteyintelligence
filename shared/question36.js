@@ -33,20 +33,20 @@ export function refine(p,today){
  const dates=calendar(q,today);
  if(reviewToday){
    p.currentReview=true;p.unreviewedOnly=true;p.rangeLabel='현재 미처리';
-   if(!has(/사고|재해/))p.sources.clear();
+   if(!has(/사고|재해/))p.sources=new Set(['siteresult','law_current','law_upcoming','notice','incident','guide','interp','cases']);
  }else if(dates){p.range=dates;p.rangeLabel='지정 기간'}
  if(has(/중요\s*등급만/))p.grades=['중요'];
  else if(has(/중요/))p.grades=['긴급','중요'];
  else if(has(/긴급/))p.grades=['긴급'];
- else if(has(/일반(?:자료|정보|등급)?만/))p.grades=['일반'];
- else if(has(/참고(?:자료|정보|등급)?만/))p.grades=['참고'];
+ else if(has(/일반\s*(?:자료|정보|등급)?만/))p.grades=['일반'];
+ else if(has(/참고\s*(?:자료|정보|등급)?만/))p.grades=['참고'];
  p.review=has(/비해당/)?'비해당':has(/검토\s*완료/)?'검토 완료':p.unreviewedOnly?'미검토':has(/조치가?\s*필요/)&&!has(/업무/)?'조치 필요':'';
  const incident=p.intents.has('incident'),task=has(/업무/) && !has(/보고/);
  if(incident&&!p.intents.has('make_edu')&&!has(/위험요인|위험성평가|법령|판례|처벌|가이드/))p.sources=new Set(['incident']);
  if(task&&!has(/법령|개정|재해|사고/))p.sources=new Set(['siteresult']);
  if(has(/개정/)&&has(/위험성\s*평가/))p.sources=new Set(['law_current','law_upcoming','notice']);
  if(has(/시행/)&&!has(/시행령|시행규칙/)&&p.range?.from<=today&&p.sources.has('law_upcoming'))p.sources.add('law_current');
- if(task&&has(/처리해야|완료해야|조치가 필요한|확인해야/))p.openOnly=true;
+ if(task&&has(/처리할|처리해야|완료해야|조치가 필요한|확인해야/))p.openOnly=true;
  p.field=reviewToday?'현재 검토 대상':has(/수집/)?'수집일':has(/공개/)?'공개일':has(/등록/)?'등록일':
    has(/시행(?!령|규칙)/)?'시행일':has(/개정|공포/)?'개정·공포일':incident?'발생일':
    task&&has(/완료한|완료된/)?'완료일':task||p.overdueOnly?'조치기한':'자료별 날짜';
@@ -56,7 +56,7 @@ export function refine(p,today){
  let cleaned=q;
  for(const [name,re] of aliases){cleaned=cleaned.replace(re,()=>{if(!p.industries.includes(name))p.industries.push(name);return ' '})}
  if(has(/아스팔트\s*콘크리트\s*제조/)&&!has(/레미콘/))p.industries=['아스콘'];
- p.terms=p.terms.filter(w=>cleaned.includes(w)&&!(/^(달의|것은|오늘|어제|그제|그저께|금일|전일|내일|지난주|지난달과|이번|지난|다음|분기|올해|작년|내년|상반기|하반기|말까지|오늘까지|최근|부터|까지|시행되는|발생한|발생했던|발생된|발생하고|발생하였는지|있는|관련된|해당하는|어떤|것이|있어|뭐가|무엇인가요|직접|공통자료|관련자료|긴급정보|중요정보|긴급자료|중요자료|일반자료|참고자료|긴급|중요|중요한|일반|참고|등급|이상|자료|미검토|검토|완료|완료한|비해당|처리|가장|수집한|수집|공개|등록한|개정사항|개정|시행|예정인|조치|필요한|완료해야|처리해야|활용할|사고|재해사례|사고사례|사례|관련|내용|공통|전파할|교육자료|업무|통해|조치기한|보여줘|알려주세요|주간|비교해줘)(만|는|가|을|를|으로|까지|로|된|한)?$|^\d+(년|월|일|분기|주)/.test(w)));
+ p.terms=p.terms.filter(w=>cleaned.includes(w)&&!(/^(사고정보|달의|것은|오늘|어제|그제|그저께|금일|전일|내일|지난주|지난달과|이번|지난|다음|분기|올해|작년|내년|상반기|하반기|말까지|오늘까지|최근|부터|까지|시행되는|발생한|발생했던|발생된|발생하고|발생하였는지|있는|관련된|해당하는|어떤|것이|있어|뭐가|무엇인가요|직접|공통자료|관련자료|긴급정보|중요정보|긴급자료|중요자료|일반자료|참고자료|긴급|중요|중요한|일반|참고|등급|이상|자료|미검토|검토|완료|완료한|비해당|처리|가장|수집한|수집|공개|등록한|개정사항|개정|시행|예정인|조치|필요한|완료해야|처리해야|활용할|사고|재해사례|사고사례|사례|관련|내용|공통|전파할|교육자료|업무|통해|조치기한|보여줘|알려주세요|주간|비교해줘)(만|는|가|을|를|으로|까지|로|된|한)?$|^\d+(년|월|일|분기|주)/.test(w)));
 }
 export function fieldDates(r,field){
  const d=r.data;
@@ -65,7 +65,7 @@ export function fieldDates(r,field){
 }
 export function relation(d,inds){
  const list=d.industries?.length?d.industries:d.industry?[d.industry]:[];
- if(d.applicability==='비해당')return '비해당';
+ if(['비해당','적용 대상 아님'].includes(d.applicability))return '비해당';
  if(list.some(x=>inds.includes(x)||aliases.some(([name,re])=>inds.includes(name)&&String(x).match(re))))return '직접 관련';
  if(list.some(x=>['공통','전 업종 공통'].includes(x)))return '전 업종 공통';
  if(d.applicableIndustries?.some(x=>inds.includes(x)))return '적용 가능';

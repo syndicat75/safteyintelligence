@@ -9,7 +9,7 @@ import { monthLeft, reserveGeneration } from '../aiQuota.js';
 import { allRecords, getRecord, updateRecord, getSettings, commit, now } from '../store.js';
 import { aiStatus, singleAutoAttempt, runGeminiJson, recordAiUsage, recordAiReuse, maskPII } from '../ai.js';
 import { getBody } from './runner.js';
-import { kstToday } from '../../shared/schema.js';
+import { kstToday, kstDateOf } from '../../shared/schema.js';
 import { reflectInbox } from './reflect.js';
 
 const PRI = { 긴급: 4, 중요: 3, 일반: 2, 참고: 1 };
@@ -25,13 +25,14 @@ export function allowFor(settings) {
   };
 }
 
-export async function aiUsage() {
+export async function aiUsage(internal=false) {
   const s = await fdb().doc('meta/ai_usage').get();
   const u = s.exists ? s.data() : {};
   const d = kstToday();
   const days = u.days || {}; const months = u.months || {};
-  const recentDays = Object.keys(days).sort().slice(-31).map((k) => ({ date: k, ...days[k] }));
-  return { today: days[d] || { calls: 0 }, month: months[d.slice(0, 7)] || { calls: 0 }, recentDays, blockedUntil: u.blockedUntil || null, quotaHitAt: u.quotaHitAt || null, lastLimit: u.lastLimit || null, lastModel: u.lastModel || null, lastAt: u.lastAt || null };
+  const visible=({pendingIds=[], ...usage})=>({...usage,pendingCount:pendingIds.length});
+  const recentDays = Object.keys(days).sort().slice(-31).map((k) => ({ date: k, ...visible(days[k]) }));
+  return { today: internal ? (days[d]||{calls:0}) : visible(days[d]||{calls:0}), month: months[d.slice(0, 7)] || { calls: 0 }, recentDays, blockedUntil: u.blockedUntil || null, quotaHitAt: u.quotaHitAt || null, lastLimit: u.lastLimit || null, lastModel: u.lastModel || null, lastAt: u.lastAt || null };
 }
 
 const SYSTEM = `당신은 레미콘·석산·아스콘 업종 기업의 산업안전보건 담당자를 돕는 분석 도우미입니다.
@@ -238,9 +239,15 @@ export async function trackedQueue(mode, fn, budgetMs = 200000) {
   const entry = { owner, mode, at:now(), deadline:new Date(started+budgetMs+60000).toISOString() };
   async function save(result) {
     const waiting = allRecords({ type:'inbox' }).filter(r => r.data.aiStatus === '대기' && r.data.status !== '제외' && !r.demo).length;
-    const row = { ...entry, waiting, ...result, seconds:Math.round((Date.now()-started)/1000) };
+    const {confirmedIds, ...publicResult}=result;
+    const row = { ...entry, waiting, ...publicResult, seconds:Math.round((Date.now()-started)/1000) };
     await fdb().runTransaction(async tx => {
       const rows = (await tx.get(ref)).data()?.runs || [];
+      if(confirmedIds?.length){
+        const usage=fdb().doc('meta/ai_usage'),date=kstDateOf(entry.at);
+        const ids=(await tx.get(usage)).data()?.days?.[date]?.pendingIds||[];
+        if(ids.length)tx.update(usage,{['days.'+date+'.pendingIds']:ids.filter(id=>!confirmedIds.includes(id))});
+      }
       const runs = [row, ...rows.filter(x => x.owner !== owner)].slice(0,100);
       tx.set(ref, { runs, lastRunAt:row.at, waiting, stoppedBy:row.stoppedBy || null,
         analyzed:row.analyzed || 0, failed:row.failed || 0, reused:row.reused || 0 }, {merge:true});
@@ -255,6 +262,7 @@ export async function trackedQueue(mode, fn, budgetMs = 200000) {
     await save({ running:true });
     const result = await fn();
     await save(result);
+    delete result.confirmedIds;
     return result;
   } catch (e) {
     await save({ stoppedBy:'처리 오류 — 서버 기록 확인 필요' }).catch(() => {});
@@ -282,7 +290,7 @@ async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=
   if (budgetMs < 55000) return stop('실행 시간 부족 — 다음 실행에서 계속');
   if (!aiStatus().enabled) return stop('AI 미연동');
   if (settings.aiAutoEnabled === false || settings.limits3?.autoAnalyze === false) return stop('관리자 설정으로 자동 분석 중지');
-  const usage = await aiUsage();
+  const usage = await aiUsage(true);
   if (usage.blockedUntil > now()) return stop('무료 한도 초과 대기 중');
   const limit = limitOf(settings);
   // 3.5-H 월간 AI 호출 한도(모든 기능 합계, 0·빈 값 = 미설정)
@@ -296,7 +304,12 @@ async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=
   const {lanes,hold} = plan(inbox,allRecords({type:'law_change'}));
   // 관리자 선택 분석: 고른 자료만 남긴다(법령 분야 제외, 선택 순서와 관계없이 우선순위 정렬 유지)
   if (onlyIds) { const pick = new Set(onlyIds.map(Number)); for (const k of Object.keys(lanes)) lanes[k] = k === 'law' ? [] : lanes[k].filter(r => pick.has(r.id)); }
+  const uncertain=new Set(usage.today.pendingIds||[]);
+  if(scheduled&&uncertain.size){
+    for(const key of Object.keys(lanes))lanes[key]=lanes[key].filter(r=>!uncertain.has(r.id));
+  }
   const queue = order(lanes, usage.today.slots, mode, scheduled);
+  if(!queue.length&&scheduled&&uncertain.size)return stop('이전 요청 결과 미확인 · 자동 재시도 대기');
   const runStarted = now();
   const done = new Map();
   for (const {data:d,demo} of inbox) {
@@ -343,7 +356,8 @@ async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=
     }
     const callMs=budgetMs-(Date.now()-started)-10000;
     if (callMs < (scheduled ? 80000 : 45000)) { result.stoppedBy='실행 시간 부족 — 다음 실행에서 계속'; break; }
-    result.stoppedBy = await reserveGeneration(batch.map(b=>b.lane), limit);
+    const ids=batch.flatMap(b=>b.other?[b.rec.id,b.other.id]:[b.rec.id]);
+    result.stoppedBy = await reserveGeneration(batch.map(b=>b.lane), limit, ids);
     if (result.stoppedBy) break;
     result.calls = (result.calls || 0) + batch.length;
     remaining-=batch.length;
@@ -373,6 +387,7 @@ async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=
       }
     }
     await commit();
+    (result.confirmedIds ||= []).push(...ids);
   }
   await commit();
   if(result.reused) await recordAiReuse(result.reused);

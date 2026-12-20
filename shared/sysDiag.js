@@ -40,12 +40,18 @@ export function diagnose(f, nowIso = new Date().toISOString()) {
     !job ? 'norun' : stale ? 'warn' : missed && badge(outcome(job,nowMs))[0]==='ok' ? 'warn' : badge(outcome(job,nowMs))[0],
     !job ? '정기 분석 기록이 없습니다.' : kst(job.at) + ' · ' + (stale ? '종료 기록 없음' : job.running ? '실행 중' : job.reason || '완료'),
     '관리센터에서 시간대별 처리량과 중단 사유를 확인하세요.', '/ai-center');
+  const severity={unknown:0,norun:0,ok:1,progress:2,off:3,setup:4,limit:5,warn:6,error:7};
+  const summary=out.find(i=>i.key==='analysis-cron');
+  if(f.schedule?.some(x=>x.slot!=='daily'&&x.startedAt)){
+    summary.state='unknown';
+    summary.detail='시간대별 실행 결과를 확인하세요.';
+  }
   for(const x of f.schedule||[]){
     const target=out.find(i=>i.key===(x.slot==='daily'?'cron':'analysis-cron'));
-    if(x.slot==='daily'||['error','warn','limit'].includes(x.state)&&target.state!=='error'){
+    if(x.slot==='daily'||(x.startedAt||x.code==='MISSED_SCHEDULE')&&severity[x.state]>=severity[target.state]){
       target.state=x.state;
       target.detail=x.name+' '+x.time+' · '+x.label+' '+(x.stoppedBy||'');
-      target.fix='아래 시간대별 결과와 예약 실행 로그를 확인하세요.';
+      target.fix='시간대별 결과와 예약 실행 로그를 확인하세요.';
     }
   }
   // 3) 수집

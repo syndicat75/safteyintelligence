@@ -21,13 +21,14 @@ export function outcome(r, t=Date.now()){
   if(/월간/.test(s))return 'MONTHLY_LIMIT_REACHED';
   if(/일일|하루/.test(s))return 'DAILY_LIMIT_REACHED';
   if(r.failed>0)return r.analyzed||r.reused||r.success?'PARTIAL_SUCCESS':'API_ERROR';
-  if(/일부 실패|재시도/.test(s))return 'PARTIAL_SUCCESS';
+  if(/일부 실패|재시도|원문 반영 실패/.test(s))return 'PARTIAL_SUCCESS';
   if(/시간 부족|시간 초과/.test(s))return 'TIME_BUDGET_EXCEEDED';
   if(r.busy||/다른 .*실행 중/.test(s))return 'BUSY';
   if(/중지|사용 안 함/.test(s))return 'ADMIN_PAUSED';
   if(/미연동/.test(s))return 'SETUP';
   if(/대상 없음|자료 없음|신규 없음|전체 중복/.test(s))return 'NO_DATA';
   if(s&&!/정상 완료/.test(s))return 'UNKNOWN';
+  if(!r.code&&r.analyzed==null&&r.reused==null&&!r.at&&!s)return 'UNKNOWN';
   return r.code||((r.analyzed===0&&!r.reused)?'NO_DATA':'SUCCESS');
 }
 export const badge=code=>states[code]||states.UNKNOWN;

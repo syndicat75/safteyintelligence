@@ -982,12 +982,13 @@ export function taskProgress(d = {}) {
 }
 
 // 한국 표준시 기준 날짜 유틸
+const kstFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' });
 export function kstToday() {
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+  return kstFormat.format(new Date());
 }
 export function kstDateOf(iso) {
   if (!iso) return '';
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date(iso));
+  return kstFormat.format(new Date(iso));
 }
 export function daysBetween(a, b) {
   // a, b: YYYY-MM-DD → b - a (일)
