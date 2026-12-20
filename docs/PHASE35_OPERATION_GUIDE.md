@@ -59,7 +59,7 @@
 | 비용 단가·월 예산 입력 | 예산 50/80/100% 알림 사용 | https://safteyintelligence.vercel.app/settings?tab=usage | 17. 환경설정 → 사용량·비용(추정) → 단가 입력란 | 공식 요금표에서 확인한 단가(확인 못 하면 비워 둠)·월 예산 | 저장 | '⑪ 예상 비용'에 금액, '경고·차단 현황'에 단계 표시 | 비용 추정·예산 알림 없음(0원으로 표시하지 않음) | 무료 |
 | 시스템 상태 진단 확인 | 연결·설정 누락 점검 | https://safteyintelligence.vercel.app/system | 17. 환경설정 → 시스템 상태 진단 | 없음 | (자동 표시) 새로 고침 | 모든 필수 항목 '정상' | 장애를 늦게 발견 | 무료 |
 | 백업 다운로드 | 배포 전 복구 지점 확보 | https://safteyintelligence.vercel.app/settings?tab=data | 17. 환경설정 → 데이터·백업 | 없음 | 백업 다운로드 | 파일 저장, 진단의 '백업' 항목이 정상 | 문제 발생 시 복구 어려움 | 무료(Storage 저장 시 소량) |
-| 보안 규칙 다시 배포 | 3.5단계는 규칙 변경 없음 — **필요 없음**. 다른 규칙 변경이 있을 때만 | https://safteyintelligence.vercel.app/settings?tab=integrations | 17. 환경설정 → 외부 연동 상태 | 없음 | 보안 규칙 다시 배포 | 'Firestore: 성공 / Storage: 성공' | - | 무료 |
+| 보안 규칙 다시 배포 | 3.5단계는 규칙을 바꾸지 않았음. 다만 **3-I 첨부파일(Storage) 읽기 제한 강화가 아직 운영에 적용 안 된 것으로 기록**돼 있어(PROJECT_STATUS 5절 1번) 한 번 실행 필요. 3.5-I 시험은 강화된 규칙(에뮬레이터) 기준 | https://safteyintelligence.vercel.app/settings?tab=integrations | 17. 환경설정 → 외부 연동 상태 | 없음 | 보안 규칙 다시 배포 | 'Firestore: 성공 / Storage: 성공', 시스템 상태 진단의 규칙 배포 기록 갱신 | 사업장 계정이 첨부파일 저장소를 직접 읽을 수 있는 이전 규칙 유지 | 무료 |
 
 ## 4. 하지 말아야 할 것
 - 운영 환경에 시험용 가상 사업장·임의 실적을 등록하지 마십시오. 예시가 필요하면 '[DEMO]'로 표시하고 대시보드 통계 범위에서 제외하십시오.
