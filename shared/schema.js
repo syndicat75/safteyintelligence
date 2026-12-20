@@ -1095,7 +1095,7 @@ export function validate(type, data) {
 
 // 사이드바 메뉴 정의 (클라이언트 라우팅과 공유)
 export const MENU = [
-  { no: '01', label: '통합 대시보드', path: '/', children: [{ label: '통합 대시보드', path: '/' }, { label: '중요 정보 브리핑', path: '/briefing' }, { label: 'AI 업무 추천 및 대응전략', path: '/recs' }] },
+  { no: '01', label: '통합 대시보드', path: '/', children: [{ label: '통합 대시보드', path: '/' }, { label: '중요 정보 브리핑', path: '/briefing' }, { label: 'AI 업무 대응센터', path: '/recs' }] },
   {
     no: '02', label: '산업안전보건 정보 모니터링', path: '/info', children: [
       { label: '전체 정보', path: '/info' },

@@ -595,7 +595,7 @@ export function MonitorDashboard() {
         </MiniWidget>
         <MiniWidget title="AI 추천 후속조치 (전체 미처리)" more={recLink('open')}>
           <div className="small muted" style={{ padding: '6px 16px 0' }}>자료 {recCounts(openRecs).sources}건 · 추천 업무 {openRecs.length}건</div>
-          <MList items={openRecs.slice(0, 6)} empty="미처리 추천 업무가 없습니다. 원인은 'AI 업무 추천 및 대응전략'에서 확인하세요." render={(r) => <li key={r.key} onClick={() => navigate(recLink('open', { key: r.key }))}><div className="wt"><div className="t">{r.title}</div><div className="small muted">{r.cats[0]} · {r.infoTitle}</div></div><div className="wm"><Badge v={r.priority} /></div></li>} />
+          <MList items={openRecs.slice(0, 6)} empty="미처리 추천 업무가 없습니다. 원인은 'AI 업무 대응센터'에서 확인하세요." render={(r) => <li key={r.key} onClick={() => navigate(recLink('open', { key: r.key }))}><div className="wt"><div className="t">{r.title}</div><div className="small muted">{r.cats[0]} · {r.infoTitle}</div></div><div className="wm"><Badge v={r.priority} /></div></li>} />
         </MiniWidget>
         <MiniWidget title="AI 추천 콘텐츠 주제 (검토 전)" more="/briefing?view=week">
           <MList items={topics} empty="AI 추천 콘텐츠 주제가 없습니다." render={(x) => <li key={`${x.r.id}-${x.i}`} onClick={() => navigate(`/inbox/${x.r.id}`)}><div className="wt"><div className="t">[{x.c.type}] {x.c.topic}</div><div className="small muted">{x.r.data.title}</div></div></li>} />

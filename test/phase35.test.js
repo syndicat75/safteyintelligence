@@ -60,3 +60,47 @@ test('3.5-D AI 분석 상태 판정: 제외·보류·실패·완료·재분석 �
   assert.equal(c.unanalyzed, c.wait + c.quota + c.setup + c.changed);
   assert.equal(c.done + c.fail + c.running + c.unanalyzed, c.target);
 });
+
+test('3.5-E 대응 우선순위·법적 구분·기한 3종·원문 변경 표시·담당자 확정 우선', async () => {
+  const { buildRecs, recSummary, filterRecs, pOf } = await import('../shared/recs.js');
+  const today = '2026-12-20';
+  const ai = (extra = {}) => ({ importance: '중요', importanceReason: '레미콘 공장 끼임 위험', at: '2026-12-19T00:00:00Z', model: 'm-test', contentHash: 'a', followups: [{ title: '믹서트럭 점검 안내', type: '사업장 안내' }], ...extra });
+  const recs = [
+    { id: 1, type: 'inbox', data: { title: '지침 공지', category: '고시·지침', contentHash: 'a', url: 'https://example.org/1', collectedAt: '2026-12-19', publishedAt: '2026-12-18', ai: ai() } },
+    { id: 2, type: 'inbox', data: { title: '법령 소식', category: '법령 변경', contentHash: 'b', ai: ai({ legalObligations: ['위험성평가 결과 공유'], followups: [{ title: '법령 검토', type: '법령 적용 검토' }] }) } },
+    { id: 3, type: 'inbox', data: { title: '근거 없음', category: '뉴스', contentHash: 'a', ai: ai({ importanceReason: '', summary: '', followups: [{ title: '확인', type: '추가 정보 조사' }] }) } },
+    { id: 4, type: 'law', data: { name: '산업안전보건법' } },
+    { id: 5, type: 'law_change', updatedAt: '2026-12-19T00:00:00Z', data: { title: '개정', lawId: 4, effectiveAt: '2027-01-10', priority: '중요', lawAi: { at: '2026-12-19T00:00:00Z', keyChanges: '결과 공유', followups: [{ title: '절차서 개정', type: '사내 기준 개정' }] },
+      recState: {} } },
+  ];
+  const m = new Map(recs.map((r) => [r.id, r]));
+  const run = () => buildRecs({ list: (t) => [...m.values()].filter((r) => r.type === t), get: (id) => m.get(id), today }).recs;
+  let out = run();
+  const by = (id) => out.filter((r) => r.ownerId === id);
+  assert.equal(by(1)[0].legal, '행정기관 권고'); assert.equal(by(1)[0].p, 'P2'); assert.equal(by(1)[0].facts.url, 'https://example.org/1'); assert.equal(by(1)[0].facts.publishedAt, '2026-12-18');
+  assert.equal(by(1)[0].model, 'm-test'); assert.equal(by(1)[0].sourceChanged, false);
+  assert.equal(by(2)[0].legal, '적용 여부 확인 필요'); assert.equal(by(2)[0].sourceChanged, true); // 원문 해시가 분석 때와 다름
+  assert.equal(by(3)[0].legal, '판단자료 부족');
+  const lr = by(5).find((r) => r.kind === 'law');
+  assert.equal(lr.legal, '적용 여부 확인 필요'); // 담당자 결정 전에는 법적 의무로 표시하지 않음
+  assert.equal(lr.dues.legal, '2027-01-10'); assert.equal(lr.dues.ai, '2027-01-03'); assert.equal(lr.dues.company, '');
+  assert.ok(!out.some((r) => r.legal === '법적 의무' || r.legal === '당사 비해당'));
+  // 담당자 결정·확정
+  m.get(5).data.finalDecision = '적용'; m.get(5).data.companyApplyAt = '2026-12-31';
+  m.get(1).data.recState = { [by(1)[0].key]: { status: '미처리', confirm: { legal: '사내 개선 권고', p: 'P1', companyDue: '2026-12-24', at: '2026-12-20T01:00:00Z', by: 'u1' }, feedback: { useful: false, note: 'x' }, exec: { at: 'x' } } };
+  out = run();
+  const lr2 = by(5).find((r) => r.kind === 'law');
+  assert.equal(lr2.legal, '법적 의무'); assert.equal(lr2.dues.company, '2026-12-31');
+  const c1 = by(1)[0];
+  assert.equal(c1.legal, '사내 개선 권고'); assert.equal(c1.legalAuto, '행정기관 권고'); assert.equal(c1.p, 'P1'); assert.equal(c1.priority, '긴급');
+  assert.equal(c1.dues.company, '2026-12-24'); assert.ok(c1.confirmed); assert.equal(c1.feedback.useful, false); assert.ok(c1.exec);
+  const sum = recSummary(out, today);
+  assert.equal(sum.byP.P1 + sum.byP.P2 + sum.byP.P3 + sum.byP.P4, sum.open);
+  assert.equal(Object.values(sum.byLegal).reduce((a, b) => a + b, 0), sum.open);
+  assert.equal(sum.exec, 1); assert.equal(sum.changed, 1);
+  assert.equal(filterRecs(out, { p: 'P1' }, today).every((r) => r.p === 'P1'), true);
+  assert.equal(filterRecs(out, { legal: '판단자료 부족' }, today).length, sum.byLegal['판단자료 부족']);
+  assert.equal(filterRecs(out, { due: 'changed' }, today).length, 1);
+  assert.equal(filterRecs(out, { due: 'legal30' }, today).every((r) => r.dues.legal), true);
+  assert.deepEqual(['긴급', '중요', '일반', '참고', '없음'].map(pOf), ['P1', 'P2', 'P3', 'P4', 'P3']);
+});

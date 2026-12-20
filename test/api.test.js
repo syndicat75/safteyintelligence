@@ -2554,3 +2554,74 @@ test('3.5-D AI 분석 관리센터: 상태 구분·예상(호출 없음)·확인
     assert.equal((await cd('GET', '/api/ai/center')).body.api.paused, false);
   } finally { pd.kill(); }
 });
+
+test('3.5-E AI 업무 대응센터: 법적 구분·기한 3종·담당자 확정(값 검증·이력)·평가·TBM·공지 초안(게시 없음)·규정 개정 업무(확인)·경영진 보고·연결·재분석 제한·권한', { timeout: 180000 }, async () => {
+  const { buildRecs, recSummary } = await import('../shared/recs.js');
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+  const PE = PORT + 97; const BE = `http://127.0.0.1:${PE}`;
+  const pe = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(PE), GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` }, stdio: ['ignore', 'ignore', 'inherit'] });
+  try {
+    for (let i = 0; i < 300; i++) { try { await fetch(`${BE}/api/config`); break; } catch { await new Promise((res) => setTimeout(res, 100)); } }
+    const ce = async (method, url, b, as = token) => { const res = await fetch(BE + url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${as}` }, body: b ? JSON.stringify(b) : undefined }); return { status: res.status, body: await res.json().catch(() => ({})) }; };
+    const recsNow = async () => { const b = (await ce('GET', '/api/bootstrap')).body; const m = new Map(b.records.map((x) => [x.id, x])); return buildRecs({ list: (t) => b.records.filter((x) => x.type === t), get: (id) => m.get(Number(id)), today }).recs; };
+    const law = (await ce('POST', '/api/records', { type: 'law', data: { name: '[시험E] 산업안전보건기준에 관한 규칙', kind: '시행규칙' } })).body.record;
+    const lc = (await ce('POST', '/api/records', { type: 'law_change', force: true, data: { title: '[시험E] 컨베이어 방호장치 기준 변경', lawId: law.id, articles: '제192조', effectiveAt: '2099-03-01', before: '방호장치', after: '방호장치 및 비상정지' } })).body.record;
+    let r = await ce('POST', `/api/law-changes/${lc.id}/analyze`, {}); assert.equal(r.status, 200, JSON.stringify(r.body));
+    const nGem = gemCalls.length;
+    let recs = (await recsNow()).filter((x) => x.ownerId === lc.id);
+    assert.ok(recs.length >= 2);
+    for (const x of recs) {
+      assert.equal(x.legal, '적용 여부 확인 필요', x.title); // 담당자 결정 전: 법적 의무로 단정하지 않음
+      assert.ok(['P1', 'P2', 'P3', 'P4'].includes(x.p));
+    }
+    const lr = recs.find((x) => x.kind === 'law') || recs[0];
+    assert.equal(lr.dues.legal, '2099-03-01'); assert.match(lr.dues.legalBasis, /공식/); assert.equal(lr.dues.ai, '2099-02-22'); assert.equal(lr.dues.company, '');
+    const act = (action, extra = {}, as) => ce('POST', '/api/recs/action', { key: lr.key, action, ...extra }, as);
+    // 확정: 값 검증
+    assert.equal((await act('confirm', { legal: '아무값' })).status, 400);
+    assert.equal((await act('confirm', { p: 'P9' })).status, 400);
+    assert.equal((await act('confirm', { companyDue: '12/31' })).status, 400);
+    assert.equal((await act('confirm', {})).status, 400);
+    r = await act('confirm', { legal: '법적 의무', p: 'P1', companyDue: '2099-02-01', note: '적용 검토 결과 해당' }); assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.state.status, '미처리'); // 확정은 처리 상태를 바꾸지 않음
+    let x = (await recsNow()).find((y) => y.key === lr.key);
+    assert.equal(x.legal, '법적 의무'); assert.equal(x.legalAuto, '적용 여부 확인 필요'); assert.equal(x.p, 'P1'); assert.equal(x.priority, '긴급');
+    assert.equal(x.dues.company, '2099-02-01'); assert.equal(x.dues.legal, '2099-03-01'); assert.ok(x.confirmed);
+    const hist = JSON.stringify((await ce('GET', `/api/records/${lc.id}/history`)).body);
+    assert.ok(hist.includes('rec-action') && hist.includes('적용 검토 결과 해당'));
+    // 평가
+    assert.equal((await act('feedback', { note: '좋음' })).status, 400);
+    r = await act('feedback', { useful: true, note: '근거 조문 정확' }); assert.equal(r.status, 200);
+    assert.equal((await recsNow()).find((y) => y.key === lr.key).feedback.useful, true);
+    // TBM(1회만 생성)·공지 초안(저장·게시 없음)
+    r = await act('tbm'); assert.equal(r.body.created.type, 'content'); assert.equal(r.body.created.data.contentType, 'TBM 자료');
+    r = await act('tbm'); assert.equal(r.body.duplicate, true);
+    const before = JSON.stringify((await recsNow()).find((y) => y.key === lr.key).state);
+    r = await act('notice'); assert.match(r.body.draft, /게시·발송하지 않습니다/); assert.match(r.body.draft, /법적 의무/);
+    assert.equal(JSON.stringify((await recsNow()).find((y) => y.key === lr.key).state), before);
+    // 사내 규정 개정 검토 업무: 확인 필요, 1회만
+    assert.equal((await act('ruleRev')).status, 409);
+    r = await act('ruleRev', { confirm: true }); assert.equal(r.body.created.type, 'task'); assert.equal(r.body.created.data.taskType, '사내 기준 개정');
+    assert.equal((await act('ruleRev', { confirm: true })).body.duplicate, true);
+    // 경영진 보고 지정·해제
+    await act('exec'); recs = await recsNow(); assert.equal(recSummary(recs, today).exec, 1);
+    await act('exec', { off: true }); assert.equal(recSummary(await recsNow(), today).exec, 0);
+    // 연결: 없는 자료 404, 기존 업무 연결
+    assert.equal((await act('link', { linkId: 99999999 })).status, 404);
+    const t = (await ce('POST', '/api/records', { type: 'task', data: { title: '[시험E] 기존 컨베이어 점검 업무' } })).body.record;
+    r = await act('link', { linkId: t.id }); assert.equal(r.status, 200); assert.deepEqual(r.body.state.links, [t.id]);
+    // 재분석 요청: 법령 변경은 해당 화면 사용(400)
+    assert.equal((await act('reanalyze')).status, 400);
+    // 당사 비해당 확정 → 해당 없음
+    const other = recs.find((y) => y.ownerId === lc.id && y.key !== lr.key);
+    r = await ce('POST', '/api/recs/action', { key: other.key, action: 'confirm', legal: '당사 비해당' }); assert.equal(r.body.state.status, '해당 없음');
+    // 권한: 일반 사용자는 재분석 요청 불가, 사업장 계정은 처리 불가
+    assert.equal((await ce('POST', '/api/users', { email: 'rec-e-user@example.com', name: '대응 사용자', password: 'user12345', role: 'user' })).status, 200);
+    const ut = await signIn('rec-e-user@example.com', 'user12345');
+    assert.equal((await act('reanalyze', {}, ut)).status, 403);
+    assert.equal((await act('feedback', { useful: false }, ut)).status, 200);
+    const st = await signIn('cert-site@example.com', 'site12345');
+    assert.equal((await act('confirm', { p: 'P4' }, st)).status, 403);
+    assert.equal(gemCalls.length, nGem); // 처리 동안 Gemini 호출 없음
+  } finally { pe.kill(); }
+});

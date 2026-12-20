@@ -15,8 +15,35 @@ export const REC_PERIODS = [['open', '전체 미처리 추천'], ['today', '오�
 export const REC_ACTIONS = {
   task: '업무 등록', assign: '담당자 지정', siteReq: '사업장별 조치요청', draft: '공문 초안 작성', checklist: '점검표 생성', ra: '위험성평가 검토 등록',
   edu: '교육자료 제작', calendar: '캘린더 등록', done: '검토 완료', na: '해당 없음', hold: '보류', reopen: '미처리로 되돌리기',
+  // 3.5-E 추가 전환
+  tbm: 'TBM 자료 등록', notice: '사내 공지 초안', ruleRev: '사내 규정 개정 검토 업무', exec: '경영진 보고 항목 지정', link: '기존 자료와 연결',
+  reanalyze: 'AI 재분석 요청', confirm: '담당자 확정', feedback: 'AI 결과 평가',
 };
+// 상태(status)를 바꾸지 않는 처리: 확정·평가·연결·보고 지정·재분석 요청·초안
+export const REC_META_ACTIONS = ['confirm', 'feedback', 'link', 'exec', 'reanalyze', 'draft', 'notice'];
 const PRI = { 긴급: 4, 중요: 3, 일반: 2, 참고: 1 };
+// 3.5-E 대응 우선순위(P1~P4)와 법적 구분은 서로 다른 축이다. 우선순위는 '얼마나 빨리', 법적 구분은 '어떤 성격의 근거인가'.
+export const REC_P = {
+  P1: { label: 'P1 즉시 대응', pri: '긴급', help: '사고·시행 임박 등 즉시 확인과 조치가 필요한 항목' },
+  P2: { label: 'P2 단기 대응', pri: '중요', help: '2주 안팎으로 검토·조치 계획이 필요한 항목' },
+  P3: { label: 'P3 계획 반영', pri: '일반', help: '정기 업무·교육·점검 계획에 반영할 항목' },
+  P4: { label: 'P4 참고', pri: '참고', help: '참고·모니터링 항목' },
+};
+export const pOf = (priority) => Object.keys(REC_P).find((k) => REC_P[k].pri === priority) || 'P3';
+// 법적 구분: '법적 의무'와 '당사 비해당'은 담당자 결정(법령 적용 검토 '적용'/'미적용' 또는 확정 처리)으로만 표시한다.
+export const REC_LEGAL = ['법적 의무', '적용 여부 확인 필요', '행정기관 권고', '사내 개선 권고', '교육 및 전파 권장', '단순 참고', '당사 비해당', '판단자료 부족'];
+export const LEGAL_HELP = {
+  '법적 의무': '담당자가 법령 적용 검토에서 \'적용\'으로 결정했거나 확정한 항목',
+  '적용 여부 확인 필요': '법령·고시와 관련되지만 당사 적용 여부를 아직 담당자가 결정하지 않은 항목(AI 추정)',
+  '행정기관 권고': '고용노동부·안전보건공단 등의 지침·공지·감독 동향에 따른 권고(법적 의무 아님)',
+  '사내 개선 권고': '재해사례·기술자료 등에서 도출한 자율 개선 권고',
+  '교육 및 전파 권장': '교육·TBM·게시물로 전파를 권장하는 항목',
+  '단순 참고': '조치보다는 참고·모니터링 성격',
+  '당사 비해당': '담당자가 당사에 해당하지 않는다고 결정한 항목',
+  '판단자료 부족': '근거 문장이 없거나 원문 확인이 필요해 성격을 판단할 수 없는 항목',
+};
+const LEGAL_BY_CAT = { '법령 변경': '적용 여부 확인 필요', '입법·행정예고': '적용 여부 확인 필요', '고시·지침': '행정기관 권고', '정책·감독 동향': '행정기관 권고', '기관 공지': '행정기관 권고', '재해사례': '사내 개선 권고', '기술자료': '사내 개선 권고', '위험성평가': '사내 개선 권고', '뉴스': '사내 개선 권고', '교육자료': '교육 및 전파 권장', '연구·통계': '단순 참고' };
+const PRI_OF_P = Object.fromEntries(Object.entries(REC_P).map(([k, v]) => [k, v.pri]));
 const MAIN = ['레미콘', '석산', '아스콘'];
 const pri = (v, d = '일반') => (PRI[v] ? v : d);
 const s = (v) => String(v ?? '').trim();
@@ -94,6 +121,15 @@ export function buildRecs(ctx) {
       if (n) { dueAt = addD(aiDate || today, n); dueBasis = `규칙 기반: 중요도 '${priority}' → 분석일+${n}일`; }
     }
     const steps = strs(f.steps, 8);
+    const reason = clip(f.reason, 500);
+    // 법적 구분(추정): 근거 문장이 없으면 '판단자료 부족'
+    // 근거 문장이 없으면 원본 유형과 관계없이 '판단자료 부족'(담당자 결정으로 법적 의무가 된 법령 항목은 예외)
+    let legal = REC_LEGAL.includes(f.legal) ? f.legal : '';
+    if (!reason && legal !== '법적 의무') legal = '판단자료 부족';
+    if (!legal) legal = priority === '참고' ? '단순 참고' : '사내 개선 권고';
+    // 기한 3종: 법정기한(공식 원문 값만) · 회사 목표기한(담당자 입력) · AI/규칙 권장기한
+    const legalDue = d10(f.legalDue); const companyDue = d10(f.companyDue);
+    const src = info || owner; const sd = src?.data || {};
     out.push({
       key, kind, ownerId: owner.id, ownerType: owner.type, ownerCode: owner.code, infoId: info?.id || owner.id, infoType: info?.type || owner.type, infoCode: info?.code || owner.code,
       infoTitle: titleOfRec(info || owner), source: f.source, cats: cats.length ? cats : ['본사 안전보건 담당자 업무'], priority, title,
@@ -102,6 +138,11 @@ export function buildRecs(ctx) {
       industries: arr(f.industries).filter(Boolean), processes: strs(f.processes, 8), equipment: strs(f.equipment, 8),
       steps: steps.length ? steps : genericSteps((cats[0]) || ''), stepsAi: !!steps.length, dueAt, dueBasis, output: f.output || CAT_OUTPUT[cats[0]] || '검토 결과 기록',
       ai: f.ai !== false, aiAt, aiDate, taskType: f.taskType || '', legacy: f.legacy || null,
+      p: pOf(priority), legal, legalAuto: legal, legalWhy: f.legalWhy || (legal === '판단자료 부족' ? '근거 문장 없음' : f.legal ? '원본 자료 유형·분석값 기준 추정' : '기본 추정'),
+      dues: { legal: legalDue, legalBasis: legalDue ? (f.legalBasis || '공식 원문 값') : '', company: companyDue, companyBasis: companyDue ? (f.companyBasis || '담당자 입력') : '', ai: dueAt, aiBasis: dueBasis },
+      // 사실(원문·공식 값)과 추론(AI 분석)을 나눠 보여 주기 위한 원문 정보
+      facts: { url: s(sd.url || sd.sourceUrl || f.sourceUrl), source: s(sd.sourceName || sd.source || ''), publishedAt: d10(sd.publishedAt), collectedAt: d10(sd.collectedAt), promulgatedAt: d10(sd.promulgatedAt || f.promulgatedAt), effectiveAt: d10(sd.effectiveAt || f.effectiveAt) },
+      model: s(f.model), sourceChanged: !!f.sourceChanged,
     });
   }
 
@@ -115,7 +156,9 @@ export function buildRecs(ctx) {
     const refl = reflectedOf.get(inb.id) || [];
     const info = refl.find((r) => r.type !== 'inbox') || inb;
     const basis = [...strs(ai.legalObligations, 4), ...arr(ai.evidence).filter((e) => e?.quote).map((e) => `"${clip(e.quote, 120)}"${e.verified === false ? ' (원문 일치 미확인)' : ''}`)];
-    const common = { aiAt: ai.at, industries: inb.data.industries || [], basis, companyTodo: strs(ai.companyActions, 4), info };
+    const changed = !!(ai.contentHash && inb.data.contentHash && ai.contentHash !== inb.data.contentHash);
+    const legal = strs(ai.legalObligations).length ? '적용 여부 확인 필요' : ai.importance === '참고' ? '단순 참고' : LEGAL_BY_CAT[arr(inb.data.category)[0] || inb.data.category] || '';
+    const common = { aiAt: ai.at, industries: inb.data.industries || [], basis, companyTodo: strs(ai.companyActions, 4), info, legal, model: ai.model, sourceChanged: changed, sourceUrl: ai.sourceUrl };
     let hasRa = false; let hasEdu = false;
     for (const f of arr(ai.followups).slice(0, 7)) {
       if (!f?.title) continue;
@@ -129,7 +172,7 @@ export function buildRecs(ctx) {
     if (!hasRa && ai.riskAssessment?.need === '필요') add(inb, info, 'ra', { ...common, source: '위험성평가 반영 검토', title: `위험성평가 반영 검토: ${titleOfRec(inb)}`, cats: ['위험성평가 관련 업무'], priority: ai.importance, taskType: '위험성평가 반영', reason: ai.riskAssessment.reason, legacy: { titles: ['위험성평가 반영 검토'], refl: refl.map((r) => r.id) } });
     if (['있음'].includes(ai.certImpact?.impact)) add(inb, info, 'cert', { ...common, source: '인정·재인정 심사 준비사항', title: `인정·재인정 심사 영향 검토: ${titleOfRec(inb)}`, cats: ['본사 안전보건 담당자 업무', '위험성평가 관련 업무'], priority: ai.importance, taskType: '재인정심사 준비', reason: ai.certImpact.reason });
     const topics = [...strs(ai.eduTopics, 4), ...arr(ai.contentTopics).filter((c) => c?.topic).map((c) => `[${c.type || '콘텐츠'}] ${c.topic}`)].slice(0, 6);
-    if (!hasEdu && topics.length && ['긴급', '중요'].includes(ai.importance)) add(inb, info, 'edu', { ...common, source: '교육자료 제작 권장사항', title: `교육·콘텐츠 제작 검토: ${topics[0].replace(/^\[[^\]]+\]\s*/, '')}`, cats: ['교육 및 콘텐츠 제작'], priority: '일반', taskType: '교육자료 제작', reason: `AI 제안 주제: ${topics.join(', ')}`, steps: topics.map((t) => `주제 후보: ${t}`) });
+    if (!hasEdu && topics.length && ['긴급', '중요'].includes(ai.importance)) add(inb, info, 'edu', { ...common, legal: '교육 및 전파 권장', source: '교육자료 제작 권장사항', title: `교육·콘텐츠 제작 검토: ${topics[0].replace(/^\[[^\]]+\]\s*/, '')}`, cats: ['교육 및 콘텐츠 제작'], priority: '일반', taskType: '교육자료 제작', reason: `AI 제안 주제: ${topics.join(', ')}`, steps: topics.map((t) => `주제 후보: ${t}`) });
   }
 
   // ② 법령 변경사항 대응 (law_change.lawAi + 시행 전 준비)
@@ -142,7 +185,11 @@ export function buildRecs(ctx) {
     const eff = [...new Set([...(d.effectiveDates || []), d.effectiveAt])].filter((x) => /^\d{4}-\d{2}-\d{2}$/.test(x || '') && x >= today).sort()[0] || '';
     const due = d10(d.companyApplyAt) || (eff ? addD(eff, -7) : '');
     const dueBasis = d10(d.companyApplyAt) ? '사내 적용 준비기한' : eff ? `시행일(${eff}, 공식 API) 7일 전` : '';
-    const common = { aiAt: la?.at, industries: d.industries || [], basis, companyTodo: strs(la?.actions, 4), siteIds: d.targetSites || [], dueAt: due, dueBasis, legacy: { titles: [], refl: [], aiSugg: true } };
+    const legal = d.finalDecision === '적용' ? '법적 의무' : '적용 여부 확인 필요';
+    const common = { aiAt: la?.at, industries: d.industries || [], basis, companyTodo: strs(la?.actions, 4), siteIds: d.targetSites || [], dueAt: eff ? addD(eff, -7) : due, dueBasis: eff ? `시행일(${eff}, 공식 API) 7일 전(규칙 기반 권장)` : dueBasis,
+      legal, legalWhy: d.finalDecision === '적용' ? '법령 적용 검토에서 담당자가 \'적용\'으로 결정' : '법령 변경 — 당사 적용 여부 담당자 결정 전',
+      legalDue: eff, legalBasis: eff ? '시행일(국가법령정보센터 공식 API)' : '', companyDue: d.companyApplyAt, companyBasis: '사내 적용 준비기한(담당자 입력)', model: la?.model, effectiveAt: eff, promulgatedAt: d.promulgatedAt || d.publishedAt,
+      legacy: { titles: [], refl: [], aiSugg: true } };
     if (la) {
       stats.analyzed++;
       for (const f of arr(la.followups).slice(0, 6)) {
@@ -172,13 +219,14 @@ export function buildRecs(ctx) {
     const due = n ? addD(kstOf(ai.at || d.analyzedAt) || today, n) : '';
     const basis = arr(ai.evidence).filter((e) => e?.quote).map((e) => `"${clip(e.quote, 120)}"${e.verified === false ? ' (원문 일치 미확인)' : ''}`);
     const indActs = Object.entries(ai.industries || {}).filter(([k, v]) => MAIN.includes(k) && arr(v?.actions).length).map(([k, v]) => `${k}: ${strs(v.actions, 2).join(' / ')}`);
-    const common = { aiAt: ai.at || d.analyzedAt, industries: target.data.industries || [], basis, siteIds: d.siteIds || [], dueAt: due, dueBasis: n ? `AI 긴급도 '${ai.urgency}'` : '', reason: ai.reason || ai.summary, companyTodo: indActs, legacy: { refl: [target.id], titles: [] } };
+    const common = { aiAt: ai.at || d.analyzedAt, industries: target.data.industries || [], basis, siteIds: d.siteIds || [], dueAt: due, dueBasis: n ? `AI 긴급도 '${ai.urgency}'` : '', reason: ai.reason || ai.summary, companyTodo: indActs, legacy: { refl: [target.id], titles: [] },
+      legal: target.type === 'law_change' ? (target.data.finalDecision === '적용' ? '법적 의무' : '적용 여부 확인 필요') : LEGAL_BY_CAT[target.data.category] || '사내 개선 권고', model: ai.model };
     const company = p === '긴급' || ['매우 큼', '큼'].includes(ai.impactLevel);
     if (strs(ai.checks).length) add(imp, target, 'imp-check', { ...common, source: '당사 영향 분석 권장사항', title: `당사 영향 확인: ${titleOfRec(target)}`, cats: company ? ['회사 차원 대응사항', '본사 안전보건 담당자 업무'] : ['본사 안전보건 담당자 업무', '추가 확인 및 모니터링'], priority: p, taskType: '현장 적용 검토', hqTodo: strs(ai.checks, 4), steps: ai.checks });
     if (strs(ai.inspection).length) add(imp, target, 'imp-insp', { ...common, source: '특별점검 권장사항', title: `특별점검 검토: ${titleOfRec(target)}`, cats: ['안전점검 관련 업무', '사업장 담당자 업무'], priority: p, taskType: '현장 적용 검토', siteTodo: strs(ai.inspection, 5), steps: ai.inspection, output: '특별점검표·점검 결과' });
     if (strs(ai.raPoints).length) add(imp, target, 'imp-ra', { ...common, source: '위험성평가 반영 검토', title: `위험성평가 반영 검토: ${titleOfRec(target)}`, cats: ['위험성평가 관련 업무'], priority: p, taskType: '위험성평가 반영', steps: ai.raPoints, legacy: { ...common.legacy, titles: ['위험성평가 반영 검토'] } });
     if (strs(ai.docs).length) add(imp, target, 'imp-doc', { ...common, source: '사내 규정 및 문서 개정 필요사항', title: `사내 문서 개정 검토: ${titleOfRec(target)}`, cats: ['사내 규정 개정'], priority: p === '긴급' ? '중요' : p, taskType: '사내 기준 개정', steps: ai.docs.map((x) => `검토 문서: ${x}`) });
-    if (strs(ai.eduTopics).length && p !== '참고') add(imp, target, 'imp-edu', { ...common, source: '교육자료 제작 권장사항', title: `교육자료 제작 검토: ${titleOfRec(target)}`, cats: ['교육 및 콘텐츠 제작'], priority: '일반', taskType: '교육자료 제작', steps: ai.eduTopics.map((x) => `주제 후보: ${x}`) });
+    if (strs(ai.eduTopics).length && p !== '참고') add(imp, target, 'imp-edu', { ...common, legal: '교육 및 전파 권장', source: '교육자료 제작 권장사항', title: `교육자료 제작 검토: ${titleOfRec(target)}`, cats: ['교육 및 콘텐츠 제작'], priority: '일반', taskType: '교육자료 제작', steps: ai.eduTopics.map((x) => `주제 후보: ${x}`) });
     const groups = arr(ai.groups).filter((g) => ['적용 가능성 높음', '일부 적용 가능'].includes(g.applicability));
     if (groups.length) {
       const ruleG = arr(d.ruleAt?.groups);
@@ -198,7 +246,7 @@ export function buildRecs(ctx) {
     if (d.reviewStatus === '검토 완료' || d.draftState === '정식 등록(담당자 확인)' && s(d.raReview)) continue;
     const prev = s(d.prevention) || s(ai.incident.prevention);
     if (!prev && !d.raNeeded && !ai.incident.raNeeded) continue;
-    add(inc, inc, 'inc', { aiAt: ai.at, source: '산업재해 유사사고 예방대책', title: `유사사고 예방대책 검토: ${titleOfRec(inc)}`, cats: ['안전점검 관련 업무', '위험성평가 관련 업무', '사업장 담당자 업무'], priority: d.priority || ai.importance, taskType: '현장 적용 검토',
+    add(inc, inc, 'inc', { aiAt: ai.at, legal: '사내 개선 권고', model: ai.model, source: '산업재해 유사사고 예방대책', title: `유사사고 예방대책 검토: ${titleOfRec(inc)}`, cats: ['안전점검 관련 업무', '위험성평가 관련 업무', '사업장 담당자 업무'], priority: d.priority || ai.importance, taskType: '현장 적용 검토',
       reason: [d.accidentType && `재해유형 ${d.accidentType}`, s(ai.incident.similarWork) && `당사 유사 작업: ${clip(ai.incident.similarWork, 160)}`, clip(d.overview || ai.incident.overview, 200)].filter(Boolean).join(' · '),
       basis: [s(d.laws) && clip(d.laws, 160)].filter(Boolean), basisNote: d.causeStatus && d.causeStatus !== '확정' ? `원인 ${d.causeStatus} — 공식 확인 전` : '',
       siteTodo: [prev && `예방대책 적용 여부 확인: ${clip(prev, 160)}`, s(d.extraPrevention) && `추가 예방대책(검토 전): ${clip(d.extraPrevention, 120)}`].filter(Boolean), industries: d.industries,
@@ -211,7 +259,7 @@ export function buildRecs(ctx) {
     const rows = arr(di.data.rows).filter((r) => ['수정 필요 후보', '누락 후보'].includes(r.judgement) && !r.decision);
     if (!rows.length) continue;
     const lc = get(di.data.lawChangeId); const doc = get(di.data.regdocId);
-    add(di, lc || di, 'doc', { ai: di.data.method !== '규칙', aiAt: di.data.analyzedAt, source: '사내 규정 및 문서 개정 필요사항', title: `사내 문서 개정 검토: ${titleOfRec(doc) || titleOfRec(di)}`, cats: ['사내 규정 개정'], priority: di.data.priority, taskType: '사내 기준 개정',
+    add(di, lc || di, 'doc', { legal: '적용 여부 확인 필요', legalDue: di.data.effectiveAt, legalBasis: '법령 시행일', ai: di.data.method !== '규칙', aiAt: di.data.analyzedAt, source: '사내 규정 및 문서 개정 필요사항', title: `사내 문서 개정 검토: ${titleOfRec(doc) || titleOfRec(di)}`, cats: ['사내 규정 개정'], priority: di.data.priority, taskType: '사내 기준 개정',
       reason: `${rows.length}개 위치가 개정 필요 후보(담당자 결정 전)`, basis: [...new Set(rows.map((r) => s(r.lawArticle)).filter(Boolean))], steps: rows.slice(0, 5).map((r) => `${clip(r.loc, 60)}: ${clip(r.suggestion || r.judgement, 120)}`),
       dueAt: d10(di.data.effectiveAt) ? addD(di.data.effectiveAt, -7) : '', dueBasis: d10(di.data.effectiveAt) ? '법령 시행일 7일 전' : '' });
   }
@@ -223,7 +271,7 @@ export function buildRecs(ctx) {
     const hits = [['auditAt', '심사 예정일'], ['validUntil', '인정 만료일']].filter(([k]) => d10(d[k]) && d[k] >= today && dayDiff(today, d[k]) <= 180 && !(k === 'auditAt' && d.auditedAt));
     if (!hits.length) continue;
     const [k, lbl] = hits[0]; const left = dayDiff(today, d[k]);
-    add(c, c, 'cert', { ai: false, aiAt: c.updatedAt, source: '인정·재인정 심사 준비사항', title: `${lbl} 대비 심사 준비: ${titleOfRec(c)}`, cats: ['본사 안전보건 담당자 업무', '위험성평가 관련 업무'], priority: left <= 30 ? '긴급' : left <= 90 ? '중요' : '일반', taskType: '재인정심사 준비',
+    add(c, c, 'cert', { legal: '사내 개선 권고', legalWhy: '위험성평가 인정은 자율 제도(사업장 선택)', ai: false, aiAt: c.updatedAt, source: '인정·재인정 심사 준비사항', title: `${lbl} 대비 심사 준비: ${titleOfRec(c)}`, cats: ['본사 안전보건 담당자 업무', '위험성평가 관련 업무'], priority: left <= 30 ? '긴급' : left <= 90 ? '중요' : '일반', taskType: '재인정심사 준비',
       reason: `${lbl} ${d[k]} (D-${left})`, siteIds: d.site ? [d.site] : [], dueAt: addD(d[k], -14), dueBasis: `${lbl} 14일 전(규칙 기반)`, steps: ['심사 준비서류 등록 현황 확인', '자체 모의심사 실시', '미흡사항 개선 업무 등록'], output: '심사 준비서류·모의심사 결과' });
   }
 
@@ -232,6 +280,7 @@ export function buildRecs(ctx) {
     const owner = get(r.ownerId);
     const st = owner?.data.recState?.[r.key];
     r.state = st || null;
+    applyConfirm(r, st);
     if (st?.status) { r.status = st.status; r.assignee = st.assignee || ''; r.createdIds = st.created || {}; r.from = 'saved'; continue; }
     r.status = '미처리'; r.createdIds = {}; r.assignee = '';
     const lg = r.legacy || {};
@@ -260,8 +309,48 @@ export function buildRecs(ctx) {
   return { recs: out, stats };
 }
 
+// 담당자 확정값(법적 구분·우선순위·회사 목표기한)과 피드백을 추천에 덮어쓴다. AI 추정값은 legalAuto에 남는다.
+function applyConfirm(r, st) {
+  const c = st?.confirm;
+  if (c) {
+    if (REC_LEGAL.includes(c.legal)) { r.legal = c.legal; r.legalWhy = `담당자 확정 (${kstOf(c.at)})`; }
+    if (REC_P[c.p]) { r.p = c.p; r.priority = PRI_OF_P[c.p]; }
+    if (d10(c.companyDue)) { r.dues.company = d10(c.companyDue); r.dues.companyBasis = '담당자 확정'; }
+    r.confirmed = { at: c.at, by: c.by };
+  }
+  if (st?.feedback) r.feedback = st.feedback;
+  if (st?.exec) r.exec = st.exec;
+  if (Array.isArray(st?.links) && st.links.length) r.links = st.links;
+  if (st?.reanalyzeAt) r.reanalyzeAt = st.reanalyzeAt;
+}
+// 사내 공지(게시판·단체 안내용) 초안 — 저장·게시 기능 없음
+export function noticeDraft(r, { today, org = '본사 안전보건팀' } = {}) {
+  return [
+    `[안전보건 안내] ${r.title}`, '',
+    `■ 안내 배경: ${r.reason}`,
+    r.siteTodo.length ? `■ 현장 확인 사항\n${r.siteTodo.map((x) => `- ${x}`).join('\n')}` : `■ 확인 사항\n${r.steps.slice(0, 5).map((x) => `- ${x}`).join('\n')}`,
+    `■ 성격: ${r.legal}${r.legal === '법적 의무' ? '' : ' (법적 의무 여부는 담당자 확인 결과에 따름)'}`,
+    r.basis.length ? `■ 근거: ${r.basis.join(' / ')}` : '■ 근거: 공식 원문 확인 필요',
+    r.facts?.url ? `■ 원문: ${r.facts.url}` : '',
+    '', `${today} ${org}`, '', '※ 저장된 분석 결과로 자동 작성한 검토 전 초안입니다. 시스템은 공지를 게시·발송하지 않습니다.',
+  ].filter((x) => x !== '').join('\n');
+}
+
+// 3.5-E 중요 업무 통합 보기: 미처리 추천을 우선순위·법적 구분·기한 임박별로 센다(화면에서 클릭하면 같은 조건으로 목록 필터)
+export function recSummary(recs, today) {
+  const open = recs.filter(isOpenRec);
+  const byP = Object.fromEntries(Object.keys(REC_P).map((k) => [k, open.filter((r) => r.p === k).length]));
+  const byLegal = Object.fromEntries(REC_LEGAL.map((k) => [k, open.filter((r) => r.legal === k).length]));
+  const dueOf = (r) => [r.dues?.legal, r.dues?.company, r.dues?.ai].filter(Boolean).sort()[0] || '';
+  const overdue = open.filter((r) => dueOf(r) && dueOf(r) < today).length;
+  const due7 = open.filter((r) => dueOf(r) && dueOf(r) >= today && dayDiff(today, dueOf(r)) <= 7).length;
+  const legalSoon = open.filter((r) => r.dues?.legal && r.dues.legal >= today && dayDiff(today, r.dues.legal) <= 30).length;
+  return { open: open.length, byP, byLegal, overdue, due7, legalSoon, changed: open.filter((r) => r.sourceChanged).length, exec: recs.filter((r) => r.exec).length, unconfirmed: open.filter((r) => !r.confirmed).length };
+}
+export const nearestDue = (r) => [r.dues?.legal, r.dues?.company, r.dues?.ai].filter(Boolean).sort()[0] || '';
+
 // 조회 조건: period(open|today|7d|30d|month|all|custom), from/to(custom), status('open'|'all'|상태값), cat, source
-export function filterRecs(recs, { period = 'open', from = '', to = '', status, cat = '', source = '', q = '' } = {}, today) {
+export function filterRecs(recs, { period = 'open', from = '', to = '', status, cat = '', source = '', q = '', p = '', legal = '', due = '' } = {}, today) {
   const st = status || (period === 'open' ? 'open' : 'all');
   const inDate = (r) => {
     const d = r.aiDate || '';
@@ -276,7 +365,9 @@ export function filterRecs(recs, { period = 'open', from = '', to = '', status, 
   };
   const qq = s(q).toLowerCase();
   return recs.filter((r) => inDate(r) && (st === 'all' ? true : st === 'open' ? isOpenRec(r) : r.status === st)
-    && (!cat || r.cats.includes(cat)) && (!source || r.source === source) && (!qq || `${r.title} ${r.infoTitle} ${r.reason}`.toLowerCase().includes(qq)));
+    && (!cat || r.cats.includes(cat)) && (!source || r.source === source) && (!p || r.p === p) && (!legal || r.legal === legal)
+    && (!due || (due === 'overdue' ? nearestDue(r) && nearestDue(r) < today : due === '7d' ? nearestDue(r) >= today && dayDiff(today, nearestDue(r)) <= 7 : due === 'legal30' ? r.dues?.legal >= today && dayDiff(today, r.dues.legal) <= 30 : due === 'changed' ? r.sourceChanged : true))
+    && (!qq || `${r.title} ${r.infoTitle} ${r.reason}`.toLowerCase().includes(qq)));
 }
 export const recCounts = (list) => ({ recs: list.length, sources: new Set(list.map((r) => r.infoId)).size });
 export const periodLabel = (p) => (REC_PERIODS.find(([k]) => k === p) || REC_PERIODS[0])[1];
