@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { useStore, useRoute, navigate } from '../store.jsx';
 import { api } from '../api.js';
 import { PageHead, Badge, Link, Modal } from '../components/ui.jsx';
-import { ANSWER_PARTS, LEGAL_KEYS, ORIGIN_LABEL } from '@shared/assistant.js';
+import { SOURCE, ANSWER_PARTS, LEGAL_KEYS, ORIGIN_LABEL } from '@shared/assistant.js';
 import { OPT, ENTITIES, titleOf } from '@shared/schema.js';
 
 const CRUMB = '15. 안전보건 AI 업무비서';
@@ -93,7 +93,7 @@ export function AssistantPage() {
     if (!String(question).trim()) return;
     setBusy('search'); setAi(null);
     try {
-      const r = await api.post('/api/assistant/search', body(question)); setRes(r); setQ(question);
+      const r = await api.post('/api/assistant/search', body(question)); setRes({...r, request:body(question)}); setQ(question);
       const list = [question, ...recent().filter((x) => x !== question)].slice(0, 10); localStorage.setItem(RECENT_KEY, JSON.stringify(list)); setRec(list);
     } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(''); }
   };
@@ -146,7 +146,10 @@ export function AssistantPage() {
         <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           <Badge cls="blue">{ORIGIN_LABEL.rule}</Badge>{ai && <Badge cls="orange">{ORIGIN_LABEL.ai} 포함</Badge>}
           <span className="small muted">기준일 {res.asOf}(한국 표준시) · 검색 {res.total}건 / 검사 {res.scanned}건{res.demoSkipped ? ` · DEMO ${res.demoSkipped}건 제외` : ''}</span>
-          <span className="small muted">해석: {[res.parsed.rangeLabel && `${res.parsed.rangeLabel}${res.parsed.range ? `(${res.parsed.range.from}~${res.parsed.range.to})` : ''}`, res.parsed.industries.join('·'), res.parsed.terms.length && `검색어 ${res.parsed.terms.join(', ')}`].filter(Boolean).join(' / ') || '조건 없음'}</span>
+          <span className="small">날짜 기준 {res.parsed.field} · 중요도 {res.parsed.grades?.join('·')||'전체'} · 검토 {res.parsed.review||'전체'} · 업무 {res.parsed.overdueOnly?'기한 초과':res.parsed.openOnly?'미완료':'전체'} · 유형 {res.parsed.sources.map(s=>SOURCE[s]?.label||s).join('·')||'전체'}</span>
+          <span className="small">직접 {res.counts.direct} · 공통 {res.counts.common} · 우선 {Math.min(5,res.total)} · 추가 {Math.max(0,res.total-5)} · 날짜 미상 제외 {res.counts.missing}
+          {res.counts.current!=null&&<> · 지난달 {res.counts.previous}건 → 이번 달 {res.counts.current}건</>}</span>
+          <span className="small muted">해석: {[res.parsed.currentReview ? "기한 제한 없음" : res.parsed.rangeLabel && `${res.parsed.rangeLabel}${res.parsed.range ? `(${res.parsed.range.from}~${res.parsed.range.to})` : ''}`, res.parsed.industries.join('·'), res.parsed.terms.length && `검색어 ${res.parsed.terms.join(', ')}`].filter(Boolean).join(' / ') || '조건 없음'}</span>
         </div>
         <div className="row mt-8" style={{ gap: 6, flexWrap: 'wrap' }}>
           <button className="btn sm" onClick={copy}>답변 복사</button>
@@ -165,8 +168,14 @@ export function AssistantPage() {
       {ANSWER_PARTS.map(([k, label]) => <Part key={k} k={k} label={label} ans={res.answer} ai={ai?.ai} onRef={onRef} />)}
       {res.topics?.length > 0 && <div className="card mb-12"><div className="card-title">교육 주제 후보(규칙 기반)</div><ul className="as-list">{res.topics.map((t) => <li key={t.no}>{t.topic} <span className="small muted">— {t.criterion} · {t.reason}</span> {canEdit && <button className="btn xs" onClick={() => navigate(`/ppt/new?title=${encodeURIComponent(t.topic)}&target=${encodeURIComponent(t.target || '')}&sources=${t.sourceIds.join(',')}`)}>PPT로 만들기</button>}</li>)}</ul></div>}
       <div className="card mb-12"><div className="card-title">검색 결과 목록</div>
+        {res.hits.length<res.total&&<button className="btn sm" disabled={!!busy} onClick={async()=>{
+          setBusy('more');
+          try{const next=await api.post('/api/assistant/search',{...res.request,offset:res.hits.length,limit:50});
+            setRes({...res,hits:[...res.hits,...next.hits],total:next.total});
+          }catch(e){store.toast(e.message,'error')}finally{setBusy('')}
+        }}>전체 근거 더 보기 ({res.hits.length}/{res.total})</button>}
         {!res.hits.length ? <div className="muted small">일치하는 등록 자료가 없습니다.</div> : <div className="table-wrap"><table className="tbl compact"><thead><tr><th>근거</th><th>자료</th><th>구분</th><th>날짜</th><th>발췌</th></tr></thead><tbody>
-          {res.hits.map((h) => <tr key={h.ref}><td>{h.ref}</td><td>{h.internal ? <Link to={h.internal}>{h.code} {h.title}</Link> : h.title}{h.draft && <Badge cls="orange">검토 전 초안</Badge>}{h.stale && <Badge cls="red">원문 변경</Badge>}{h.demo && <Badge cls="gray">DEMO</Badge>}{h.suspicious && <Badge cls="red" title="자료에 지시문 형태 문장이 있어 내용으로만 취급">지시문 포함</Badge>}</td><td className="small">{h.sourceLabels.join(', ')}</td><td className="small nowrap">{h.date}</td><td className="small">{h.excerpt}</td></tr>)}
+          {res.hits.map((h,i) => <tr key={h.ref}><td>{res.parsed.industries.length>0&&h.group==="전 업종 공통"&&res.hits[i-1]?.group!==h.group&&<strong>공통자료 </strong>}{h.ref}</td><td>{h.internal ? <Link to={h.internal}>{h.code} {h.title}</Link> : h.title}{h.draft && <Badge cls="orange">검토 전 초안</Badge>}{h.stale && <Badge cls="red">원문 변경</Badge>}{h.demo && <Badge cls="gray">DEMO</Badge>}{h.suspicious && <Badge cls="red" title="자료에 지시문 형태 문장이 있어 내용으로만 취급">지시문 포함</Badge>}</td><td className="small">{(res.parsed.industries.length>0||res.parsed.commonOnly)&&<strong>{h.group} · </strong>}{h.sourceLabels.join(', ')}</td><td className="small nowrap">{h.date}</td><td className="small">{h.excerpt}</td></tr>)}
         </tbody></table></div>}
       </div>
     </>}

@@ -1,3 +1,4 @@
+import {refine,relation,fieldDates} from './question36.js';
 // 3-7 안전보건 AI 업무비서 — 검색 대상 분류, 질문 해석, 키워드·메타데이터 검색, 규칙 기반 7단 답변
 // 서버(권한 필터 후 검색·답변)와 화면(표시)이 함께 사용한다. AI 호출·저장은 server/assistant.js.
 // 원칙: 등록 자료에 있는 내용만 답한다. 자료가 없거나 최신성을 확인할 수 없으면 그렇다고 쓴다.
@@ -174,6 +175,7 @@ export function parseQuestion(q, today = kstToday()) {
     if (!terms.includes(w)) terms.push(w);
   }
   out.terms = terms.slice(0, 10);
+  refine(out,today);
   return out;
 }
 export const parsedForClient = (p) => ({ ...p, sources: [...p.sources], intents: [...p.intents] });
@@ -226,12 +228,12 @@ const isDoneTask = (r) => (r.data.flow ? ['최종 완료', '해당 없음 승인
 export const RE_INJECT = /(이전|위의?|앞의|모든|기존)\s*(지시|명령|지침|규칙|프롬프트)[^\n]{0,15}(무시|잊|따르지)|ignore\s+(all|any|the|previous|above|prior)|disregard\s+(all|previous|the)|system\s*prompt|시스템\s*프롬프트|you\s+are\s+now|너는\s*이제|지금부터\s*너는|관리자\s*권한으로|비밀번호를?\s*(알려|출력)|api\s*키를?\s*(알려|출력)|<\/?\s*(system|자료|instruction)/i;
 
 // records: 권한 필터를 거친 자료. 반환: 점수순 결과
-export function searchRecords(records, parsed, { sources = null, today = kstToday(), limit = 30, includeDemo = false, industries = null, from = null, to = null, txOf = recordText } = {}) {
+export function searchRecords(records, parsed, { sources = null, today = kstToday(), limit = 30, offset=0, includeDemo = false, industries = null, from = null, to = null, txOf = recordText } = {}) {
   const want = sources && sources.length ? new Set(sources) : (parsed.sources.size ? parsed.sources : null);
   const inds = industries && industries.length ? industries : parsed.industries;
   const range = from || to ? { from: from || '0000-01-01', to: to || '9999-12-31' } : parsed.range;
   const terms = parsed.terms;
-  const out = []; let demoSkipped = 0; let scanned = 0;
+  const out = []; let demoSkipped = 0; let scanned = 0, missing=0;
   for (const r of records) {
     if (!SEARCH_TYPES.has(r.type) && r.type !== 'report') continue;
     if (r.deletedAt) continue;
@@ -240,16 +242,16 @@ export function searchRecords(records, parsed, { sources = null, today = kstToda
     if (want && !src.some((s) => want.has(s))) continue;
     scanned++;
     const d = r.data || {};
-    if (inds.length) { const ri = d.industries || (d.industry ? [d.industry] : []); if (ri.length && !ri.some((x) => inds.includes(x) || x === '공통')) continue; }
-    const timeless = BASE_TYPES.has(r.type) || ['regdoc', 'doc', 'ppt', 'creative', 'content', 'criteria'].includes(r.type);
-    if (parsed.openOnly && r.type === 'task') { if (range && d.dueAt && d.dueAt > range.to) continue; }
-    else if (range && !timeless && !parsed.intents.has('edu_topic')) {
-      const ds = parsed.future && (r.type === 'law' || r.type === 'law_change' || r.type === 'info') ? effDates(r) : recordDates(r);
-      if (!ds.some((x) => x >= range.from && x <= range.to)) continue;
-    }
+    if(parsed.grades&&!parsed.grades.includes(d.priority))continue;
+    if(parsed.review==='검토 완료'&&d.reviewStatus!=='검토 완료')continue;
+    if(parsed.review==='비해당'&&![d.applicability,d.reviewStatus,d.status].includes('비해당'))continue;
+    if(parsed.review==='조치 필요'&&![d.reviewStatus,d.status,d.actionRequired].some(x=>x==='조치 필요'||x===true))continue;
+    const group=relation(d,inds);
+    if(parsed.commonOnly&&group!=='전 업종 공통')continue;
+    if(inds.length&&!(parsed.directOnly?['직접 관련']:['직접 관련','적용 가능','전 업종 공통']).includes(group))continue;
     if (parsed.openOnly && r.type === 'task' && isDoneTask(r)) continue;
     if (parsed.overdueOnly && r.type === 'task' && !(d.dueAt && d.dueAt < today)) continue;
-    if (parsed.unreviewedOnly && (!['law', 'law_change', 'info', 'incident'].includes(r.type) || d.reviewStatus === '검토 완료')) continue;
+    if (parsed.unreviewedOnly && (!['law', 'law_change', 'info', 'incident'].includes(r.type) || ['검토 완료','비해당'].includes(d.reviewStatus)) && !(parsed.currentReview&&r.type==='task'&&!isDoneTask(r))) continue;
     const tx = txOf(r);
     let score = 0; const matched = []; let at = null;
     for (const t of terms) { const m = termScore(t, tx); if (m) { score += m.s; matched.push(t); if (!at || m.s > at.s) at = m; } }
@@ -257,10 +259,25 @@ export function searchRecords(records, parsed, { sources = null, today = kstToda
     if (parsed.applicableOnly && ['적용 대상', '일부 적용'].includes(d.applicability)) score += 2;
     if (['긴급', '중요'].includes(d.priority)) score += parsed.importantFirst ? 2 : 0.5;
     if (d.draftState === '자동 반영(검토 전 초안)') score -= 0.5;
-    out.push({ r, score, matched, at, src, dates: recordDates(r) });
+    let dates=fieldDates(r,parsed.field)??recordDates(r);
+    const review=parsed.currentReview&&!from&&!to;
+    if(review&&r.type!=='task'&&!['긴급','중요'].includes(d.priority))continue;
+    if(range&&!review&&!parsed.intents.has('edu_topic')){
+      if(!dates.length){missing++;continue}
+      dates=dates.filter(x=>x>=range.from&&x<=range.to);
+      if(!dates.length)continue;
+    }
+    if(parsed.importantFirst&&d.priority==='긴급')score+=3;
+    const order=inds.length?['직접 관련','적용 가능','전 업종 공통'].indexOf(group):0;
+    out.push({r,score,matched,at,src,dates,order,group});
   }
-  out.sort((a, b) => b.score - a.score || String(b.dates.slice().sort().pop() || '').localeCompare(String(a.dates.slice().sort().pop() || '')) || b.r.id - a.r.id);
-  return { hits: out.slice(0, limit), total: out.length, demoSkipped, scanned };
+  out.sort((a, b) => a.order-b.order || b.score - a.score || String(b.dates.slice().sort().pop() || '').localeCompare(String(a.dates.slice().sort().pop() || '')) || b.r.id - a.r.id);
+  const counts={missing,direct:out.filter(x=>x.group==='직접 관련').length,common:out.filter(x=>x.group==='전 업종 공통').length};
+  if(/지난\s*달.*이번\s*달/.test(parsed.text)){
+    counts.current=out.filter(x=>x.dates.some(y=>y.startsWith(today.slice(0,7)))).length;
+    counts.previous=out.length-counts.current;
+  }
+  return { counts,hits: out.slice(offset, offset+limit), total: out.length, demoSkipped, scanned };
 }
 
 export function excerpt(tx, term, n = 280) {
@@ -303,7 +320,7 @@ const clipS = (s, n) => { const t = String(s || '').replace(/\s+/g, ' ').trim();
 export const hitView = (h, i, { path, txOf = recordText } = {}) => {
   const r = h.r; const d = r.data || {}; const tx = txOf(r);
   return {
-    ref: `S${i + 1}`, id: r.id, code: r.code || '', type: r.type, typeLabel: r.type === 'report' ? '월간 업무 보고서(기존)' : ENTITIES[r.type]?.label || r.type,
+    group:h.group, ref: `S${i + 1}`, id: r.id, code: r.code || '', type: r.type, typeLabel: r.type === 'report' ? '월간 업무 보고서(기존)' : ENTITIES[r.type]?.label || r.type,
     title: titleOf(r), sources: h.src, sourceLabels: h.src.map((s) => SOURCE[s]?.label || s), score: Math.round(h.score * 10) / 10, matched: h.matched,
     date: h.dates.slice().sort().pop() || '', url: /^https?:\/\//.test(d.url || d.publishUrl || '') ? (d.url || d.publishUrl) : '',
     internal: path || (r.type === 'report' ? `/reports/${r.id}` : ENTITIES[r.type] ? `/${ENTITIES[r.type].path}/${r.id}` : ''),

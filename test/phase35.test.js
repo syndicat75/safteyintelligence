@@ -216,5 +216,6 @@ test('3.5-K 업무비서 예시 질문 10종 해석: 서술어가 검색어로 �
   let ids = searchRecords(recs, P('조치기한을 초과한 사업장은?'), { today: T }).hits.map((h) => h.r.id);
   assert.deepEqual(ids, [1]);
   ids = searchRecords(recs, P('아직 검토하지 않은 중요정보는?'), { today: T }).hits.map((h) => h.r.id);
-  assert.deepEqual(ids, [6, 5]);
+  assert.deepEqual(ids, [6]); // 3.6 중요정보는 일반자료 제외
+  assert.deepEqual(searchRecords(recs,P('미검토 자료'),{today:T}).hits.map(h=>h.r.id),[6,5]);
 });

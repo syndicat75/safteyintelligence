@@ -105,9 +105,13 @@ async function runSearch(user, body) {
   const wantReports = (srcs.length ? srcs : [...parsed.sources]).includes('reports') || (!srcs.length && !parsed.sources.size);
   const recs = await visibleRecords(user, wantReports);
   const opts = { sources: srcs, today, limit: Math.min(50, Math.max(5, Number(body.limit) || 20)), includeDemo: !!body.includeDemo, industries: Array.isArray(body.industries) ? body.industries.slice(0, 4) : null, from: /^\d{4}-\d{2}-\d{2}$/.test(body.from || '') ? body.from : null, to: /^\d{4}-\d{2}-\d{2}$/.test(body.to || '') ? body.to : null, txOf };
+  if(srcs.length)parsed.sources=new Set(srcs);
+  if(opts.industries?.length)parsed.industries=opts.industries;
+  if(opts.from||opts.to){parsed.range={from:opts.from||'0000-01-01',to:opts.to||'9999-12-31'};parsed.rangeLabel='직접 선택'}
+  opts.offset=Math.max(0,Math.floor(Number(body.offset)||0));
   const res = searchRecords(recs, parsed, opts);
   const hitRecs = res.hits.map((h) => h.r);
-  const views = res.hits.map((h, i) => hitView(h, i, { txOf }));
+  const views = res.hits.map((h, i) => hitView(h, i+opts.offset, { txOf }));
   const ex = await extras(parsed, recs, views, hitRecs, user);
   const answer = ruleAnswer(q, parsed, views, hitRecs, { ...ex, freshness: freshness(recs), demoSkipped: res.demoSkipped, total: res.total, scopeNote: isSiteUser(user) ? '사업장 담당자 권한: 공개 자료와 내 사업장 자료만 검색했습니다.' : '' }, today);
   return { q, today, parsed, res, hitRecs, views, answer, topics: ex.topics.slice(0, 10) };
@@ -170,7 +174,7 @@ export function registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin
   }));
   app.post('/api/assistant/search', wrap(async (req, res) => {
     const r = await runSearch(req.user, req.body || {});
-    res.json({ question: r.q, asOf: r.today, parsed: parsedForClient(r.parsed), total: r.res.total, scanned: r.res.scanned, demoSkipped: r.res.demoSkipped, hits: r.views, answer: r.answer, topics: r.topics, text: answerText(r.q, r.answer, { asOf: r.today }), mode: 'rule' });
+    res.json({ question: r.q, asOf: r.today, parsed: parsedForClient(r.parsed), counts:r.res.counts,total: r.res.total, scanned: r.res.scanned, demoSkipped: r.res.demoSkipped, hits: r.views, answer: r.answer, topics: r.topics, text: answerText(r.q, r.answer, { asOf: r.today }), mode: 'rule' });
   }));
   // AI 답변 초안(요청 시만) — 상위 일부 발췌만 전송
   app.post('/api/assistant/ai', wrap(async (req, res) => {
