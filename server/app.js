@@ -28,6 +28,7 @@ import { registerDocImpactRoutes } from './docimpact.js';
 import { registerGuardiansRoutes, registerGuardiansPublic } from './guardians.js';
 import { registerPptRoutes, registerPptPublic } from './ppt.js';
 import { registerCreativeRoutes, registerCreativePublic } from './creative.js';
+import { registerExecReportRoutes } from './execreport.js';
 import { fileText } from './doctext.js';
 import { usageCtx, flushUsage, usageReport, pendingUsage } from './usage.js';
 import { stateField } from './store.js';
@@ -246,6 +247,7 @@ function preSave(type, data, before) {
 app.post('/api/records', requireEditor, wrap(async (req, res) => {
   const { type, data, links = [], force } = req.body || {};
   if (!RECORD_TYPES.includes(type)) return res.status(400).json({ error: '알 수 없는 데이터 유형입니다.' });
+  if (type === 'execreport') return res.status(400).json({ error: '경영진 업무보고는 보고서 만들기 화면에서 작성하세요.' });
   if (DUP_TYPES.has(type) && !force) {
     const dups = findDuplicates(type, data || {});
     if (dups.length) return res.status(409).json({ error: '중복 가능성이 있는 자료가 있습니다.', duplicates: dups });
@@ -258,7 +260,7 @@ app.post('/api/records', requireEditor, wrap(async (req, res) => {
 
 app.post('/api/records/bulk-create', requireEditor, wrap(async (req, res) => {
   const { type, rows = [], skipDuplicates = true } = req.body || {};
-  if (!RECORD_TYPES.includes(type)) return res.status(400).json({ error: '알 수 없는 데이터 유형입니다.' });
+  if (!RECORD_TYPES.includes(type) || type === 'execreport') return res.status(400).json({ error: '알 수 없는 데이터 유형입니다.' });
   const created = []; const skipped = []; const errors = [];
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
@@ -269,8 +271,12 @@ app.post('/api/records/bulk-create', requireEditor, wrap(async (req, res) => {
   res.json({ created: created.length, skipped, errors });
 }));
 
+// 확정된 경영진 업무보고는 일반 편집·복제·일괄 수정으로 바꿀 수 없다(메모만 허용)
+const finalLocked = (rec) => rec?.type === 'execreport' && rec.data?.status === '확정';
 app.patch('/api/records/:id', requireEditor, wrap(async (req, res) => {
   const before = getRecord(req.params.id);
+  if (finalLocked(before)) { const keys = Object.keys(req.body?.data || {}); if (keys.some((k) => k !== 'memo')) return res.status(409).json({ error: '확정된 보고서는 바꿀 수 없습니다(메모만 수정 가능). 고칠 때는 새 판을 만드세요.' }); }
+  if (before?.type === 'execreport' && req.body?.data && 'status' in req.body.data && req.body.data.status === '확정') return res.status(400).json({ error: '확정은 보고서 화면의 확정 기능으로만 할 수 있습니다.' });
   const oldName = before?.data?.name;
   const body = before ? preSave(before.type, { ...(req.body?.data || {}) }, before) : { ...(req.body?.data || {}) };
   // 사업장 이행 절차 중인 업무의 상태·최종 확인은 절차 API(/api/tasks/:id/flow)로만 바꾼다
@@ -288,7 +294,7 @@ app.post('/api/records/bulk-update', requireEditor, wrap(async (req, res) => {
   let n = 0;
   for (const id of ids) {
     const rec = getRecord(id);
-    if (!rec || rec.deletedAt) continue;
+    if (!rec || rec.deletedAt || finalLocked(rec) || (rec.type === 'execreport' && patch.status === '확정')) continue;
     let p = patch;
     if (mode === 'add') { // 다중값 필드에 값 추가
       p = {};
@@ -305,6 +311,7 @@ app.post('/api/records/bulk-update', requireEditor, wrap(async (req, res) => {
 app.post('/api/records/:id/duplicate', requireEditor, wrap(async (req, res) => {
   const src = getRecord(req.params.id);
   if (!src || src.deletedAt) return res.status(404).json({ error: '원본을 찾을 수 없습니다.' });
+  if (src.type === 'execreport') return res.status(400).json({ error: '경영진 업무보고는 보고서 화면의 \'새 판 만들기\'로 복사하세요.' });
   const data = structuredClone(src.data);
   const tk = ENTITIES[src.type].titleKey;
   if (src.type === 'checklist' && req.body?.fromTemplate) {
@@ -322,13 +329,14 @@ app.post('/api/records/:id/duplicate', requireEditor, wrap(async (req, res) => {
 }));
 
 app.delete('/api/records/:id', requireEditor, wrap(async (req, res) => {
+  if (finalLocked(getRecord(req.params.id)) && req.user.role !== 'admin') return res.status(403).json({ error: '확정된 보고서는 관리자만 삭제할 수 있습니다.' });
   const rec = softDelete(req.params.id, req.user.uid);
   if (!rec) return res.status(404).json({ error: '대상을 찾을 수 없습니다.' });
   await commit();
   res.json({ ok: true });
 }));
 app.post('/api/records/bulk-delete', requireEditor, wrap(async (req, res) => {
-  const ids = (req.body?.ids || []).map(Number);
+  const ids = (req.body?.ids || []).map(Number).filter((id) => !(finalLocked(getRecord(id)) && req.user.role !== 'admin'));
   for (const id of ids) softDelete(id, req.user.uid);
   await commit();
   res.json({ deleted: ids.length });
@@ -542,6 +550,7 @@ registerDocImpactRoutes(app, { wrap, requireEditor, requireAdmin });
 registerGuardiansRoutes(app, { wrap, requireEditor, requireAdmin });
 registerPptRoutes(app, { wrap, requireEditor, requireAdmin });
 registerCreativeRoutes(app, { wrap, requireEditor, requireAdmin });
+registerExecReportRoutes(app, { wrap, requireEditor, requireAdmin });
 app.get('/api/collect/logs', wrap(async (req, res) => {
   res.json({ logs: await collectLogs(req.query.sourceId ? Number(req.query.sourceId) : null) });
 }));
@@ -593,7 +602,7 @@ app.delete('/api/saved-searches/:id', wrap(async (req, res) => {
 // ───────── 환경설정 ─────────
 app.put('/api/settings', requireAdmin, wrap(async (req, res) => {
   const patch = {};
-  for (const [k, v] of Object.entries(req.body || {})) if (k in DEFAULT_SETTINGS && !['guardians', 'pptBlocks', 'imageGen'].includes(k)) patch[k] = v; // 연동 설정은 전용 API에서만
+  for (const [k, v] of Object.entries(req.body || {})) if (k in DEFAULT_SETTINGS && !['guardians', 'pptBlocks', 'imageGen', 'execItems'].includes(k)) patch[k] = v; // 연동 설정은 전용 API에서만
   if ('costConfig' in patch) { // 단가·경고 기준: 알려진 키만, 숫자 또는 빈 값만 저장
     const c = {}; const src = patch.costConfig || {};
     for (const k of Object.keys(DEFAULT_SETTINGS.costConfig)) { const v = String(src[k] ?? '').trim(); c[k] = k === 'currency' ? (['USD', 'KRW'].includes(v) ? v : 'USD') : v === '' || !Number.isFinite(Number(v)) || Number(v) < 0 ? '' : String(Number(v)); }

@@ -88,6 +88,11 @@ function gemMock(req, res, body) {
     ] };
     return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
   }
+  if (sys.includes('업무보고 작성 보조자')) { // 경영진 보고 요약: 집계에 없는 숫자 문장은 서버가 제외
+    gemCalls.push('exec'); gemBodies.push(body);
+    const out = { lines: ['법령·제도 변경사항 대응 현황을 정리했습니다.', '재해사례가 987건 증가했습니다.', '후속조치 이행 상황을 점검했습니다.'] };
+    return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
+  }
   if (sys.includes('홍보물(')) { // 홍보물 문장 초안: 근거에 없는 조문 문장은 서버가 제외
     gemCalls.push('creative'); gemBodies.push(body);
     const out = { headline: '청소 전 반드시 정지', sub: '산업안전보건법 제77조 위반', bullets: ['청소·정비 전 운전 정지', '제88조에 따라 처벌', '잠금장치 부착'] };
@@ -1974,4 +1979,133 @@ test('3-F 홍보물: 포스터(12종·8디자인·7크기·QR·실해상도 A3 3
     assert.equal(r.body.spec.headline, '청소 전 반드시 정지'); assert.deepEqual(r.body.spec.bullets, ['청소·정비 전 운전 정지', '잠금장치 부착']);
     assert.ok(!r.body.spec.sub.includes('제77조')); assert.ok(r.body.ai.dropped >= 2); assert.equal(r.body.record.data.aiUsed, true);
   } finally { p8.kill(); }
+});
+
+test('3-G 경영진 업무보고: 종류 11·항목 20(관리자 편집)·통계 14·그래프 7, 데이터 없음≠0·0 기준 증감률 금지·DEMO 제외, 요약 형식(A4·PPT 1/3/5·상세)·출력(PPTX 차트·Excel·PDF·Word·텍스트), 확정본 불변·새 판, 권한, AI 숫자 검증', { timeout: 240000 }, async () => {
+  const { unzipSync } = await import('fflate');
+  const { createRequire } = await import('node:module');
+  const { PDFDocument } = createRequire(import.meta.url)('pdf-lib');
+  const ex = await import('../shared/execreport.js');
+  // 순수 규칙: 데이터 없음 ≠ 0, 0 기준 증감률 없음, %는 비교 안 함
+  assert.match(ex.growthText({ kind: 'count', value: 3, prev: 0, unit: '건' }), /증감률 산출 안 함/);
+  assert.ok(!ex.growthText({ kind: 'count', value: 3, prev: 0, unit: '건' }).includes('%)'));
+  assert.equal(ex.growthText({ kind: 'count', value: 6, prev: 4, unit: '건' }), '+2건 (+50%)');
+  assert.equal(ex.valueText({ value: null, unit: '건' }), '데이터 없음');
+  const fake = { list: (t) => (t === 'task' ? [{ id: 1, type: 'task', data: { title: 'a', status: '진행 중' }, createdAt: '2026-03-05T00:00:00Z', updatedAt: '2026-03-05T00:00:00Z' }] : []), get: () => null, demoCount: () => 0, today: '2026-12-20' };
+  const fs0 = ex.computeStats(fake, { from: '2026-03-01', to: '2026-03-31' });
+  assert.equal(fs0.ppt.value, null); assert.equal(fs0.ppt.noData, true); // 등록 자료 없음
+  assert.equal(fs0.tasks_assigned.value, 1); assert.equal(fs0.tasks_assigned.prev, null); assert.match(fs0.tasks_assigned.prevNote, /비교 불가/); // 이전 기간은 등록 시작 전
+  assert.equal(ex.computeStats(fake, { from: '2026-05-01', to: '2026-05-31' }).tasks_assigned.value, 0); // 자료는 있지만 기간 실적 0
+  assert.match(ex.chartSvg(fs0.ppt, 'bar'), /데이터 없음/);
+  for (const t of Object.keys(ex.CHART_TYPES)) assert.match(ex.chartSvg(fs0.tasks_assigned, t), /^<svg/);
+
+  const cfg = (await call('GET', '/api/execreport/config')).body;
+  assert.equal(Object.keys(cfg.kinds).length, 11); assert.equal(cfg.items.length, 20); assert.equal(cfg.stats.length, 14); assert.equal(Object.keys(cfg.charts).length, 7);
+  assert.deepEqual(Object.keys(cfg.formats), ['a4', 'ppt1', 'ppt3', 'ppt5', 'detail']);
+  // 관리자 항목 편집(이름·사용·순서), 잘못된 키 거부, 일반 설정 API 우회 불가
+  const items = cfg.items.map((i) => (i.key === 'collect' ? { ...i, enabled: false } : i.key === 'overview' ? { ...i, label: '이달의 총괄' } : i));
+  [items[0], items[1]] = [items[1], items[0]];
+  assert.equal((await call('PUT', '/api/execreport/items', { items: [...items, { key: 'hack', label: 'x' }] })).status, 400);
+  let r = await call('PUT', '/api/execreport/items', { items }); assert.equal(r.status, 200);
+  assert.equal(r.body.items[0].key, 'issues'); assert.equal(r.body.items.find((i) => i.key === 'overview').label, '이달의 총괄');
+  await call('PUT', '/api/settings', { execItems: [{ key: 'opinion', label: '우회', enabled: false }] });
+  assert.equal((await call('GET', '/api/execreport/config')).body.items.find((i) => i.key === 'opinion').label, '종합 검토 의견');
+
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+  const from = `${today.slice(0, 8)}01`;
+  const lc = (await call('POST', '/api/records', { type: 'law_change', force: true, data: { title: '[시험] 보고용 법령 개정', promulgatedAt: today, effectiveAt: '2099-01-01', applicability: '적용 대상', responseNeeded: true } })).body.record;
+  // 기간 검증
+  assert.equal((await call('POST', '/api/execreports', { kind: '월간 업무보고', from: '2099-01-01', to: '2099-01-31' })).status, 400);
+  assert.equal((await call('POST', '/api/execreports', { kind: '월간 업무보고', from: today, to: from === today ? '2000-01-01' : from })).status, 400);
+  assert.equal((await call('POST', '/api/execreports', { kind: '없는 종류', from, to: today })).status, 400);
+  assert.equal((await call('POST', '/api/records', { type: 'execreport', data: { title: 'x', status: '확정' } })).status, 400);
+  const n0 = gemCalls.length;
+  r = await call('POST', '/api/execreports', { kind: '월간 업무보고', from, to: today, title: '[시험] 이번 달 경영진 보고' });
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(gemCalls.length, n0); // 집계는 AI 없이
+  const E = r.body.record; let c = r.body.content;
+  assert.equal(E.data.status, '작성 중'); assert.equal(c.items.length, 20); assert.equal(c.items[0].key, 'issues');
+  assert.equal(c.items.find((i) => i.key === 'collect').enabled, false); assert.equal(c.items.find((i) => i.key === 'overview').label, '이달의 총괄');
+  assert.equal(Object.keys(c.stats).length, 14);
+  assert.ok(c.stats.law_applicable.value >= 1);
+  assert.ok(c.items.find((i) => i.key === 'issues').list.rows.some((row) => row.includes(lc.code)));
+  for (const s of Object.values(c.stats)) { assert.ok(s.source && s.basis, s.key); if (s.kind === 'count' && s.prev === 0) assert.match(ex.growthText(s), /증감률 산출 안 함/); }
+  // DEMO 자료는 집계·목록에서 제외
+  const boot = (await call('GET', '/api/bootstrap')).body.records;
+  const demoCodes = boot.filter((x) => x.demo).map((x) => x.code); assert.ok(demoCodes.length > 0);
+  const allRows = JSON.stringify(c.items.map((i) => i.list?.rows || []));
+  assert.ok(demoCodes.every((code) => !allRows.includes(`"${code}"`)));
+  assert.ok(Object.values(c.stats).some((s) => s.demoExcluded > 0));
+  // 다른 종류: 항목 구성
+  r = await call('POST', '/api/execreports', { kind: '교육·홍보 실적 보고', from, to: today });
+  assert.deepEqual(r.body.content.items.map((i) => i.key), ['ppt', 'creative', 'contents', 'opinion']);
+
+  // 편집: 요약·의견·그래프 종류(잘못된 값 무시)
+  c.summary = '이번 달 적용 법령 대응 진행'; c.items.find((i) => i.key === 'opinion').text = '전반적으로 계획대로 진행';
+  c.items.find((i) => i.key === 'incidents').chart = 'stacked'; c.items.find((i) => i.key === 'law').chart = '3d-pie';
+  r = await call('PUT', `/api/execreports/${E.id}/content`, { content: c }); assert.equal(r.status, 200);
+  assert.equal(r.body.content.items.find((i) => i.key === 'incidents').chart, 'stacked'); assert.equal(r.body.content.items.find((i) => i.key === 'law').chart, 'doughnut');
+  r = await call('POST', `/api/execreports/${E.id}/regenerate`); assert.equal(r.body.content.summary, '이번 달 적용 법령 대응 진행'); // 담당자 문장 유지
+  // 출력
+  const bin = async (u, t = token) => { const res = await fetch(BASE + u, { headers: { Authorization: `Bearer ${t}` } }); return { status: res.status, buf: Buffer.from(await res.arrayBuffer()), check: decodeURIComponent(res.headers.get('x-render-check') || '') }; };
+  const slides = (buf) => Object.keys(unzipSync(new Uint8Array(buf))).filter((k) => /^ppt\/slides\/slide\d+\.xml$/.test(k)).length;
+  for (const [mode, n] of [['ppt1', 1], ['ppt3', 3], ['ppt5', 5]]) {
+    const o = await bin(`/api/execreports/${E.id}/out?format=pptx&mode=${mode}`); assert.equal(o.status, 200); assert.equal(slides(o.buf), n);
+    const pd = await bin(`/api/execreports/${E.id}/out?format=pdf&mode=${mode}`); assert.equal((await PDFDocument.load(pd.buf)).getPageCount(), n);
+  }
+  let o = await bin(`/api/execreports/${E.id}/out?format=pptx&mode=detail`); const z = unzipSync(new Uint8Array(o.buf));
+  assert.ok(Object.keys(z).some((k) => /^ppt\/charts\/chart\d+\.xml$/.test(k))); // 편집 가능한 차트
+  assert.ok(Object.keys(z).some((k) => /notesSlide/.test(k))); // 발표자 메모
+  o = await bin(`/api/execreports/${E.id}/out?format=pdf&mode=a4`); assert.equal((await PDFDocument.load(o.buf)).getPageCount(), 1); assert.match(o.check, /PDF 1쪽/);
+  o = await bin(`/api/execreports/${E.id}/out?format=pdf&mode=detail`); assert.ok((await PDFDocument.load(o.buf)).getPageCount() >= 2);
+  o = await bin(`/api/execreports/${E.id}/out?format=docx&mode=detail`); assert.equal(o.buf.slice(0, 2).toString(), 'PK');
+  const dx = Buffer.from(unzipSync(new Uint8Array(o.buf))['word/document.xml']).toString('utf8'); assert.ok(dx.includes('이번 달 적용 법령 대응 진행') && dx.includes('작성 중'));
+  o = await bin(`/api/execreports/${E.id}/out?format=xlsx&mode=detail`); assert.equal(o.buf.slice(0, 2).toString(), 'PK');
+  assert.ok(Buffer.from(unzipSync(new Uint8Array(o.buf))['xl/workbook.xml']).toString('utf8').includes('통계'));
+  o = await bin(`/api/execreports/${E.id}/out?format=txt&mode=detail`); const txt = o.buf.toString('utf8'); assert.ok(txt.includes('이번 달 적용 법령 대응 진행') && txt.includes('집계 범위'));
+  assert.equal((await bin(`/api/execreports/${E.id}/out?format=pptx&mode=a4`)).status, 400);
+  assert.equal((await bin(`/api/execreports/${E.id}/out?format=exe&mode=detail`)).status, 400);
+  // 일반 API로 확정 처리 불가
+  assert.equal((await call('PATCH', `/api/records/${E.id}`, { data: { status: '확정' } })).status, 400);
+  // 확정: 담당자 작성 빈 항목 확인 → 확정본 고정
+  r = await call('POST', `/api/execreports/${E.id}/finalize`, {}); assert.equal(r.status, 409); assert.ok(r.body.missing.includes('개선 제안사항'));
+  r = await call('POST', `/api/execreports/${E.id}/finalize`, { confirmMissing: true }); assert.equal(r.status, 200); assert.match(r.body.contentHash, /^[0-9a-f]{64}$/);
+  const finalLaw = (await call('GET', `/api/execreports/${E.id}/content`)).body;
+  assert.equal(finalLaw.integrity, '확정본 지문 일치'); assert.equal(finalLaw.content.status, '확정');
+  assert.equal((await call('PUT', `/api/execreports/${E.id}/content`, { content: c })).status, 409);
+  assert.equal((await call('POST', `/api/execreports/${E.id}/regenerate`)).status, 409);
+  assert.equal((await call('POST', `/api/execreports/${E.id}/finalize`, { confirmMissing: true })).status, 409);
+  assert.equal((await call('PATCH', `/api/records/${E.id}`, { data: { title: '바꿈' } })).status, 409);
+  assert.equal((await call('PATCH', `/api/records/${E.id}`, { data: { memo: '경영회의 보고 완료' } })).status, 200);
+  assert.equal((await call('POST', `/api/records/${E.id}/duplicate`)).status, 400);
+  await call('POST', '/api/records/bulk-update', { ids: [E.id], patch: { title: '일괄' } });
+  assert.equal((await call('GET', '/api/bootstrap')).body.records.find((x) => x.id === E.id).data.title, '[시험] 이번 달 경영진 보고');
+  o = await bin(`/api/execreports/${E.id}/out?format=docx&mode=a4`); assert.ok(Buffer.from(unzipSync(new Uint8Array(o.buf))['word/document.xml']).toString('utf8').includes('확정본'));
+  // 새 판(다시 집계): 새 자료 반영, 확정본은 그대로
+  await call('POST', '/api/records', { type: 'law_change', force: true, data: { title: '[시험] 확정 후 등록된 법령', promulgatedAt: today, applicability: '적용 대상' } });
+  r = await call('POST', `/api/execreports/${E.id}/new-version`, { regenerate: true }); assert.equal(r.status, 200);
+  const E2 = r.body.record; assert.equal(E2.data.version, 2); assert.equal(E2.data.prevId, E.id); assert.equal(E2.data.status, '작성 중');
+  const c2 = (await call('GET', `/api/execreports/${E2.id}/content`)).body.content;
+  assert.equal(c2.stats.law_changes.value, finalLaw.content.stats.law_changes.value + 1); assert.equal(c2.summary, '이번 달 적용 법령 대응 진행');
+  const again = (await call('GET', `/api/execreports/${E.id}/content`)).body; assert.equal(again.content.stats.law_changes.value, finalLaw.content.stats.law_changes.value); assert.equal(again.integrity, '확정본 지문 일치');
+  // 권한: 사업장 담당자 차단
+  const sTok = await signIn('cert-site@example.com', 'site12345');
+  assert.equal((await call('GET', '/api/execreport/config', null, { as: sTok })).status, 403);
+  assert.equal((await call('GET', `/api/execreports/${E.id}/content`, null, { as: sTok })).status, 403);
+  assert.ok(!(await call('GET', '/api/bootstrap', null, { as: sTok })).body.records.some((x) => x.type === 'execreport'));
+  // AI 미연동 서버: 요약 초안 거부
+  assert.notEqual((await call('POST', `/api/execreports/${E2.id}/ai-summary`)).status, 200);
+
+  // AI 요약 초안(모의 Gemini): 집계 숫자만 전송, 집계에 없는 숫자 문장 제외, 출력에는 담당자가 반영해야 들어감
+  const P9 = PORT + 97; const B9 = `http://127.0.0.1:${P9}`;
+  const p9 = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(P9), GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` }, stdio: ['ignore', 'ignore', 'inherit'] });
+  try {
+    for (let i = 0; i < 300; i++) { try { await fetch(`${B9}/api/config`); break; } catch { await new Promise((res) => setTimeout(res, 100)); } }
+    const c9 = async (method, url, b) => { const res = await fetch(B9 + url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: b ? JSON.stringify(b) : undefined }); return { status: res.status, body: await res.json().catch(() => ({})) }; };
+    r = await c9('POST', `/api/execreports/${E2.id}/ai-summary`); assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(gemCalls.filter((g) => g === 'exec').length, 1);
+    assert.deepEqual(r.body.aiSummary.lines, ['법령·제도 변경사항 대응 현황을 정리했습니다.', '후속조치 이행 상황을 점검했습니다.']); assert.equal(r.body.aiSummary.dropped, 1);
+    const sent = gemBodies[gemBodies.length - 1]; assert.ok(!sent.includes('[시험] 보고용 법령 개정') && !sent.includes('@example.com')); // 자료 제목·계정 미전송
+    assert.equal(r.body.content.summary, '이번 달 적용 법령 대응 진행'); // 자동 반영 안 함
+    assert.equal((await c9('POST', `/api/execreports/${E.id}/ai-summary`)).status, 409); // 확정본 불가
+  } finally { p9.kill(); }
 });

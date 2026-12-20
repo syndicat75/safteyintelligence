@@ -13,7 +13,7 @@ export const now = () => new Date().toISOString();
 
 export const DEFAULT_SETTINGS = {
   guardians: { enabled: false, send: {}, recv: {}, lastTest: null }, // 세이프티 가디언스 연동(기본 꺼짐)
-  pptBlocks: null, imageGen: { enabled: false, provider: '', costPerImage: null, currency: 'KRW' }, // 교육 PPT 기본 구성(관리자 변경, 없으면 기본값)
+  pptBlocks: null, execItems: null, imageGen: { enabled: false, provider: '', costPerImage: null, currency: 'KRW' }, // 교육 PPT 기본 구성(관리자 변경, 없으면 기본값)
   alertDays: [30, 14, 7, 1],
   unreviewedDays: 3,
   reportDay: 5,

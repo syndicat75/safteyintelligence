@@ -34,7 +34,7 @@ function fonts() {
   return FONTS;
 }
 // 글자 폭(pt)
-function textWidth(text, size) {
+export function textWidth(text, size) {
   const f = fonts(); let w = 0;
   for (const ch of String(text)) {
     let a = f.cache.get(ch);
@@ -279,7 +279,7 @@ export async function buildPptx(rec, slides) {
 
 // ───────── PDF ─────────
 // 단어 단위로 위치를 계산해 그린다(일부 PDF 뷰어의 공백 폭 차이 방지)
-function drawLine(pg, text, x, y, size, font, color) {
+export function drawLine(pg, text, x, y, size, font, color) {
   let cx = x;
   for (const part of String(text).split(/( +)/)) {
     if (!part) continue;

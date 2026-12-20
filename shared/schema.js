@@ -107,6 +107,8 @@ export const OPT = {
   pptDesigns: ['화이트 기본', '네이비 강조', '블루 라인'],
   creativeKinds: ['포스터', '카드뉴스', '웹툰', 'TBM 자료', '홈페이지 게시글'],
   creativeStatus: ['초안(검토 전)', '검토 중', '검토 완료', '자료실 등록', '폐기'],
+  execKinds: ['월간 업무보고', '주간 업무보고', '분기 업무보고', '반기 업무보고', '연간 업무보고', '법령 개정 대응 보고', '재해사례 동향 보고', '위험성평가·인정심사 현황 보고', '사업장 이행 현황 보고', '교육·홍보 실적 보고', '수시 보고(특정 주제)'],
+  execStatus: ['작성 중', '검토 완료', '확정'],
   legalItems: [
     '안전보건관리책임자', '안전관리자', '보건관리자', '안전보건관리담당자', '산업안전보건위원회', '안전보건관리규정', '위험성평가',
     '정기 안전보건교육', '특별안전보건교육', '안전검사', '작업환경측정', '특수건강진단', '근골격계 유해요인조사', '밀폐공간 작업 프로그램',
@@ -859,6 +861,25 @@ export const ENTITIES = {
       F('memo', '메모', 'textarea', { group: '제작 정보', wide: true, help: '외부 홈페이지·SNS 게시는 자동으로 하지 않습니다. 담당자가 확인 후 직접 게시하세요.' }),
     ],
   },
+  execreport: {
+    label: '경영진 업무보고', prefix: 'EXR', titleKey: 'title', path: 'execreports', noCreate: '/execreport/new',
+    fields: [
+      F('title', '보고서명', 'text', { required: true, wide: true, group: '기본정보' }),
+      F('kind', '보고서 종류', 'select', { options: 'execKinds', group: '기본정보', list: true, filter: true }),
+      F('status', '상태', 'select', { options: 'execStatus', group: '기본정보', list: true, filter: true, default: '작성 중' }),
+      F('periodFrom', '보고 기간 시작', 'date', { group: '기본정보', list: true }),
+      F('periodTo', '보고 기간 끝', 'date', { group: '기본정보' }),
+      F('version', '판', 'number', { group: '기본정보' }),
+      F('prevId', '이전 판', 'ref', { refType: 'execreport', group: '기본정보' }),
+      F('generatedAt', '집계 시각', 'text', { hidden: true }),
+      F('finalizedAt', '확정 일시', 'text', { group: '확정 정보' }),
+      F('finalizedBy', '확정자', 'text', { group: '확정 정보' }),
+      F('contentHash', '확정본 지문(SHA-256)', 'text', { group: '확정 정보' }),
+      F('aiUsed', 'AI 요약 초안 사용', 'bool', { group: '확정 정보' }),
+      F('lastOutput', '최근 출력 검증', 'text', { group: '확정 정보' }),
+      F('memo', '메모', 'textarea', { group: '확정 정보', wide: true, help: '확정된 보고서는 내용·집계를 바꿀 수 없습니다. 고칠 때는 새 판을 만드세요.' }),
+    ],
+  },
   impact: {
     label: '당사 영향 분석', prefix: 'IMP', titleKey: 'title', path: 'impacts', hiddenType: true,
     fields: [
@@ -1125,7 +1146,14 @@ export const MENU = [
   { no: '07', label: '업무 및 후속조치 관리', path: '/tasks' },
   { no: '08', label: '안전보건 캘린더', path: '/calendar' },
   { no: '09', label: '체크리스트', path: '/checklists' },
-  { no: '10', label: '월간 업무 보고서', path: '/reports' },
+  {
+    no: '10', label: '업무 보고', path: '/execreports', children: [
+      { label: '경영진 업무보고 만들기', path: '/execreport/new' },
+      { label: '경영진 업무보고 목록', path: '/execreports' },
+      { label: '월간 업무 보고서(기존)', path: '/reports' },
+      { label: '보고 항목 설정(관리자)', path: '/execreport/items' },
+    ],
+  },
   { no: '11', label: '자료실', path: '/library' },
   {
     no: '12', label: '당사 안전보건 기준정보', path: '/base', children: [
