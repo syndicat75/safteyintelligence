@@ -233,9 +233,9 @@ async function runSource(src, { timeLeft, recollect = false, notify }) {
       }
       const struct = structureCheck(st, r);
       const msg = `${r.note || ''}${r.done === false ? ' · 남은 작업은 다음 실행에서 이어서 처리' : ''}${struct.alert ? ` · ⚠ ${struct.alert}` : ''}`.trim();
-      await ref.set({ lastAttemptAt: at, lastOk: true, lastMessage: msg.slice(0, 500), ...(r.done === false ? {} : { lastSuccessAt: at }), cursor: r.done === false ? (r.cursor || { resume: true }) : null, failCount: 0, needsSetup: false, lastNew: saved.added, lastChanged: saved.changed, ...struct.fields }, { merge: true });
+      await ref.set({ lastAttemptAt: at, lastOk: true, lastMessage: msg.slice(0, 500), ...(r.done === false ? {} : { lastSuccessAt: at }), cursor: r.done === false ? (r.cursor || { resume: true }) : null, failCount: 0, needsSetup: false, lastNew: saved.added, lastChanged: saved.changed, lastSkipped: saved.skipped, ...struct.fields }, { merge: true });
       if (struct.alert) await notify('collect-fail', '수집처 구조 변경 의심', `${src.data.name}: ${struct.alert}`, `/sources/${src.id}`, `cstruct:${src.id}:${kstToday()}`);
-      await logCollect(src.id, { at, ok: true, message: msg.slice(0, 500), new_count: saved.added, changed_count: saved.changed, partial: r.done === false, recollect, since });
+      await logCollect(src.id, { at, ok: true, message: msg.slice(0, 500), new_count: saved.added, changed_count: saved.changed, skip_count: saved.skipped, partial: r.done === false, recollect, since });
       return { id: src.id, name: src.data.name, ...saved, partial: r.done === false, note: r.note };
     } catch (e) {
       lastErr = e;
@@ -287,8 +287,9 @@ export async function runCollection({ sourceIds = null, budgetMs = 200000, recol
 }
 
 export async function collectMeta() {
-  const s = await fdb().doc('meta/collect').get();
-  return { ...(s.exists ? s.data() : {}), schedule: CRON_DESC, nextCronAt: nextCronAt().toISOString() };
+  const [s, lock] = await Promise.all([fdb().doc('meta/collect').get(), fdb().doc('meta/collect_lock').get()]);
+  const running = lock.exists && lock.data().until > Date.now() ? { since: lock.data().at || null } : null; // 수집 작업 실행 중(잠금 유효)
+  return { ...(s.exists ? s.data() : {}), running, schedule: CRON_DESC, nextCronAt: nextCronAt().toISOString() };
 }
 
 // 누락 자료 재수집: 다음 실행에서 최초 수집 기간 전체를 다시 확인(중복은 자동 제외)

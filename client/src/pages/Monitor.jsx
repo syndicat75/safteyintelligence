@@ -8,6 +8,7 @@ import { Badge, Empty, PageHead, Spinner, Tabs, Link, Modal, TagInput } from '..
 import { HistoryPanel, LinkedList } from '../components/Panels.jsx';
 import { RecBriefCard, useRecs, recLink } from './Recs.jsx';
 import { recCounts, isOpenRec } from '@shared/recs.js';
+import { sourceHealth, healthSummary, SOURCE_HEALTH } from '@shared/sourceHealth.js';
 
 const LAW_CATS = ['법령 변경', '입법·행정예고', '고시·지침'];
 const PRI = { 긴급: 4, 중요: 3, 일반: 2, 참고: 1 };
@@ -626,13 +627,22 @@ function orgBadge(g) {
   if (g.ok === g.on.length) return <Badge cls="green">정상 {g.ok}/{g.on.length}</Badge>;
   return <Badge cls="blue">정상 {g.ok}/{g.on.length} · 대기 {g.on.length - g.ok}</Badge>;
 }
-function connBadge(src, s) {
-  if (!src.data.active) return <Badge cls="gray">사용 안 함</Badge>;
-  if (!s?.auto) return <Badge cls="gray">{src.data.method === '수동 URL 등록' ? '수동 등록' : '수동 관리'}</Badge>;
-  if (s.needsSetup) return <Badge cls="orange">추가 설정 필요</Badge>;
-  if (s.lastOk === true) return <Badge cls="green">정상</Badge>;
-  if (s.lastOk === false) return <Badge cls="red">실패</Badge>;
-  return <Badge cls="blue">대기(미실행)</Badge>;
+function connBadge(src, s, st) {
+  const h = sourceHealth(src, s, { collectorEnabled: st?.collectorEnabled });
+  return <span data-testid="src-health" data-code={h.code} title={[h.cause, `해결: ${h.fix}`].filter(Boolean).join('\n')}><Badge cls={h.cls}>{h.label}</Badge></span>;
+}
+function HealthSummary({ st, sources, stMap }) {
+  const rows = sources.filter((x) => x.data.active).map((src) => sourceHealth(src, stMap.get(src.id), { collectorEnabled: st?.collectorEnabled }));
+  const sum = healthSummary(rows);
+  const bad = sources.map((src) => ({ src, h: sourceHealth(src, stMap.get(src.id), { collectorEnabled: st?.collectorEnabled }) })).filter((x) => ['auth', 'quota', 'structure', 'network', 'fail', 'setup'].includes(x.h.code));
+  return (
+    <div className="card-b" data-testid="src-health-summary" style={{ paddingBottom: 0 }}>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>{Object.entries(SOURCE_HEALTH).filter(([k]) => sum[k]).map(([k, v]) => <Badge key={k} cls={v.cls}>{v.label} {sum[k]}</Badge>)}</div>
+      {st?.meta?.running && <div className="notice info mt-8 small">수집 작업이 실행 중입니다{st.meta.running.since ? ` (${fmtDateTime(st.meta.running.since)} 시작)` : ''}. 끝나면 새로고침하세요.</div>}
+      {bad.length > 0 && <details className="mt-8" open><summary className="small"><b>조치가 필요한 수집처 {bad.length}곳</b> — 원인과 해결 방법</summary>
+        <ul className="plain small">{bad.map(({ src, h }) => <li key={src.id} className="mt-4"><Badge cls={h.cls}>{h.label}</Badge> <Link to={`/sources/${src.id}`}>{src.data.name}</Link> — <span className="muted">{String(h.cause).slice(0, 160)}</span><div>해결: {h.fix}</div></li>)}</ul></details>}
+    </div>
+  );
 }
 export function SourceStatusTable({ st, compact, onChanged }) {
   const store = useStore();
@@ -672,6 +682,7 @@ export function SourceStatusTable({ st, compact, onChanged }) {
   }
   return (
     <>
+      {!compact && <HealthSummary st={st} sources={sources} stMap={stMap} />}
       <table className="tbl compact">
         <thead><tr><th>수집처</th><th className="hide-sm">수집 방식</th>{!compact && <th className="hide-sm">자동화 검증</th>}<th>연결 상태</th><th className="hide-sm">마지막 성공</th>{!compact && <th className="hide-sm">다음 예정</th>}<th className="hide-sm">최근 결과</th>{!compact && store.canEdit && <th />}</tr></thead>
         <tbody>{sources.filter((s) => !compact || s.data.active).map((src) => {
@@ -701,10 +712,10 @@ export function SourceStatusTable({ st, compact, onChanged }) {
               <td><Link to={`/sources/${src.id}`}><b>{src.data.name}</b></Link>{!compact && src.data.historyRange && <div className="small muted">과거 자료: {src.data.historyRange}</div>}</td>
               <td className="hide-sm small"><Badge cls={methodType(src.data.method).cls}>{methodType(src.data.method).label}</Badge><div className="muted">{src.data.method || '수동'} · {s?.auto ? '자동 수집' : '자동 수집 없음'}</div></td>
               {!compact && <td className="hide-sm small"><AutomationBadge src={src} />{src.data.automationNote && <div className="muted" style={{ maxWidth: 260 }}>{String(src.data.automationNote).slice(0, 90)}{String(src.data.automationNote).length > 90 ? '…' : ''}</div>}</td>}
-              <td>{connBadge(src, s)}{s?.structureAlert && <div className="mt-4"><span title={s.structureAlert}><Badge cls="red">구조 변경 의심</Badge></span></div>}</td>
+              <td>{connBadge(src, s, st)}{s?.structureAlert && <div className="mt-4"><span title={s.structureAlert}><Badge cls="red">구조 변경 의심</Badge></span></div>}</td>
               <td className="hide-sm small nowrap">{s?.lastSuccessAt ? fmtDateTime(s.lastSuccessAt) : '-'}</td>
               {!compact && <td className="hide-sm small nowrap">{s?.nextRunAt ? fmtDateTime(s.nextRunAt) : '-'}</td>}
-              <td className="hide-sm small" style={{ maxWidth: 380 }}>{s?.lastAttemptAt ? <>{fmtDateTime(s.lastAttemptAt)} · {s.lastOk ? `신규 ${s.lastNew ?? 0} · 변경 ${s.lastChanged ?? 0}` : ''} <span className="muted">{String(s.lastMessage || '').slice(0, compact ? 80 : 240)}</span></> : <span className="muted">{s?.auto ? '아직 실행되지 않음' : (src.data.memo || '').slice(0, 90)}</span>}</td>
+              <td className="hide-sm small" style={{ maxWidth: 380 }}>{s?.lastAttemptAt ? <>{fmtDateTime(s.lastAttemptAt)} · {s.lastOk ? `신규 ${s.lastNew ?? 0} · 변경 ${s.lastChanged ?? 0}${s.lastSkipped != null ? ` · 중복 제외 ${s.lastSkipped}` : ''}` : `연속 실패 ${s.failCount || 1}회`} <span className="muted">{String(s.lastMessage || '').slice(0, compact ? 80 : 240)}</span></> : <span className="muted">{s?.auto ? '아직 실행되지 않음' : (src.data.memo || '').slice(0, 90)}</span>}</td>
               {!compact && store.canEdit && (
                 <td className="nowrap" style={{ textAlign: 'right' }}>
                   {s?.auto && <>

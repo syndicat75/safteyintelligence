@@ -197,7 +197,7 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
     const [statuses, meta, usage, queueSnap] = await Promise.all([collectStatusAll(), collectMeta(), aiUsage().catch(() => null), fdb().doc('meta/ai_queue').get()]);
     const inbox = allRecords({ type: 'inbox' });
     res.json({
-      statuses, meta, schedule: CRON_DESC, env: collectEnv(),
+      statuses, meta, schedule: CRON_DESC, env: collectEnv(), collectorEnabled: s.collectorEnabled !== false,
       ai: { enabled: aiStatus().enabled, model: aiStatus().model, autoEnabled: s.aiAutoEnabled !== false && s.limits3?.autoAnalyze !== false, dailyLimit: limitOf(s), allowed: s.aiAllowedModels || ['flash', 'flash-lite'], usage, queue: queueSnap.exists ? {...queueSnap.data(),runs:undefined} : null, ...inboxAiCounts(inbox) },
       keywords: { defaults: DEFAULT_KEYWORD_GROUPS, current: s.keywords || defaultKeywords(), exclude: s.excludeKeywords || [] },
     });
