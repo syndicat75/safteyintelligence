@@ -1,5 +1,8 @@
 # Safety Intelligence (세이프티 인텔리전스)
 
+> 2026-12-21 · 4단계 인계는 `feature/phase4-platform`에서 [진행 기록](docs/PHASE4_PROGRESS.md)과 [전체 요청](docs/PHASE4_PLAN.md)을 먼저 읽는다. 별도 승인 전 main 병합·운영 배포 금지.
+회원 서비스와 화면 개편은 계획 단계다.
+
 > 2026-12-21 3.6 보완은 로컬 `codex/phase36-intake`에서 진행한다. [전체 요청](docs/PHASE36_FOLLOWUP.md)과 [진행 기록](docs/PHASE36_PROGRESS.md)을 먼저 읽는다. 회사자료 미등록은 정상이며 별도 승인 전 main 병합·운영 배포를 하지 않는다.
 
 산업안전보건 정보·분석 통합관리 시스템 — 레미콘·석산·아스콘 사업장의 안전보건 담당자가

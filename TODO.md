@@ -1,5 +1,8 @@
 # TODO — 다음 작업 목록
 
+> 2026-12-21 · 4단계 인계는 `feature/phase4-platform`에서 [진행 기록](docs/PHASE4_PROGRESS.md)과 [전체 요청](docs/PHASE4_PLAN.md)을 먼저 읽는다. 별도 승인 전 main 병합·운영 배포 금지.
+- [ ] 4.0-A 기존 가입·자동 로그인·재로그인 및 사내 API 차단을 새 demo-safety에서 검증한다.
+
 ## 2026-12-21 아이디 회원가입
 - [ ] 독립된 Firebase 시험 환경에서 회원가입 및 재로그인 확인.
 

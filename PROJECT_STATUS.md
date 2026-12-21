@@ -1,5 +1,8 @@
 # PROJECT_STATUS — 현재 진행 상황
 
+> 2026-12-21 · 4단계 인계는 `feature/phase4-platform`에서 [진행 기록](docs/PHASE4_PROGRESS.md)과 [전체 요청](docs/PHASE4_PLAN.md)을 먼저 읽는다. 별도 승인 전 main 병합·운영 배포 금지.
+기준 4fb35c8. 이번 인계에서 4단계 구현과 운영 배포는 진행하지 않았다.
+
 ## 2026-12-21 아이디 회원가입
 회원가입 32beee6을 ac8146f에 통합. 실계정 가입은 미검증.
 

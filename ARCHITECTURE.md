@@ -1,5 +1,8 @@
 # ARCHITECTURE — 시스템 구조
 
+> 2026-12-21 · 4단계 인계는 `feature/phase4-platform`에서 [진행 기록](docs/PHASE4_PROGRESS.md)과 [전체 요청](docs/PHASE4_PLAN.md)을 먼저 읽는다. 별도 승인 전 main 병합·운영 배포 금지.
+4fb35c8에서 /api/auth/state는 일반회원에게 server/member.js의 publicArticles 결과를 전달한다. 회사 업무 권한과 분리해 유지한다.
+
 > Safety Intelligence(세이프티 인텔리전스) 의 기술 구조 문서입니다.
 > 진행 상황은 `PROJECT_STATUS.md`, 할 일은 `TODO.md`, 변경 이력은 `CHANGELOG.md` 를 봅니다.
 > 비밀키 값·개인정보는 이 문서에 기록하지 않습니다(환경변수는 **이름과 용도만**).
