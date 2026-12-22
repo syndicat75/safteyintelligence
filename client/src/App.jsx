@@ -23,6 +23,7 @@ import SearchPage from './pages/Search.jsx';
 import SettingsPage from './pages/Settings.jsx';
 import NotificationsPage, { kindOf, openNotification } from './pages/Notifications.jsx';
 import MemberPage from './pages/Member.jsx';
+import { MembersAdminPage, PubAdminPage, MemberPreviewPage } from './pages/MemberAdmin.jsx';
 import AuthPage from './pages/Auth.jsx';
 import { InstallButton } from './components/InstallApp.jsx';
 import { InboxPage, InboxDetail, BriefingPage } from './pages/Monitor.jsx';
@@ -54,7 +55,7 @@ function useTheme() {
 
 // ───────── 라우팅 ─────────
 const LIST_ROUTES = {
-  '/ai-center': AiCenter,
+  '/ai-center': AiCenter, '/members-admin': MembersAdminPage, '/pubadmin': PubAdminPage, '/member-preview': MemberPreviewPage,
   '/': Dashboard, '/info': L.InfoPage, '/incidents': L.IncidentsPage, '/inbox': InboxPage, '/briefing': BriefingPage, '/recs': RecsPage, '/system': SystemPage, '/changes': L.ChangesPage, '/changes/compare': ComparePage,
   '/laws': L.LawsPage, '/contents': L.ContentsPage, '/contents/plan': L.EduPlanPage, '/tasks': L.TasksPage, '/calendar': CalendarPage, '/events': L.EventsPage,
   '/checklists': L.ChecklistsPage, '/reports': ReportsPage, '/library': L.LibraryPage, '/sources': L.SourcesPage, '/settings': SettingsPage,

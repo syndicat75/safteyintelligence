@@ -3437,3 +3437,16 @@ test('4.2-H 공개 콘텐츠: 작성→검토 요청→체크리스트 없이는
   assert.equal((await call('POST', `/api/pubadmin/items/${rec.id}/state`, { action: 'suspend', note: '시험' })).status, 200);
   assert.equal((await call('POST', `/api/me/library/${rec.id}/files/${fid}`, {}, { as: M.token })).status, 404, '공개 중지 후 다운로드 불가');
 });
+
+test('4.0-A 가입 중단 설정: 새 아이디 계정은 서버가 정리, 기존 회원은 계속 사용', { timeout: 60000 }, async () => {
+  const old = await signUpMember('p4before', 'pass1234o');
+  await call('GET', '/api/auth/state', null, { as: old.token });
+  assert.equal((await call('PUT', '/api/admin/member-settings', { signupOpen: false })).status, 200);
+  assert.equal((await call('GET', '/api/auth/id-check?id=p4closed', null, { as: '' })).body.available, false);
+  const N = await signUpMember('p4closed', 'pass1234c');
+  const st = (await call('GET', '/api/auth/state', null, { as: N.token })).body;
+  assert.ok(!st.member && /중단/.test(st.blocked || ''), JSON.stringify(st));
+  await assert.rejects(signIn('p4closed@id.safety-intelligence.invalid', 'pass1234c'), '계정 삭제됨');
+  assert.equal((await call('GET', '/api/me', null, { as: old.token })).status, 200);
+  assert.equal((await call('PUT', '/api/admin/member-settings', { signupOpen: true })).status, 200);
+});

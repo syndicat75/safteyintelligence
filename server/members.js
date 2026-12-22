@@ -46,8 +46,14 @@ export async function attachMember(req) {
   const id = memberId(b);
   if (!id) return;
   let m = await getMember(b.uid);
-  if (!m) { // 4fb35c8 이전에 가입한 계정 등 회원 문서가 없는 기존 계정도 일반회원으로 사용(호환)
-    m = { id, level: 'basic', state: 'active', createdAt: now(), lastLogin: now(), legacy: true };
+  if (!m) {
+    // 가입은 브라우저에서 Firebase 계정을 만드는 방식이라, 가입 중단 상태면 방금 만든 계정은 서버가 지운다.
+    // 4.0 이전(32beee6)에 가입한 기존 계정은 그대로 일반회원으로 사용한다(호환, 10분 이전 생성).
+    const au = await fauth().getUser(b.uid).catch(() => null);
+    const created = au?.metadata?.creationTime ? Date.parse(au.metadata.creationTime) : 0;
+    const fresh = created && Date.now() - created < 10 * 60 * 1000;
+    if (fresh && !memberSettings().signupOpen) { await fauth().deleteUser(b.uid).catch(() => {}); req.memberBlocked = '현재 신규 회원가입이 중단되어 있습니다.'; return; }
+    m = { id, level: 'basic', state: 'active', createdAt: created ? new Date(created).toISOString() : now(), lastLogin: now(), ...(fresh ? {} : { legacy: true }) };
     await memRef(b.uid).set(m, { merge: true });
     forget(b.uid);
   }
