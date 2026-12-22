@@ -85,6 +85,22 @@ try {
   await page.getByRole('button', { name: '복구코드 발급' }).click(); await page.waitForTimeout(800);
   ok('복구코드 1회 표시', (await page.locator('.m-codes li').count()) === 8);
   await shot(page, '12-recovery');
+  // 비밀번호 변경 → 로그아웃 → 새 비밀번호로 재로그인(시나리오 2·15)
+  await page.goto(`${BASE}/#/mypage?tab=password`); await page.waitForTimeout(700);
+  await page.fill('#pw-c', 'Safe2026x'); await page.fill('#pw-n', 'Safe2027y'); await page.fill('#pw-k', 'Safe2027y');
+  await page.getByRole('button', { name: '비밀번호 변경' }).last().click();
+  await page.getByText('비밀번호를 바꿨습니다.').first().waitFor({ timeout: 10000 }).catch(() => {});
+  ok('비밀번호 변경 완료 안내', await page.getByText(/비밀번호를 바꿨습니다/).first().isVisible());
+  await page.locator('.m-logout').click(); await page.waitForSelector('#account-id', { timeout: 15000 });
+  await page.fill('#account-id', 'demo_member'); await page.fill('#account-password', 'Safe2026x');
+  const before = errors.length;
+  await page.locator('form.auth-card button.btn.primary').last().click(); await page.waitForTimeout(1500);
+  errors.splice(before); // 의도한 잘못된 비밀번호 시도의 400 응답은 오류에서 제외
+  ok('이전 비밀번호 로그인 거부', !(await page.locator('.m-app').count()));
+  await page.fill('#account-password', 'Safe2027y'); await page.locator('form.auth-card button.btn.primary').last().click();
+  await page.waitForSelector('.m-app', { timeout: 15000 });
+  await page.goto(`${BASE}/#/mylib?tab=scrap`); await page.waitForTimeout(900);
+  ok('새 비밀번호 재로그인 후 스크랩 유지', (await page.locator('.m-scrap').count()) >= 1);
   // 회사 API 차단 확인(브라우저 토큰)
   // 4) 모바일
   const mctx = await browser.newContext({ ...devices['iPhone 13'], storageState: await ctx.storageState() });

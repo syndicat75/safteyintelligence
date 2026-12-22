@@ -3547,6 +3547,13 @@ test('4.3-C 시나리오 6·7·9·19·20·25: 법령→스크랩→시행일 일
   assert.ok(acc && acc.reasons?.length, '관심 업종·키워드 추천과 추천 사유');
   const notifs = (await as('GET', '/api/me/notifications')).body.items;
   assert.ok(notifs.some((n) => n.pid === acc.pid), '관심 키워드 개인 알림');
+  // 시나리오 4: 석산·아스콘 복수 관심 업종 → 맞춤정보(석산 자료가 추천 사유와 함께 상단)
+  const M4 = await signUpMember('p43_c4', 'p43passC4');
+  await call('GET', '/api/auth/state', null, { as: M4.token });
+  assert.equal((await call('PUT', '/api/me/prefs', { prefs: { industries: ['석산', '아스콘'], keywords: [], fields: [] } }, { as: M4.token })).status, 200);
+  assert.deepEqual((await call('GET', '/api/me', null, { as: M4.token })).body.prefs.industries, ['석산', '아스콘']);
+  const f4 = (await call('GET', '/api/me/feed', null, { as: M4.token })).body.items;
+  assert.ok(/석산/.test(f4[0].title) && JSON.stringify(f4[0].reasons).includes('석산'), JSON.stringify(f4[0]).slice(0, 300));
   // 시나리오 6: 법령 개정정보 → 스크랩 → 시행일 개인 일정 등록
   const law = (await as('GET', `/api/pub/feed?tab=${encodeURIComponent('법령 개정')}`)).body.items.find((x) => /시행규칙/.test(x.title));
   assert.ok(law, '법령 개정 탭');
