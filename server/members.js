@@ -61,7 +61,7 @@ export async function attachMember(req) {
   if (m.state === 'withdrawn') { req.memberBlocked = '탈퇴한 계정입니다.'; return; }
   req.member = { uid: b.uid, id, level: m.level || 'basic', authTime: b.authTime || 0 };
   if (!m.lastLogin || Date.now() - Date.parse(m.lastLogin) > 10 * 60 * 1000) {
-    memRef(b.uid).set({ lastLogin: now() }, { merge: true }).catch(() => {});
+    await memRef(b.uid).set({ lastLogin: now() }, { merge: true }).catch(() => {}); // 휴면·활성 통계 근거(서버리스에서 유실 방지)
     mcache.set(b.uid, { at: Date.now(), doc: { ...m, lastLogin: now() } });
   }
 }
@@ -331,7 +331,8 @@ export function registerMemberPublic(app, { wrap }) {
     const related = feed.filter((x) => x.pid !== a.pid && (tabOf(x) === tabOf(a)) && [...x.tags, ...x.industries].some((w) => words.has(w.toLowerCase()))).slice(0, 6);
     const lib = allRecords({ type: 'pub' }).filter((r) => pubLive(r) && audienceOk(r, req) && r.data.kind === 'edu' && [...(r.data.tags || []), ...(r.data.industries || [])].some((w) => words.has(String(w).toLowerCase()))).slice(0, 4).map((r) => pubView(r));
     const p = me(req);
-    if (p) logItem(p.uid, 'view', { pid: a.pid }, a.pid).catch(() => {});
+    // 서버리스(Vercel)는 응답 뒤 작업이 멈출 수 있어 이력 기록을 기다린다(실패해도 열람은 계속)
+    if (p) await logItem(p.uid, 'view', { pid: a.pid }, a.pid).catch(() => {});
     res.json({ item: { ...a, tab: tabOf(a) }, related, relatedEdu: lib });
   }));
   app.get('/api/pub/library', wrap(async (req, res) => {
@@ -530,7 +531,7 @@ export function registerMemberRoutes(app, { wrap, aiJson, aiGate }) {
     const arts = feed.map((a) => ({ a, n: hit(`${a.title} ${a.category} ${a.tags.join(' ')} ${a.summary}`) })).filter((x) => x.n > 0).sort((x, y) => y.n - x.n || y.a.date.localeCompare(x.a.date)).slice(0, 10).map((x) => x.a);
     const lib = allRecords({ type: 'pub' }).filter((r) => pubLive(r) && audienceOk(r, req)).map((r) => ({ r, n: hit(`${r.data.title} ${r.data.description} ${(r.data.tags || []).join(' ')}`) })).filter((x) => x.n > 0).slice(0, 5).map((x) => pubView(x.r));
     const memos = (await listItems(p.uid, 'memo')).filter((m) => hit(`${m.title} ${m.body}`) > 0).slice(0, 5).map((m) => ({ id: m.id, title: m.title || '(제목 없음)' }));
-    logItem(p.uid, 'search', { q, via: 'assistant' }, `q:${q}`).catch(() => {});
+    await logItem(p.uid, 'search', { q, via: 'assistant' }, `q:${q}`).catch(() => {});
     res.json({ question: q, words, articles: arts, library: lib, memos, scope: '공개 안전보건 자료와 본인 메모만 검색합니다(회사 내부 자료 제외).', aiUsed: false, answer: arts.length || lib.length ? `관련 공개 자료 ${arts.length + lib.length}건을 찾았습니다. 원문을 확인하세요.` : '관련 공개 자료를 찾지 못했습니다. 다른 단어로 검색해 보세요.' });
   }));
   app.post(P('/assistant/ai'), requireMember, wrap(async (req, res) => {

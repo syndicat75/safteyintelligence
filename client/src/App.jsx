@@ -165,15 +165,17 @@ function Sidebar({ onNavigate }) {
   const store = useStore();
   const [open, setOpen] = useState(() => { try { return JSON.parse(localStorage.getItem('si:navOpen') || '{}'); } catch { return {}; } });
   useEffect(() => { localStorage.setItem('si:navOpen', JSON.stringify(open)); }, [open]);
-  const [fav, setFav] = useState(() => lsGet('si:navFav'));
-  const [recent, setRecent] = useState(() => lsGet('si:navRecent'));
+  // 4.3-A 같은 PC를 여러 사람이 쓸 때 즐겨찾기·최근 메뉴가 섞이지 않도록 사용자별 저장(기존 공용 값은 처음 한 번 가져옴)
+  const favKey = `si:navFav:${store.user.id}`; const recentKey = `si:navRecent:${store.user.id}`;
+  const [fav, setFav] = useState(() => (localStorage.getItem(favKey) ? lsGet(favKey) : lsGet('si:navFav')));
+  const [recent, setRecent] = useState(() => (localStorage.getItem(recentKey) ? lsGet(recentKey) : []));
   const usable = (it) => it && (!it.adminOnly || store.isAdmin);
   useEffect(() => {
     const it = NAV_ITEMS.find((x) => isActive(x.path, path, search));
     if (!it || it.path === '/') return;
-    setRecent((r) => { const n = [it.path, ...r.filter((x) => x !== it.path)].slice(0, 5); localStorage.setItem('si:navRecent', JSON.stringify(n)); return n; });
+    setRecent((r) => { const n = [it.path, ...r.filter((x) => x !== it.path)].slice(0, 5); localStorage.setItem(recentKey, JSON.stringify(n)); return n; });
   }, [path, search]);
-  const toggleFav = (p) => setFav((f) => { const n = f.includes(p) ? f.filter((x) => x !== p) : [...f, p].slice(-10); localStorage.setItem('si:navFav', JSON.stringify(n)); return n; });
+  const toggleFav = (p) => setFav((f) => { const n = f.includes(p) ? f.filter((x) => x !== p) : [...f, p].slice(-10); localStorage.setItem(favKey, JSON.stringify(n)); return n; });
   const Star = ({ p }) => <span className={`nav-star ${fav.includes(p) ? 'on' : ''}`} role="button" aria-label={fav.includes(p) ? '즐겨찾기 해제' : '즐겨찾기 추가'} title={fav.includes(p) ? '즐겨찾기 해제' : '즐겨찾기 추가'} onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleFav(p); }}>{fav.includes(p) ? '★' : '☆'}</span>;
   const quick = (title, paths, testid) => { const items = paths.map((p) => NAV_ITEMS.find((x) => x.path === p)).filter(usable); return items.length ? <div className="nav-quick" data-testid={testid}><div className="nav-quick-h">{title}</div>{items.map((it) => <a key={it.path} href={it.path} className={`nav-item ${isActive(it.path, path, search) ? 'active' : ''}`} title={`${it.sec} › ${it.label}`} onClick={go(it.path)}><span className="nav-label grow">{it.label}</span></a>)}</div> : null; };
   const go = (to) => (e) => { e.preventDefault(); navigate(to); onNavigate(); };
