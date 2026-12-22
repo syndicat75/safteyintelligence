@@ -1,7 +1,13 @@
 # PROJECT_STATUS — 현재 진행 상황
 
+## 2026-12-23 4단계 개발·검증 완료 — 운영 배포 승인 대기
+- 브랜치 `feature/phase4-platform`(main `4fb35c8` 이후 커밋, push 완료). **main 병합·운영 배포 안 함.** 운영 데이터·환경변수·보안 규칙 변경 없음.
+- 🧪 4.0 회원(가입·복구·권한·정지·탈퇴·회원관리센터·AI 한도), 4.1 사내 UI(메뉴 9그룹·주소 유지·디자인·위젯·모바일), 4.2 개인화(맞춤 피드·스크랩·메모·일정 ICS·알림센터·자료실·공개 콘텐츠·브리핑) 개발 완료.
+- 🧪 시험: 자동 131/131(새 에뮬레이터), 회원 화면 27, 사내 화면 36, 25개 시나리오 통과. 🟡 실제 Gemini·외부 API·운영 사용량은 미확인.
+- 최종 보고: [docs/PHASE4_FINAL_REPORT.md](docs/PHASE4_FINAL_REPORT.md). 미해결·관리자 결정: [docs/PHASE4_ISSUES.md](docs/PHASE4_ISSUES.md). 배포 절차: [docs/PHASE4_OPERATION_GUIDE.md](docs/PHASE4_OPERATION_GUIDE.md).
+
 ## 2026-12-23 Claude 인계
-작업 브랜치 `feature/phase4-platform` 최신 커밋에서 [4.0-A](docs/PHASE4_PROGRESS.md)를 시작한다. 기존 회원 단위 시험 3건 통과. [정기 점검 4회 중 3회](docs/PHASE4_OPERATION_GUIDE.md)는 접근 제한으로 결과 미확인이다.
+(과거 기록) 작업 브랜치 `feature/phase4-platform` 최신 커밋에서 [4.0-A](docs/PHASE4_PROGRESS.md)를 시작한다. 기존 회원 단위 시험 3건 통과. [정기 점검 4회 중 3회](docs/PHASE4_OPERATION_GUIDE.md)는 접근 제한으로 결과 미확인이다.
 
 > 2026-12-21 · 4단계 인계는 `feature/phase4-platform`에서 [진행 기록](docs/PHASE4_PROGRESS.md)과 [전체 요청](docs/PHASE4_PLAN.md)을 먼저 읽는다. 별도 승인 전 main 병합·운영 배포 금지.
 기준 4fb35c8. 이번 인계에서 4단계 구현과 운영 배포는 진행하지 않았다.

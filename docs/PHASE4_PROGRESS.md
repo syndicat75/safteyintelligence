@@ -1,4 +1,4 @@
-# 4단계 진행 기록(Claude Code) · 2026-12-22 갱신
+# 4단계 진행 기록(Claude Code) · 2026-12-23 갱신
 
 ## 4.0 회원 서버 — 구현·에뮬레이터 검증 완료
 기준점: 작업 전 `4d1eb77`(feature/phase4-platform). 운영 배포·main 병합 없음. 운영 데이터·환경변수 변경 없음.
@@ -32,11 +32,20 @@
 - 서버: `GET /api/admin/members/summary`(관리자, 통계만 — 대시보드 관리자 요약 위젯용).
 - 브라우저 점검 `node test/ui-company.mjs <폴더>`(에뮬레이터 초기화, 예시 자료로 최초 설정): 36항목 통과. 캡처 `docs/phase4-screens/c0*.png`.
 
+## 4.3 검증·4.4 문서 — 완료(에뮬레이터·모의 AI), 운영 미확인
+- 4.3-A: `test/api.test.js` '4.3-A 역할별 조회범위'(10개 역할 교차). 결과표 [PHASE4_PERMISSION_MATRIX.md](PHASE4_PERMISSION_MATRIX.md). 수정: 사이드바 즐겨찾기·최근 메뉴 사용자별 저장(`client/src/App.jsx`, 키 `si:navFav:<uid>`·`si:navRecent:<uid>`).
+- 4.3-B: `test/perf.mjs`(에뮬레이터 전용, 가상 `[PERF]` 자료 후 삭제). 결과·구조 [PHASE4_COST_REPORT.md](PHASE4_COST_REPORT.md). 수정: `/api/auth/state`의 `member.articles` 최근 30건(필드 유지), `memberStats` 형식기 재사용, 회원 관리센터 기본 조회는 60초 캐시(새로고침만 fresh).
+- 4.3-C: 시나리오 시험 2건 추가('4.3-C 시나리오 6·7·9·19·20·25'·'시나리오 14' 모의 Gemini), 회원 화면 시험에 비밀번호 변경·재로그인. 25개 결과표 [PHASE4_TEST_REPORT.md](PHASE4_TEST_REPORT.md).
+- 발견·수정: `server/members.js`의 열람 이력·AI 비서 검색 이력·최근 접속 기록이 응답 뒤 비동기로 저장돼 서버리스에서 유실될 수 있었다 → 응답 전 저장(await).
+- 최종 회귀 131/131(새 에뮬레이터), 회원 화면 27, 사내 화면 36, 빌드·INIT OK.
+- 4.4: [최종 보고](PHASE4_FINAL_REPORT.md)(25개 항목, 개편 전후 캡처 `docs/phase4-screens/b0*`), ISSUES·OPERATION_GUIDE·PERMISSION_MATRIX·COST_REPORT·TEST_REPORT 갱신, PROJECT_STATUS·TODO·CHANGELOG·ARCHITECTURE·README 갱신.
+- 데이터 구조 변경: 없음(4.0에서 추가한 새 컬렉션·필드 그대로). 관리자 설정 필요사항: [PHASE4_ISSUES.md](PHASE4_ISSUES.md) 상단 표.
+
 ## 남은 작업(순서)
 1. ~~#44 회원 화면~~ 완료(위). 남은 회원 화면 보완: 통합 검색 자동완성·저장한 검색, 위젯 사용자 설정(회원 홈), 웹 푸시 실제 등록(VAPID 설정 후).
 1-1. (원래 #44 설명) **회원 화면**: `client/src/pages/Member.jsx` 확장 — 가입 UX(중복 확인 `/api/auth/id-check`, 규칙 안내, 비밀번호 보기, 약관·개인정보 안내 자리), 회원 메뉴 8개, 피드(뉴스·카드·목록·표), 상세, 스크랩·메모·일정(ICS 내보내기는 `toIcs` 브라우저 생성), 알림센터, 브리핑(인쇄), 마이페이지(관심사·알림·화면·비밀번호 변경·복구코드·탈퇴). 관리자 화면: 회원관리센터·공개자료 관리·회원 화면 미리보기.
 2. ~~#45 사내 UI 4.1~~ 완료(위). 후속 후보: 모바일 표 카드형 전환, 위젯 설정 서버 저장(기기 간 동기화), 통합검색 자동완성(4.1-I).
-3. **#46 4.3 검증**: 새 에뮬레이터에서 전체 `npm test`, 성능 측정, 화면 캡처, 25개 시나리오, 문서 9종·최종 보고. 승인 전 main 병합·배포 금지.
+3. ~~#46 4.3 검증·4.4 문서~~ 완료(위). **남은 것은 사용자 승인 후 main 병합·운영 배포와 운영 확인뿐.**
 
 ## 이전 인계 기록
 
@@ -53,4 +62,4 @@
 
 ## 다음 AI가 가장 먼저 해야 할 작업
 
-`git fetch origin` 후 `feature/phase4-platform` 최신에서 시작한다. #46 4.3 검증부터 진행한다: 새 에뮬레이터에서 전체 `npm test`, 성능 측정(회원 10/100/1000명, 자료 1천/5천/1만 건), 25개 시나리오 기록, 문서 갱신(PROJECT_STATUS·TODO·ARCHITECTURE·README·PHASE4 9종), 최종 보고. main 병합·운영 배포는 사용자 승인 전 금지. 시험은 새 demo-safety 에뮬레이터에서 `node --test --test-name-pattern='최초 설정|^4\.' test/api.test.js`로 회원 부분만 빠르게 확인할 수 있다.
+`git fetch origin` 후 `feature/phase4-platform` 최신에서 시작한다. 4단계 개발·검증은 끝났다. 사용자가 main 병합·운영 배포를 승인했는지 먼저 확인한다. 승인 전에는 배포하지 않고, 필요하면 [미해결 사항](PHASE4_ISSUES.md)의 후속 과제(관리자 결정이 필요 없는 성능 개선)만 진행한다. 승인되면 [운영 안내](PHASE4_OPERATION_GUIDE.md) '4단계 배포 절차'를 따른다. 전체 시험은 새 에뮬레이터에서 `CLAUDE.md` 방법으로 실행한다.

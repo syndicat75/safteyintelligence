@@ -1,5 +1,13 @@
 # ARCHITECTURE — 시스템 구조
 
+## 4단계 추가 구조(2026-12-23, feature/phase4-platform)
+- **회원 서비스**: `server/members.js`(attachMember, `/api/pub/*` 공개, `/api/me/*` 개인, `/api/admin/members*`·`/api/admin/member-settings`·`/api/pubadmin/*` 관리), `server/member.js`(공개 필드 변환 `publicArticles`·`pidOf`), `shared/member.js`(아이디·비밀번호 규칙, 등급·상태), `shared/personal.js`(맞춤 추천·탭·반복 일정·ICS·알림 주기).
+- **새 Firestore 컬렉션(서버 전용, 브라우저 기본 거부)**: `members/{uid}`(아이디·등급·상태·복구코드 해시·AI 사용량), `personal/{uid}`(관심사·알림·화면·위젯) + `personal/{uid}/items`(scrap·memo·event·folder·view·download·search·notif), `member_admin_log`, `pub_stats`, `meta/member_usage`. 사내 백업(`BACKUP_COLLECTIONS`)에는 포함하지 않음.
+- **records 확장**: 새 유형 `pub`(교육·서식·공지, 상태·버전·확인 체크리스트), `inbox`의 `pubVisibility`(public/''/suspended)·`pubSummary`. 일반 `/api/records`로는 변경 불가(`pubWriteGuard`).
+- **설정**: `memberService`(가입 허용·AI·다운로드 한도), `limits3.memberDaily`.
+- **화면**: `client/src/pages/Member.jsx`(회원 셸), `MemberAdmin.jsx`(회원 관리센터·공개자료 관리·미리보기), `Auth.jsx`(가입·복구). 메뉴는 `shared/schema.js` `MENU` 9그룹, 화면 설정·위젯은 브라우저 localStorage(`si:view`, `si:theme`, `si:dash:<uid>:<pc|m>`, `si:navFav:<uid>`).
+- 시험: `test/phase4.test.js`, `test/member.test.js`, `test/api.test.js`의 `4.*`, 화면 `test/ui-member.mjs`·`test/ui-company.mjs`, 성능 `test/perf.mjs`(모두 에뮬레이터 전용).
+
 > 2026-12-21 · 4단계 인계는 `feature/phase4-platform`에서 [진행 기록](docs/PHASE4_PROGRESS.md)과 [전체 요청](docs/PHASE4_PLAN.md)을 먼저 읽는다. 별도 승인 전 main 병합·운영 배포 금지.
 4fb35c8에서 /api/auth/state는 일반회원에게 server/member.js의 publicArticles 결과를 전달한다. 회사 업무 권한과 분리해 유지한다.
 
