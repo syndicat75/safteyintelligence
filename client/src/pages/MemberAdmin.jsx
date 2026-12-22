@@ -20,7 +20,9 @@ function useLoad(fn, deps) {
 export function MembersAdminPage() {
   const { toast } = useStore();
   const [f, setF] = useState({ q: '', level: '', state: '', sort: 'new' });
-  const s = useLoad(() => api.get(`/api/admin/members?${new URLSearchParams({ ...f, fresh: '1' })}`), [f.level, f.state, f.sort]);
+  // 기본은 서버 60초 캐시 사용(회원 1,000명이면 화면을 열 때마다 1,000건 읽기 방지). '새로고침'만 최신 상태를 다시 읽는다.
+  const [fresh, setFresh] = useState(0);
+  const s = useLoad(() => api.get(`/api/admin/members?${new URLSearchParams({ ...f, ...(fresh ? { fresh: '1' } : {}) })}`), [f.level, f.state, f.sort, fresh]);
   const [sel, setSel] = useState(null);
   const [tab, setTab] = useState('list');
   const st = s.data?.stats;
@@ -40,7 +42,7 @@ export function MembersAdminPage() {
           <select className="input" style={{ width: 'auto' }} aria-label="등급" value={f.level} onChange={(e) => setF({ ...f, level: e.target.value })}><option value="">전체 등급</option><option value="basic">일반회원</option><option value="plus">우대회원</option></select>
           <select className="input" style={{ width: 'auto' }} aria-label="상태" value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })}><option value="">전체 상태</option>{Object.entries(STATE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
           <select className="input" style={{ width: 'auto' }} aria-label="정렬" value={f.sort} onChange={(e) => setF({ ...f, sort: e.target.value })}><option value="new">최근 가입순</option><option value="old">오래된 가입순</option></select>
-          <button className="btn" onClick={s.reload}>새로고침</button>
+          <button className="btn" onClick={() => setFresh((n) => n + 1)} title="회원 정보를 지금 다시 읽습니다">새로고침</button>
         </div>
         {s.loading ? <Spinner /> : !list.length ? <Empty>{s.data?.total ? '조건에 맞는 회원이 없습니다.' : '아직 가입한 일반회원이 없습니다.'}</Empty> : (
           <div className="table-wrap"><table className="tbl"><thead><tr><th>아이디</th><th>등급</th><th>상태</th><th>가입일</th><th>최근 로그인</th><th>복구 수단</th><th>AI 사용</th><th>제한</th><th>다운로드</th></tr></thead>

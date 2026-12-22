@@ -180,7 +180,8 @@ app.get('/api/auth/state', wrap(async (req, res) => {
   const signIn = await ensureAuthConfig();
   const id = done && req.member && memberId(req.blocked);
   if (id) {
-    return res.json({ needsSetup: false, member: { id, level: req.member.level, articles: publicArticles(allRecords({ type: 'inbox' })) } });
+    // member.articles: 기존(32beee6) 필드 유지하되 최근 30건만 — 전체 목록은 /api/pub/feed(로그인마다 수십 KB 전송 방지)
+    return res.json({ needsSetup: false, member: { id, level: req.member.level, articles: publicArticles(allRecords({ type: 'inbox' })).slice(0, 30) } });
   }
   let blocked = null;
   if (req.memberBlocked) blocked = req.memberBlocked;
