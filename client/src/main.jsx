@@ -1,5 +1,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
+// 4.1 글꼴 자체 제공(외부 CDN 미사용, OFL-1.1 Pretendard — 필요한 글자 묶음만 내려받음)
+import 'pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css';
 import './styles.css';
 import App from './App.jsx';
 

@@ -596,6 +596,8 @@ export function registerMemberAdmin(app, { wrap }) {
     const day = kstToday(); const u = (await usageRef().get()).data() || {};
     res.json({ stats: { ...memberStats(rows), aiToday: Number(u.days?.[day]?.ai || 0) }, members: list.slice(0, 1000), total: list.length, settings: memberSettings() });
   }));
+  // 4.1-E 대시보드 관리자 요약용(통계만, 회원 목록 없음)
+  app.get('/api/admin/members/summary', requireAdmin, wrap(async (req, res) => { res.json({ stats: memberStats(await allMembers({})) }); }));
   app.get('/api/admin/members/:uid', requireAdmin, wrap(async (req, res) => {
     const m = await getMember(req.params.uid, { fresh: true });
     if (!m) return res.status(404).json({ error: '회원이 없습니다.' });
