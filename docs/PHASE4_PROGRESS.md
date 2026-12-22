@@ -1,6 +1,11 @@
-# 4단계 Claude Code 인계 · 2026-12-21
+# 4단계 Claude Code 인계 · 2026-12-23
 
-## 시작점
+## 최신 확인
+- 12월 23일 인계 문서 갱신 전 원격과 로컬 작업 브랜치는 모두 `988d9d7`, main은 `4fb35c8`이었다. 원격에서 main에 미병합된 브랜치는 `feature/phase4-platform` 하나다. 해당 브랜치 최신 커밋에서 작업한다. 과거 커밋으로 이동하지 않는다.
+- 이전 인계 이후 GitHub와 현재 작업 트리에 추가 구현은 없었다. 다른 환경의 미저장 작업은 확인할 수 없다. 4.0-A부터 진행한다.
+- [운영 점검](PHASE4_OPERATION_GUIDE.md) 4회 중 3회는 관리자 세션에 접근할 수 없어 미확인이다. 운영 조회와 격리 환경 개발은 독립적으로 진행할 수 있다.
+
+## 12월 21일 최초 인계 당시 기록
 - GitHub `syndicat75/safteyintelligence`의 `feature/phase4-platform` 최신 커밋에서 계속한다. 원격 main과 로컬 main 기준은 `4fb35c8`. 인계 직전 작업 트리와 stash는 비어 있었고 원격 미병합 브랜치는 없었다. 이전 3.6 브랜치로 돌아가지 않는다.
 - **4단계는 요구사항 정리와 기존 코드 확인까지 완료했다. 4.0-A부터 구현·검증이 남았다.** 이번 인계는 문서만 변경했다. 데이터 구조·환경변수·운영 설정 변경, main 병합 및 운영 배포는 없다.
 - 기존 `32beee6`의 아이디 가입·자동 로그인·공개 검색이 main에 통합됐다. `shared/member.js`의 회원 판정, `server/app.js`의 /api/auth/state, `server/member.js`의 공개 필드 제한, `client/src/App.jsx`의 회원 분기와 `client/src/pages/Member.jsx`를 재사용한다.
