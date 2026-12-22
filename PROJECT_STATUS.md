@@ -1,5 +1,11 @@
 # PROJECT_STATUS — 현재 진행 상황
 
+## 2026-12-23 4단계 운영 배포 (KST 07:54 push)
+- 사용자 승인으로 `feature/phase4-platform` → main fast-forward(`4fb35c8..77bcb17`), Vercel 자동 배포.
+- 확인(로그인 없이): 운영 화면 번들 `index-Dtf2fc1j.js`·`index-EsRrgzor.css` = 로컬 빌드, `/api/health` 200(firebase 설정 완료), `/api/ppt/selftest`·`/api/creative/selftest` 통과, `/api/pub/meta`·`/api/pub/feed` 200, 비로그인 `/api/bootstrap` 401, 외부 글꼴 CDN 참조 없음.
+- 미실행: 배포 전 관리자 '백업 다운로드'(운영 검증용 관리자 계정 잠금 상태라 미실행. 4단계는 기존 데이터 구조를 바꾸지 않음), 관리자 로그인 화면 확인, 실제 회원 가입 시험(운영 시험 자료 금지).
+- 운영 회원가입은 현재 열려 있음(`signupOpen: true`). 정식 안내 문안 확정 전 공개를 막으려면 회원 관리센터 → 회원 서비스 설정 → 가입 중단.
+
 ## 2026-12-23 4단계 개발·검증 완료 — 운영 배포 승인 대기
 - 브랜치 `feature/phase4-platform`(main `4fb35c8` 이후 커밋, push 완료). **main 병합·운영 배포 안 함.** 운영 데이터·환경변수·보안 규칙 변경 없음.
 - 🧪 4.0 회원(가입·복구·권한·정지·탈퇴·회원관리센터·AI 한도), 4.1 사내 UI(메뉴 9그룹·주소 유지·디자인·위젯·모바일), 4.2 개인화(맞춤 피드·스크랩·메모·일정 ICS·알림센터·자료실·공개 콘텐츠·브리핑) 개발 완료.
