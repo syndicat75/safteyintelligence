@@ -69,6 +69,7 @@ npm run build
 node --no-experimental-detect-module -e "import('./server/app.js').then(()=>{console.log('INIT OK');process.exit(0)}).catch(e=>{console.error(e);process.exit(1)})"
 ```
 - `npm test` = `node --test test/*.test.js` (에뮬레이터 필요). 2026-12-20 기준 103/103 통과(3.5단계 99건 + 수집·분석 분리 4건). **전체 실행 전 에뮬레이터를 새로 시작**(부분 실행 자료가 남으면 실패).
+- 2026-12-22 기준 128/128 통과(4단계 포함). 전체 실행은 에뮬레이터 환경변수를 셸에 지정하고 파일을 하나씩 실행한다: `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_STORAGE_EMULATOR_HOST=127.0.0.1:9199 GCLOUD_PROJECT=demo-safety node --test --test-concurrency=1 test/*.test.js`. 환경변수가 없으면 `ai.test.js` 5건이 자격 증명 오류로 실패하고, 파일을 동시에 실행하면 같은 에뮬레이터의 사용량 기록이 섞여 3.5-H 동시 요청 시험이 흔들린다. 화면 점검: `node test/ui-member.mjs <폴더>`, `node test/ui-company.mjs <폴더>`(빌드 후, 에뮬레이터 자료 초기화).
 - 로컬 실행: 에뮬레이터 환경변수(`test/api.test.js` 참고) 지정 후 `npm run build && npm start` → http://localhost:3000.
 - 운영 확인(로그인 없이): 화면 번들 이름이 로컬 `dist/assets` 와 같은지, `/api/health` 200, `/api/ppt/selftest`·`/api/creative/selftest` 통과. 비로그인 `/api/*` 는 없는 경로도 401 이라 401 만으로 배포 확인 불가.
 - 운영 로그인 확인: 운영 검증용 관리자 계정은 평소 잠금. 사용자에게 재설정 요청 → 조회만 → 확인 후 무작위 비밀번호로 다시 잠금.

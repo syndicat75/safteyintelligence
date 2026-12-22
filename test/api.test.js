@@ -786,7 +786,9 @@ test('공공데이터포털 최신순 게시판(날짜 없음): 최신 쪽만 �
   assert.match(top.data.attachments, /사망사고 속보 이미지 \| https:\/\/example.org\/getImage.do\?pstNo=600&f=1/);
   assert.equal(top.data.category, '재해사례');
   // 새 글 1건 → 1쪽에서 신규 1건, 2쪽은 이미 저장된 자료뿐이라 더 내려가지 않음
-  koshaNews.unshift({ arno: '202612180900601AB', keyword: '[12/17, 충북 음성군] 추락 601', contents: img(601) });
+  // 새 글의 게시일은 오늘(KST) — 증분 수집은 '마지막 성공 3일 전'부터만 저장하므로 고정 날짜는 시간이 지나면 범위 밖이 된다(2026-12-22 확인)
+  const todayId = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date()).replaceAll('-', '');
+  koshaNews.unshift({ arno: `${todayId}0900601AB`, keyword: '[12/17, 충북 음성군] 추락 601', contents: img(601) });
   newsCalls.length = 0;
   const r2 = await call('POST', `/api/sources/${sid}/collect`, {});
   assert.equal(r2.body.added, 1, JSON.stringify(r2.body));
