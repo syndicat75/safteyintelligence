@@ -57,6 +57,12 @@ const SITE_ALLOW = [
   ['GET', /^\/api\/assistant\/(config|favorites)$/],
   ['POST', /^\/api\/assistant\/(search|ai|favorites)$/],
   ['DELETE', /^\/api\/assistant\/favorites\/[\w-]+$/],
+  // 4단계 개인 기능(본인 자료만)·공개 자료(공개용 필드만)
+  ['GET', /^\/api\/(me(\/[\w-]+)*|pub\/[\w/-]+)$/],
+  ['POST', /^\/api\/me\/(items(\/bulk)?|searches|notifications\/read-all|assistant\/search|library\/\d+\/files\/\d+)$/],
+  ['PUT', /^\/api\/me\/prefs$/],
+  ['PATCH', /^\/api\/me\/items\/[\w-]+$/],
+  ['DELETE', /^\/api\/me\/items\/[\w-]+$/],
 ];
 export function siteGuard(req, res, next) {
   if (!isSiteUser(req.user)) return next();

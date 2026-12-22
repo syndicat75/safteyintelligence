@@ -3211,3 +3211,229 @@ test('정기 분석 실경로(모의 Gemini) — 일일 잔여 2회로 신규 �
     assert.ok(view.runs.some(x=>x.mode==='morning' && x.fresh===1 && x.backlog===1));
   } finally { server.kill(); }
 });
+
+// ───────── 4단계 회원 서비스(에뮬레이터) ─────────
+async function signUpMember(id, password) {
+  const r = await fetch(`http://${AUTH}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=fake`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: `${id}@id.safety-intelligence.invalid`, password, returnSecureToken: true }) });
+  const j = await r.json(); if (!j.idToken) throw new Error(JSON.stringify(j));
+  return { token: j.idToken, uid: j.localId };
+}
+const P4_URL = (n) => `https://www.moel.go.kr/news/p4-${n}`;
+let p4Ids = [];
+async function p4Articles() {
+  if (p4Ids.length) return p4Ids;
+  // 실제 수집 경로(RSS)로 공공기관 주소의 수집 자료를 만든다(관리번호·첫 수집일 등 서버가 채움)
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+  const rows = [
+    { t: '[P4] 레미콘 믹서트럭 끼임 재해 예방 안내', d: '레미콘 믹서트럭 정비 중 끼임 사고 예방' },
+    { t: '[P4] 산업안전보건법 시행규칙 개정 공포', d: '시행규칙 일부개정' },
+    { t: '[P4] 석산 발파 작업 안전 점검 결과', d: '석산 발파 작업 점검' },
+  ];
+  feedXml = rss(rows.map((x, i) => ({ ...x, l: P4_URL(i), at: `${today} 0${i + 1}:00:00` })));
+  const c = await call('POST', '/api/records', { type: 'source', data: { name: '[P4] 시험 피드', method: 'RSS/Atom 자동', feedUrl: `http://127.0.0.1:${FEED_PORT}/feed.xml`, active: true, backfill: '1년', collectConfig: '{"org":"고용노동부","category":"보도자료"}' } });
+  assert.equal(c.status, 200, JSON.stringify(c.body));
+  const r = await call('POST', `/api/sources/${c.body.record.id}/collect`, {});
+  assert.equal(r.body.ok, true, JSON.stringify(r.body));
+  await call('PATCH', `/api/records/${c.body.record.id}`, { data: { active: false } });
+  const boot = (await call('GET', '/api/bootstrap')).body;
+  p4Ids = rows.map((_, i) => boot.records.find((x) => x.type === 'inbox' && x.data.url === P4_URL(i))?.id);
+  assert.ok(p4Ids.every(Boolean), JSON.stringify(r.body));
+  return p4Ids;
+}
+
+test('4.0-A 아이디 회원가입 → 일반회원 상태, 사내 업무 API 차단, 공개 필드만 응답', { timeout: 60000 }, async () => {
+  await p4Articles();
+  assert.equal((await call('GET', '/api/auth/id-check?id=p4user_a', null, { as: '' })).body.available, true);
+  assert.equal((await call('GET', '/api/auth/id-check?id=a@b', null, { as: '' })).body.available, false);
+  const A = await signUpMember('p4user_a', 'pass1234a');
+  assert.equal((await call('GET', '/api/auth/id-check?id=P4USER_A', null, { as: '' })).body.available, false, '대소문자 무관 중복');
+  const st = await call('GET', '/api/auth/state', null, { as: A.token });
+  assert.equal(st.body.member.id, 'p4user_a');
+  assert.equal(st.body.member.level, 'basic');
+  assert.ok(!st.body.user, '사내 사용자 정보 없음');
+  for (const u of ['/api/bootstrap', '/api/records?type=info', '/api/admin/members', '/api/pubadmin/items', '/api/settings', '/api/users']) assert.ok([401, 403].includes((await call('GET', u, null, { as: A.token })).status), u);
+  const feed = await call('GET', '/api/pub/feed?q=P4', null, { as: A.token });
+  assert.equal(feed.status, 200);
+  assert.ok(feed.body.items.length >= 3);
+  const txt = JSON.stringify(feed.body);
+  assert.ok(!txt.includes('사내 메모') && !txt.includes('"notes"') && !txt.includes('"id":'), '내부 필드 미포함');
+  // 비회원: 기본(guestFeed=true)이라도 '비회원 공개'로 지정된 자료만
+  const g = await call('GET', '/api/pub/feed?q=P4', null, { as: '' });
+  assert.equal(g.body.guest, true); assert.equal(g.body.items.length, 0);
+  assert.equal((await call('GET', '/api/me', null, { as: '' })).status, 401);
+});
+
+test('4.0-D 공개범위: 비회원 공개 지정·공개 중지·일반 레코드 API 우회 차단', { timeout: 60000 }, async () => {
+  const [a0, a1] = await p4Articles();
+  const A = await signUpMember('p4user_vis', 'pass1234v');
+  assert.equal((await call('PATCH', `/api/records/${a0}`, { data: { pubVisibility: 'public' } })).status, 400, '일반 수정 API로 공개범위 변경 불가');
+  assert.equal((await call('POST', '/api/pubadmin/articles/' + a0, { visibility: 'public', summary: '[P4] 관리자 확인 요약' })).status, 200);
+  const g = await call('GET', '/api/pub/feed?q=P4', null, { as: '' });
+  assert.equal(g.body.items.length, 1); assert.equal(g.body.items[0].summary, '[P4] 관리자 확인 요약'); assert.equal(g.body.items[0].summaryKind, '관리자 확인 요약');
+  // 스크랩 후 공개 중지 → 검색·상세·스크랩 모두에서 사라짐
+  const pid = (await call('GET', '/api/pub/feed?q=레미콘 믹서트럭', null, { as: A.token })).body.items[0].pid;
+  assert.equal((await call('POST', '/api/me/items', { kind: 'scrap', pid }, { as: A.token })).status, 200);
+  assert.equal((await call('POST', '/api/pubadmin/articles/' + a1, { visibility: 'suspended' })).status, 200);
+  assert.equal((await call('POST', '/api/pubadmin/articles/' + a0, { visibility: 'suspended' })).status, 200);
+  assert.equal((await call('GET', `/api/pub/item/${pid}`, null, { as: A.token })).status, 404);
+  assert.ok(!(await call('GET', '/api/pub/feed?q=P4', null, { as: A.token })).body.items.some((x) => x.pid === pid));
+  const sc = (await call('GET', '/api/me/items?kind=scrap', null, { as: A.token })).body.items;
+  assert.equal(sc.length, 1); assert.equal(sc[0].target.unavailable, true); assert.ok(!sc[0].target.title, '공개 중지 자료 제목 미노출');
+  assert.equal((await call('POST', '/api/pubadmin/articles/' + a0, { visibility: 'members' })).status, 200);
+  assert.equal((await call('POST', '/api/pubadmin/articles/' + a1, { visibility: 'members' })).status, 200);
+  assert.equal((await call('GET', `/api/pub/item/${pid}`, null, { as: A.token })).status, 200);
+});
+
+test('4.0-F·4.2 개인자료 계정 격리: 회원 A·B·사내 관리자 사이 스크랩·메모·일정·설정', { timeout: 60000 }, async () => {
+  await p4Articles();
+  const A = await signUpMember('p4iso_a', 'pass1234a'); const B = await signUpMember('p4iso_b', 'pass1234b');
+  const pid = (await call('GET', '/api/pub/feed?q=석산 발파', null, { as: A.token })).body.items[0].pid;
+  assert.equal((await call('PUT', '/api/me/prefs', { prefs: { industries: ['석산', '없는업종'], keywords: ['발파'], fields: ['폭발'] }, ui: { theme: 'dark', font: 120 } }, { as: A.token })).status, 200);
+  const memo = (await call('POST', '/api/me/items', { kind: 'memo', title: 'A의 메모', body: '비공개 내용', ref: { pid } }, { as: A.token })).body.item;
+  const ev = (await call('POST', '/api/me/items', { kind: 'event', title: 'A 일정', date: '2027-01-10', repeat: 'monthly' }, { as: A.token })).body.item;
+  assert.equal((await call('POST', '/api/me/items', { kind: 'scrap', pid }, { as: A.token })).status, 200);
+  assert.equal((await call('POST', '/api/me/items', { kind: 'scrap', pid }, { as: A.token })).body.existed, true, '중복 스크랩 방지');
+  const meA = (await call('GET', '/api/me', null, { as: A.token })).body;
+  assert.deepEqual(meA.prefs.industries, ['석산']); assert.equal(meA.ui.theme, 'dark'); assert.equal(meA.counts.memo, 1);
+  // B·관리자는 A 자료를 보거나 고칠 수 없다(경로에 남의 id를 넣어도 본인 영역만 조회)
+  const meB = (await call('GET', '/api/me', null, { as: B.token })).body;
+  assert.equal(meB.counts.memo, 0); assert.equal(meB.counts.scrap, 0); assert.deepEqual(meB.prefs.industries, []);
+  for (const t of [B.token, token]) {
+    assert.equal((await call('GET', '/api/me/items?kind=memo', null, { as: t })).body.items.length, 0);
+    assert.equal((await call('PATCH', `/api/me/items/${memo.id}`, { title: '변조' }, { as: t })).status, 404);
+    assert.equal((await call('DELETE', `/api/me/items/${ev.id}`, null, { as: t })).status, 404);
+  }
+  const adminDetail = (await call('GET', `/api/admin/members/${A.uid}`)).body;
+  assert.equal(adminDetail.counts.memo, 1); assert.ok(!JSON.stringify(adminDetail).includes('비공개 내용'), '관리자 화면에 메모 내용 미노출');
+  // 맞춤 피드: 관심 업종·키워드 추천 이유
+  const f = (await call('GET', '/api/me/feed', null, { as: A.token })).body;
+  assert.equal(f.personalized, true); assert.ok(f.items[0].reasons.some((r) => /석산|발파/.test(r)), JSON.stringify(f.items[0]));
+  assert.equal((await call('GET', '/api/me/feed?personalize=0', null, { as: A.token })).body.personalized, false);
+  // 알림센터·브리핑(외부 발송 없음, AI 미사용)
+  const n = (await call('GET', '/api/me/notifications', null, { as: A.token })).body;
+  assert.ok(n.items.some((x) => x.pid === pid), JSON.stringify(n));
+  assert.equal((await call('GET', '/api/me/notifications', null, { as: B.token })).body.items.length, 0);
+  const br = (await call('GET', '/api/me/briefing', null, { as: A.token })).body; assert.equal(br.aiUsed, false);
+  assert.equal((await call('GET', '/api/me/push', null, { as: A.token })).body.configured, false);
+  // 사내 사용자는 개인 기능을 쓰지만 회원 전용(복구코드·탈퇴)은 불가
+  assert.equal((await call('POST', '/api/me/recovery/codes', {}, { as: token })).status, 403);
+});
+
+test('4.0-B 복구코드: 1회용·재발급 시 이전 코드 무효·아이디만으로 재설정 불가·실패 잠금', { timeout: 60000 }, async () => {
+  const A = await signUpMember('p4rec', 'pass1234r');
+  const c1 = (await call('POST', '/api/me/recovery/codes', {}, { as: A.token })).body.codes;
+  assert.equal(c1.length, 8);
+  const c2 = (await call('POST', '/api/me/recovery/codes', {}, { as: A.token })).body.codes;
+  const raw = JSON.stringify((await call('GET', `/api/admin/members/${A.uid}`)).body);
+  assert.ok(!c2.some((c) => raw.includes(c)), '관리자 응답에 복구코드 없음');
+  assert.equal((await call('POST', '/api/auth/recover', { id: 'p4rec', code: c1[0], password: 'newpass123' }, { as: '' })).status, 400, '재발급 전 코드 무효');
+  assert.equal((await call('POST', '/api/auth/recover', { id: 'p4rec', password: 'newpass123' }, { as: '' })).status, 400, '코드 없이 불가');
+  assert.equal((await call('POST', '/api/auth/recover', { id: 'p4rec', code: c2[0], password: 'short' }, { as: '' })).status, 400);
+  assert.equal((await call('POST', '/api/auth/recover', { id: 'p4rec', code: c2[0].toLowerCase(), password: 'newpass123' }, { as: '' })).status, 200);
+  await signIn('p4rec@id.safety-intelligence.invalid', 'newpass123');
+  await assert.rejects(signIn('p4rec@id.safety-intelligence.invalid', 'pass1234r'));
+  assert.equal((await call('POST', '/api/auth/recover', { id: 'p4rec', code: c2[0], password: 'newpass456' }, { as: '' })).status, 400, '사용한 코드 재사용 불가');
+  const me = (await call('GET', '/api/me', null, { as: await signIn('p4rec@id.safety-intelligence.invalid', 'newpass123') })).body;
+  assert.equal(me.recovery.codesLeft, 7);
+  // 실패 5회 → 잠금(올바른 코드도 거부)
+  for (let i = 0; i < 4; i++) assert.equal((await call('POST', '/api/auth/recover', { id: 'p4rec', code: 'WRONG-CODE0', password: 'newpass456' }, { as: '' })).status, 400);
+  await call('POST', '/api/auth/recover', { id: 'p4rec', code: 'WRONG-CODE0', password: 'newpass456' }, { as: '' });
+  assert.equal((await call('POST', '/api/auth/recover', { id: 'p4rec', code: c2[1], password: 'newpass456' }, { as: '' })).status, 429);
+  // 사내 계정은 이 경로로 재설정 불가
+  assert.equal((await call('POST', '/api/auth/recover', { id: 'admin', code: c2[2], password: 'newpass456' }, { as: '' })).status, 400);
+  // 복구 이메일: 등록(미인증)·삭제, 가상 주소 거부
+  assert.equal((await call('PUT', '/api/me/recovery/email', { email: 'x@id.safety-intelligence.invalid' }, { as: A.token })).status, 400);
+});
+
+test('4.0-E 관리자 회원관리: 통계·정지/해제·등급·기능 제한·조치 기록·회사 권한 부여·관리자 잠김 방지', { timeout: 60000 }, async () => {
+  const S = await signUpMember('p4susp', 'pass1234s');
+  await call('GET', '/api/auth/state', null, { as: S.token });
+  const list = (await call('GET', '/api/admin/members?fresh=1')).body;
+  assert.ok(list.stats.total >= 1); assert.ok(list.members.some((m) => m.id === 'p4susp'));
+  assert.ok(!JSON.stringify(list).match(/password|codes"/i));
+  assert.equal((await call('POST', `/api/admin/members/${S.uid}/state`, { state: 'suspended', reason: '시험' })).status, 200);
+  const st = (await call('GET', '/api/auth/state', null, { as: S.token })).body;
+  assert.ok(!st.member && /이용정지|사용이 중지/.test(st.blocked || ''), JSON.stringify(st));
+  assert.equal((await call('GET', '/api/me', null, { as: S.token })).status, 401);
+  await assert.rejects(signIn('p4susp@id.safety-intelligence.invalid', 'pass1234s'), '정지 계정 로그인 불가');
+  assert.equal((await call('POST', `/api/admin/members/${S.uid}/state`, { state: 'active' })).status, 200);
+  const S2 = await signIn('p4susp@id.safety-intelligence.invalid', 'pass1234s');
+  assert.equal((await call('GET', '/api/me', null, { as: S2 })).status, 200);
+  assert.equal((await call('POST', `/api/admin/members/${S.uid}/level`, { level: 'plus' })).status, 200);
+  assert.equal((await call('POST', `/api/admin/members/${S.uid}/restrict`, { ai: true })).status, 200);
+  const d = (await call('GET', `/api/admin/members/${S.uid}`)).body;
+  assert.equal(d.member.level, 'plus'); assert.equal(d.member.aiRestricted, true);
+  assert.deepEqual(d.log.map((x) => x.action).sort(), ['기능 이용 제한', '등급 변경', '이용정지', '이용정지 해제'].sort());
+  // 회원 → 회사 열람자(관리자 명시 조치). 자동 부여 없음
+  assert.equal((await call('POST', `/api/admin/members/${S.uid}/company-role`, { role: 'admin' })).status, 400);
+  assert.equal((await call('POST', `/api/admin/members/${S.uid}/company-role`, { role: 'viewer' })).status, 200);
+  const S3 = await signIn('p4susp@id.safety-intelligence.invalid', 'pass1234s');
+  const st3 = (await call('GET', '/api/auth/state', null, { as: S3 })).body;
+  assert.equal(st3.user?.role, 'viewer', JSON.stringify(st3));
+  // 관리자 잠김 방지: 본인 권한 낮추기·중지 불가
+  const meUid = (await call('GET', '/api/auth/state')).body.user.uid;
+  assert.equal((await call('PATCH', `/api/users/${meUid}`, { role: 'user' })).status, 400);
+  assert.equal((await call('PATCH', `/api/users/${meUid}`, { active: false })).status, 400);
+});
+
+test('4.0-A 탈퇴: 재인증 직후만, 개인자료·인증 계정 삭제, 아이디 미보관·재사용 가능', { timeout: 60000 }, async () => {
+  await p4Articles();
+  const W = await signUpMember('p4bye', 'pass1234w');
+  await call('POST', '/api/me/items', { kind: 'memo', title: '지울 메모' }, { as: W.token });
+  assert.equal((await call('POST', '/api/me/withdraw', { confirm: '아니오' }, { as: W.token })).status, 400);
+  assert.equal((await call('POST', '/api/me/withdraw', { confirm: '탈퇴' }, { as: W.token })).status, 200);
+  await assert.rejects(signIn('p4bye@id.safety-intelligence.invalid', 'pass1234w'));
+  const d = (await call('GET', `/api/admin/members/${W.uid}`)).body;
+  assert.equal(d.member.state, 'withdrawn'); assert.equal(d.member.id, '(탈퇴)'); assert.equal(d.counts.memo, 0);
+  assert.equal((await call('GET', '/api/auth/id-check?id=p4bye', null, { as: '' })).body.available, true);
+});
+
+test('4.0-G 일반회원 AI: 기본 꺼짐·등급·개인 한도·AI 미연동 시 차감 없음, 검색은 계속', { timeout: 60000 }, async () => {
+  await p4Articles();
+  const M = await signUpMember('p4ai', 'pass1234m');
+  await call('GET', '/api/auth/state', null, { as: M.token });
+  const off = await call('POST', '/api/me/assistant/ai', { question: '믹서트럭 끼임' }, { as: M.token });
+  assert.equal(off.status, 429); assert.match(off.body.error, /켜지 않았/);
+  const s = await call('POST', '/api/me/assistant/search', { question: '믹서트럭 끼임 예방' }, { as: M.token });
+  assert.equal(s.status, 200); assert.equal(s.body.aiUsed, false); assert.ok(s.body.articles.length >= 1);
+  assert.equal((await call('PUT', '/api/admin/member-settings', { ai: { enabled: true, plusOnly: true, perDay: 1, minIntervalSec: 0 } })).status, 200);
+  assert.match((await call('POST', '/api/me/assistant/ai', { question: '믹서트럭 끼임' }, { as: M.token })).body.error, /등급/);
+  await call('POST', `/api/admin/members/${M.uid}/level`, { level: 'plus' });
+  const noKey = await call('POST', '/api/me/assistant/ai', { question: '믹서트럭 끼임' }, { as: M.token });
+  assert.equal(noKey.status, 503); assert.match(noKey.body.error, /미연동/);
+  const me = (await call('GET', '/api/me', null, { as: M.token })).body;
+  assert.equal(me.ai.usedDay, 0, 'AI 미연동 실패는 차감하지 않음');
+  assert.equal((await call('PUT', '/api/admin/member-settings', { ai: { enabled: false } })).status, 200);
+});
+
+test('4.2-H 공개 콘텐츠: 작성→검토 요청→체크리스트 없이는 게시 불가→게시→회원 다운로드·비회원 차단→개정·중지', { timeout: 60000 }, async () => {
+  const M = await signUpMember('p4lib', 'pass1234l');
+  assert.equal((await call('POST', '/api/records', { type: 'pub', data: { title: '우회' } })).status, 400, '일반 API로 공개 콘텐츠 생성 불가');
+  const rec = (await call('POST', '/api/pubadmin/items', { kind: 'form', title: '[P4] TBM 일지 양식', category: 'TBM 일지', formKind: '참고용 자체 제작서식', body: '양식 설명', audience: 'members' })).body.record;
+  assert.equal((await call('GET', '/api/pub/library?kind=form', null, { as: M.token })).body.items.length, 0, '임시저장은 비공개');
+  const p = (await call('POST', '/api/files/prepare', { recordId: rec.id, files: [{ name: 'tbm.txt', size: 5 }] })).body.files[0];
+  assert.equal((await storageUpload(p.path, 'hello', token)).status, 200);
+  const fid = (await call('POST', '/api/files/commit', { recordId: rec.id, files: [{ id: p.id, path: p.path, name: 'tbm.txt' }] })).body.ids?.[0];
+  assert.ok(fid);
+  assert.equal((await call('PUT', `/api/pubadmin/items/${rec.id}`, { fileIds: [fid] })).status, 200);
+  assert.equal((await call('POST', `/api/pubadmin/items/${rec.id}/state`, { action: 'request' })).status, 200);
+  const miss = await call('POST', `/api/pubadmin/items/${rec.id}/state`, { action: 'publish', checklist: { pii: true } });
+  assert.equal(miss.status, 400); assert.ok(miss.body.missing.length >= 5);
+  const all = { pii: true, internal: true, site: true, source: true, license: true, images: true, laws: true, oldLaw: true, logo: true, hidden: true };
+  assert.equal((await call('POST', `/api/pubadmin/items/${rec.id}/state`, { action: 'publish', checklist: all })).body.live, true);
+  const lib = (await call('GET', '/api/pub/library?kind=form', null, { as: M.token })).body.items;
+  assert.equal(lib.length, 1); assert.equal(lib[0].formKind, '참고용 자체 제작서식'); assert.ok(!JSON.stringify(lib).includes('checklist'));
+  assert.equal((await call('GET', '/api/pub/library?kind=form', null, { as: '' })).body.items.length, 0, '회원 공개 자료는 비회원 미노출');
+  assert.equal((await call('POST', `/api/me/library/${rec.id}/files/${fid}`, {}, { as: '' })).status, 401);
+  const dl = await call('POST', `/api/me/library/${rec.id}/files/${fid}`, {}, { as: M.token });
+  assert.equal(dl.status, 200); assert.equal(dl.body.name, 'tbm.txt');
+  assert.equal((await call('GET', '/api/me/items?kind=download', null, { as: M.token })).body.items.length, 1);
+  // 게시 후 수정 → 개정 사유 필수, 버전 증가, 재검토 전 비공개
+  assert.equal((await call('PUT', `/api/pubadmin/items/${rec.id}`, { title: '[P4] TBM 일지 양식(개정)' })).status, 400);
+  const rev = (await call('PUT', `/api/pubadmin/items/${rec.id}`, { title: '[P4] TBM 일지 양식(개정)', revisionNote: '항목 추가' })).body.record;
+  assert.equal(rev.data.version, 'v2'); assert.equal(rev.data.state, 'draft');
+  assert.equal((await call('GET', `/api/pub/library/${rec.id}`, null, { as: M.token })).status, 404);
+  await call('POST', `/api/pubadmin/items/${rec.id}/state`, { action: 'publish', checklist: all });
+  assert.equal((await call('POST', `/api/pubadmin/items/${rec.id}/state`, { action: 'suspend', note: '시험' })).status, 200);
+  assert.equal((await call('POST', `/api/me/library/${rec.id}/files/${fid}`, {}, { as: M.token })).status, 404, '공개 중지 후 다운로드 불가');
+});

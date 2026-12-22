@@ -31,6 +31,7 @@ export const DEFAULT_SETTINGS = {
   certRules: { validYears: '', minusOneDay: false, applyWindowDays: '', note: '' }, // 인정 유효기간·신청가능기간: 공식 기준을 관리자가 입력(빈 값이면 계산 안 함)
   limits3: {},
   costConfig: { currency: 'USD', fsReadPer100k: '', fsWritePer100k: '', fsReadDailyWarn: '', fsWriteDailyWarn: '', aiInPer1M: '', aiOutPer1M: '', aiDailyCallWarn: '', monthlyBudget: '', storagePerGB: '' },
+  memberService: null, // 4단계 일반회원 서비스 설정(가입 허용·비회원 공개·회원 AI 한도). null이면 server/members.js 기본값
   aiAllowedModels: ['flash', 'flash-lite'], // 자동 분석 허용 모델 계열(무료 등급). Pro 등 유료 위주 모델은 사용하지 않음
 };
 

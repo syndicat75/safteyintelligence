@@ -26,7 +26,7 @@ export async function authenticate(req) {
     return null;
   }
   const u = cachedUsers().find((x) => x.uid === decoded.uid);
-  if (!u) return { blocked: true, unregistered: true, uid: decoded.uid, email: decoded.email || null, name: decoded.name || null, provider: decoded.firebase?.sign_in_provider || null, emailVerified: !!decoded.email_verified };
+  if (!u) return { blocked: true, unregistered: true, uid: decoded.uid, email: decoded.email || null, name: decoded.name || null, provider: decoded.firebase?.sign_in_provider || null, emailVerified: !!decoded.email_verified, authTime: decoded.auth_time || 0 };
   if (u.active === false) return { blocked: true, uid: decoded.uid, email: decoded.email };
   return { ...publicUser(u), uid: u.uid };
 }
@@ -143,6 +143,11 @@ export async function updateUser(uid, { name, role, active, password, siteIds },
   if (!snap.exists) { const e = new Error('사용자가 없습니다.'); e.status = 404; throw e; }
   if (uid === actor.uid && ((role && role !== 'admin') || active === false)) { const e = new Error('본인의 관리자 권한·활성 상태는 변경할 수 없습니다.'); e.status = 400; throw e; }
   const cur = snap.data();
+  // 4.0-E 관리자 전원 잠김 방지: 마지막 활성 관리자는 권한 변경·비활성화할 수 없다
+  if (cur.role === 'admin' && ((role && role !== 'admin') || active === false)) {
+    const others = cachedUsers().filter((x) => x.uid !== uid && x.role === 'admin' && x.active !== false);
+    if (!others.length) { const e = new Error('활성 관리자가 1명뿐이라 권한을 바꾸거나 중지할 수 없습니다. 다른 관리자를 먼저 지정하세요.'); e.status = 400; throw e; }
+  }
   const patch = {};
   if (name) patch.name = String(name).slice(0, 60);
   if (role && ROLES.includes(role)) patch.role = role;

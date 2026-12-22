@@ -10,11 +10,11 @@ import { aiStatus, runGeminiJson, recordAiUsage, recordAiReuse, recordLimitHit, 
 import { aiUsage, allowFor } from './collect/analyze.js';
 import { maskKnown } from './privacy.js';
 
-export const DEFAULT_LIMITS3 = { aiDaily: 30, docDaily: 20, pptDaily: 10, imageDaily: 0, aiMonthly: 0, maxInputChars: 12000, autoAnalyze: true, warnPercent: 80, confirmLarge: true };
+export const DEFAULT_LIMITS3 = { aiDaily: 30, docDaily: 20, pptDaily: 10, imageDaily: 0, memberDaily: 20, aiMonthly: 0, maxInputChars: 12000, autoAnalyze: true, warnPercent: 80, confirmLarge: true };
 export const limits3 = () => ({ ...DEFAULT_LIMITS3, ...(getSettings().limits3 || {}) });
 
 // 기능 종류 → 일일 한도 키
-export const KIND_LIMIT = { cert: 'aiDaily', certdoc: 'docDaily', docimpact: 'docDaily', docdraft: 'aiDaily', ppt: 'pptDaily', slide: 'pptDaily', creative: 'aiDaily', report3: 'aiDaily', assistant: 'aiDaily', topics: 'aiDaily' };
+export const KIND_LIMIT = { cert: 'aiDaily', certdoc: 'docDaily', docimpact: 'docDaily', docdraft: 'aiDaily', ppt: 'pptDaily', slide: 'pptDaily', creative: 'aiDaily', report3: 'aiDaily', assistant: 'aiDaily', topics: 'aiDaily', member: 'memberDaily' }; // member: 4단계 일반회원 AI(사내 기능 한도와 분리)
 
 function err(status, msg) { const e = new Error(msg); e.status = status; e.expose = true; return e; }
 export const inputHash = (kind, input) => crypto.createHash('sha256').update(`${kind}\n${input}`).digest('hex');

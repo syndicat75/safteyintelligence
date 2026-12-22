@@ -4,6 +4,8 @@ import {scheduled} from './schedule.js';
 // 저장소: Firebase Cloud Firestore / 인증: Firebase Authentication / 첨부파일: Firebase Storage
 import { memberId } from '../shared/member.js';
 import { publicArticles } from './member.js';
+import { attachMember, registerMemberPublic, registerMemberRoutes, registerMemberAdmin, pubWriteGuard, flushStats } from './members.js';
+import { aiJson, aiGate } from './ai3.js';
 import express from 'express';
 import multer from 'multer';
 import crypto from 'node:crypto';
@@ -131,7 +133,7 @@ app.use('/api', wrap(async (req, res, next) => {
   await sync({ maxAgeMs: cacheable ? 2000 : 0 });
   await flushUsage(fdb); // 1분에 한 번만 저장
   const u = await authenticate(req);
-  if (u?.blocked) { req.blocked = u; } else if (u) req.user = u;
+  if (u?.blocked) { req.blocked = u; await attachMember(req); } else if (u) req.user = u;
   next();
 }));
 app.use('/api', siteGuard); // 사업장 담당자: 허용 목록 외 API 차단
@@ -156,6 +158,7 @@ app.get('/api/cron/daily', wrap(async (req, res) => {
   }
   const r = await scheduled('daily', kstToday(), () => dailyJob({ totalMs: 280000 }));
   await flushUsage(fdb, { force: true });
+  await flushStats().catch(() => {});
   res.json({ ok: true, at: now(), ...r });
 }));
 
@@ -175,12 +178,13 @@ for (const slot of Object.keys(analysisHours)) {
 app.get('/api/auth/state', wrap(async (req, res) => {
   const done = await isSetupDone();
   const signIn = await ensureAuthConfig();
-  const id = done && memberId(req.blocked);
+  const id = done && req.member && memberId(req.blocked);
   if (id) {
-    return res.json({ needsSetup: false, member: { id, articles: publicArticles(allRecords({ type: 'inbox' })) } });
+    return res.json({ needsSetup: false, member: { id, level: req.member.level, articles: publicArticles(allRecords({ type: 'inbox' })) } });
   }
   let blocked = null;
-  if (req.blocked) {
+  if (req.memberBlocked) blocked = req.memberBlocked;
+  else if (req.blocked) {
     const b = req.blocked;
     if (b.unregistered) {
       const requested = await recordSignupRequest(b).catch(() => false);
@@ -211,8 +215,13 @@ app.post('/api/auth/setup', wrap(async (req, res) => {
 registerGuardiansPublic(app, { wrap });
 registerPptPublic(app, { wrap });
 registerCreativePublic(app, { wrap });
+// 4단계 회원 서비스: 공개 자료·아이디 확인·복구(로그인 불필요), 개인 기능(회원·사내 사용자 본인 자료)
+registerMemberPublic(app, { wrap });
+registerMemberRoutes(app, { wrap, aiJson, aiGate });
 
 app.use('/api', (req, res, next) => (req.path.startsWith('/auth/') ? next() : requireAuth(req, res, next)));
+app.use('/api/records', pubWriteGuard); // 공개 콘텐츠·공개범위는 전용 화면(승인 절차)에서만 변경
+registerMemberAdmin(app, { wrap });
 
 // ───────── 초기 데이터 로딩 / 동기화 ─────────
 const usersForClient = () => cachedUsers().map(publicUser).map((u) => ({ id: u.id, name: u.name, username: u.username, role: u.role, active: u.active }));
@@ -665,7 +674,7 @@ app.delete('/api/saved-searches/:id', wrap(async (req, res) => {
 // ───────── 환경설정 ─────────
 app.put('/api/settings', requireAdmin, wrap(async (req, res) => {
   const patch = {};
-  for (const [k, v] of Object.entries(req.body || {})) if (k in DEFAULT_SETTINGS && !['guardians', 'pptBlocks', 'imageGen', 'execItems', 'assistant'].includes(k)) patch[k] = v; // 연동 설정은 전용 API에서만
+  for (const [k, v] of Object.entries(req.body || {})) if (k in DEFAULT_SETTINGS && !['guardians', 'pptBlocks', 'imageGen', 'execItems', 'assistant', 'memberService'].includes(k)) patch[k] = v; // 연동 설정은 전용 API에서만
   if ('costConfig' in patch) { // 단가·경고 기준: 알려진 키만, 숫자 또는 빈 값만 저장
     const c = {}; const src = patch.costConfig || {};
     for (const k of Object.keys(DEFAULT_SETTINGS.costConfig)) { const v = String(src[k] ?? '').trim(); c[k] = k === 'currency' ? (['USD', 'KRW'].includes(v) ? v : 'USD') : v === '' || !Number.isFinite(Number(v)) || Number(v) < 0 ? '' : String(Number(v)); }

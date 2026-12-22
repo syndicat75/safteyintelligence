@@ -939,6 +939,19 @@ export const ENTITIES = {
       F('memo', '검토 메모', 'textarea', { wide: true }),
     ],
   },
+  // 4단계 공개 콘텐츠(일반회원 자료실: 교육자료·서식·공지). 공개 승인·중지는 /api/pubadmin 에서만 처리
+  pub: {
+    label: '공개 콘텐츠', prefix: 'PUB', titleKey: 'title', path: 'pubadmin', hiddenType: true,
+    fields: [
+      F('title', '자료명', 'text', { required: true, wide: true }),
+      F('kind', '자료 종류', 'text', { list: true }),
+      F('category', '카테고리', 'text', { list: true }),
+      F('state', '공개 상태', 'text', { list: true }),
+      F('audience', '공개 대상', 'text'),
+      F('version', '버전', 'text'),
+      F('description', '자료 설명', 'textarea', { wide: true }),
+    ],
+  },
   ai: {
     label: 'AI 분석 결과', prefix: 'AI', titleKey: 'title', path: 'ai', hiddenType: true,
     fields: [
