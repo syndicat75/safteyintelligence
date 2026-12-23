@@ -26,7 +26,7 @@ export const OPT = {
     '법령 적용 검토', '사내 기준 개정', '안전보건 서식 개정', '위험성평가 반영', '재인정심사 준비',
     '사업장 안내', '교육자료 제작', '안전보건 콘텐츠 제작', '현장 적용 검토', '추가 정보 조사', '지속 모니터링',
   ],
-  taskStatus: ['미착수', '진행 중', '검토 중', '완료', '보류'],
+  taskStatus: ['미착수', '진행 중', '검토 요청', '검토 중', '재검토', '완료', '보류'], // 5-B 검토 요청·재검토 추가(기존 값 유지)
   lawKinds: ['법률', '시행령', '시행규칙', '고시', '훈령·예규', '지침', 'KOSHA GUIDE', '행정해석', '기타'],
   changeTypes: ['제정', '일부개정', '전부개정', '타법개정', '폐지', '고시·지침 개정', '기타'],
   accidentTypes: ['떨어짐', '끼임', '부딪힘', '깔림·뒤집힘', '맞음', '무너짐', '화재', '폭발', '질식', '감전', '넘어짐', '절단·베임', '이상온도 접촉', '기타', '미확인'],
@@ -433,6 +433,12 @@ export const ENTITIES = {
       F('finalBy', '최종 확인자', 'user', { group: '본사 확인' }),
       F('finalAt', '최종 확인일', 'date', { group: '본사 확인' }),
       F('memo', '메모', 'textarea', { group: '진행', wide: true }),
+      // 5-B 업무총괄센터용 필드(선택 입력, 비워 두면 표시만 생략)
+      F('estHours', '예상 소요(시간)', 'number', { group: '계획', min: 0, max: 1000 }),
+      F('procedure', '처리 절차', 'textarea', { group: '계획', wide: true, help: '한 줄에 한 단계' }),
+      F('deliverable', '결과물', 'text', { group: '계획', wide: true, help: '예: 점검표, 교육 결과 보고서' }),
+      F('repeat', '반복', 'select', { options: 'eventRepeats', group: '계획', default: '반복 안 함', help: '완료 후 다음 회차 업무를 만들 수 있습니다(자동 생성 아님)' }),
+      F('repeatUntil', '반복 종료일', 'date', { group: '계획' }),
     ],
   },
   content: {
@@ -1120,7 +1126,7 @@ const enc = encodeURIComponent;
 export const MENU = [
   { no: '01', label: '홈', icon: 'home', path: '/', children: [
     { label: '메인 대시보드', path: '/' },
-    { label: '오늘의 업무비서', path: '/today' },
+    { label: 'AI 업무총괄센터', path: '/today' },
     { label: '오늘의 브리핑(중요 정보)', path: '/briefing' },
     { label: '알림센터', path: '/notifications' },
   ] },

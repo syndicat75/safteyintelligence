@@ -45,3 +45,40 @@ test('5-S 기능별 사용량·급증 경고: 집계 필드 제외, 직전 기�
   assert.deepEqual(spikeAlerts(days.slice(2), '2026-12-19'), [], '직전 1일뿐이면 경고하지 않음');
   assert.deepEqual(spikeAlerts(days, '2026-12-20'), [], '오늘 기록 없으면 없음');
 });
+
+import { todayBoard, TODAY_SECTIONS } from '../shared/today.js';
+import { nextRepeatDue, seasonTopics } from '../shared/seasonRisk.js';
+test('5-B 업무총괄센터: 이번 달·다음 달·계절 참고·완료 후 확인·반복 다음 회차·새로 발견', () => {
+  const today = '2026-12-23';
+  const T = (id, data, extra = {}) => ({ id, code: 'TSK-' + id, type: 'task', data, updatedAt: '2026-12-20T00:00:00Z', ...extra });
+  const recs = {
+    task: [
+      T(1, { title: '월말 점검', status: '진행 중', dueAt: '2026-12-30' }),
+      T(2, { title: '1월 교육', status: '미착수', dueAt: '2027-01-15' }),
+      T(3, { title: '정기 점검', status: '완료', dueAt: '2026-12-01', doneAt: '2026-12-02', repeat: '매월' }),
+      T(4, { title: '검토 요청 업무', status: '검토 요청', dueAt: '2026-12-26' }),
+      T(5, { title: '분기 점검', status: '완료', dueAt: '2026-10-01', doneAt: '2026-10-01', repeat: '분기', finalAt: '2026-10-02' }),
+      T(6, { title: '분기 점검', status: '미착수', dueAt: '2027-01-01' }), // 다음 회차 이미 있음
+    ],
+    incident: [{ id: 9, code: 'INC-9', type: 'incident', data: { title: '한파 속 결빙 미끄러짐 사례', summary: '' } }],
+    law: [{ id: 10, code: 'LAW-10', type: 'law', data: { title: '[가상] 개정 고시', effectiveAt: '2027-01-10' } }],
+  };
+  const list = (t) => recs[t] || [];
+  const r = [{ key: 'k1', status: '미처리', p: 'P3', cats: [], aiDate: '2026-12-22' }, { key: 'k2', status: '미처리', p: 'P3', cats: [], aiDate: '2026-12-01' }];
+  const b = todayBoard({ list, recs: r, today });
+  for (const k of ['newFound', 'month', 'nextMonth', 'season', 'afterDone']) assert.ok(TODAY_SECTIONS.some(([x]) => x === k), k);
+  assert.deepEqual(b.sections.newFound.map((x) => x.rec.key), ['k1']);
+  assert.ok(b.sections.month.some((x) => x.rec.id === 1) && b.sections.month.some((x) => x.rec.id === 4));
+  assert.ok(b.sections.nextMonth.some((x) => x.rec.id === 2) && b.sections.nextMonth.some((x) => x.rec.id === 10 && x.extra === '시행'));
+  const cold = b.sections.season.find((x) => x.topic.key === 'cold');
+  assert.ok(cold && cold.hits.some((h) => h.id === 9), '12월 한파 주제에 등록 사례 연결');
+  assert.ok(!b.sections.season.some((x) => x.topic.key === 'heat'), '12월에 폭염 없음');
+  const ad = b.sections.afterDone;
+  assert.ok(ad.some((x) => x.kind === 'record' && x.rec.id === 4), '검토 요청');
+  assert.ok(ad.some((x) => x.kind === 'record' && x.rec.id === 3 && x.extra === '최종 확인 전'));
+  assert.ok(ad.some((x) => x.kind === 'repeat' && x.rec.id === 3 && x.nextDue === '2027-01-01'), '매월 반복 다음 회차');
+  assert.ok(!ad.some((x) => x.kind === 'repeat' && x.rec.id === 5), '다음 회차가 이미 있으면 표시 안 함');
+  assert.equal(nextRepeatDue('2026-12-01', '매월', '2026-12-15'), null, '반복 종료일 이후 없음');
+  assert.equal(nextRepeatDue('2026-12-01', '반복 안 함'), null);
+  assert.equal(seasonTopics('2026-07-01').some((t) => t.key === 'heat'), true);
+});

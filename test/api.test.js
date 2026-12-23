@@ -3774,3 +3774,12 @@ test('5-R AI 답변 평가·오류 신고: 본인 등록, 관리자만 검토·�
   assert.equal((await call('GET', '/api/admin/ai-quality', null, { as: st })).status, 403);
   assert.equal((await call('PATCH', `/api/admin/ai-quality/${r.body.id}`, { status: '보류' }, { as: st })).status, 403);
 });
+
+test('5-B 업무 새 필드·상태 저장(예상 소요·절차·결과물·반복, 검토 요청·재검토)', async () => {
+  const r = await call('POST', '/api/records', { type: 'task', data: { title: '[시험5B] 반복 점검', status: '검토 요청', estHours: 3, procedure: '1. 점검\n2. 기록', deliverable: '점검표', repeat: '매월', repeatUntil: '2027-12-31', dueAt: '2026-12-31' } });
+  assert.equal(r.status, 200);
+  const d = r.body.record.data;
+  assert.equal(d.status, '검토 요청'); assert.equal(d.repeat, '매월'); assert.equal(Number(d.estHours), 3); assert.equal(d.deliverable, '점검표');
+  const u = await call('PATCH', `/api/records/${r.body.record.id}`, { data: { status: '재검토' } });
+  assert.equal(u.status, 200); assert.equal((u.body.record || u.body).data.status, '재검토');
+});

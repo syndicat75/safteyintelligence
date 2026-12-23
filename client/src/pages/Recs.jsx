@@ -224,7 +224,7 @@ export function RecDetail({ r, onClose }) {
       </Modal>}
       {modal?.kind === 'snooze' && <Modal title="나중에 알림" onClose={() => setModal(null)} footer={<button className="btn primary" disabled={!!busy || !modal.v} onClick={() => act('snooze', { date: modal.v })}>저장</button>}>
         <input type="date" className="input" aria-label="다시 알릴 날짜" value={modal.v} onChange={(e) => setModal({ ...modal, v: e.target.value })} />
-        <div className="small muted mt-8">이 날짜까지 '오늘의 업무비서'에서 숨깁니다. 처리 상태는 바뀌지 않습니다.</div>
+        <div className="small muted mt-8">이 날짜까지 'AI 업무총괄센터'에서 숨깁니다. 처리 상태는 바뀌지 않습니다.</div>
       </Modal>}
       {['done', 'complete', 'na', 'hold'].includes(modal?.kind) && <Modal title={REC_ACTIONS[modal.kind]} onClose={() => setModal(null)} footer={<button className="btn primary" disabled={!!busy || (modal.kind === 'na' && !modal.v.trim())} onClick={() => act(modal.kind, { note: modal.v })}>저장</button>}>
         <textarea className="input" rows={3} placeholder={modal.kind === 'na' ? '해당 없음 사유(필수)' : '메모(선택)'} value={modal.v} onChange={(e) => setModal({ ...modal, v: e.target.value })} aria-label="메모" />

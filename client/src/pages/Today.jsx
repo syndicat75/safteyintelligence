@@ -44,6 +44,29 @@ function RecordRow({ rec, extra }) {
   );
 }
 
+// 5-B 계절 위험(참고): 일반 주제 + 등록 자료만. 위험도·확률은 표시하지 않음
+function SeasonRow({ topic, hits }) {
+  return <li className="today-row"><b>{topic.label}</b> <span className="small muted">— 일반 계절 주제(참고), 법적 의무 판단 아님</span>
+    {hits.length ? <ul className="plain small">{hits.map((r) => <li key={r.id}><a href={entityPath(r)} onClick={(e) => { e.preventDefault(); navigate(entityPath(r)); }}>{r.code} {titleOf(r)}</a></li>)}</ul>
+      : <div className="small muted">관련 등록 자료 없음 · <a href={`/search?q=${encodeURIComponent(topic.words[0])}`} onClick={(e) => { e.preventDefault(); navigate(`/search?q=${encodeURIComponent(topic.words[0])}`); }}>자료 검색</a></div>}
+  </li>;
+}
+// 5-B 반복 업무: 사용자가 확인하면 다음 회차 업무를 새로 만든다(자동 생성 없음)
+function RepeatRow({ rec, nextDue, canEdit }) {
+  const store = useStore(); const [busy, setBusy] = useState(false);
+  const make = async () => {
+    if (!(await store.confirm(`'${titleOf(rec)}' 다음 회차 업무(완료 예정일 ${nextDue})를 새로 등록합니다. 담당자·사업장·절차·결과물은 이전 업무에서 복사하고, 진행상태는 미착수로 둡니다.`))) return;
+    setBusy(true);
+    const d = rec.data; const keep = ['title', 'taskType', 'workKind', 'priority', 'urgency', 'assignee', 'ownerDept', 'relatedLaw', 'industries', 'site', 'processes', 'equipmentRefs', 'estHours', 'procedure', 'deliverable', 'repeat', 'repeatUntil'];
+    const data = Object.fromEntries(keep.filter((k) => d[k] !== undefined && d[k] !== '').map((k) => [k, d[k]]));
+    try { await api.post('/api/records', { type: 'task', data: { ...data, dueAt: nextDue, status: '미착수', cause: `반복 업무(${d.repeat}) 다음 회차 — 이전 ${rec.code}` } }); await store.sync(); store.toast('다음 회차 업무를 등록했습니다.'); }
+    catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
+  };
+  return <li className="today-row"><a href={entityPath(rec)} onClick={(e) => { e.preventDefault(); navigate(entityPath(rec)); }}>{rec.code} {titleOf(rec)}</a>
+    <span className="small muted"> 반복 {rec.data.repeat} · 다음 회차 {fmtDate(nextDue)} 미등록</span>
+    {canEdit && <button className="btn xs ml-4" disabled={busy} onClick={make}>다음 회차 업무 만들기</button>}</li>;
+}
+
 export function TodayPage() {
   const store = useStore();
   const today = kstToday();
@@ -52,7 +75,7 @@ export function TodayPage() {
   const board = useMemo(() => todayBoard({ list: (t) => store.scoped(t), recs, today, interest }), [store.records, recs, today]); // eslint-disable-line react-hooks/exhaustive-deps
   const brief = useMemo(() => todayBrief({ list: (t) => store.scoped(t), get: store.get, today }), [store.records, today]); // eslint-disable-line react-hooks/exhaustive-deps
   const [busy, setBusy] = useState('');
-  const [open, setOpen] = useState(() => new Set(['urgent', 'overdue', 'dueSoon', 'review', 'lawSoon']));
+  const [open, setOpen] = useState(() => new Set(['urgent', 'overdue', 'dueSoon', 'review', 'lawSoon', 'newFound', 'afterDone']));
   const act = async (r, action, body = {}) => {
     setBusy(r.key);
     try { await api.post('/api/recs/action', { key: r.key, action, ...body }); await store.sync(); store.toast('처리했습니다.'); }
@@ -61,7 +84,7 @@ export function TodayPage() {
   const toggle = (k) => setOpen((s) => { const n = new Set(s); n.has(k) ? n.delete(k) : n.add(k); return n; });
   return (
     <div>
-      <PageHead title="오늘의 업무비서" desc={`${fmtDate(today)} 기준. 저장된 자료와 AI 업무 추천만으로 계산합니다(새 AI 호출 없음). 추천은 권장사항이며 법적 의무 여부는 담당자 확정(법적 구분)으로만 표시합니다.`} />
+      <PageHead title="AI 업무총괄센터" desc={`${fmtDate(today)} 기준. 저장된 자료와 AI 업무 추천만으로 계산합니다(새 AI 호출 없음). 추천은 권장사항이며 법적 의무 여부는 담당자 확정(법적 구분)으로만 표시합니다.`} />
       {brief.lines?.length > 0 && <div className="card card-b mb-16"><ul className="plain">{brief.lines.map((l, i) => <li key={i} className={`notice ${TONE[l.tone] || ''} small mb-4`}>{l.to ? <a href={l.to} onClick={(e) => { e.preventDefault(); navigate(l.to); }}>{l.text}</a> : l.text}</li>)}</ul></div>}
       {board.snoozed > 0 && <p className="small muted">나중에 알림으로 미룬 추천 {board.snoozed}건은 목록에서 숨겼습니다(AI 업무 대응센터에서 볼 수 있음).</p>}
       <div className="today-grid">
@@ -72,7 +95,9 @@ export function TodayPage() {
               <button className="today-head" aria-expanded={open.has(k)} onClick={() => toggle(k)}><b>{label}</b> <Badge cls={items.length && ['urgent', 'overdue', 'review'].includes(k) ? 'red' : ''}>{items.length}</Badge></button>
               {open.has(k) && (items.length ? <ul className="plain mt-8">{items.map((x) => x.kind === 'rec'
                 ? <RecRow key={`r${x.rec.key}`} r={x.rec} onAct={act} busy={busy} canEdit={store.canEdit} />
-                : <RecordRow key={`d${x.rec.id}`} rec={x.rec} extra={x.dday !== undefined ? `D-${x.dday}` : ''} />)}</ul>
+                : x.kind === 'season' ? <SeasonRow key={`s${x.topic.key}`} topic={x.topic} hits={x.hits} />
+                : x.kind === 'repeat' ? <RepeatRow key={`p${x.rec.id}`} rec={x.rec} nextDue={x.nextDue} canEdit={store.canEdit} />
+                : <RecordRow key={`d${x.rec.id}-${x.extra || ''}`} rec={x.rec} extra={x.dday !== undefined ? `D-${x.dday}` : x.extra || ''} />)}</ul>
                 : <Empty>해당 항목이 없습니다.</Empty>)}
             </section>
           );
