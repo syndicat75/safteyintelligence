@@ -247,3 +247,19 @@ test('4.5-J 검색 보조: 유사어 확장·오타 추천·자동완성', async
   assert.ok(suggest('믹', vocab).includes('믹서트럭'));
   assert.ok(suggest('석산 컨', vocab).every((s) => s.startsWith('석산 컨')));
 });
+
+test('4.5-K 브리핑 기간 비교: 앞 기간 같은 길이, 0 기준 증감률 없음, 다음 기간 업무', async () => {
+  const { prevRange, briefDelta } = await import('../shared/briefDelta.js');
+  assert.deepEqual(prevRange('day', '2026-12-23', '2026-12-23'), ['2026-12-22', '2026-12-22']);
+  assert.deepEqual(prevRange('week', '2026-12-21', '2026-12-23'), ['2026-12-14', '2026-12-16']);
+  assert.deepEqual(prevRange('month', '2026-03-01', '2026-03-31'), ['2026-02-01', '2026-02-28']);
+  const data = { inbox: [{ data: { collectedAt: '2026-12-23', priority: '긴급' } }, { data: { collectedAt: '2026-12-23' } }, { data: { collectedAt: '2026-12-22' } }, { demo: true, data: { collectedAt: '2026-12-23' } }],
+    incident: [{ data: { occurredAt: '2026-12-23', accidentType: '끼임' } }],
+    task: [{ data: { status: '미착수', dueAt: '2026-12-23' } }, { data: { status: '완료', doneAt: '2026-12-23' } }, { data: { status: '진행 중', dueAt: '2026-12-26' } }, { data: { status: '미착수', dueAt: '2026-12-01' } }] };
+  const b = briefDelta((t) => data[t] || [], { view: 'day', from: '2026-12-23', to: '2026-12-23', today: '2026-12-23' });
+  const m = Object.fromEntries(b.metrics.map((x) => [x.label, x]));
+  assert.deepEqual([m['수집 자료'].cur, m['수집 자료'].prev, m['수집 자료'].pct], [2, 1, 100], '예시 자료 제외');
+  assert.equal(m['중요·긴급 자료'].pct, null, '이전 0이면 증감률 없음');
+  assert.equal(b.work.today.length, 1); assert.equal(b.work.done.length, 1); assert.equal(b.work.overdue, 1); assert.equal(b.work.next.length, 1);
+  assert.deepEqual(b.hazards, [['끼임', 1]]);
+});

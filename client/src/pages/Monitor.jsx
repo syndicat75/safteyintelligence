@@ -1,4 +1,5 @@
 // 자동 정보 모니터링 화면: 자동 정보 수집함, 수집 자료 상세(AI 분석), 중요 정보 브리핑, 대시보드 위젯, 수집처 상태, 키워드·AI 설정
+import { briefDelta } from '@shared/briefDelta.js';
 import { methodType, AutomationBadge } from '../components/sourceMeta.jsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useStore, useRoute, navigate, setQuery } from '../store.jsx';
@@ -513,6 +514,26 @@ export function computeBriefing(store, from, to, today) {
   return { periodInbox, imp, lawInbox, lawChanges, upcoming, incidents, ra, cert, industry, review, followups, topics };
 }
 
+// 4.5-K 기간 비교·업무 요약(집계만, AI 없음)
+function BriefDeltaCard({ view, from, to, today, label }) {
+  const store = useStore();
+  const d = useMemo(() => briefDelta((t) => store.scoped(t), { view, from, to, today }), [store.records, view, from, to, today]); // eslint-disable-line react-hooks/exhaustive-deps
+  const prevLabel = { day: '전일', week: '전주 같은 구간', month: '전월 같은 구간' }[view];
+  const T = (t) => <li key={t.id} onClick={() => navigate(entityPath(t))}><div className="wt"><div className="t">{t.data.title}</div><div className="small muted">{t.data.status} · 기한 {fmtDate(t.data.dueAt || t.data.legalDue) || '-'}</div></div></li>;
+  return (
+    <div className="card mb-16" data-testid="brief-delta"><div className="card-h"><h2>{label} 변화와 업무</h2><span className="small muted">비교: {prevLabel} ({fmtDate(d.prev[0])}{d.prev[0] !== d.prev[1] ? ` ~ ${fmtDate(d.prev[1])}` : ''})</span></div>
+      <div className="card-b">
+        <div className="kpis mb-8">{d.metrics.map((m) => <div key={m.label} className="kpi"><div className="k">{m.label}</div><div className="v">{m.cur}</div><div className="small muted">{prevLabel} {m.prev} · {m.diff >= 0 ? '+' : ''}{m.diff}{m.pct != null ? ` (${m.pct >= 0 ? '+' : ''}${m.pct}%)` : m.prev === 0 ? ' (이전 0건 — 증감률 없음)' : ''}</div></div>)}</div>
+        <div className="grid g3">
+          <div><b className="small">{view === 'day' ? '오늘 처리할 업무' : `${label} 완료 업무`} {view === 'day' ? d.work.today.length : d.work.done.length}건</b><ul className="wlist">{(view === 'day' ? d.work.today : d.work.done).slice(0, 8).map(T)}</ul></div>
+          <div><b className="small">미처리 업무 {d.work.open}건 · 기한 초과 {d.work.overdue}건</b><div className="small muted">업무 화면에서 전체 확인</div><Link className="btn xs mt-4" to="/tasks?open=1">미처리 업무</Link></div>
+          <div><b className="small">{view === 'month' ? '다음 30일' : '다음 7일'} 업무계획 {d.work.next.length}건</b><ul className="wlist">{d.work.next.slice(0, 8).map(T)}</ul></div>
+        </div>
+        {view !== 'day' && <div className="small mt-8"><b>교육·점검 추천 근거</b>: {d.hazards.length ? d.hazards.map(([k, n]) => `${k} ${n}건`).join(' · ') + ' — 같은 유형의 TBM·특별점검을 검토하세요(권장).' : '이 기간 재해 유형이 기록된 사고사례가 없습니다.'}</div>}
+      </div>
+    </div>
+  );
+}
 export function BriefingPage() {
   const store = useStore();
   const { query } = useRoute();
@@ -527,6 +548,7 @@ export function BriefingPage() {
         <div className="btn-group">{[['day', '일간'], ['week', '주간'], ['month', '월간']].map(([k, l]) => <button key={k} className={`btn sm ${view === k ? 'on' : ''}`} onClick={() => setQuery({ view: k })}>{l}</button>)}</div>
         <Link className="btn" to="/inbox">자동 정보 수집함</Link>
       </PageHead>
+      <BriefDeltaCard view={view} from={from} to={to} today={today} label={label} />
       <div className="grid g3">
         <BSection title={`${label}의 핵심 정보`} items={b.imp} render={(r) => <BItem key={r.id} r={r} sub={sub(r)} right={<Badge v={r.data.priority} />} />} />
         <BSection title="신규 법령·고시 변경" items={[...b.lawChanges, ...b.lawInbox.filter((r) => !b.lawChanges.some((c) => c.id === r.data.lawChangeId))]} render={(r) => <BItem key={r.id} r={r} sub={r.type === 'law_change' ? `${r.data.changeType || ''} · ${r.data.lawStatus || ''} · 시행 ${fmtDate(r.data.effectiveAt) || '미확인'}` : `${r.data.category} · ${sub(r)}`} right={r.type === 'law_change' ? <Badge cls="indigo">변경사항</Badge> : r.data.category === '입법·행정예고' ? <Badge cls="gray">예고(미확정)</Badge> : null} />} />

@@ -147,7 +147,7 @@ export function ExecPanel({ rec }) {
 
   return <div className="card card-b mb-16">
     <div className="row between mb-8" style={{ flexWrap: 'wrap', gap: 8 }}>
-      <div className="small"><Badge cls={STATUS_CLS[rec.data.status] || 'gray'}>{rec.data.status}</Badge> {c.kind} · v{c.version} · {rangeText(c.range)} · 집계 {String(c.generatedAt).slice(0, 16).replace('T', ' ')} UTC{integrity && <> · <Badge cls={/일치$/.test(integrity) && !/불일치/.test(integrity) ? 'green' : 'red'}>{integrity}</Badge></>}</div>
+      <div className="small"><Badge cls={STATUS_CLS[rec.data.status] || 'gray'}>{rec.data.status === '작성 중' ? '초안(작성 중)' : rec.data.status}</Badge>{c.version > 1 && <Badge cls="indigo" title="확정본을 고치기 위해 만든 새 판 — 이전 판은 그대로 보존">개정 v{c.version}</Badge>} {c.kind} · v{c.version} · {rangeText(c.range)} · 집계 {String(c.generatedAt).slice(0, 16).replace('T', ' ')} UTC{integrity && <> · <Badge cls={/일치$/.test(integrity) && !/불일치/.test(integrity) ? 'green' : 'red'}>{integrity}</Badge></>}</div>
       <div className="row no-print" style={{ gap: 6, flexWrap: 'wrap' }}>
         {!ro && <><button className="btn sm primary" disabled={busy || !dirty} onClick={() => save()}>{dirty ? '저장' : '저장됨'}</button>
           <button className="btn sm" disabled={busy} onClick={regen}>다시 집계</button>
