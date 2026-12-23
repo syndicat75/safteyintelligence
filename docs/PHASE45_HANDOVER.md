@@ -4,7 +4,7 @@
 
 ## 1. 브랜치·커밋
 - 작업 브랜치: `feature/phase4.5-intelligence` (로컬). 기준 커밋 `a5b748a`(운영 main `20e0814` + 운영 확인 기록).
-- 4.5 커밋: `238a4fd`(1~3차) → `27e00fd`(G·H) → `de27aec`(I·J) → `63408c4`(K) → `89fbbe0`(M) → `b216fbf`(N) → `288b4d7`(O) → `c241ffa`(R) → `b41d0ef`·`9276e43`(S) → 이후 문서 커밋.
+- 4.5 커밋: `238a4fd`(1~3차) → `27e00fd`(G·H) → `de27aec`(I·J) → `63408c4`(K) → `89fbbe0`(M) → `b216fbf`(N) → `288b4d7`(O) → `c241ffa`(R) → `b41d0ef`·`9276e43`(S) → `7ceef67`(문서·표) → `8845956`(시험 보고·최종 보고).
 - **GitHub push 불가**: 이 세션의 GitHub 권한이 읽기 전용(403). 원격에는 4.5 커밋이 없다. 전달용 git 번들은 `handoff/`(저장소 제외 폴더)에 만들었다. 받는 쪽: `git fetch <번들 파일> feature/phase4.5-intelligence:feature/phase4.5-intelligence`.
 - 미커밋 변경: 없음(문서 커밋 후 기준).
 
