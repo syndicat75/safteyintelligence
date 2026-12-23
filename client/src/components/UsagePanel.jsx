@@ -1,4 +1,5 @@
 // 2-F 사용량·비용 모니터링(관리자) — 앱 내부 계측 추정치. 단가·한도를 입력하지 않으면 비용·한도를 추정하지 않는다.
+import { scaleTable, costTips, SCALE_ASSUME } from '@shared/scaleModel.js';
 import React, { useEffect, useState } from 'react';
 import { useStore } from '../store.jsx';
 import { api } from '../api.js';
@@ -115,6 +116,24 @@ export default function UsagePanel() {
         {FIELDS.map(([k, l]) => <label key={k} className="small">{l}<input className="input sm" inputMode="decimal" placeholder="미입력" value={cfg[k] ?? ''} onChange={(e) => setCfg({ ...cfg, [k]: e.target.value })} /></label>)}
       </div>
       <button className="btn primary mt-8" onClick={save}>저장</button>
+      <ScaleSim summary={u.summary} cost={c} />
+    </div>
+  );
+}
+
+// 4.5-O 절감 권장사항 + 규모별 모의분석(계산 모델, 실제 데이터 생성 없음)
+function ScaleSim({ summary, cost }) {
+  const rows = scaleTable(undefined, cost || {}); const tips = costTips(summary);
+  const n = (v) => (v == null ? '단가 미입력' : v.toLocaleString());
+  return (
+    <div className="mt-16" data-testid="scale-sim">
+      <h3>비용 절감 권장사항</h3>
+      <ul className="small">{tips.map((t) => <li key={t}>{t}</li>)}</ul>
+      <p className="small muted">회원별 AI 사용량은 회원 관리센터 → 정렬 '이번 달 AI 사용 많은 순'에서 확인합니다.</p>
+      <h3>규모별 모의분석(추정)</h3>
+      <p className="small muted">코드 구조와 4.3-B 에뮬레이터 측정 크기를 바탕으로 한 계산값입니다. 접속 비율 {SCALE_ASSUME.activeRate * 100}%·하루 피드 {SCALE_ASSUME.feedPerDay}회·회원당 스크랩 {SCALE_ASSUME.scrapsPerMember}건 등은 가정이며 운영 실측이 아닙니다. 개선 전 = 4.5-O 이전 구조, 개선 후 = 스크랩 캐시·회원 목록 페이지 나누기 적용.</p>
+      <div className="table-wrap"><table className="tbl compact"><thead><tr><th>회원</th><th>수집자료</th><th>월 문서 읽기(개선 전→후)</th><th>읽기 비용(전→후)</th><th>사내 첫 화면 전송량</th><th>회원 목록 응답(전→후)</th><th>주의</th></tr></thead>
+        <tbody>{rows.map((r) => <tr key={`${r.members}-${r.items}`}><td>{r.members.toLocaleString()}</td><td>{r.items.toLocaleString()}</td><td>{r.monthReads.before.toLocaleString()} → {r.monthReads.after.toLocaleString()}</td><td>{n(r.readCost.before)} → {n(r.readCost.after)}</td><td>{(r.bootstrapKB / 1024).toFixed(1)}MB</td><td>{r.memberListKB.before}KB → {r.memberListKB.after}KB</td><td className="small">{r.warn.join(' · ') || '-'}</td></tr>)}</tbody></table></div>
     </div>
   );
 }

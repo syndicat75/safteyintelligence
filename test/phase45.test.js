@@ -281,3 +281,15 @@ test('4.5-M 반복 일정 전개·기한 상태·ics 내보내기', async () => 
   for (const l of long.split("\r\n")) assert.ok(new TextEncoder().encode(l).length <= 75, "75바이트 접기");
   assert.ok(long.includes("\r\n 가"), "이어지는 줄은 공백으로 시작");
 });
+
+test('4.5-O 규모별 모의분석·절감 권장: 단가 없으면 비용 null, 개선 후 읽기 감소', async () => {
+  const { scaleTable, scaleRow, costTips } = await import('../shared/scaleModel.js');
+  const rows = scaleTable(undefined, {});
+  assert.equal(rows.length, 6); assert.ok(rows.every((r) => r.readCost.before === null && r.readCost.after === null), '단가 미설정 → 0원 아님');
+  for (const r of rows) assert.ok(r.monthReads.after < r.monthReads.before);
+  const big = rows.find((r) => r.members === 10000 && r.items === 100000);
+  assert.equal(big.memberListKB.after, 29); assert.ok(big.warn.length === 2);
+  assert.equal(scaleRow({ members: 100, items: 10000 }, undefined, { fsReadPer100k: 0.06 }).readCost.before > 0, true);
+  assert.match(costTips({ daily: [], estimate: { missing: ['ai'] }, budget: {} })[0], /단가 미입력/);
+  assert.match(costTips({ daily: [], estimate: { missing: [] }, budget: {} })[0], /필요해 보이지 않/);
+});

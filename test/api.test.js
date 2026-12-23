@@ -3523,7 +3523,11 @@ test('4.5-N 사내 화면설정(메뉴 즐겨찾기·위젯 구성) 계정 저�
   assert.deepEqual(put.body.desk.dashPc.order, ['brief', 'tasks']); assert.deepEqual(put.body.desk.dashPc.size, { brief: 2 });
   const me = await call('GET', '/api/me'); assert.deepEqual(me.body.desk.navFav, ['/today', '/recs'], '다른 기기에서도 같은 값');
   const keep = await call('PUT', '/api/me/prefs', { ui: { theme: 'light' } });
-  assert.deepEqual(keep.body.desk.navFav, ['/today', '/recs'], '다른 설정 저장 때 유지');
+  assert.deepEqual(keep.body.desk.navFav, ['/today', '/recs'], '다른 설정 저장 때 유지');  // 4.5-O 관리자 회원 목록 서버 쪽 페이지 나누기(기존 호출은 그대로 최대 1,000명)
+  const all = await call('GET', '/api/admin/members'); assert.equal(all.status, 200); assert.equal(all.body.size, null);
+  const pg = await call('GET', '/api/admin/members?page=1&size=10&sort=ai'); assert.equal(pg.status, 200);
+  assert.equal(pg.body.size, 10); assert.ok(pg.body.members.length <= 10); assert.equal(pg.body.total, all.body.total);
+  const far = await call('GET', '/api/admin/members?page=9999&size=10'); assert.ok(far.body.page >= 1 && far.body.page <= Math.max(1, Math.ceil(far.body.total / 10)), '범위 밖 쪽 번호 보정');
 });
 
 test('4.5-L 약관·처리방침 버전(초안→법률 검토 확정, 확정본 불변)·회원 동의 버전 기록·가입 남용 제한', { timeout: 60000 }, async () => {

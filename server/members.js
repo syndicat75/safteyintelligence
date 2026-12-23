@@ -187,6 +187,16 @@ async function listItems(uid, kind, limit = 500) {
   const qs = await itemsRef(uid).where('kind', '==', kind).limit(limit).get();
   return qs.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
 }
+// 4.5-O 맞춤 피드가 열 때마다 스크랩 수만큼 읽던 것을 사용자별 60초 캐시로 줄인다(개인 자료라 다른 사용자와 공유하지 않음).
+// 같은 인스턴스에서 스크랩을 바꾸면 즉시 무효화. 다른 서버 인스턴스에서는 최대 60초 늦게 반영될 수 있다('스크랩됨' 표시만 해당).
+const scrapCache = new Map();
+async function cachedScraps(uid) {
+  const c = scrapCache.get(uid); if (c && Date.now() - c.t < 60000) return c.rows;
+  const rows = (await listItems(uid, 'scrap')).map((x) => ({ id: x.id, pid: x.pid, key: x.key }));
+  if (scrapCache.size > 2000) scrapCache.delete(scrapCache.keys().next().value);
+  scrapCache.set(uid, { t: Date.now(), rows }); return rows;
+}
+export const _scrapCacheStats = () => ({ size: scrapCache.size });
 async function countKind(uid, kind) { const c = await itemsRef(uid).where('kind', '==', kind).count().get(); return c.data().count; }
 // 최근 열람·검색처럼 개수만 유지하는 기록(가장 오래된 것부터 정리)
 async function logItem(uid, kind, data, key) {
@@ -409,6 +419,7 @@ async function statsFor(ids) {
 export function registerMemberRoutes(app, { wrap, aiJson, aiGate }) {
   const P = (p) => `/api/me${p}`;
   app.use('/api/me', requirePerson);
+  app.use('/api/me/items', (req, res, next) => { if (req.method !== 'GET') scrapCache.delete(me(req).uid); next(); });
 
   app.get(P(''), wrap(async (req, res) => {
     const p = me(req); const per = (await perRef(p.uid).get()).data() || {};
@@ -516,7 +527,7 @@ export function registerMemberRoutes(app, { wrap, aiJson, aiGate }) {
   app.get(P('/feed'), wrap(async (req, res) => {
     const p = me(req); const per = (await perRef(p.uid).get()).data() || {};
     const prefs = { ...(per.prefs || {}), ...(req.query.personalize === '0' ? { personalize: false } : {}) };
-    const scraps = await listItems(p.uid, 'scrap'); const feed = feedOf(req); const fm = new Map(feed.map((a) => [a.pid, a]));
+    const scraps = await cachedScraps(p.uid); const feed = feedOf(req); const fm = new Map(feed.map((a) => [a.pid, a]));
     const scrapTitles = scraps.map((s) => fm.get(s.pid)).filter(Boolean);
     const hidden = new Set(prefs.hidden || []);
     let { personalized, items } = recommend(feed.filter((a) => !hidden.has(a.pid)), prefs, { today: kstToday(), scrapWords: scrapWordsOf(scrapTitles) });
@@ -663,10 +674,13 @@ export function registerMemberAdmin(app, { wrap }) {
     if (q) list = list.filter((m) => m.id.includes(q));
     if (req.query.level) list = list.filter((m) => m.level === req.query.level);
     if (req.query.state) list = list.filter((m) => m.state === req.query.state);
-    const sort = req.query.sort === 'old' ? 1 : -1;
-    list.sort((a, b) => sort * String(a.createdAt).localeCompare(String(b.createdAt)));
+    if (req.query.sort === 'ai') list.sort((a, b) => (Number(b.aiUsed) || 0) - (Number(a.aiUsed) || 0) || String(b.createdAt).localeCompare(String(a.createdAt))); // 4.5-O 회원별 AI 사용량 순
+    else { const sort = req.query.sort === 'old' ? 1 : -1; list.sort((a, b) => sort * String(a.createdAt).localeCompare(String(b.createdAt))); }
     const day = kstToday(); const u = (await usageRef().get()).data() || {};
-    res.json({ stats: { ...memberStats(rows), aiToday: Number(u.days?.[day]?.ai || 0) }, members: list.slice(0, 1000), total: list.length, settings: memberSettings() });
+    // 4.5-O 서버 쪽 페이지 나누기: page·size를 주면 그 구간만 보낸다(회원 1만 명이어도 응답 크기 일정). 주지 않으면 기존처럼 최대 1,000명.
+    const size = Math.min(200, Math.max(10, Number(req.query.size) || 0)); const paged = !!req.query.page && size > 0;
+    const page = paged ? Math.max(1, Math.min(Math.ceil(list.length / size) || 1, Number(req.query.page) || 1)) : 1;
+    res.json({ stats: { ...memberStats(rows), aiToday: Number(u.days?.[day]?.ai || 0) }, members: paged ? list.slice((page - 1) * size, page * size) : list.slice(0, 1000), total: list.length, page, size: paged ? size : null, settings: memberSettings() });
   }));
   // 4.1-E 대시보드 관리자 요약용(통계만, 회원 목록 없음)
   app.get('/api/admin/members/summary', requireAdmin, wrap(async (req, res) => { res.json({ stats: memberStats(await allMembers({})) }); }));

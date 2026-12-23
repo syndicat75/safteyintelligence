@@ -22,11 +22,14 @@ export function MembersAdminPage() {
   const [f, setF] = useState({ q: '', level: '', state: '', sort: 'new' });
   // 기본은 서버 60초 캐시 사용(회원 1,000명이면 화면을 열 때마다 1,000건 읽기 방지). '새로고침'만 최신 상태를 다시 읽는다.
   const [fresh, setFresh] = useState(0);
-  const s = useLoad(() => api.get(`/api/admin/members?${new URLSearchParams({ ...f, ...(fresh ? { fresh: '1' } : {}) })}`), [f.level, f.state, f.sort, fresh]);
+  // 4.5-O 서버 쪽 페이지 나누기(100명씩)·검색어도 서버에서 걸러 응답 크기를 일정하게 유지
+  const [page, setPage] = useState(1); const [qq, setQq] = useState('');
+  useEffect(() => { const t = setTimeout(() => { setQq(f.q); setPage(1); }, 400); return () => clearTimeout(t); }, [f.q]);
+  const s = useLoad(() => api.get(`/api/admin/members?${new URLSearchParams({ ...f, q: qq, page: String(page), size: '100', ...(fresh ? { fresh: '1' } : {}) })}`), [f.level, f.state, f.sort, fresh, qq, page]);
   const [sel, setSel] = useState(null);
   const [tab, setTab] = useState('list');
   const st = s.data?.stats;
-  const list = (s.data?.members || []).filter((m) => !f.q || m.id.includes(f.q.toLowerCase()));
+  const list = s.data?.members || [];
   return (
     <div>
       <PageHead title="회원 관리센터" desc="일반회원(아이디 가입) 현황과 관리. 비밀번호·복구코드·개인 메모·일정 내용은 관리자도 볼 수 없습니다." />
@@ -41,7 +44,7 @@ export function MembersAdminPage() {
           <input className="input" style={{ maxWidth: 220 }} placeholder="아이디 검색" aria-label="아이디 검색" value={f.q} onChange={(e) => setF({ ...f, q: e.target.value })} />
           <select className="input" style={{ width: 'auto' }} aria-label="등급" value={f.level} onChange={(e) => setF({ ...f, level: e.target.value })}><option value="">전체 등급</option><option value="basic">일반회원</option><option value="plus">우대회원</option></select>
           <select className="input" style={{ width: 'auto' }} aria-label="상태" value={f.state} onChange={(e) => setF({ ...f, state: e.target.value })}><option value="">전체 상태</option>{Object.entries(STATE).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
-          <select className="input" style={{ width: 'auto' }} aria-label="정렬" value={f.sort} onChange={(e) => setF({ ...f, sort: e.target.value })}><option value="new">최근 가입순</option><option value="old">오래된 가입순</option></select>
+          <select className="input" style={{ width: 'auto' }} aria-label="정렬" value={f.sort} onChange={(e) => setF({ ...f, sort: e.target.value })}><option value="new">최근 가입순</option><option value="old">오래된 가입순</option><option value="ai">이번 달 AI 사용 많은 순</option></select>
           <button className="btn" onClick={() => setFresh((n) => n + 1)} title="회원 정보를 지금 다시 읽습니다">새로고침</button>
         </div>
         {s.loading ? <Spinner /> : !list.length ? <Empty>{s.data?.total ? '조건에 맞는 회원이 없습니다.' : '아직 가입한 일반회원이 없습니다.'}</Empty> : (
@@ -52,7 +55,7 @@ export function MembersAdminPage() {
               <td className="nowrap">{fmt(m.createdAt)}</td><td className="nowrap">{fmt(m.lastLogin)}</td><td>{m.recovery ? '등록' : '없음'}</td><td>{m.aiUsed}</td>
               <td>{[m.aiRestricted && 'AI', m.downloadRestricted && '다운로드'].filter(Boolean).join('·') || '-'}</td><td>{m.downloads}</td></tr>)}</tbody></table></div>
         )}
-        {s.data && s.data.total > 1000 && <p className="small muted">최근 1,000명까지 표시합니다. 검색으로 좁혀 주세요.</p>}
+        {s.data && s.data.total > (s.data.size || 1000) && <div className="row mt-8" style={{ gap: 8 }} data-testid="member-pager"><button className="btn sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>이전</button><span className="small">{page} / {Math.ceil(s.data.total / s.data.size)} 쪽 · 전체 {s.data.total}명</span><button className="btn sm" disabled={page >= Math.ceil(s.data.total / s.data.size)} onClick={() => setPage(page + 1)}>다음</button></div>}
       </>}
       {sel && <MemberDetail uid={sel} onClose={() => { setSel(null); s.reload(); }} toast={toast} />}
     </div>
