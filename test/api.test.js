@@ -3516,6 +3516,16 @@ test('4.5-M 일정 반복·중요도·완료 필드 저장(기존 일정 필드 
   assert.equal(p.body.record.data.title, '[시험] 월간 합동점검');
 });
 
+test('4.5-N 사내 화면설정(메뉴 즐겨찾기·위젯 구성) 계정 저장, 형식 검증', async () => {
+  const put = await call('PUT', '/api/me/prefs', { desk: { navFav: ['/today', '/recs', 'javascript:alert(1)', '/x"y'], dashPc: { order: ['brief', 'tasks', '../bad'], hidden: ['ai'], size: { brief: 2, tasks: 9 } } } });
+  assert.equal(put.status, 200);
+  assert.deepEqual(put.body.desk.navFav, ['/today', '/recs'], '경로 형식만 저장');
+  assert.deepEqual(put.body.desk.dashPc.order, ['brief', 'tasks']); assert.deepEqual(put.body.desk.dashPc.size, { brief: 2 });
+  const me = await call('GET', '/api/me'); assert.deepEqual(me.body.desk.navFav, ['/today', '/recs'], '다른 기기에서도 같은 값');
+  const keep = await call('PUT', '/api/me/prefs', { ui: { theme: 'light' } });
+  assert.deepEqual(keep.body.desk.navFav, ['/today', '/recs'], '다른 설정 저장 때 유지');
+});
+
 test('4.5-L 약관·처리방침 버전(초안→법률 검토 확정, 확정본 불변)·회원 동의 버전 기록·가입 남용 제한', { timeout: 60000 }, async () => {
   // 기본: 확정본 없음 → 가입 화면에 초안(법률 검토 전)으로 표시
   let meta = (await call('GET', '/api/pub/meta', null, { as: '' })).body;

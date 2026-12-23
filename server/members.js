@@ -158,6 +158,13 @@ function cleanPrefs(src = {}, cur = {}) {
     const size = {}; for (const k of WIDGETS) if (['s', 'm', 'l'].includes(w.size?.[k])) size[k] = w.size[k];
     out.widgets = { order: fix(w.order), hidden: fix(w.hidden), size, mobileOrder: fix(w.mobileOrder), quick: strList(w.quick, 8, 80).filter((p) => /^\/[\w\-/?=&%.]*$/.test(p)) };
   }
+  // 4.5-N 사내 사용자 화면설정(메뉴 즐겨찾기·대시보드 위젯 구성)을 계정에 저장 — 다른 PC·모바일에서 같은 구성
+  if (src.desk) {
+    const key = (v) => /^[\w-]{1,40}$/.test(String(v || ''));
+    const keys = (arr, n) => (Array.isArray(arr) ? [...new Set(arr.filter(key).map(String))].slice(0, n) : []);
+    const dash = (d) => { if (!d || typeof d !== 'object') return null; const size = {}; for (const [k, v] of Object.entries(d.size || {}).slice(0, 60)) if (key(k) && [1, 2, 3].includes(Number(v))) size[k] = Number(v); return { order: keys(d.order, 60), hidden: keys(d.hidden, 60), size }; };
+    out.desk = { navFav: strList(src.desk.navFav, 10, 120).filter((x) => /^\/[\w\-/?=&%.]*$/.test(x)), dashPc: dash(src.desk.dashPc), dashM: dash(src.desk.dashM), at: now() };
+  }
   return { ...cur, ...out };
 }
 
@@ -405,7 +412,7 @@ export function registerMemberRoutes(app, { wrap, aiJson, aiGate }) {
 
   app.get(P(''), wrap(async (req, res) => {
     const p = me(req); const per = (await perRef(p.uid).get()).data() || {};
-    const out = { member: p.member, prefs: per.prefs || { industries: [], fields: [], keywords: [], laws: [], personalize: true }, notify: per.notify || { freq: 'daily', types: {}, quiet: null, push: false }, ui: per.ui || null, widgets: per.widgets || null, options: { industries: INDUSTRY_OPTIONS, fields: FIELD_OPTIONS, widgets: WIDGETS, notifyTypes: NOTIFY_TYPES } };
+    const out = { member: p.member, prefs: per.prefs || { industries: [], fields: [], keywords: [], laws: [], personalize: true }, notify: per.notify || { freq: 'daily', types: {}, quiet: null, push: false }, ui: per.ui || null, widgets: per.widgets || null, desk: p.member ? undefined : per.desk || null, options: { industries: INDUSTRY_OPTIONS, fields: FIELD_OPTIONS, widgets: WIDGETS, notifyTypes: NOTIFY_TYPES } };
     if (p.member) {
       const m = await getMember(p.uid, { fresh: true }) || {}; const r = m.recovery || {};
       const day = kstToday(); const totalToday = Number((await usageRef().get()).data()?.days?.[day]?.ai || 0);
@@ -421,9 +428,10 @@ export function registerMemberRoutes(app, { wrap, aiJson, aiGate }) {
   }));
   app.put(P('/prefs'), wrap(async (req, res) => {
     const p = me(req); const cur = (await perRef(p.uid).get()).data() || {};
-    const next = cleanPrefs(req.body || {}, cur);
+    const body = { ...(req.body || {}) }; if (p.member) delete body.desk; // 사내 화면설정은 사내 사용자만
+    const next = cleanPrefs(body, cur);
     await perRef(p.uid).set({ ...next, updatedAt: now() }, { merge: false });
-    res.json({ ok: true, prefs: next.prefs, notify: next.notify, ui: next.ui, widgets: next.widgets });
+    res.json({ ok: true, prefs: next.prefs, notify: next.notify, ui: next.ui, widgets: next.widgets, desk: p.member ? undefined : next.desk || null });
   }));
 
   // 개인 항목

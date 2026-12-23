@@ -1,3 +1,4 @@
+import { saveDesk } from '../deskSync.js';
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
 import { useStore, navigate } from '../store.jsx';
@@ -50,7 +51,8 @@ function DashboardWidgets({ store, widgets }) {
   const avail = widgets.filter((w) => !w.hide);
   const [cfg, setCfg] = useState(() => { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch { return null; } });
   const [edit, setEdit] = useState(false);
-  const save = (c) => { setCfg(c); if (c) localStorage.setItem(key, JSON.stringify(c)); else localStorage.removeItem(key); };
+  const save = (c) => { setCfg(c); if (c) localStorage.setItem(key, JSON.stringify(c)); else localStorage.removeItem(key); saveDesk(store.user.id); };
+  useEffect(() => { const on = () => { try { setCfg(JSON.parse(localStorage.getItem(key) || 'null')); } catch { /* 무시 */ } }; window.addEventListener('si:desk', on); return () => window.removeEventListener('si:desk', on); }, [key]);
   const order = [...(cfg?.order || []).filter((k) => avail.some((w) => w.key === k)), ...avail.map((w) => w.key).filter((k) => !(cfg?.order || []).includes(k))];
   const hidden = new Set(cfg?.hidden || []);
   const sizeOf = (w) => cfg?.size?.[w.key] || w.size || 1;

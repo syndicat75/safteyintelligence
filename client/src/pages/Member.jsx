@@ -1,5 +1,6 @@
 // 4단계 일반회원 화면(회원 셸). 서버가 공개용 필드만 내려주는 /api/pub·본인 자료 /api/me 만 사용한다.
 // 회사 내부 업무 화면·자료와 완전히 분리되어 있으며, 관리자는 preview 모드로 같은 화면을 미리 볼 수 있다.
+import { ScreenBoundary, ScrollTop } from '../components/Resilience.jsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
 import { changePassword, logout as fbLogout, login } from '../firebase.js';
@@ -116,7 +117,8 @@ export default function MemberPage({ member, onLogout, preview = false }) {
           {!preview && <button className="m-side-logout" onClick={onLogout}><span aria-hidden="true">↩</span>로그아웃</button>}
           <p className="small muted m-side-note">공공기관에서 수집한 공개 자료와 관리자가 공개 승인한 자료만 표시합니다. 회사 내부 업무자료는 표시하지 않습니다.</p>
         </nav>
-        <main className="m-main" id="main">{body}</main>
+        <main className="m-main" id="main"><ScreenBoundary resetKey={typeof window !== 'undefined' ? window.location.pathname : ''}>{body}</ScreenBoundary></main>
+        <ScrollTop />
       </div>
       <nav className="m-bottom" aria-label="하단 메뉴">
         {BOTTOM.map(([k, l, i]) => k === 'menu'

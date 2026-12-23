@@ -1,3 +1,5 @@
+import { ScreenBoundary, ScrollTop } from './components/Resilience.jsx';
+import { loadDesk, saveDesk } from './deskSync.js';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StoreProvider, useStore, useRoute, navigate } from './store.jsx';
 import { api } from './api.js';
@@ -176,7 +178,9 @@ function Sidebar({ onNavigate }) {
     if (!it || it.path === '/') return;
     setRecent((r) => { const n = [it.path, ...r.filter((x) => x !== it.path)].slice(0, 5); localStorage.setItem(recentKey, JSON.stringify(n)); return n; });
   }, [path, search]);
-  const toggleFav = (p) => setFav((f) => { const n = f.includes(p) ? f.filter((x) => x !== p) : [...f, p].slice(-10); localStorage.setItem(favKey, JSON.stringify(n)); return n; });
+  const toggleFav = (p) => setFav((f) => { const n = f.includes(p) ? f.filter((x) => x !== p) : [...f, p].slice(-10); localStorage.setItem(favKey, JSON.stringify(n)); saveDesk(store.user.id); return n; });
+  // 4.5-N 계정에 저장된 화면설정을 로그인 때 한 번 내려받는다(다른 PC·모바일과 같은 즐겨찾기·위젯 구성)
+  useEffect(() => { loadDesk(store.user.id); const on = () => setFav(lsGet(favKey)); window.addEventListener('si:desk', on); return () => window.removeEventListener('si:desk', on); }, [favKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const Star = ({ p }) => <span className={`nav-star ${fav.includes(p) ? 'on' : ''}`} role="button" aria-label={fav.includes(p) ? '즐겨찾기 해제' : '즐겨찾기 추가'} title={fav.includes(p) ? '즐겨찾기 해제' : '즐겨찾기 추가'} onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleFav(p); }}>{fav.includes(p) ? '★' : '☆'}</span>;
   const quick = (title, paths, testid) => { const items = paths.map((p) => NAV_ITEMS.find((x) => x.path === p)).filter(usable); return items.length ? <div className="nav-quick" data-testid={testid}><div className="nav-quick-h">{title}</div>{items.map((it) => <a key={it.path} href={it.path} className={`nav-item ${isActive(it.path, path, search) ? 'active' : ''}`} title={`${it.sec} › ${it.label}`} onClick={go(it.path)}><span className="nav-label grow">{it.label}</span></a>)}</div> : null; };
   const go = (to) => (e) => { e.preventDefault(); navigate(to); onNavigate(); };
@@ -330,8 +334,9 @@ function Shell({ onLogout }) {
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('si:collapsed') === '1');
   const [mobileOpen, setMobileOpen] = useState(false);
   useEffect(() => { localStorage.setItem('si:collapsed', collapsed ? '1' : '0'); }, [collapsed]);
+  const route = useRoute(); const routeKey = route.path; // 경로가 바뀌면 오류 화면 자동 해제
   if (!store.boot) {
-    return <div className="auth-wrap" style={{ background: 'var(--bg)' }}>{store.loadError ? <div className="card card-b" style={{ maxWidth: 420 }}><b>데이터를 불러오지 못했습니다.</b><p className="small">{store.loadError}</p><button className="btn primary" onClick={store.reload}>다시 시도</button></div> : <Spinner />}</div>;
+    return <div className="auth-wrap" style={{ background: 'var(--bg)' }}>{store.loadError ? <div className="card card-b" style={{ maxWidth: 420 }}><b>데이터를 불러오지 못했습니다.</b><p className="small">{store.loadError}</p><button className="btn primary" onClick={store.reload}>다시 시도</button></div> : <div className="skeleton-page" aria-busy="true" aria-label="자료를 불러오는 중"><div className="sk sk-h" /><div className="sk-row"><div className="sk sk-card" /><div className="sk sk-card" /><div className="sk sk-card" /></div><div className="sk sk-line" /><div className="sk sk-line" /><div className="sk sk-line short" /><p className="small muted">자료를 불러오는 중입니다…</p></div>}</div>;
   }
   return (
     <div className={`app ${collapsed ? 'collapsed' : ''} ${mobileOpen ? 'mobile-open' : ''}`}>
@@ -339,7 +344,8 @@ function Shell({ onLogout }) {
       {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
       <div className="main">
         <Topbar onMenu={() => setMobileOpen(true)} onCollapse={() => setCollapsed(!collapsed)} onLogout={onLogout} collapsed={collapsed} setCollapsed={setCollapsed} />
-        <main className="content"><Router /></main>
+        <main className="content"><ScreenBoundary resetKey={routeKey}><Router /></ScreenBoundary></main>
+        <ScrollTop />
       </div>
       <BottomNav onMenu={() => setMobileOpen(true)} />
       {store.canEdit && <button className="fab" aria-label="정보 신규 등록" onClick={() => store.openForm({ type: 'info' })}>+</button>}

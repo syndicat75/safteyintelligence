@@ -43,7 +43,7 @@ export function DashTop() {
   const periodLabel = `${fmtDate(range.from)} ~ ${fmtDate(range.to)}`;
   return (
     <div className="mb-16">
-      <div className="row mb-8" style={{ gap: 8 }}><h2 style={{ fontSize: 16, margin: 0 }}>오늘 우선 확인</h2><span className="small muted">기간 지표: {periodLabel}</span><div className="grow" /><PeriodPicker p={p} onChange={setP} /></div>
+      <div className="row mb-8" style={{ gap: 8 }}><h2 style={{ fontSize: 16, margin: 0 }}>오늘 우선 확인</h2><span className="small muted">기간 지표: {periodLabel}</span><Link className="btn sm primary" to="/today" data-testid="dash-today">오늘의 업무비서 열기</Link><div className="grow" /><PeriodPicker p={p} onChange={setP} /></div>
       <div className="kpis">
         {d.kpis.map((x) => <button key={x.k} className={`kpi ${['urgent', 'overdue'].includes(x.k) && x.v ? 'alert' : ['newImportant', 'fatal', 'highImpact'].includes(x.k) && x.v ? 'warn' : ''}`} title={KPIS[x.k].desc} onClick={() => navigate(`/dash/${x.k}?${qs(p)}`)}>
           <div className="k">{KPIS[x.k].label}</div><div className="v">{x.v}<small>{x.unit}</small></div><div className="s">{x.sub || (KPIS[x.k].period ? periodLabel : '현재 기준')}</div></button>)}
