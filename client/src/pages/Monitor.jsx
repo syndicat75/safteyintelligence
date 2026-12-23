@@ -8,6 +8,8 @@ import { Badge, Empty, PageHead, Spinner, Tabs, Link, Modal, TagInput } from '..
 import { HistoryPanel, LinkedList } from '../components/Panels.jsx';
 import { RecBriefCard, useRecs, recLink } from './Recs.jsx';
 import { recCounts, isOpenRec } from '@shared/recs.js';
+import { aiStateOf, aiStateCounts } from '@shared/aiState.js';
+const PENDING_AI = ['wait', 'quota', 'setup', 'changed'];
 import { sourceHealth, healthSummary, SOURCE_HEALTH } from '@shared/sourceHealth.js';
 
 const LAW_CATS = ['법령 변경', '입법·행정예고', '고시·지침'];
@@ -86,7 +88,7 @@ const TABS = [
   { key: 'important', label: '중요', f: (r) => r.data.important && r.data.status !== '제외' },
   { key: 'law', label: '법령 변경', f: (r) => LAW_CATS.includes(r.data.category) && r.data.status !== '제외' },
   { key: 'incident', label: '재해사례', f: (r) => r.data.category === '재해사례' && r.data.status !== '제외' },
-  { key: 'aiwait', label: 'AI 분석 대기', f: (r) => r.data.aiStatus === '대기' && r.data.status !== '제외' },
+  { key: 'aiwait', label: 'AI 분석 대기', f: (r) => PENDING_AI.includes(aiStateOf(r.data)) },
   { key: 'aifail', label: 'AI 분석 실패', f: (r) => r.data.aiStatus === '실패' && r.data.status !== '제외' },
   { key: 'aidone', label: 'AI 분석 완료', f: (r) => r.data.aiStatus === '완료' && r.data.status !== '제외' },
   { key: 'pending', label: '검토 대기', f: (r) => isPendingReview(r) },
@@ -571,7 +573,7 @@ export function MonitorDashboard() {
     { k: '신규 재해사례', v: recent.filter((r) => r.data.category === '재해사례').length, s: '최근 7일', to: '/inbox?tab=incident' },
     { k: '미검토 수집 정보', v: inbox.filter(isPendingReview).length, to: '/inbox?tab=pending', cls: 'warn' },
     { k: 'AI 분석 완료', v: inbox.filter((r) => r.data.aiStatus === '완료').length, to: '/inbox?tab=aidone' },
-    { k: 'AI 분석 대기', v: inbox.filter((r) => r.data.aiStatus === '대기').length, to: '/inbox?tab=aiwait' },
+    { k: 'AI 분석 대기', v: aiStateCounts(inbox).pending, s: '대기·한도 대기·재분석 필요 · 보류 제외', to: '/inbox?tab=aiwait' },
     { k: '후속조치 필요', v: openRecs.length, s: `전체 미처리 · 자료 ${recCounts(openRecs).sources}건 · 추천 ${openRecs.length}건`, to: recLink('open') },
     { k: '수집처 정상', v: st ? okSrc : '-', to: '/sources', cls: 'good' },
     { k: '수집처 실패', v: st ? failSrc : '-', s: setupSrc ? `추가 설정 필요 ${setupSrc}곳 별도` : '', to: '/sources', cls: failSrc ? 'alert' : '' },
@@ -777,6 +779,30 @@ export function EnvStatus({ st }) {
   );
 }
 
+
+// 4.5-E 수집처별 정보 품질: 유용성·관련성·수집 성공률·장기 미수집 경고(저장값 집계, AI 호출 없음)
+function SourceQuality() {
+  const [rows, setRows] = useState(null); const [err, setErr] = useState('');
+  useEffect(() => { api.get('/api/sources/quality').then((r) => setRows(r.rows)).catch((e) => setErr(e.message)); }, []);
+  const pct = (v) => (v == null ? '—' : `${v}%`);
+  return (
+    <div className="card mb-16" data-testid="source-quality">
+      <div className="card-h"><h2>수집처별 정보 품질</h2><span className="small muted">최근 90일 · 관련성 낮은 자료도 삭제하지 않고 수집함 '제외'·검색에서 확인할 수 있습니다</span></div>
+      <div className="card-b tight">
+        {err && <div className="notice warn">{err}</div>}
+        {!rows && !err && <Spinner />}
+        {rows && !rows.length && <Empty>등록된 수집처가 없습니다.</Empty>}
+        {rows && rows.length > 0 && <div className="table-wrap"><table className="tbl compact"><thead><tr><th>수집처</th><th>유용성</th><th className="hide-sm">관련성</th><th className="hide-sm">중요</th><th className="hide-sm">등록·검토</th><th>수집 성공률</th><th>최근 자료</th><th>경고</th></tr></thead>
+          <tbody>{rows.map((r) => <tr key={r.id}><td>{r.name}{r.official && <Badge cls="blue">공식기관</Badge>}{!r.active && <Badge cls="gray">사용 안 함</Badge>}</td>
+            <td><b>{r.usefulness ?? '—'}</b></td><td className="hide-sm">{pct(r.relevantPct)}</td><td className="hide-sm">{pct(r.importantPct)}</td><td className="hide-sm">{pct(r.usedPct)}</td>
+            <td>{r.successRate == null ? '기록 전' : `${r.successRate}% (${r.runs}회)`}</td><td className="nowrap">{r.lastItemAt || '—'}</td>
+            <td>{r.warn.length ? r.warn.map((w) => <Badge key={w} cls="orange">{w}</Badge>) : <span className="muted small">없음</span>}</td></tr>)}</tbody></table></div>}
+        <p className="small muted">유용성 = 관련성 있음 50% + 중요 자료 30% + 정식 등록·검토 완료 20% 비율(규칙 점수). 수집 성공률은 4.5 배포 후 실행부터 집계합니다.</p>
+      </div>
+    </div>
+  );
+}
+
 export function SourcesMonitor() {
   const [st, reload] = useCollectStatus();
   const { busy, runAll } = useCollectActions(reload);
@@ -790,6 +816,7 @@ export function SourcesMonitor() {
         {st && <div className="card-b small muted" style={{ paddingBottom: 0 }}>{st.schedule} · 마지막 실행 {st.meta?.lastRunAt ? fmtDateTime(st.meta.lastRunAt) : '없음'} · 다음 정기 실행 {st.meta?.nextCronAt ? fmtDateTime(st.meta.nextCronAt) : '-'}{st.meta?.pending?.length ? ` · 다음 실행에서 이어서 처리할 수집처 ${st.meta.pending.length}곳` : ''}</div>}
         <div className="card-b tight"><SourceStatusTable st={st} onChanged={reload} /></div>
       </div>
+      <SourceQuality />
       <div className="card mb-16">
         <div className="card-h"><h2>API 인증값 연결 상태</h2><span className="small muted">값은 서버에만 저장되며 화면에는 설정 여부만 표시합니다</span></div>
         <div className="card-b tight"><EnvStatus st={st} /></div>

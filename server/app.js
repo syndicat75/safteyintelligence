@@ -1,4 +1,4 @@
-import {inspect as inspectBackup,safeExport,digest} from './backup36.js';
+import {inspect as inspectBackup,safeExport,digest,diffPreview,BACKUP_SCOPE} from './backup36.js';
 import {scheduled} from './schedule.js';
 // Safety Intelligence API (Express) — Vercel 서버리스 함수와 로컬 개발 서버에서 공통으로 사용
 // 저장소: Firebase Cloud Firestore / 인증: Firebase Authentication / 첨부파일: Firebase Storage
@@ -685,6 +685,12 @@ app.put('/api/settings', requireAdmin, wrap(async (req, res) => {
     const src = patch.certRules || {}; const num = (v) => { const t = String(v ?? '').trim(); return t === '' || !Number.isFinite(Number(t)) || Number(t) <= 0 ? '' : String(Number(t)); };
     patch.certRules = { validYears: num(src.validYears), minusOneDay: !!src.minusOneDay, applyWindowDays: num(src.applyWindowDays), note: String(src.note || '').slice(0, 500) };
   }
+  if ('aiSlotPlan' in patch) { // 4.5-C 시간대 배분: 알려진 키만 0~15 정수, 모두 0이면 기본값
+    const src = patch.aiSlotPlan || {}; const o = {};
+    for (const k of ['morning', 'midday', 'afternoon', 'urgent']) o[k] = Math.max(0, Math.min(15, Math.floor(Number(src[k]) || 0)));
+    patch.aiSlotPlan = Object.values(o).some(Boolean) ? o : null;
+  }
+  if ('aiInterest' in patch) patch.aiInterest = Array.isArray(patch.aiInterest) ? [...new Set(patch.aiInterest.map((x) => String(x).trim().slice(0, 20)).filter(Boolean))].slice(0, 10) : null;
   if ('limits3' in patch) { // 기능별 AI 한도: 알려진 키만
     const src = patch.limits3 || {}; const o = {};
     for (const [k, d] of Object.entries(DEFAULT_LIMITS3)) if (k in src) o[k] = typeof d === 'boolean' ? !!src[k] : Math.max(0, Math.min(100000, Number(src[k]) || 0));
@@ -735,6 +741,7 @@ app.post('/api/admin/backup', requireAdmin, wrap(async (req, res) => {
   for (const c of BACKUP_COLLECTIONS) out.collections[c] = (await fdb().collection(c).get()).docs.map((d) => ({ _id: d.id, ...d.data() }));
   out.settings = (await fdb().doc('settings/app').get()).data() || {};
   out.users = cachedUsers().map(({uid,name})=>({uid,name}));
+  out.extra = { policies: (await fdb().collection('policies').get()).docs.map((d) => ({ _id: d.id, ...d.data() })) }; // 4.5-Q 선택 컬렉션(이전 백업에는 없음)
   if (req.body?.withFiles) {
     out.fileContents = {};
     for (const f of out.collections.files.filter(x=>!x.deleted)) {
@@ -749,6 +756,13 @@ app.post('/api/admin/backup', requireAdmin, wrap(async (req, res) => {
   await recordAdminOp({ backupAt: now() });
   res.json({ path, url: await signedUrl(path, { filename: path.split('/')[1] }) });
 }));
+// 4.5-Q 백업 대상·제외 안내와 보관 중인 백업 목록(생성일·크기·첨부 포함 여부). 내용은 읽지 않는다.
+app.get('/api/admin/backups', requireAdmin, wrap(async (req, res) => {
+  const [files] = await fbucket().getFiles({ prefix: 'backups/safety-intelligence-backup-' }).catch(() => [[]]);
+  const list = files.map((f) => ({ path: f.name, size: Number(f.metadata?.size || 0), createdAt: f.metadata?.timeCreated || '', withFiles: /-with-files\.json$/.test(f.name) })).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).slice(0, 50);
+  const ops = (await fdb().doc('meta/admin_ops').get().catch(() => null))?.data?.() || {};
+  res.json({ scope: BACKUP_SCOPE, list, lastBackupAt: ops.backupAt || '', lastRestore: ops.restoreReport || null });
+}));
 // 복원: 브라우저가 backups/ 에 올린 백업 파일을 읽어 업무 데이터를 교체한다(로그인 계정은 유지).
 app.post('/api/admin/restore', requireAdmin, wrap(async (req, res) => {
   const path = String(req.body?.path || '');
@@ -761,7 +775,11 @@ app.post('/api/admin/restore', requireAdmin, wrap(async (req, res) => {
   if(req.body.preview){
     const ids=new Set(data.collections.records.map(r=>r._id));
     const current=allRecords({});
-    return res.json({...preview,overlap:current.filter(r=>ids.has(String(r.id))).length,removed:current.filter(r=>!ids.has(String(r.id))).length});
+    // 4.5-Q 컬렉션별 추가·삭제·변경·충돌(백업 이후 수정) 미리보기. 문서 번호·수정시각만 읽는다.
+    const cur={};
+    for(const c of BACKUP_COLLECTIONS)cur[c]=(await fdb().collection(c).select('updatedAt','updated_at').get()).docs.map(d=>({_id:d.id,...d.data()}));
+    const diff=diffPreview(data,cur,(await fdb().doc('settings/app').get()).data()||{});
+    return res.json({...preview,overlap:current.filter(r=>ids.has(String(r.id))).length,removed:current.filter(r=>!ids.has(String(r.id))).length,diff,policies:Array.isArray(data.extra?.policies)?data.extra.policies.length:null});
   }
   if(req.body.checksum&&req.body.checksum!==preview.checksum)return res.status(409).json({error:'미리보기 후 파일이 변경됐습니다.'});
   const db = fdb();
@@ -781,21 +799,26 @@ app.post('/api/admin/restore', requireAdmin, wrap(async (req, res) => {
     for(const {_id,...rest} of data.collections[c])writes.push(w=>w.set(db.collection(c).doc(_id),rest));
   }
   writes.push(w=>w.set(db.doc('settings/app'),data.settings));
+  const report={at:now(),by:req.user.uid,checksum:preview.checksum,exportedAt:data.exportedAt||'',written:{},deleted:{}};
+  for(const c of BACKUP_COLLECTIONS){report.written[c]=data.collections[c].length}
+  // 4.5-Q 약관 버전: 백업에 있을 때만 덮어쓴다(이전 형식 백업은 현재 약관 유지)
+  if(Array.isArray(data.extra?.policies))for(const {_id,...rest} of data.extra.policies)if(/^(terms|privacy)$/.test(_id))writes.push(w=>w.set(db.doc('policies/'+_id),rest));
   const uids=new Set(cachedUsers().map(u=>u.uid));
   for(const u of data.users)if(uids.has(u.uid)&&typeof u.name==='string')writes.push(w=>w.set(db.doc('users/'+u.uid),{name:u.name},{merge:true}));
   await write(writes);
   for (const [p, b64] of Object.entries(data.fileContents || {})) {
     if (/^files\/\d+\/[\w-]+$/.test(p)) await fbucket().file(p).save(Buffer.from(b64, 'base64'));
   }
+  report.deleted.total=obsolete.length;
   await write(obsolete);
   // ID 발급 번호가 복원 데이터보다 커지도록 조정
   const maxId = Math.max(0, ...(data.collections.records || []).map((r) => Number(r._id) || 0), ...(data.collections.files || []).map((r) => Number(r._id) || 0), ...(data.collections.reports || []).map((r) => Number(r._id) || 0));
   await db.doc('meta/state').set({ nextId: maxId + 1000, codes: {} }, { merge: true });
   await bumpState('settingsRev'); await bumpState('reportsRev');
   await newEpoch();
-  await recordAdminOp({restoredAt:now()});
+  await recordAdminOp({restoredAt:now(),restoreReport:report});
   if(path.startsWith('backups/restore-'))await fbucket().file(path).delete().catch(() => {});
-  res.json({ ok: true, message: '복원이 완료되었습니다. 화면을 새로 불러옵니다.' });
+  res.json({ ok: true, report, message: `복원이 완료되었습니다. 기록 ${Object.values(report.written).reduce((a,b)=>a+b,0)}건 반영, 백업에 없던 문서 ${report.deleted.total}건 정리. 화면을 새로 불러옵니다.` });
 }));
 
 // 보안 규칙 배포 + 이메일/비밀번호 로그인 사용 설정 (서비스 계정 권한 필요)

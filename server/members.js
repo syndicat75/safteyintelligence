@@ -10,7 +10,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { fauth, fdb, fbucket } from './firebase.js';
 import { allRecords, getRecord, getSettings, setSettings, createRecord, updateRecord, commit, now, cachedUsers, bumpState, sync, getFile, allFilesMeta } from './store.js';
 import { memberId, memberEmail, passwordProblem, memberAiCheck, MEMBER_AI_DEFAULTS, MEMBER_LEVELS, VISIBILITY } from '../shared/member.js';
-import { recommend, briefing, notifyTargets, dueForNotify, inQuiet, scrapWordsOf, tabOf, INDUSTRY_OPTIONS, FIELD_OPTIONS } from '../shared/personal.js';
+import { recommend, briefing, notifyTargets, dueForNotify, inQuiet, scrapWordsOf, tabOf, similarTo, INDUSTRY_OPTIONS, FIELD_OPTIONS } from '../shared/personal.js';
 import { kstToday } from '../shared/schema.js';
 import { publicFeed, pidOf } from './member.js';
 import { requireAdmin, requireEditor, ROLES } from './users.js';
@@ -21,7 +21,7 @@ const perRef = (uid) => fdb().doc(`personal/${uid}`);
 const itemsRef = (uid) => perRef(uid).collection('items');
 const kstHour = () => Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', hour12: false }).format(new Date())) % 24;
 
-export const MEMBER_SETTINGS_DEFAULT = { signupOpen: true, guestFeed: true, showAiSummary: false, downloadsPerDay: 50, ai: { ...MEMBER_AI_DEFAULTS } };
+export const MEMBER_SETTINGS_DEFAULT = { signupOpen: true, guestFeed: true, showAiSummary: false, downloadsPerDay: 50, signupPerDay: 100, signupPerIpHour: 10, ai: { ...MEMBER_AI_DEFAULTS } };
 export const memberSettings = () => {
   const s = getSettings().memberService || {};
   return { ...MEMBER_SETTINGS_DEFAULT, ...s, ai: { ...MEMBER_AI_DEFAULTS, ...(s.ai || {}) } };
@@ -53,7 +53,13 @@ export async function attachMember(req) {
     const created = au?.metadata?.creationTime ? Date.parse(au.metadata.creationTime) : 0;
     const fresh = created && Date.now() - created < 10 * 60 * 1000;
     if (fresh && !memberSettings().signupOpen) { await fauth().deleteUser(b.uid).catch(() => {}); req.memberBlocked = '현재 신규 회원가입이 중단되어 있습니다.'; return; }
-    m = { id, level: 'basic', state: 'active', createdAt: created ? new Date(created).toISOString() : now(), lastLogin: now(), ...(fresh ? {} : { legacy: true }) };
+    // 4.5-L 가입 남용 제한: 같은 접속지 시간당·전체 하루 신규 가입 수 초과 시 방금 만든 계정을 정리한다(기존 회원 영향 없음)
+    if (fresh) {
+      const over = await signupOver(req.ip);
+      if (over) { await fauth().deleteUser(b.uid).catch(() => {}); req.memberBlocked = over; return; }
+    }
+    const agreed = fresh ? await currentPolicyVersions().catch(() => null) : null;
+    m = { id, level: 'basic', state: 'active', createdAt: created ? new Date(created).toISOString() : now(), lastLogin: now(), ...(fresh ? {} : { legacy: true }), ...(agreed ? { agreed: { ...agreed, at: now() } } : {}) };
     await memRef(b.uid).set(m, { merge: true });
     forget(b.uid);
   }
@@ -139,7 +145,7 @@ const NOTIFY_TYPES = ['lawChange', 'lawSoon', 'industryAccident', 'majorAccident
 export const WIDGETS = ['brief', 'urgent', 'newLaws', 'newAccidents', 'industry', 'myTasks', 'due', 'calendar', 'scraps', 'recent', 'edu', 'news', 'recs', 'system', 'usage'];
 function cleanPrefs(src = {}, cur = {}) {
   const out = {};
-  if (src.prefs) out.prefs = { industries: strList(src.prefs.industries, 11, 20, INDUSTRY_OPTIONS), fields: strList(src.prefs.fields, 17, 20, FIELD_OPTIONS), keywords: strList(src.prefs.keywords, 30), laws: strList(src.prefs.laws, 20, 40), personalize: src.prefs.personalize !== false };
+  if (src.prefs) out.prefs = { industries: strList(src.prefs.industries, 11, 20, INDUSTRY_OPTIONS), fields: strList(src.prefs.fields, 17, 20, FIELD_OPTIONS), keywords: strList(src.prefs.keywords, 30), laws: strList(src.prefs.laws, 20, 40), personalize: src.prefs.personalize !== false, hidden: strList(src.prefs.hidden ?? cur.prefs?.hidden, 500, 80) }; // 4.5-F 관심 없음(공개자료 pid)
   if (src.notify) {
     const n = src.notify; const types = {};
     for (const t of NOTIFY_TYPES) types[t] = n.types?.[t] !== false;
@@ -256,6 +262,39 @@ async function refundMemberAi(uid) {
   forget(uid);
 }
 
+// 4.5-L 신규 가입 수 제한. 하루 합계는 Firestore(meta/member_signup)에 기록해 인스턴스가 여러 개여도 지켜진다.
+async function signupOver(ip) {
+  const s = memberSettings();
+  if (s.signupPerIpHour > 0 && rateLimited(`su:${ip}`, s.signupPerIpHour, 3600000)) return '같은 곳에서 짧은 시간에 가입이 너무 많습니다. 1시간 뒤 다시 시도하세요.';
+  if (!(s.signupPerDay > 0)) return '';
+  const day = kstDay(); const ref = fdb().doc('meta/member_signup');
+  return fdb().runTransaction(async (t) => {
+    const cur = (await t.get(ref)).data() || {}; const n = cur.days?.[day] || 0;
+    if (n >= s.signupPerDay) return '오늘 신규 가입이 많아 잠시 중단되었습니다. 내일 다시 시도하세요.';
+    const days = Object.fromEntries(Object.entries(cur.days || {}).filter(([d]) => d >= kstDay(-30)));
+    days[day] = n + 1; t.set(ref, { days }); return '';
+  });
+}
+function kstDay(off = 0) { const d = new Date(Date.now() + 9 * 3600000 + off * 86400000); return d.toISOString().slice(0, 10); }
+
+// ───────── 4.5-L 이용약관·개인정보 처리방침 버전 관리 ─────────
+// 법률 검토 전에는 '초안'으로만 게시한다. 확정은 관리자가 법률 검토 완료를 직접 표시해야 가능하다.
+export const POLICY_KINDS = { terms: '이용 안내(약관)', privacy: '개인정보 처리 안내' };
+const POLICY_BASE = {
+  terms: '공공기관 공개 안전보건 정보 검색과 개인 자료(스크랩·메모·일정) 저장 기능을 제공합니다. 회사 내부 업무자료는 제공하지 않습니다. 정보는 참고용이며 법적 판단은 원문과 전문가 확인이 필요합니다.',
+  privacy: '수집 항목: 아이디, 비밀번호(암호화되어 저장), 가입·접속 일시, 본인이 저장한 관심사·스크랩·메모·일정. 선택: 복구용 이메일. 이용 목적: 로그인과 개인 기능 제공. 보관: 탈퇴 시 삭제.',
+};
+const polRef = (k) => fdb().doc(`policies/${k}`);
+async function policyDoc(k) { const d = (await polRef(k).get()).data(); return d?.versions?.length ? d : { versions: [{ ver: '요약-1', text: POLICY_BASE[k], status: '초안', builtIn: true, createdAt: '' }] }; }
+// 게시본: 확정본이 있으면 가장 최근 확정본, 없으면 가장 최근 초안(초안 표시)
+const shownOf = (doc) => [...doc.versions].reverse().find((v) => v.status === '확정') || doc.versions[doc.versions.length - 1];
+async function currentPolicyVersions() { const out = {}; for (const k of Object.keys(POLICY_KINDS)) out[k] = shownOf(await policyDoc(k)).ver; return out; }
+export async function publicPolicies() {
+  const out = {};
+  for (const [k, label] of Object.entries(POLICY_KINDS)) { const v = shownOf(await policyDoc(k)); out[k] = { label, ver: v.ver, text: v.text, status: v.status, effectiveAt: v.effectiveAt || '', draft: v.status !== '확정' }; }
+  return out;
+}
+
 // 비정상 반복 요청 제한(인스턴스 단위, 아이디 중복 확인·복구 시도)
 const hits = new Map();
 function rateLimited(key, max, windowMs) {
@@ -307,7 +346,7 @@ export function registerMemberPublic(app, { wrap }) {
   // 공개 정보(비회원은 관리자가 '비회원 공개'로 지정한 자료만)
   app.get('/api/pub/meta', wrap(async (req, res) => {
     const s = memberSettings();
-    res.json({ signupOpen: s.signupOpen, guestFeed: s.guestFeed, industries: INDUSTRY_OPTIONS, fields: FIELD_OPTIONS, eduCategories: EDU_CATEGORIES, formCategories: FORM_CATEGORIES, formKinds: FORM_KINDS, visibility: VISIBILITY });
+    res.json({ policies: await publicPolicies().catch(() => null), signupOpen: s.signupOpen, guestFeed: s.guestFeed, industries: INDUSTRY_OPTIONS, fields: FIELD_OPTIONS, eduCategories: EDU_CATEGORIES, formCategories: FORM_CATEGORIES, formKinds: FORM_KINDS, visibility: VISIBILITY });
   }));
   app.get('/api/pub/feed', wrap(async (req, res) => {
     if (!me(req) && !memberSettings().guestFeed) return res.json({ items: [], total: 0, guest: true, note: '로그인하면 공개 안전보건 정보를 볼 수 있습니다.' });
@@ -333,7 +372,7 @@ export function registerMemberPublic(app, { wrap }) {
     const p = me(req);
     // 서버리스(Vercel)는 응답 뒤 작업이 멈출 수 있어 이력 기록을 기다린다(실패해도 열람은 계속)
     if (p) await logItem(p.uid, 'view', { pid: a.pid }, a.pid).catch(() => {});
-    res.json({ item: { ...a, tab: tabOf(a) }, related, relatedEdu: lib });
+    res.json({ item: { ...a, tab: tabOf(a) }, related, similar: similarTo(a, feed).filter((x) => !related.some((r) => r.pid === x.pid)).slice(0, 6), relatedEdu: lib });
   }));
   app.get('/api/pub/library', wrap(async (req, res) => {
     const kind = ['edu', 'form', 'post'].includes(req.query.kind) ? req.query.kind : null; const q = String(req.query.q || '').trim().toLowerCase();
@@ -447,19 +486,42 @@ export function registerMemberRoutes(app, { wrap, aiJson, aiGate }) {
     await logItem(me(req).uid, 'search', { q }, `q:${q}`); res.json({ ok: true });
   }));
 
+  // 4.5-F 관심 없음 숨기기·되돌리기, 추천 설정 초기화(알림·화면 설정은 유지)
+  app.post(P('/hide'), wrap(async (req, res) => {
+    const p = me(req); const pid = String(req.body?.pid || '').slice(0, 80);
+    if (!pid) return res.status(400).json({ error: '자료를 지정하세요.' });
+    const cur = (await perRef(p.uid).get()).data() || {};
+    const set = new Set(cur.prefs?.hidden || []);
+    if (req.body?.undo) set.delete(pid); else set.add(pid);
+    const hidden = [...set].slice(-500);
+    await perRef(p.uid).set({ ...cur, prefs: { ...(cur.prefs || {}), hidden }, updatedAt: now() }, { merge: false });
+    res.json({ ok: true, hiddenCount: hidden.length });
+  }));
+  app.post(P('/prefs/reset'), wrap(async (req, res) => {
+    const p = me(req); const cur = (await perRef(p.uid).get()).data() || {};
+    const prefs = { industries: [], fields: [], keywords: [], laws: [], personalize: true, hidden: [] };
+    await perRef(p.uid).set({ ...cur, prefs, updatedAt: now() }, { merge: false });
+    res.json({ ok: true, prefs });
+  }));
+
   // 맞춤 피드(4.2-A): 규칙 기반 추천 + 이유. 읽은 자료 제외·스크랩만 보기
   app.get(P('/feed'), wrap(async (req, res) => {
     const p = me(req); const per = (await perRef(p.uid).get()).data() || {};
     const prefs = { ...(per.prefs || {}), ...(req.query.personalize === '0' ? { personalize: false } : {}) };
     const scraps = await listItems(p.uid, 'scrap'); const feed = feedOf(req); const fm = new Map(feed.map((a) => [a.pid, a]));
     const scrapTitles = scraps.map((s) => fm.get(s.pid)).filter(Boolean);
-    let { personalized, items } = recommend(feed, prefs, { today: kstToday(), scrapWords: scrapWordsOf(scrapTitles) });
+    const hidden = new Set(prefs.hidden || []);
+    let { personalized, items } = recommend(feed.filter((a) => !hidden.has(a.pid)), prefs, { today: kstToday(), scrapWords: scrapWordsOf(scrapTitles) });
     const tab = String(req.query.tab || '맞춤정보');
     const scrapped = new Set(scraps.map((s) => s.pid).filter(Boolean));
     if (tab === '스크랩') items = feed.filter((a) => scrapped.has(a.pid)).map((a) => ({ ...a, reasons: [] }));
     if (req.query.unread === '1') { const seen = new Set((await listItems(p.uid, 'view', 50)).map((v) => v.pid)); items = items.filter((a) => !seen.has(a.pid)); }
     const size = Math.min(100, Number(req.query.size) || 30); const page = Math.max(1, Number(req.query.page) || 1);
-    res.json({ personalized, total: items.length, page, items: items.slice((page - 1) * size, page * size).map((a) => ({ ...a, scrapped: scrapped.has(a.pid) })), note: personalized ? '' : prefs.personalize === false ? '개인화 추천을 끈 상태입니다. 최신순으로 표시합니다.' : '관심 업종·분야·키워드를 설정하면 맞춤 정보를 추천합니다. 지금은 최신순 전체 공개자료입니다.' });
+    // 4.5-F 자주 보는 분야(최근 열람 50건 기준)
+    const views = await listItems(p.uid, 'view', 50).catch(() => []);
+    const tabCount = {}; for (const v of views) { const a = fm.get(v.pid); if (a) { const t = tabOf(a); tabCount[t] = (tabCount[t] || 0) + 1; } }
+    const topTabs = Object.entries(tabCount).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([tab, n]) => ({ tab, n }));
+    res.json({ topTabs, hiddenCount: hidden.size, personalized, total: items.length, page, items: items.slice((page - 1) * size, page * size).map((a) => ({ ...a, scrapped: scrapped.has(a.pid) })), note: personalized ? '' : prefs.personalize === false ? '개인화 추천을 끈 상태입니다. 최신순으로 표시합니다.' : '관심 업종·분야·키워드를 설정하면 맞춤 정보를 추천합니다. 지금은 최신순 전체 공개자료입니다.' });
   }));
   app.get(P('/briefing'), wrap(async (req, res) => {
     const p = me(req); const per = (await perRef(p.uid).get()).data() || {};
@@ -652,12 +714,43 @@ export function registerMemberAdmin(app, { wrap }) {
     const qs = await fdb().collection('member_admin_log').orderBy('at', 'desc').limit(200).get();
     res.json({ log: qs.docs.map((d) => d.data()) });
   }));
+  // 4.5-L 약관·처리방침: 버전 목록·새 초안·확정(법률 검토 완료 표시 필수)·회원 동의 현황
+  app.get('/api/admin/policies', requireAdmin, wrap(async (req, res) => {
+    const out = {}; for (const [k, label] of Object.entries(POLICY_KINDS)) { const d = await policyDoc(k); out[k] = { label, versions: d.versions, shown: shownOf(d).ver }; }
+    const qs = await fdb().collection('members').select('agreed').get();
+    const agreed = {}; for (const d of qs.docs) { const a = d.data().agreed; const key = a ? `${a.terms || '-'} / ${a.privacy || '-'}` : '기록 없음(4.5 이전 가입)'; agreed[key] = (agreed[key] || 0) + 1; }
+    res.json({ policies: out, agreed });
+  }));
+  app.post('/api/admin/policies/:kind', requireAdmin, wrap(async (req, res) => {
+    const k = req.params.kind; if (!POLICY_KINDS[k]) return res.status(404).json({ error: '알 수 없는 문서입니다.' });
+    const text = String(req.body?.text || '').trim().slice(0, 20000); const ver = String(req.body?.ver || '').trim().slice(0, 30);
+    if (text.length < 20) return res.status(400).json({ error: '본문을 20자 이상 입력하세요.' });
+    if (!/^[\w.\-가-힣]+$/.test(ver)) return res.status(400).json({ error: '버전 이름은 글자·숫자·.-_ 로 입력하세요(예: 2027-01).' });
+    const d = await policyDoc(k); const versions = d.versions.filter((v) => !v.builtIn);
+    if (versions.some((v) => v.ver === ver)) return res.status(409).json({ error: '같은 버전 이름이 이미 있습니다. 확정본은 고칠 수 없으니 새 버전으로 만드세요.' });
+    versions.push({ ver, text, status: '초안', createdAt: now(), by: req.user.uid, effectiveAt: /^\d{4}-\d\d-\d\d$/.test(req.body?.effectiveAt || '') ? req.body.effectiveAt : '' });
+    await polRef(k).set({ versions: versions.slice(-30) });
+    await fdb().collection('member_admin_log').add({ at: now(), by: req.user.uid, byName: req.user.name || '', uid: '', memberId: '', action: '약관 초안 작성', detail: `${POLICY_KINDS[k]} ${ver}` });
+    res.json({ ok: true });
+  }));
+  app.post('/api/admin/policies/:kind/:ver/confirm', requireAdmin, wrap(async (req, res) => {
+    const k = req.params.kind; if (!POLICY_KINDS[k]) return res.status(404).json({ error: '알 수 없는 문서입니다.' });
+    if (req.body?.legalReviewed !== true || String(req.body?.reviewNote || '').trim().length < 4) return res.status(400).json({ error: '법률 검토 완료 확인과 검토 기록(검토 일자·검토자 구분 등)을 입력해야 확정할 수 있습니다.' });
+    const d = await policyDoc(k); const v = d.versions.find((x) => x.ver === req.params.ver && !x.builtIn);
+    if (!v) return res.status(404).json({ error: '버전을 찾을 수 없습니다.' });
+    if (v.status === '확정') return res.status(409).json({ error: '이미 확정된 버전입니다.' });
+    Object.assign(v, { status: '확정', confirmedAt: now(), confirmedBy: req.user.uid, reviewNote: String(req.body.reviewNote).trim().slice(0, 300) });
+    await polRef(k).set({ versions: d.versions.filter((x) => !x.builtIn) });
+    await fdb().collection('member_admin_log').add({ at: now(), by: req.user.uid, byName: req.user.name || '', uid: '', memberId: '', action: '약관 확정', detail: `${POLICY_KINDS[k]} ${v.ver} · ${v.reviewNote}` });
+    res.json({ ok: true });
+  }));
   app.put('/api/admin/member-settings', requireAdmin, wrap(async (req, res) => {
     const b = req.body || {}; const cur = memberSettings(); const n = (v, d, max) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.min(max, Math.floor(Number(v))) : d);
     const ai = b.ai || {};
     const next = {
       signupOpen: b.signupOpen ?? cur.signupOpen, guestFeed: b.guestFeed ?? cur.guestFeed, showAiSummary: b.showAiSummary ?? cur.showAiSummary,
       downloadsPerDay: n(b.downloadsPerDay, cur.downloadsPerDay, 1000),
+      signupPerDay: n(b.signupPerDay, cur.signupPerDay, 10000), signupPerIpHour: n(b.signupPerIpHour, cur.signupPerIpHour, 100),
       ai: { enabled: ai.enabled ?? cur.ai.enabled, plusOnly: ai.plusOnly ?? cur.ai.plusOnly, perDay: n(ai.perDay, cur.ai.perDay, 50), perMonth: n(ai.perMonth, cur.ai.perMonth, 1000), totalDay: n(ai.totalDay, cur.ai.totalDay, 500), minIntervalSec: n(ai.minIntervalSec, cur.ai.minIntervalSec, 3600) },
     };
     for (const k of ['signupOpen', 'guestFeed', 'showAiSummary']) next[k] = !!next[k];

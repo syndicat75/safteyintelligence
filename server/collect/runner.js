@@ -226,14 +226,14 @@ async function runSource(src, { timeLeft, recollect = false, notify }) {
       await commit();
       if (r.partialError) { // 일부 대상 확인 실패: 처리된 자료는 저장하고, 수집처는 실패로 기록(성공·변경 없음으로 숨기지 않음)
         const pm = String(r.partialError).slice(0, 500);
-        await ref.set({ lastAttemptAt: at, lastOk: false, lastMessage: pm, failCount: (st.failCount || 0) + 1, needsSetup: false, lastNew: saved.added, lastChanged: saved.changed }, { merge: true });
+        await ref.set({ runs: (st.runs || 0) + 1, lastAttemptAt: at, lastOk: false, lastMessage: pm, failCount: (st.failCount || 0) + 1, needsSetup: false, lastNew: saved.added, lastChanged: saved.changed }, { merge: true });
         await logCollect(src.id, { at, ok: false, message: pm, new_count: saved.added, changed_count: saved.changed });
         await notify('collect-fail', '자동 정보 수집 일부 실패', `${src.data.name}: ${pm}`, `/sources/${src.id}`, `cfail:${src.id}:${kstToday()}`);
         return { id: src.id, name: src.data.name, ...saved, error: pm };
       }
       const struct = structureCheck(st, r);
       const msg = `${r.note || ''}${r.done === false ? ' · 남은 작업은 다음 실행에서 이어서 처리' : ''}${struct.alert ? ` · ⚠ ${struct.alert}` : ''}`.trim();
-      await ref.set({ lastAttemptAt: at, lastOk: true, lastMessage: msg.slice(0, 500), ...(r.done === false ? {} : { lastSuccessAt: at }), cursor: r.done === false ? (r.cursor || { resume: true }) : null, failCount: 0, needsSetup: false, lastNew: saved.added, lastChanged: saved.changed, lastSkipped: saved.skipped, ...struct.fields }, { merge: true });
+      await ref.set({ runs: (st.runs || 0) + 1, okRuns: (st.okRuns || 0) + 1, lastAttemptAt: at, lastOk: true, lastMessage: msg.slice(0, 500), ...(r.done === false ? {} : { lastSuccessAt: at }), cursor: r.done === false ? (r.cursor || { resume: true }) : null, failCount: 0, needsSetup: false, lastNew: saved.added, lastChanged: saved.changed, lastSkipped: saved.skipped, ...struct.fields }, { merge: true });
       if (struct.alert) await notify('collect-fail', '수집처 구조 변경 의심', `${src.data.name}: ${struct.alert}`, `/sources/${src.id}`, `cstruct:${src.id}:${kstToday()}`);
       await logCollect(src.id, { at, ok: true, message: msg.slice(0, 500), new_count: saved.added, changed_count: saved.changed, skip_count: saved.skipped, partial: r.done === false, recollect, since });
       return { id: src.id, name: src.data.name, ...saved, partial: r.done === false, note: r.note };
@@ -246,7 +246,7 @@ async function runSource(src, { timeLeft, recollect = false, notify }) {
     }
   }
   const msg = String(lastErr.msg || lastErr.message).slice(0, 500);
-  await ref.set({ lastAttemptAt: at, lastOk: false, lastMessage: msg, failCount: (st.failCount || 0) + 1, needsSetup: !!lastErr.needsSetup, ...(lastErr.structure ? { structureAlert: msg, structureAlertAt: at } : {}) }, { merge: true });
+  await ref.set({ runs: (st.runs || 0) + 1, lastAttemptAt: at, lastOk: false, lastMessage: msg, failCount: (st.failCount || 0) + 1, needsSetup: !!lastErr.needsSetup, ...(lastErr.structure ? { structureAlert: msg, structureAlertAt: at } : {}) }, { merge: true });
   await logCollect(src.id, { at, ok: false, message: msg });
   if (!lastErr.needsSetup) await notify('collect-fail', '자동 정보 수집 실패', `${src.data.name}: ${msg}`, `/sources/${src.id}`, `cfail:${src.id}:${kstToday()}`);
   return { id: src.id, name: src.data.name, error: msg, needsSetup: !!lastErr.needsSetup };

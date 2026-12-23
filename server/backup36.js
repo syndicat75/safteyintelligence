@@ -32,3 +32,36 @@ export function inspect(data,names){
  if(data.fileContents&&[...files].some(x=>!Object.hasOwn(data.fileContents,x)))throw Error('첨부 본문 누락');
  return {version:data.version,records:data.collections.records.length,files:files.size,bodies:Object.keys(data.fileContents||{}).length,checksum:digest(data)};
 }
+
+// 4.5-Q 복원 전 변경사항 미리보기(순수 함수). current: {컬렉션: [{_id, updatedAt?}]}
+// added=백업에만 있음(복원 시 생김), removed=현재에만 있음(복원 시 삭제), changed=양쪽에 있으나 수정시각이 다름,
+// newer=백업 이후 현재 쪽에서 수정된 문서(복원하면 백업 시점 내용으로 되돌아감 = 충돌 후보)
+export function diffPreview(data,current,settingsNow={}){
+ const at=String(data.exportedAt||'');
+ const cols={};
+ for(const [c,rows] of Object.entries(data.collections||{})){
+   const cur=new Map((current[c]||[]).map(r=>[r._id,r]));
+   const ids=new Set(rows.map(r=>r._id));
+   let added=0,changed=0,newer=0;const conflicts=[];
+   for(const r of rows){
+     const x=cur.get(r._id);
+     if(!x){added++;continue}
+     const u=x.updatedAt||x.updated_at||'';const b=r.updatedAt||r.updated_at||'';
+     if(u&&b&&u!==b){changed++;if(at&&u>at){newer++;if(conflicts.length<20)conflicts.push(r._id)}}
+   }
+   const removed=[...cur.keys()].filter(k=>!ids.has(k)).length;
+   cols[c]={backup:rows.length,current:cur.size,added,removed,changed,newer,conflicts};
+ }
+ const keys=new Set([...Object.keys(data.settings||{}),...Object.keys(settingsNow||{})]);
+ const settingsChanged=[...keys].filter(k=>JSON.stringify(data.settings?.[k])!==JSON.stringify(settingsNow?.[k])).sort();
+ const ageDays=at?Math.floor((Date.now()-Date.parse(at))/86400000):null;
+ return {exportedAt:at,ageDays,collections:cols,settingsChanged,
+   conflicts:Object.values(cols).reduce((a,c)=>a+c.newer,0),
+   removedTotal:Object.values(cols).reduce((a,c)=>a+c.removed,0)};
+}
+// 백업 대상·제외 대상 안내(화면·문서 공통)
+export const BACKUP_SCOPE={
+ included:['업무 자료(수집함·법령·재해·업무·보고서 등 records)','자료 연결·변경 이력','첨부 목록(본문은 "첨부파일 포함" 선택 시)','월간 보고서','수집 기록·수집처 상태','관리자 설정(AI 한도·시간대 배분·회원 서비스 설정 포함)','사내 사용자 식별자와 이름','이용약관·처리방침 버전(4.5부터)'],
+ excluded:['로그인 비밀번호·인증 토큰·API Key·비밀키(서버 환경변수와 Firebase Authentication에만 있음)','사내 사용자 권한(users 문서의 역할) — 복원해도 현재 권한 유지','일반회원 계정·개인 스크랩·메모·일정(members·personal) — 개인정보 보호를 위해 일반 백업에서 제외','Storage에 따로 둔 추출 본문·생성물(texts/, ppt/, creative/, execreport/)','AI 사용량·잠금 등 운영 계측(meta/)'],
+ notes:['복원은 업무 데이터와 설정만 백업 시점으로 교체하며, 로그인 계정·회원 개인자료는 건드리지 않습니다.','회원 개인자료 장애 시에는 Firebase 콘솔의 Firestore 관리형 내보내기(PITR·예약 내보내기, 별도 설정 필요)로 복구합니다.','실제 운영 복원은 관리자 승인 후 직전 전체 백업을 받은 다음 실행합니다.'],
+};

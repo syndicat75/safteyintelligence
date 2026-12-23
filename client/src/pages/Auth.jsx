@@ -93,9 +93,10 @@ export default function AuthPage({ needsSetup, onDone, blocked, signInError, goo
         {joining && <>
           <div className="mb-16"><label className="label" htmlFor="account-confirm">비밀번호 확인</label><input id="account-confirm" type={showPw ? 'text' : 'password'} className="input" value={f.confirm} onChange={set('confirm')} autoComplete="new-password" required />{f.confirm && f.confirm !== f.password && <div className="help" style={{ color: 'var(--red)' }}>비밀번호가 일치하지 않습니다.</div>}</div>
           <div className="notice mb-16 small" style={{ maxHeight: 150, overflow: 'auto' }}>
-            <b>이용 안내(요약)</b> 공공기관 공개 안전보건 정보 검색과 개인 자료(스크랩·메모·일정) 저장 기능을 제공합니다. 회사 내부 업무자료는 제공하지 않습니다. 정보는 참고용이며 법적 판단은 원문과 전문가 확인이 필요합니다.<br />
+            {meta?.policies ? Object.entries(meta.policies).map(([k, p]) => <div key={k} className="mb-8"><b>{p.label}</b> <span className="small muted">({p.ver}{p.draft ? ' · 초안(법률 검토 전)' : ' · 확정'}{p.effectiveAt ? ` · 시행 ${p.effectiveAt}` : ''})</span><div style={{ whiteSpace: 'pre-wrap' }}>{p.text}</div></div>)
+              : <><b>이용 안내(요약)</b> 공공기관 공개 안전보건 정보 검색과 개인 자료(스크랩·메모·일정) 저장 기능을 제공합니다. 회사 내부 업무자료는 제공하지 않습니다. 정보는 참고용이며 법적 판단은 원문과 전문가 확인이 필요합니다.<br />
             <b>개인정보 처리 안내(요약)</b> 수집 항목: 아이디, 비밀번호(암호화되어 저장), 가입·접속 일시, 본인이 저장한 관심사·스크랩·메모·일정. 이용 목적: 로그인과 개인 기능 제공. 보관: 탈퇴 시 즉시 삭제(통계용 가입·탈퇴 일자만 남고 아이디는 보관하지 않음). 이메일·전화번호는 받지 않습니다.<br />
-            <span className="muted">정식 이용약관·개인정보처리방침 문안은 운영자가 확정한 뒤 게시됩니다.</span>
+            <span className="muted">정식 이용약관·개인정보처리방침 문안은 운영자가 확정한 뒤 게시됩니다.</span></>}
           </div>
           <label className="check mb-16"><input type="checkbox" checked={!!f.agree} onChange={set('agree')} /> 위 이용 안내와 개인정보 처리 안내를 확인했습니다.</label>
           {meta && !meta.signupOpen && <div className="notice warn mb-16">현재 신규 회원가입이 중단되어 있습니다.</div>}

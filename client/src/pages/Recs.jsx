@@ -5,6 +5,7 @@ import { api } from '../api.js';
 import { fmtDate, fmtDateTime, kstToday, addDays, weekStart, entityPath } from '../util.js';
 import { Badge, PageHead, Modal, Link, Spinner } from '../components/ui.jsx';
 import { useCollectStatus } from './Monitor.jsx';
+import { aiStateCounts, sideQueues } from '@shared/aiState.js';
 import { qualityOptions, buildRecs, filterRecs, recCounts, emptyReasons, letterDraft, noticeDraft, isOpenRec, recSummary, nearestDue, REC_CATS, REC_SOURCES, REC_STATUS, REC_PERIODS, REC_ACTIONS, REC_P, REC_LEGAL, LEGAL_HELP, periodLabel } from '@shared/recs.js';
 import { findMasters, textOf } from '@shared/match.js';
 
@@ -28,7 +29,8 @@ export function useRecEnv(st) {
     return {
       aiEnabled: st ? !!st.ai?.enabled : !!store.boot?.ai?.enabled,
       blockedUntil: st?.ai?.usage?.blockedUntil || null,
-      waiting: inbox.filter((r) => r.data.aiStatus === '대기').length + store.list('impact').filter((r) => ['분석 대기', '재분석 필요'].includes(r.data.status)).length + store.list('law_change').filter((r) => r.data.aiStatus === '대기').length,
+      // 4.5-D 공통 집계(수집함 분석 대기 + 법령 변경 + 당사 영향 대기)
+      waiting: (() => { const q = sideQueues(store.list); return aiStateCounts(store.list('inbox')).pending + q.law + q.impact; })(),
       failed: inbox.filter((r) => r.data.aiStatus === '실패').length + store.list('impact').filter((r) => r.data.status === '실패').length + store.list('law_change').filter((r) => r.data.aiStatus === '실패').length,
       nowIso: new Date().toISOString(),
     };

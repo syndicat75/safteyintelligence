@@ -1,4 +1,5 @@
 import {kstDateOf} from './schema.js';
+import {holdReason} from './aiState.js';
 const day=v=>!v?'':v.length===10?v:kstDateOf(v);
 export const age=(r,today)=>Math.floor((Date.parse(today)-Date.parse(day(r.data.collectedAt||r.createdAt)))/86400000);
 export function forecast(wait,done,inflow,days){
@@ -23,7 +24,7 @@ export function flow(rows,runs,today){
     map.get(end).done++;
     if(d.ai.reusedFrom)map.get(end).reuse++;
   }
-  if(d.aiStatus!=='대기')continue;
+  if(d.aiStatus!=='대기'||holdReason(d))continue; // 4.5-D 보류 자료는 대기에서 뺀다(공통 집계와 같은 기준)
   wait++;
   const n=age(r,today);
   if(n>=0){days+=n;known++;max=Math.max(max,n);if(n>=15)long.push({id:r.id,days:n})}

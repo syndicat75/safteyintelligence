@@ -130,7 +130,7 @@ export default function MemberPage({ member, onLogout, preview = false }) {
 
 // ───────── 공통 카드 ─────────
 const PRI = { 긴급: 'm-pri-urgent', 중요: 'm-pri-high' };
-function ArticleCard({ a, view = 'news', onScrap }) {
+function ArticleCard({ a, view = 'news', onScrap, onHide }) {
   const meta = <span className="small muted">{a.agency} · {a.date}{a.effectiveAt ? ` · 시행 ${a.effectiveAt}` : ''}</span>;
   if (view === 'list') return (
     <li className="m-li"><a href={`#/item/${a.pid}`}><span className={`m-tab ${PRI[a.priority] || ''}`}>{tabOf(a)}</span> <strong>{a.title}</strong></a> {meta}</li>
@@ -150,6 +150,7 @@ function ArticleCard({ a, view = 'news', onScrap }) {
       <div className="row" style={{ gap: 8, marginTop: 8 }}>
         <a className="btn" href={a.url} target="_blank" rel="noopener noreferrer">원문 보기 ↗</a>
         {onScrap && <button className="btn" aria-pressed={!!a.scrapped} onClick={() => onScrap(a)}>{a.scrapped ? '★ 스크랩됨' : '☆ 스크랩'}</button>}
+        {onHide && <button className="btn" title="이 자료를 맞춤 정보에서 숨깁니다" onClick={() => onHide(a)}>관심 없음</button>}
       </div>
     </article>
   );
@@ -224,13 +225,14 @@ function Feed({ ctx, q, title }) {
         <div className="btn-group" role="group" aria-label="보기 방식">{[['news', '뉴스'], ['card', '카드'], ['list', '목록'], ['table', '표']].map(([k, l]) => <button key={k} className={`btn ${view === k ? 'primary' : ''}`} aria-pressed={view === k} onClick={() => setV(k)}>{l}</button>)}</div>
       </div>
       {s.data?.note && <p className="small muted">{s.data.note}</p>}
+      {s.data?.topTabs?.length > 0 && <p className="small muted" data-testid="m-top-tabs">자주 보는 분야: {s.data.topTabs.map((x) => `${x.tab} ${x.n}회`).join(' · ')}{s.data.hiddenCount ? ` · 숨긴 자료 ${s.data.hiddenCount}건` : ''}</p>}
       <p className="small muted" role="status">{s.data ? `${s.data.total.toLocaleString()}건` : ''}</p>
       <Msg s={s} empty={s.data && !items.length ? (applied ? '검색 결과가 없습니다. 다른 단어로 검색해 보세요.' : tab === '스크랩' ? '스크랩한 자료가 없습니다.' : '해당 분류의 공개 자료가 아직 없습니다.') : ''} />
       {view === 'table' ? (
         <div className="table-wrap"><table className="tbl"><thead><tr><th>분류</th><th>제목</th><th>기관</th><th>날짜</th><th>시행일</th><th>중요도</th></tr></thead>
           <tbody>{items.map((a) => <tr key={a.pid}><td>{tabOf(a)}</td><td><a href={`#/item/${a.pid}`}>{a.title}</a></td><td>{a.agency}</td><td className="nowrap">{a.date}</td><td className="nowrap">{a.effectiveAt}</td><td>{a.priority}</td></tr>)}</tbody></table></div>
       ) : view === 'list' ? <ul className="m-list">{items.map((a) => <ArticleCard key={a.pid} a={a} view="list" />)}</ul>
-        : <div className={view === 'card' ? 'm-grid' : ''}>{items.map((a) => <ArticleCard key={a.pid} a={a} view={view} onScrap={(x) => scrap(x, ctx, s.reload)} />)}</div>}
+        : <div className={view === 'card' ? 'm-grid' : ''}>{items.map((a) => <ArticleCard key={a.pid} a={a} view={view} onScrap={(x) => scrap(x, ctx, s.reload)} onHide={ctx.preview || !ctx.me ? null : async (x) => { try { await api.post('/api/me/hide', { pid: x.pid }); ctx.say('맞춤 정보에서 숨겼습니다. 관심 분야 설정의 [추천 설정 초기화]로 되돌릴 수 있습니다.'); s.reload(); } catch (e) { ctx.say(e.message); } }} />)}</div>}
       {s.data && s.data.total > page * 30 && <button className="btn mt-16" onClick={() => setPage(page + 1)}>다음 30건</button>}
       {page > 1 && <button className="btn mt-16" onClick={() => setPage(page - 1)}>이전</button>}
     </>
@@ -281,6 +283,10 @@ function Item({ pid, ctx }) {
         <h2 className="m-h2">관련 자료</h2>
         <ul className="m-ul">{s.data.related.map((x) => <li key={x.pid}><a href={`#/item/${x.pid}`}>{x.title}</a> <span className="small muted">{x.date}</span></li>)}
           {s.data.relatedEdu.map((x) => <li key={`l${x.id}`}><a href={`#/lib/${x.id}`}>[{x.kindLabel}] {x.title}</a></li>)}</ul>
+      </section>}
+      {s.data.similar?.length > 0 && <section className="card card-b" data-testid="m-similar">
+        <h2 className="m-h2">비슷한 자료</h2>
+        <ul className="m-ul">{s.data.similar.map((x) => <li key={x.pid}><a href={`#/item/${x.pid}`}>{x.title}</a> <span className="small muted">{x.date} · 겹치는 단어 {x.common}개</span></li>)}</ul>
       </section>}
     </article>
   );
@@ -645,7 +651,8 @@ function Interests({ ctx }) {
     <h2 className="m-h2 mt-16">관심 법령</h2><ListInput value={p.laws} onChange={(v) => setP({ ...p, laws: v })} placeholder="예: 산업안전보건기준에 관한 규칙" />
     <label className="check mt-16"><input type="checkbox" checked={p.personalize !== false} onChange={(e) => setP({ ...p, personalize: e.target.checked })} /> 관심사 기반 맞춤 추천 사용 (끄면 최신순으로 표시)</label>
     <p className="small muted">추천은 관심 업종·키워드·분야와 자료 제목·분류를 비교하는 규칙으로 만들며 AI를 쓰지 않습니다.</p>
-    <button className="btn primary mt-8" disabled={busy} onClick={save}>{busy ? '저장 중…' : '저장'}</button>
+    <div className="row mt-8" style={{ gap: 8 }}><button className="btn primary" disabled={busy} onClick={save}>{busy ? '저장 중…' : '저장'}</button>
+      <button className="btn" disabled={busy} data-testid="m-prefs-reset" onClick={async () => { if (!window.confirm('관심 업종·분야·키워드·법령과 숨긴 자료를 모두 지웁니다. 알림·화면 설정은 유지됩니다. 계속할까요?')) return; try { const r = await api.post('/api/me/prefs/reset', {}); setP(r.prefs); await ctx.reloadMe(); ctx.say('추천 설정을 초기화했습니다.'); } catch (e) { ctx.say(e.message); } }}>추천 설정 초기화</button></div>
   </>);
 }
 const NT = { lawChange: '법령 개정', lawSoon: '시행 예정 법령', industryAccident: '관심 업종 재해사례', majorAccident: '중대재해', policy: '정부정책·감독계획', newEdu: '신규 교육자료', newForm: '신규 서식', support: '정부지원사업', events: '개인 일정', keywords: '관심 키워드 자료', system: '시스템 공지' };

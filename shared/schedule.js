@@ -17,7 +17,7 @@ export function outcome(r, t=Date.now()){
   if(r.code && states[r.code] && !['SUCCESS','NO_DATA'].includes(r.code))return r.code;
   if(/처리 오류|서버 오류|저장 실패|비정상 종료/.test(s))return 'SERVER_ERROR';
   if(/인증 오류|호출 실패|형식 오류|혼잡/.test(s))return 'API_ERROR';
-  if(/무료|사용량|배정분|건수 도달/.test(s))return 'LIMIT';
+  if(/무료|사용량|배정분|건수 도달|시간대 배분/.test(s))return 'LIMIT';
   if(/월간/.test(s))return 'MONTHLY_LIMIT_REACHED';
   if(/일일|하루/.test(s))return 'DAILY_LIMIT_REACHED';
   if(r.failed>0)return r.analyzed||r.reused||r.success?'PARTIAL_SUCCESS':'API_ERROR';
@@ -46,13 +46,15 @@ export function schedule(data={},now=Date.now()){
       return {...run,day,code,state,label};
     });
     const closed=rows=>rows.filter(x=>!['progress','unknown','off'].includes(x.state));
-    const rate=rows=>rows.length?Math.round(100*rows.filter(x=>x.state==='ok').length/rows.length)+'%':'—';
+    // 4.5-D 예약 실행 성공률: 정상 완료·대상 없음·사용량 한도 도달(정상 동작)을 성공으로 본다. 한도 도달률은 따로 표시한다.
+    const rate=rows=>rows.length?Math.round(100*rows.filter(x=>x.state==='ok'||x.state==='limit').length/rows.length)+'%':'—';
+    const limitRate=rows=>rows.length?Math.round(100*rows.filter(x=>x.state==='limit').length/rows.length)+'%':'—';
     const rows=closed(days), done=rows.filter(x=>x.finishedAt);
     const avg=key=>done.length?Math.round(done.reduce((n,x)=>n+(x[key]||0),0)/done.length*10)/10:'—';
     let streak=0;
     for(const x of rows){if(x.state!=='error')break;streak++}
     return {...days[0],slot,name:names[slot],time,next:(days[0].code==='PENDING'?today:korea(now+dayMs))+' '+time,
-      week:rate(closed(days.slice(0,7))),month:rate(rows),streak,average:avg('analyzed'),duration:avg('seconds'),
+      week:rate(closed(days.slice(0,7))),month:rate(rows),limitMonth:limitRate(rows),streak,average:avg('analyzed'),duration:avg('seconds'),
       lastSuccess:rows.find(x=>x.state==='ok')?.finishedAt,missing:rows.filter(x=>x.code==='MISSED_SCHEDULE').map(x=>x.day)};
   });
 }

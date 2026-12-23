@@ -610,6 +610,13 @@ test('백업 → 예시 데이터 일괄 삭제(실제 데이터 유지) → 복
   assert.equal((await storageUpload(rp, json, token)).status, 200);
   const preview=await call('POST','/api/admin/restore',{path:rp,preview:true});
   assert.equal(preview.status,200); assert.ok(preview.body.bodies>0);
+  // 4.5-Q 미리보기: 예시 자료 일괄 삭제 뒤라 백업에만 있는 문서가 '추가'로 잡힌다. 생성 시각·설정 비교·약관 포함 여부.
+  const dv=preview.body.diff;
+  assert.ok(dv.collections.records.added>=d.body.deleted, JSON.stringify(dv.collections.records));
+  assert.equal(dv.exportedAt.length>0,true); assert.ok(Array.isArray(dv.settingsChanged)); assert.equal(typeof preview.body.policies,'number');
+  const bl=(await call('GET','/api/admin/backups')).body;
+  assert.ok(bl.list.some(x=>x.path===bk.body.path&&x.withFiles)); assert.ok(bl.scope.excluded.some(x=>/비밀번호/.test(x)));
+  assert.ok(!/"(?:password|apiKey|token)"\s*:/i.test(json),'백업에 비밀값 키 없음');
   const corrupted=JSON.parse(json);corrupted.collections.records=[];
   const bad='backups/restore-damaged.json';
   assert.equal((await storageUpload(bad,JSON.stringify(corrupted),token)).status,200);
@@ -617,6 +624,8 @@ test('백업 → 예시 데이터 일괄 삭제(실제 데이터 유지) → 복
   assert.equal((await call('DELETE','/api/files/'+file.id)).status,200);
   const rs = await call('POST', '/api/admin/restore', { path: rp,checksum:preview.body.checksum });
   assert.equal(rs.status, 200, JSON.stringify(rs.body));
+  assert.equal((await call('GET','/api/admin/backups')).body.lastRestore.written.records, rs.body.report.written.records, '복원 결과 보고 기록');
+  assert.ok(rs.body.report.written.records >= recs0.length);
   const after = (await call('GET', '/api/bootstrap')).body.records;
   assert.equal(after.length, recs0.length);
   assert.deepEqual((await call('GET','/api/bootstrap')).body.links.sort(),original.links.sort());
@@ -2544,6 +2553,22 @@ test('3.5-D AI 분석 관리센터: 상태 구분·예상(호출 없음)·확인
     assert.equal(c.states.target + c.states.excluded, c.states.wait + c.states.running + c.states.done + c.states.fail + c.states.excluded + c.states.changed + c.states.quota + c.states.setup);
     assert.equal(c.api.configured, true); assert.equal(c.api.paused, false);
     assert.ok(c.nextCronAt && c.tokens && c.cost);
+    // 4.5-D 공통 집계: 합계 관계·보류 분리·화면 간 일치(관리센터 = 시스템 진단 = 대기열 구분)
+    assert.equal(c.states.total, c.states.target + c.states.excluded);
+    assert.equal(c.states.excluded, c.states.excludedOnly + c.states.hold);
+    assert.equal(c.states.pending, c.states.wait + c.states.quota + c.states.setup + c.states.changed);
+    assert.equal(c.states.target, c.states.done + c.states.running + c.states.fail + c.states.pending);
+    assert.ok(c.states.hold >= 1, '제목만 자료는 분석 보류');
+    assert.equal(c.board.hold.count, c.states.hold); assert.equal(c.board.excluded.count, c.states.excludedOnly);
+    assert.equal(c.board.fail.count, c.states.fail); assert.equal(c.board.changed.count, c.states.changed);
+    assert.equal(c.board.urgent.count + c.board.important.count + c.board.fresh.count + c.board.backlog.count, c.states.wait + c.states.quota + c.states.setup);
+    assert.ok(c.board.hold.items.some((x) => x.id === held.id && x.hold === '원문 확인'));
+    assert.ok(c.board.fresh.items.concat(c.board.important.items, c.board.urgent.items).every((x) => Array.isArray(x.reasons) && Number.isFinite(x.score)));
+    const dg = (await cd('GET', '/api/system/diag')).body;
+    assert.equal(dg.facts.aiQueue.wait, c.states.pending, '시스템 진단 대기 = 관리센터 분석 대기');
+    assert.equal(dg.facts.aiQueue.hold, c.states.hold);
+    assert.ok(c.rates && 'scheduledSuccess' in c.rates && 'apiErrorRate' in c.rates);
+    assert.deepEqual([c.slotPlan.morning, c.slotPlan.midday, c.slotPlan.afternoon, c.slotPlan.urgent, c.slotPlan.limit], [7, 4, 3, 1, 15]);
     assert.ok(!JSON.stringify(c).includes('test-gem-key'));
     // 예상: 제외·보류는 건너뛰고 호출 수만 셈, AI 호출 없음
     let e = (await cd('POST', '/api/ai/center/estimate', { ids: [a.id, b.id, ex.id, held.id] })).body;
@@ -2784,7 +2809,7 @@ test('3.5-I 권한 전수: 관리자 전용 API 39종 비관리자 403·열람�
   // 1) 관리자 전용 API: 담당자·열람자·사업장 모두 403 (본문 없이 호출해도 권한 확인이 먼저)
   const ADMIN = [
     ['GET', '/api/users'], ['POST', '/api/users'], ['GET', '/api/users/requests'], ['DELETE', '/api/users/requests/x'], ['PUT', '/api/settings'], ['DELETE', '/api/trash'], ['DELETE', `/api/trash/${tA.id}`],
-    ['POST', '/api/admin/demo'], ['DELETE', '/api/admin/demo'], ['POST', '/api/admin/backup'], ['POST', '/api/admin/restore'], ['GET', '/api/admin/usage'], ['GET', '/api/admin/usage/storage'],
+    ['POST', '/api/admin/demo'], ['DELETE', '/api/admin/demo'], ['POST', '/api/admin/backup'], ['POST', '/api/admin/restore'], ['GET', '/api/admin/usage'], ['GET', '/api/admin/usage/storage'], ['GET', '/api/admin/backups'], ['GET', '/api/admin/policies'], ['POST', '/api/admin/policies/terms'],
     ['POST', '/api/admin/reclassify-industries'], ['POST', '/api/admin/deploy-rules'], ['GET', '/api/admin/diagnostics'], ['GET', '/api/system/diag'],
     ['PUT', '/api/assistant/settings'], ['PUT', '/api/creative/image-settings'], ['PUT', '/api/execreport/items'], ['PUT', '/api/ppt/blocks'],
     ['PUT', '/api/guardians/settings'], ['POST', '/api/guardians/test'], ['POST', '/api/guardians/send-approved'], ['GET', '/api/guardians/log'], ['GET', '/api/guardians/export'], ['POST', '/api/guardians/import'], ['GET', '/api/guardians/import-template'],
@@ -3248,6 +3273,8 @@ async function p4Articles() {
 }
 
 test('4.0-A 아이디 회원가입 → 일반회원 상태, 사내 업무 API 차단, 공개 필드만 응답', { timeout: 60000 }, async () => {
+  // 시험은 한 접속지(127.0.0.1)에서 회원을 여러 명 만들므로 접속지별 가입 상한은 끄고, 4.5-L 시험에서 따로 켜서 검증한다.
+  assert.equal((await call('PUT', '/api/admin/member-settings', { signupPerIpHour: 0 })).status, 200);
   await p4Articles();
   assert.equal((await call('GET', '/api/auth/id-check?id=p4user_a', null, { as: '' })).body.available, true);
   assert.equal((await call('GET', '/api/auth/id-check?id=a@b', null, { as: '' })).body.available, false);
@@ -3315,6 +3342,20 @@ test('4.0-F·4.2 개인자료 계정 격리: 회원 A·B·사내 관리자 사�
   const f = (await call('GET', '/api/me/feed', null, { as: A.token })).body;
   assert.equal(f.personalized, true); assert.ok(f.items[0].reasons.some((r) => /석산|발파/.test(r)), JSON.stringify(f.items[0]));
   assert.equal((await call('GET', '/api/me/feed?personalize=0', null, { as: A.token })).body.personalized, false);
+  // 4.5-F 관심 없음 숨기기 → 맞춤 피드에서 빠짐(B는 영향 없음) → 초기화로 복구, 상세의 비슷한 자료·자주 보는 분야
+  const top = f.items[0].pid;
+  assert.equal((await call('POST', '/api/me/hide', { pid: top }, { as: A.token })).body.hiddenCount, 1);
+  const fh = (await call('GET', '/api/me/feed', null, { as: A.token })).body;
+  assert.ok(!fh.items.some((x) => x.pid === top)); assert.equal(fh.hiddenCount, 1);
+  assert.equal((await call('GET', '/api/me/feed', null, { as: B.token })).body.hiddenCount, 0);
+  const item = (await call('GET', `/api/pub/item/${pid}`, null, { as: A.token })).body;
+  assert.ok(Array.isArray(item.similar));
+  assert.ok((await call('GET', '/api/me/feed', null, { as: A.token })).body.topTabs.length >= 1, '열람 이력 기반 자주 보는 분야');
+  const reset = (await call('POST', '/api/me/prefs/reset', {}, { as: A.token })).body;
+  assert.deepEqual(reset.prefs.industries, []); assert.deepEqual(reset.prefs.hidden, []);
+  const meA2 = (await call('GET', '/api/me', null, { as: A.token })).body;
+  assert.equal(meA2.ui.theme, 'dark', '초기화해도 화면 설정 유지'); assert.equal(meA2.counts.scrap, 1, '초기화해도 스크랩 유지');
+  assert.equal((await call('PUT', '/api/me/prefs', { prefs: { industries: ['석산'], keywords: ['발파'] } }, { as: A.token })).status, 200);
   // 알림센터·브리핑(외부 발송 없음, AI 미사용)
   const n = (await call('GET', '/api/me/notifications', null, { as: A.token })).body;
   assert.ok(n.items.some((x) => x.pid === pid), JSON.stringify(n));
@@ -3455,6 +3496,51 @@ test('4.0-A 가입 중단 설정: 새 아이디 계정은 서버가 정리, 기�
   await assert.rejects(signIn('p4closed@id.safety-intelligence.invalid', 'pass1234c'), '계정 삭제됨');
   assert.equal((await call('GET', '/api/me', null, { as: old.token })).status, 200);
   assert.equal((await call('PUT', '/api/admin/member-settings', { signupOpen: true })).status, 200);
+});
+
+test('4.5-L 약관·처리방침 버전(초안→법률 검토 확정, 확정본 불변)·회원 동의 버전 기록·가입 남용 제한', { timeout: 60000 }, async () => {
+  // 기본: 확정본 없음 → 가입 화면에 초안(법률 검토 전)으로 표시
+  let meta = (await call('GET', '/api/pub/meta', null, { as: '' })).body;
+  assert.equal(meta.policies.terms.draft, true); assert.equal(meta.policies.privacy.status, '초안');
+  const M = await signUpMember('p45pol', 'pass1234p');
+  await call('GET', '/api/auth/state', null, { as: M.token });
+  // 회원·비로그인은 관리 API 불가
+  // 일반회원은 사내 사용자가 아니므로 관리자 API에서 401(사내 인증 없음) 또는 403 — 기존 4.0-A 시험과 같은 기준
+  for (const [m, u, b] of [['GET', '/api/admin/policies'], ['POST', '/api/admin/policies/terms', { ver: 'x', text: '가'.repeat(30) }], ['POST', '/api/admin/policies/terms/2027-01/confirm', { legalReviewed: true, reviewNote: '우회 시도' }], ['GET', '/api/admin/backups'], ['GET', '/api/ai/center'], ['GET', '/api/sources/quality']])
+    assert.ok([401, 403].includes((await call(m, u, b || null, { as: M.token })).status), u);
+  // 관리자 초안 작성 → 확정에는 법률 검토 확인·기록 필수
+  assert.equal((await call('POST', '/api/admin/policies/terms', { ver: '2027-01', text: '[DEMO] 시험용 이용 안내 문안입니다. 실제 약관이 아닙니다.', effectiveAt: '2027-01-01' })).status, 200);
+  assert.equal((await call('POST', '/api/admin/policies/terms', { ver: '2027-01', text: '[DEMO] 같은 버전 이름 다시 저장 시도입니다.' })).status, 409);
+  assert.equal((await call('POST', '/api/admin/policies/terms/2027-01/confirm', { reviewNote: '검토 완료' })).status, 400, '법률 검토 확인 없이 확정 불가');
+  assert.equal((await call('POST', '/api/admin/policies/terms/2027-01/confirm', { legalReviewed: true, reviewNote: '' })).status, 400, '검토 기록 없이 확정 불가');
+  meta = (await call('GET', '/api/pub/meta', null, { as: '' })).body;
+  assert.equal(meta.policies.terms.ver, '2027-01'); assert.equal(meta.policies.terms.draft, true, '확정 전 새 초안도 초안으로 표시');
+  assert.equal((await call('POST', '/api/admin/policies/terms/2027-01/confirm', { legalReviewed: true, reviewNote: '[DEMO] 시험 검토 기록' })).status, 200);
+  assert.equal((await call('POST', '/api/admin/policies/terms/2027-01/confirm', { legalReviewed: true, reviewNote: '[DEMO] 재확정' })).status, 409, '확정본은 다시 확정·수정 불가');
+  meta = (await call('GET', '/api/pub/meta', null, { as: '' })).body;
+  assert.equal(meta.policies.terms.draft, false); assert.equal(meta.policies.terms.effectiveAt, '2027-01-01');
+  // 이후 새 초안이 생겨도 가입 화면은 마지막 확정본 유지
+  assert.equal((await call('POST', '/api/admin/policies/terms', { ver: '2027-02', text: '[DEMO] 개정 검토 중인 다음 초안 문안입니다.' })).status, 200);
+  assert.equal((await call('GET', '/api/pub/meta', null, { as: '' })).body.policies.terms.ver, '2027-01');
+  // 새 가입자는 가입 시점 게시 버전에 동의한 것으로 기록
+  const N = await signUpMember('p45pol2', 'pass1234q');
+  await call('GET', '/api/auth/state', null, { as: N.token });
+  const adm = (await call('GET', '/api/admin/policies')).body;
+  assert.ok(Object.keys(adm.agreed).some((k) => k.startsWith('2027-01 / ')), JSON.stringify(adm.agreed));
+  assert.equal(adm.policies.terms.shown, '2027-01');
+  // 가입 남용 제한: 하루 상한 도달 → 새 계정 정리, 기존 회원은 계속 사용
+  assert.equal((await call('PUT', '/api/admin/member-settings', { signupPerDay: 1 })).status, 200);
+  const F = await signUpMember('p45flood', 'pass1234f');
+  const st = (await call('GET', '/api/auth/state', null, { as: F.token })).body;
+  assert.ok(!st.member && /가입이 많아/.test(st.blocked || ''), JSON.stringify(st));
+  await assert.rejects(signIn('p45flood@id.safety-intelligence.invalid', 'pass1234f'), '초과 계정 삭제됨');
+  assert.equal((await call('GET', '/api/me', null, { as: M.token })).status, 200);
+  // 접속지별 시간당 상한
+  assert.equal((await call('PUT', '/api/admin/member-settings', { signupPerDay: 0, signupPerIpHour: 1 })).status, 200);
+  const G1 = await signUpMember('p45ip1', 'pass1234g'); const G2 = await signUpMember('p45ip2', 'pass1234h');
+  const s1 = (await call('GET', '/api/auth/state', null, { as: G1.token })).body; const s2 = (await call('GET', '/api/auth/state', null, { as: G2.token })).body;
+  assert.ok([s1, s2].filter((x) => /짧은 시간/.test(x.blocked || '')).length >= 1, JSON.stringify([s1, s2]));
+  assert.equal((await call('PUT', '/api/admin/member-settings', { signupPerDay: 100, signupPerIpHour: 0 })).status, 200);
 });
 
 test('4.3-A 역할별 조회범위: 비회원·회원 A/B·열람자·사업장 A/B·본사 담당자·관리자·이용정지·탈퇴', { timeout: 120000 }, async () => {

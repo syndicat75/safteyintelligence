@@ -54,6 +54,61 @@ function StatusPanel({ data }) {
   </section>;
 }
 
+
+// 4.5-D 지표 분리: 정상적인 한도 도달은 장애가 아니다
+function RatesPanel({ rates, flow }) {
+  const v = (x, unit = '%') => x == null ? '—' : `${x}${unit}`;
+  const items = [
+    ['예약 실행 성공률', v(rates.scheduledSuccess), `정기 분석 ${rates.scheduledRuns}회 · 한도 도달 포함`],
+    ['한도 도달률', v(rates.limitReached), '하루·시간대 한도로 멈춘 비율(정상 동작)'],
+    ['정상 분석 성공률', v(rates.analysisSuccess), `분석 ${rates.basis.analyzed} · 실패 ${rates.basis.runFailed}`],
+    ['API 오류율', v(rates.apiErrorRate), `무료 한도 거부 ${rates.quotaRejects}회 제외`],
+    ['재사용률', v(rates.reuseRate), `재사용 ${rates.basis.reused}건 · AI 호출 없음`],
+    ['대기열 감소율', v(rates.queueReduction), '최근 7일 첫날 대비(음수 = 증가)'],
+    ['수집 성공률', v(rates.collectSuccess), '자동 수집처 최근 실행 기준'],
+    ['평균 실행 지연', v(rates.avgDelayMin, '분'), '예정 시각 대비 시작'],
+  ];
+  const w = flow.week;
+  const growing = w.ready && w.inflow > w.done;
+  return <section className="card card-b" data-testid="ai-rates"><h3>운영 지표</h3>
+    {growing && <div className="notice warn small" data-testid="ai-backlog-warn">최근 7일 유입 {w.inflow}건이 처리 {w.done}건보다 많습니다. 현재 처리량으로는 대기자료를 해소하기 어렵습니다(하루 한도 또는 분석 대상 기준 조정 검토).</div>}
+    <div className="ai-stats">{items.map(([k, val, sub]) => <div key={k} className="ai-stat"><span className="small muted">{k}</span><b>{val}</b><span className="small muted">{sub}</span></div>)}</div>
+    <p className="small muted">기록이 없으면 —로 표시합니다. 성공률은 서버 실행 기록(최근 100회)과 일별 사용량으로 계산합니다.</p>
+  </section>;
+}
+
+// 4.5-B 대기열 8분류와 우선순위 산정 근거
+function BoardPanel({ board, nav }) {
+  const [open, setOpen] = useState('urgent');
+  const order = ['urgent', 'important', 'fresh', 'backlog', 'changed', 'hold', 'fail', 'excluded'];
+  const b = board[open];
+  return <section className="card card-b" data-testid="ai-board"><h3>분석 대기열 구분 · 우선순위</h3>
+    <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>{order.map((k) => <button key={k} data-testid={`ai-board-${k}`} className={'btn sm ' + (open === k ? 'primary' : '')} onClick={() => setOpen(k)}>{board[k].label} {board[k].count}</button>)}</div>
+    <div className="table-wrap mt-8"><table className="tbl compact"><thead><tr><th>자료</th><th>점수</th><th>산정 근거</th></tr></thead><tbody>
+      {b.items.map((x) => <tr key={x.id}><td><button className="btn xs" onClick={() => nav('/inbox/' + x.id)}>{x.code || '#' + x.id}</button> {x.title}{x.hold && <div className="small muted">보류 사유: {x.hold}</div>}</td>
+        <td className="nowrap"><b>{x.score}</b></td><td className="small">{x.reasons.join(' · ') || '가점 없음'}</td></tr>)}
+    </tbody></table>{!b.items.length && <p className="small muted">해당 자료가 없습니다.</p>}</div>
+    <p className="small muted">점수는 대기열 정렬에만 쓰며 자료의 중요도 값을 바꾸지 않습니다. 같은 중요도 안에서 법령·시행일 임박·중대재해·감독·위험성평가·관심 업종·공식기관·최신성·장기 대기 순으로 가점합니다. 상위 8건 표시.</p>
+  </section>;
+}
+
+// 4.5-C 시간대 배분(관리자 설정)
+function SlotPanel({ plan, used, onSave, busy }) {
+  const [f, setF] = useState(null);
+  const names = { morning: '07:30', midday: '11:30', afternoon: '16:30', urgent: '긴급 예비' };
+  return <section className="card card-b" data-testid="ai-slots"><h3>시간대별 자동 분석 배분</h3>
+    <div className="ai-stats">{Object.keys(names).map((k) => <div key={k} className="ai-stat"><span className="small muted">{names[k]}</span><b>{plan[k]}건</b>
+      {k !== 'urgent' && <span className="small muted">지금 쓸 수 있는 몫 {plan.allowance[k]}건</span>}</div>)}</div>
+    <p className="small muted">하루 한도 {plan.limit}건 · 오늘 사용 {used}건. 미사용분은 같은 날 다음 시간대로 이월되고, 긴급 예비분은 긴급자료가 있을 때만 앞 시간대에서 씁니다. 마지막 시간대는 남은 몫을 모두 씁니다. 하루 한도는 넘지 않습니다. {plan.custom ? '관리자 설정 비율 적용 중.' : '기본 비율(7·4·3·1) 적용 중.'}</p>
+    {!f ? <button className="btn sm" data-testid="ai-slot-edit" onClick={() => setF({ morning: plan.morning, midday: plan.midday, afternoon: plan.afternoon, urgent: plan.urgent })}>배분 비율 변경</button>
+      : <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>{Object.keys(names).map((k) => <label key={k} className="small">{names[k]} <input type="number" min="0" max="15" style={{ width: 64 }} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} /></label>)}
+        <button className="btn sm primary" disabled={busy} data-testid="ai-slot-save" onClick={() => onSave(f).then(() => setF(null))}>저장</button>
+        <button className="btn sm" onClick={() => onSave(null).then(() => setF(null))}>기본값</button>
+        <button className="btn sm" onClick={() => setF(null)}>취소</button>
+        <span className="small muted">입력값은 비율로 쓰며 하루 한도에 맞춰 조정됩니다.</span></div>}
+  </section>;
+}
+
 function SelectPanel({ data, busy, load, setNotice }) {
   const store=useStore();
   const [tab,setTab]=useState('wait'), [sel,setSel]=useState([]), [est,setEst]=useState(null);
@@ -145,6 +200,10 @@ export default function AiCenter(){
       </div>
     </section>
     <StatusPanel data={data}/>
+    {data.rates && <RatesPanel rates={data.rates} flow={data.flow}/>}
+    {data.board && <BoardPanel board={data.board} nav={navigate}/>}
+    {data.slotPlan && <SlotPanel plan={data.slotPlan} used={used} busy={busy} onSave={(f)=>load(async()=>{await api.put('/api/settings',{aiSlotPlan:f}); setNotice(f?'시간대 배분 비율을 저장했습니다.':'기본 배분(7·4·3·1)으로 되돌렸습니다.');})}/>}
+    {data.stalePrompt>0 && <div className="notice info small" data-testid="ai-stale-prompt">이전 분석 기준으로 만든 결과 {data.stalePrompt}건이 있습니다(현재 기준 {data.promptVer}). 자동으로 다시 호출하지 않으며, 필요한 자료만 선택 분석으로 재검토하세요.</div>}
     <div className="row"><b>수집함 {stats.total}건</b> · 누적 완료 {stats.completed}건 · 오늘 수집 {stats.newToday}건 · 오늘 신규 분석 {stats.analyzedToday}건 (재사용 제외)</div>
     <div className="ai-lanes">{Object.keys(shares).map(k=><section key={k} className="card card-b">
       <b>{labels[k]}</b><strong>{counts[k]}건</strong>

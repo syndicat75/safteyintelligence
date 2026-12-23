@@ -3,7 +3,9 @@ import {flow} from '../../shared/flow36.js';
 import { fdb } from '../firebase.js';
 import { monthLeft } from '../aiQuota.js';
 import { now, getSettings, setSettings, allRecords, getRecord, createRecord, updateRecord, link, commit , saveSnapshot } from '../store.js';
-import { plan, limitOf, reuseKey, holdReason } from './plan.js';
+import { plan, limitOf, reuseKey, holdReason, queueBoard, slotPlanOf, slotAllowance, SLOT_ORDER } from './plan.js';
+import { aiRates } from '../../shared/aiRates.js';
+import { sourceQuality } from '../../shared/sourceQuality.js';
 import { aiStateOf, aiStateCounts } from '../../shared/aiState.js';
 import { processImpactQueue } from '../impact.js';
 import { kstToday, kstDateOf } from '../../shared/schema.js';
@@ -12,7 +14,7 @@ import { aiStatus, recordAiUsage } from '../ai.js';
 import { safeFetch, extractMeta } from '../netguard.js';
 import { nextAnalysisAt } from './schedule.js';
 import { runCollection, collectStatusAll, collectMeta, requestRecollect, getBody, saveItems, isAutoMethod, adapterFor, CRON_DESC } from './runner.js';
-import { aiLease, aiRelease, processAiQueue, requestAiStop, analyzeInbox, aiUsage, DEFAULT_AI_LIMIT, analyzeLawChange, lawAiPatch, lawSuggestions } from './analyze.js';
+import { aiLease, aiRelease, processAiQueue, requestAiStop, analyzeInbox, aiUsage, DEFAULT_AI_LIMIT, analyzeLawChange, lawAiPatch, lawSuggestions, PROMPT_VER } from './analyze.js';
 import { backfillLawHistory } from './laws.js';
 import { defaultKeywords, DEFAULT_KEYWORD_GROUPS } from './keywords.js';
 import { htmlToText } from './net.js';
@@ -74,12 +76,12 @@ export async function analysisJob(slot, totalMs = 260000) {
   // 이미 배정한 영향 분석은 다음 시간대에 다시 예약하지 않는다.
   const impactCap = Math.min(3, Number(settings.impactDailyLimit ?? 5), Math.floor(limitOf(settings)/4));
   const reserve = sites ? Math.max(0, Math.min(impactCap - used, remaining - 3)) : 0;
-  const ai = await processAiQueue({trigger:slot, reserve, budgetMs:left() - (reserve ? 85000 : 0)});
+  const ai = await processAiQueue({trigger:slot, slot, reserve, budgetMs:left() - (reserve ? 85000 : 0)});
   if (!sites || remaining <= 0 || ai.busy || ai.failed || ai.stoppedBy?.includes('중지') || left() < 55000)
     return { ai };
   const impact = await processImpactQueue({budgetMs:left(), max:Math.max(0,impactCap-used)});
   if (reserve && !impact.failed && !impact.busy && /배정분|시간 부족/.test(ai.stoppedBy) && left() >= 90000)
-    ai.extra = await processAiQueue({trigger:'spill', budgetMs:left()});
+    ai.extra = await processAiQueue({trigger:'spill', slot, budgetMs:left()});
   return { ai, impact };
 }
 
@@ -213,6 +215,11 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
     });
   }));
 
+  // 4.5-E 수집처별 정보 품질(유용성·수집 성공률·장기 미수집 경고). 저장값 집계만, 사업장 계정 차단(SITE_ALLOW 밖)
+  app.get('/api/sources/quality', wrap(async (req, res) => {
+    const statuses = await collectStatusAll().catch(() => []);
+    res.json({ rows: sourceQuality(allRecords({ type: 'source' }), allRecords({ type: 'inbox' }), { today: kstToday(), statuses }) });
+  }));
   app.post('/api/collect/run', requireEditor, wrap(async (req, res) => {
     await ensureCollectSetup().catch(() => {});
     const ids = Array.isArray(req.body?.sourceIds) ? req.body.sourceIds.map(Number).filter(Boolean) : null;
@@ -292,7 +299,16 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
     const failReasons={}; for(const r of all) if(r.data.aiStatus==='실패'){const k=String(r.data.aiError||'사유 기록 없음').replace(/\d{2,}/g,'#').slice(0,80); failReasons[k]=(failReasons[k]||0)+1;}
     const changed=all.filter(r=>aiStateOf(r.data,env3)==='changed').map(r=>r.id);
     const tok=tokenAvg(completed);
-    res.json({flow:flow(all,qd.runs||[],day),counts,stats,hold,duplicates,failed,usage,limit,monthlyLeft:monthLeft(s,usage),runs:qd.runs||[],
+    // 4.5-B·C·D 대기열 8분류·시간대 배분·지표 분리·분석 기준 버전
+    const ctx={interest:s.aiInterest||undefined};
+    const board=queueBoard(all,day,ctx);
+    const fl=flow(all,qd.runs||[],day);
+    const statuses=await collectStatusAll().catch(()=>[]);
+    const rates=aiRates({runs:qd.runs||[],days:usage.recentDays||[],collect:statuses,waitSeries:fl.series});
+    const stalePrompt=completed.filter(r=>r.data.ai && !r.data.ai.reusedFrom && r.data.ai.promptVer!==PROMPT_VER).length;
+    const sp=slotPlanOf(s), urgentWaiting=board.urgent.count;
+    const slotPlan={...sp, allowance:Object.fromEntries(SLOT_ORDER.map(k=>[k,slotAllowance(k,{settings:s,used:usage.today.auto||0,urgentWaiting})])), custom:!!s.aiSlotPlan};
+    res.json({board,rates,stalePrompt,promptVer:PROMPT_VER,slotPlan,flow:fl,counts,stats,hold,duplicates,failed,usage,limit,monthlyLeft:monthLeft(s,usage),runs:qd.runs||[],
       enabled:aiStatus().enabled && s.aiAutoEnabled!==false && s.limits3?.autoAnalyze!==false,
       states, changed, failReasons, lastDoneAt, nextCronAt:nextAnalysisAt().toISOString(), stopRequestedAt:qd.stopRequestedAt||null,
       api:{ configured:aiStatus().enabled, model:aiStatus().model, lastModel:usage.lastModel, lastAt:usage.lastAt, todayFail:usage.today.fail||0, todayCalls:usage.today.calls||0,
@@ -345,7 +361,10 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
     const usage = await aiUsage();
     if (usage.blockedUntil && usage.blockedUntil > now()) return res.status(429).json({ error: `무료 사용량 초과로 ${usage.blockedUntil.slice(0, 16).replace('T', ' ')}(UTC)까지 분석을 쉬고 있습니다.` });
     const owner=globalThis.crypto.randomUUID();
-    if(!await aiLease(330000,owner))return res.status(409).json({error:'다른 분석이 실행 중입니다. 완료 후 확인하세요.'});
+    // 4.5: 짧은 단건 분석이 잠금을 잡고 있으면 최대 8초 기다린다(동시 클릭 시 결과가 시점에 따라 409/429로 갈리던 문제). 긴 대기열 실행 중이면 409.
+    let leased=false;
+    for(const until=Date.now()+8000;!(leased=await aiLease(330000,owner))&&Date.now()<until;) await new Promise(r=>setTimeout(r,300));
+    if(!leased)return res.status(409).json({error:'다른 분석이 실행 중입니다. 완료 후 확인하세요.'});
     let payload,status=200;
     try {
       const result = await analyzeInbox(inb);

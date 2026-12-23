@@ -84,7 +84,7 @@ export function diagnose(f, nowIso = new Date().toISOString()) {
   else add('ai', 'AI 분석', 'Gemini(무료 등급)', (ai.todayFail || 0) > 0 ? 'warn' : 'ok', `최근 호출 ${kst(ai.lastAt)} · 모델 ${ai.lastModel || '-'} · 오늘 ${ai.todayCalls || 0}회(실패 ${ai.todayFail || 0})`, '', '/ai-center');
   const q = f.aiQueue || {};
   add('aiq', 'AI 분석', 'AI 분석 대기열', !ai.configured ? 'setup' : q.lastRunAt ? (q.fail > 0 ? 'warn' : badge(outcome({...q,reason:q.lastStop},nowMs))[0]) : 'norun',
-    `대기 ${q.wait || 0} · 실패 ${q.fail || 0}${q.lastRunAt ? ` · 마지막 실행 ${kst(q.lastRunAt)}${q.lastStop ? ` (${q.lastStop})` : ''}` : ' · 실행 기록 없음'}`, q.fail ? '관리센터에서 실패 사유 확인 후 선택 분석' : '', '/ai-center');
+    `분석 대기 ${q.wait || 0}${q.hold ? ` · 보류 ${q.hold}` : ''} · 실패 ${q.fail || 0}${q.lastRunAt ? ` · 마지막 실행 ${kst(q.lastRunAt)}${q.lastStop ? ` (${q.lastStop})` : ''}` : ' · 실행 기록 없음'}`, q.fail ? '관리센터에서 실패 사유 확인 후 선택 분석' : '', '/ai-center');
   // 6) 보안·백업·외부 시스템
   add('rules', '보안·백업', '보안 규칙 배포', f.ops?.rulesAt ? (f.ops.rulesOk ? 'ok' : 'error') : 'unknown', f.ops?.rulesAt ? `마지막 배포 ${kst(f.ops.rulesAt)} · ${f.ops.rulesOk ? '성공' : '실패'}` : '이 앱에서 배포한 기록 없음 — 현재 운영 규칙과 저장소 규칙의 일치 여부는 확인 불가', '관리자: 환경설정 → 데이터 관리 → 보안 규칙 다시 배포(운영 적용은 별도 승인)');
   add('backup', '보안·백업', '데이터 백업', f.ops?.backupAt ? (ago(f.ops.backupAt, nowMs) > 24 * 31 ? 'warn' : 'ok') : 'norun', f.ops?.backupAt ? `마지막 백업 다운로드 ${kst(f.ops.backupAt)}` : '백업 다운로드 기록 없음', '환경설정 → 데이터 관리 → 백업 다운로드(월 1회 이상 권장)', '/settings?tab=data');

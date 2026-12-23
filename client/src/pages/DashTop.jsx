@@ -7,6 +7,7 @@ import { Badge, DemoBadge, Empty, PageHead, Link } from '../components/ui.jsx';
 import { PERIODS, periodRange, KPIS, kpiItems, kpiValue, briefing, todayWork, industryTrend, lawSchedule, sitePerformance } from '@shared/dashboard.js';
 import { useCollectStatus } from './Monitor.jsx';
 import { todayBrief } from '@shared/todayBrief.js';
+import { aiStateCounts, sideQueues } from '@shared/aiState.js';
 
 const usePeriod = () => {
   const [p, setP] = useState(() => { try { return JSON.parse(localStorage.getItem('si:dashPeriod')) || { period: '7d' }; } catch { return { period: '7d' }; } });
@@ -120,8 +121,10 @@ function SystemStatus() {
   const statuses = (st?.statuses || []).filter((s) => s.auto && store.get(s.id)?.data.active);
   const last = statuses.map((s) => s.lastSuccessAt).filter(Boolean).sort().pop();
   const all = store.records;
-  const aiWait = all.filter((r) => r.data?.aiStatus === '대기').length + store.list('impact').filter((i) => ['분석 대기', '재분석 필요'].includes(i.data.status)).length;
-  const aiFail = all.filter((r) => r.data?.aiStatus === '실패').length + store.list('impact').filter((i) => i.data.status === '실패').length;
+  // 4.5-D 공통 집계: 수집함 '분석 대기'(대기+한도 대기+설정 미완료+재분석 필요)와 법령·영향 대기는 따로 표시
+  const aiSt = aiStateCounts(store.list('inbox')), side = sideQueues(store.list);
+  const aiWait = `${aiSt.pending}건` + (side.law || side.impact ? ` (별도: 법령 ${side.law} · 영향 ${side.impact})` : '');
+  const aiFail = aiSt.fail + store.list('impact').filter((i) => i.data.status === '실패').length;
   const lastAi = [...store.list('impact').map((i) => i.data.analyzedAt), ...store.list('law_change').map((c) => c.data.lawAi?.at), ...store.list('inbox').map((r) => r.data.ai?.at)].filter(Boolean).sort().pop();
   const stale = store.list('inbox').filter((r) => r.data.status === '검토 대기' && daysBetween(String(r.data.collectedAt || r.createdAt).slice(0, 10), today) > 14).length;
   const items = [

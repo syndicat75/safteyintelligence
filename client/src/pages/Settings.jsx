@@ -182,6 +182,28 @@ function Users() {
   );
 }
 
+// 4.5-Q 백업 대상·제외 안내, 보관 중인 백업 목록, 마지막 복원 결과
+function BackupInfo({ busy }) {
+  const [d, setD] = useState(null); const [err, setErr] = useState('');
+  useEffect(() => { api.get('/api/admin/backups').then(setD).catch((e) => setErr(e.message)); }, [busy]);
+  if (err) return <div className="card card-b"><p className="small muted">백업 목록을 불러오지 못했습니다: {err}</p></div>;
+  if (!d) return null;
+  const kb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
+  return (
+    <div className="card card-b" data-testid="backup-info"><h3>백업 범위와 보관 중인 백업</h3>
+      <div className="row" style={{ gap: 24, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        <div style={{ flex: 1, minWidth: 260 }}><b className="small">포함</b><ul className="small">{d.scope.included.map((x) => <li key={x}>{x}</li>)}</ul></div>
+        <div style={{ flex: 1, minWidth: 260 }}><b className="small">제외</b><ul className="small">{d.scope.excluded.map((x) => <li key={x}>{x}</li>)}</ul></div>
+      </div>
+      <ul className="small muted">{d.scope.notes.map((x) => <li key={x}>{x}</li>)}</ul>
+      <p className="small">마지막 백업: {d.lastBackupAt ? fmtDateTime(d.lastBackupAt) : '기록 없음'}{d.lastRestore && <> · 마지막 복원: {fmtDateTime(d.lastRestore.at)} (백업 생성 {String(d.lastRestore.exportedAt || '').slice(0, 10) || '알 수 없음'}, 반영 {Object.values(d.lastRestore.written || {}).reduce((a, b) => a + b, 0)}건, 정리 {d.lastRestore.deleted?.total ?? 0}건)</>}</p>
+      {d.list.length ? <div className="table-wrap"><table className="tbl"><thead><tr><th>생성 일시</th><th>크기</th><th>첨부</th></tr></thead>
+        <tbody>{d.list.slice(0, 10).map((f) => <tr key={f.path}><td className="nowrap">{f.createdAt ? fmtDateTime(f.createdAt) : '-'}</td><td>{kb(f.size)}</td><td>{f.withFiles ? '포함' : '-'}</td></tr>)}</tbody></table></div>
+        : <Empty>보관 중인 백업 파일이 없습니다.</Empty>}
+    </div>
+  );
+}
+
 function DataMgmt() {
   const store = useStore();
   const demoCount = store.records.filter((r) => r.demo).length;
@@ -209,7 +231,9 @@ function DataMgmt() {
       const path = `backups/restore-${Date.now()}.json`;
       await uploadTo(path, new File([file], 'restore.json', { type: 'application/json' }));
       const p=await api.post('/api/admin/restore',{path,preview:true});
-      if(!(await store.confirm(`백업 v${p.version} · 자료 ${p.records}건 · 번호 일치 ${p.overlap}건 · 현재 활성 자료 중 백업에 없는 ${p.removed}건 삭제 · 첨부 본문 ${p.bodies}/${p.files}개. ${p.version===2?'이전 버전은 손상 검증이 제한됩니다. ':''}직전 전체 백업을 확보했습니까? 부분 실패 시 사용을 중단하고 직전 백업으로 복구하세요.`,{danger:true,ok:'교체 실행'})))return;
+      const d=p.diff||{};const cl=Object.entries(d.collections||{}).filter(([,c])=>c.added||c.removed||c.changed).map(([k,c])=>`${k}: 추가 ${c.added}·삭제 ${c.removed}·변경 ${c.changed}`).join(' / ');
+      const extra=`${d.exportedAt?`백업 생성 ${d.exportedAt.slice(0,16).replace('T',' ')}(UTC, ${d.ageDays}일 전). `:''}${cl?`컬렉션별 변화: ${cl}. `:''}${d.conflicts?`⚠ 백업 이후 수정된 문서 ${d.conflicts}건은 백업 시점 내용으로 되돌아갑니다. `:''}${d.settingsChanged?.length?`설정 변경 항목 ${d.settingsChanged.length}개(${d.settingsChanged.slice(0,6).join(', ')}${d.settingsChanged.length>6?' 등':''}). `:''}${p.policies==null?'이 백업에는 약관 버전이 없어 현재 약관은 유지됩니다. ':''}`;
+      if(!(await store.confirm(`${extra}백업 v${p.version} · 자료 ${p.records}건 · 번호 일치 ${p.overlap}건 · 현재 활성 자료 중 백업에 없는 ${p.removed}건 삭제 · 첨부 본문 ${p.bodies}/${p.files}개. ${p.version===2?'이전 버전은 손상 검증이 제한됩니다. ':''}직전 전체 백업을 확보했습니까? 부분 실패 시 사용을 중단하고 직전 백업으로 복구하세요.`,{danger:true,ok:'교체 실행'})))return;
       const r = await api.post('/api/admin/restore', { path,checksum:p.checksum });
       await store.confirm(r.message); location.href = '/';
     } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
@@ -225,6 +249,7 @@ function DataMgmt() {
       <div className="card card-b"><h3>백업 및 복원</h3><p className="small muted">전체 업무 데이터(자료·연결·이력·보고서·수집 기록·설정·사용자 식별자와 이름, 로그인 자격·권한 및 별도 보관한 추출문·생성물 원본 제외)를 JSON 파일로 백업합니다. 백업 파일은 Firebase Storage에도 보관됩니다. '첨부파일 포함'은 파일 본문까지 포함하므로 용량이 커질 수 있습니다.</p>
         <div className="row"><button className="btn" disabled={busy} onClick={() => backup(false)}>백업 다운로드</button><button className="btn" disabled={busy} onClick={() => backup(true)}>백업 다운로드(첨부파일 포함)</button>
           <label className="btn danger">백업 파일로 복원<input type="file" accept=".json" hidden onChange={(e) => restore(e.target.files[0])} /></label></div></div>
+      <BackupInfo busy={busy} />
       <Reclassify />
       <div className="card card-b"><h3>전체 데이터 내보내기</h3><p className="small muted">자료 유형별 엑셀 파일로 모두 내보냅니다.</p><button className="btn" disabled={busy} onClick={exportAll}>전체 엑셀 내보내기</button></div>
     </div>

@@ -30,8 +30,8 @@ export function MembersAdminPage() {
   return (
     <div>
       <PageHead title="회원 관리센터" desc="일반회원(아이디 가입) 현황과 관리. 비밀번호·복구코드·개인 메모·일정 내용은 관리자도 볼 수 없습니다." />
-      <div className="tabs mb-16">{[['list', '회원 목록·통계'], ['settings', '회원 서비스 설정'], ['log', '관리자 조치 기록']].map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => setTab(k)}>{l}</button>)}</div>
-      {tab === 'settings' ? <MemberSettings data={s.data} reload={s.reload} toast={toast} /> : tab === 'log' ? <AdminLog /> : <>
+      <div className="tabs mb-16">{[['list', '회원 목록·통계'], ['settings', '회원 서비스 설정'], ['policies', '약관·처리방침'], ['log', '관리자 조치 기록']].map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'on' : ''}`} onClick={() => setTab(k)}>{l}</button>)}</div>
+      {tab === 'settings' ? <MemberSettings data={s.data} reload={s.reload} toast={toast} /> : tab === 'policies' ? <Policies toast={toast} /> : tab === 'log' ? <AdminLog /> : <>
         {s.error && <div className="notice danger">{s.error}</div>}
         {st && <div className="kpis mb-16">
           {[['전체 회원', st.total], ['오늘 가입', st.today], ['최근 7일', st.week], ['이번 달', st.month], ['최근 30일 활동', st.active30], ['90일 미접속', st.dormant90], ['이용정지', st.suspended], ['탈퇴', st.withdrawn], ['일반·우대', `${st.byLevel.basic} · ${st.byLevel.plus}`], ['회원 AI(누적·오늘)', `${st.aiCalls} · ${s.data.stats.aiToday}`], ['자료 다운로드', st.downloads]].map(([l, v]) => (
@@ -97,6 +97,12 @@ function MemberSettings({ data, reload, toast }) {
       <label className="check mb-12"><input type="checkbox" checked={v.guestFeed} onChange={(e) => setV({ ...v, guestFeed: e.target.checked })} /> 비회원(로그인 없이) 공개 정보 보기 허용 — '비회원 공개'로 지정한 자료만</label>
       <label className="check mb-12"><input type="checkbox" checked={v.showAiSummary} onChange={(e) => setV({ ...v, showAiSummary: e.target.checked })} /> 회원 화면에 자동 분석 AI 요약 표시('AI 요약(검토 전 초안)'으로 구분, 관리자 확인 요약이 있으면 그것을 우선)</label>
       <div className="mb-12"><label className="label">회원 1인 하루 다운로드 한도</label><input type="number" min="0" className="input" style={{ maxWidth: 160 }} value={v.downloadsPerDay} onChange={(e) => setV({ ...v, downloadsPerDay: Number(e.target.value) })} /></div>
+      <h3 className="mt-16">가입 남용 제한</h3>
+      <div className="row mb-12" style={{ gap: 16, flexWrap: 'wrap' }}>
+        <div><label className="label">하루 신규 가입 상한(0=제한 없음)</label><input type="number" min="0" className="input" style={{ maxWidth: 160 }} value={v.signupPerDay ?? 100} onChange={(e) => setV({ ...v, signupPerDay: Number(e.target.value) })} /></div>
+        <div><label className="label">같은 접속지 시간당 가입 상한</label><input type="number" min="0" className="input" style={{ maxWidth: 160 }} value={v.signupPerIpHour ?? 10} onChange={(e) => setV({ ...v, signupPerIpHour: Number(e.target.value) })} /></div>
+      </div>
+      <p className="small muted">상한을 넘은 가입은 서버가 방금 만든 계정을 정리하고 안내 문구를 보여 줍니다. 기존 회원 로그인에는 영향이 없습니다. 접속지 기준 제한은 서버 인스턴스마다 따로 셉니다.</p>
       <h3 className="mt-16">일반회원 AI 생성</h3>
       <div className="notice warn small mb-12">회원 AI 답변은 Gemini 무료 사용량을 사내 기능과 함께 씁니다. 켜기 전 '비용·사용량' 화면에서 남은 사용량을 확인하세요. 한도를 넘으면 유료로 전환하지 않고 차단합니다. 검색·열람은 한도와 관계없이 계속 됩니다.</div>
       <label className="check mb-12"><input type="checkbox" checked={v.ai.enabled} onChange={(e) => setV({ ...v, ai: { ...v.ai, enabled: e.target.checked } })} /> 일반회원 AI 답변 사용</label>
@@ -107,6 +113,40 @@ function MemberSettings({ data, reload, toast }) {
     </div>
   );
 }
+// 4.5-L 약관·개인정보 처리방침 버전 관리. 법률 검토 완료를 표시해야 확정되고, 확정본은 고칠 수 없다(새 버전 작성).
+function Policies({ toast }) {
+  const s = useLoad(() => api.get('/api/admin/policies'), []);
+  const [kind, setKind] = useState('terms');
+  const [f, setF] = useState({ ver: '', text: '', effectiveAt: '' });
+  const [rev, setRev] = useState({ ver: '', note: '', ok: false });
+  if (s.error) return <div className="notice danger">{s.error}</div>;
+  if (!s.data) return <Spinner />;
+  const d = s.data.policies[kind];
+  const add = async () => { try { await api.post(`/api/admin/policies/${kind}`, f); toast?.('초안을 저장했습니다.'); setF({ ver: '', text: '', effectiveAt: '' }); s.reload(); } catch (e) { toast?.(e.message, 'error'); } };
+  const confirm = async () => { try { await api.post(`/api/admin/policies/${kind}/${encodeURIComponent(rev.ver)}/confirm`, { legalReviewed: rev.ok, reviewNote: rev.note }); toast?.('확정했습니다.'); setRev({ ver: '', note: '', ok: false }); s.reload(); } catch (e) { toast?.(e.message, 'error'); } };
+  return (
+    <div className="card card-b" style={{ maxWidth: 900 }}>
+      <div className="notice warn small mb-12">법률 검토 전 문안은 가입 화면에 '초안(법률 검토 전)'으로 표시됩니다. 이 화면은 법률 검토를 대신하지 않습니다.</div>
+      <div className="tabs mb-12">{Object.entries(s.data.policies).map(([k, x]) => <button key={k} className={`tab ${kind === k ? 'on' : ''}`} onClick={() => setKind(k)}>{x.label}</button>)}</div>
+      <div className="table-wrap"><table className="tbl"><thead><tr><th>버전</th><th>상태</th><th>시행일</th><th>작성</th><th>확정·검토 기록</th><th>게시</th></tr></thead>
+        <tbody>{[...d.versions].reverse().map((v) => <tr key={v.ver}><td>{v.ver}{v.builtIn && <span className="small muted"> (기본 요약)</span>}</td><td><span className={`badge ${v.status === '확정' ? 'ok' : 'warn'}`}>{v.status}</span></td><td>{v.effectiveAt || '-'}</td><td className="nowrap">{(v.createdAt || '').slice(0, 10) || '-'}</td><td>{v.confirmedAt ? `${v.confirmedAt.slice(0, 10)} · ${v.reviewNote}` : '-'}</td><td>{d.shown === v.ver ? '게시 중' : ''}</td></tr>)}</tbody></table></div>
+      <h3 className="mt-16">새 초안</h3>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}><input className="input" style={{ maxWidth: 180 }} placeholder="버전(예: 2027-01)" value={f.ver} onChange={(e) => setF({ ...f, ver: e.target.value })} /><label className="small">시행일 <input type="date" className="input" value={f.effectiveAt} onChange={(e) => setF({ ...f, effectiveAt: e.target.value })} /></label></div>
+      <textarea className="input mt-8" rows={8} placeholder="문안 본문" value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })} />
+      <button className="btn mt-8" onClick={add} disabled={!f.ver || f.text.trim().length < 20}>초안 저장</button>
+      <h3 className="mt-16">확정(법률 검토 완료 후)</h3>
+      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <select className="input" style={{ maxWidth: 180 }} value={rev.ver} onChange={(e) => setRev({ ...rev, ver: e.target.value })}><option value="">초안 선택</option>{d.versions.filter((v) => v.status !== '확정' && !v.builtIn).map((v) => <option key={v.ver}>{v.ver}</option>)}</select>
+        <input className="input" style={{ maxWidth: 360 }} placeholder="검토 기록(검토 일자·검토 기관 구분 등, 개인정보 제외)" value={rev.note} onChange={(e) => setRev({ ...rev, note: e.target.value })} />
+      </div>
+      <label className="check mt-8"><input type="checkbox" checked={rev.ok} onChange={(e) => setRev({ ...rev, ok: e.target.checked })} /> 이 문안의 법률 검토가 완료되었음을 확인합니다.</label>
+      <button className="btn primary mt-8" onClick={confirm} disabled={!rev.ver || !rev.ok || rev.note.trim().length < 4}>확정</button>
+      <h3 className="mt-16">회원 동의 버전 현황</h3>
+      <ul className="small">{Object.entries(s.data.agreed).map(([k, n]) => <li key={k}>{k}: {n}명</li>)}{!Object.keys(s.data.agreed).length && <li className="muted">회원이 없습니다.</li>}</ul>
+    </div>
+  );
+}
+
 function AdminLog() {
   const s = useLoad(() => api.get('/api/admin/members-log'), []);
   if (s.loading) return <Spinner />;

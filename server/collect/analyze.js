@@ -4,6 +4,7 @@
 // - 같은 본문(contentHash)의 분석 결과는 재사용하고, 원문이 바뀐 경우에만 다시 분석한다.
 // - 분석 대상은 공개 출처에서 수집한 자료뿐이며, 개인정보로 보이는 값은 가린 뒤 전송한다.
 // - 분석 결과는 '검토 전 AI 초안'으로만 저장한다(법적 의무·확정 사실로 처리하지 않음).
+import { sealTags } from '../../shared/fence.js';
 import { fdb } from '../firebase.js';
 import { monthLeft, reserveGeneration } from '../aiQuota.js';
 import { allRecords, getRecord, updateRecord, getSettings, commit, now } from '../store.js';
@@ -11,9 +12,12 @@ import { aiStatus, singleAutoAttempt, runGeminiJson, recordAiUsage, recordAiReus
 import { getBody } from './runner.js';
 import { kstToday, kstDateOf } from '../../shared/schema.js';
 import { reflectInbox } from './reflect.js';
+import { aiStateCounts } from '../../shared/aiState.js';
 
 const PRI = { 긴급: 4, 중요: 3, 일반: 2, 참고: 1 };
 export const DEFAULT_AI_LIMIT = 15;
+// 4.5-B 분석 기준(프롬프트·출력 형식) 버전. 바꾸면 이전 결과는 '재검토 권장'으로 집계된다(자동 재호출 없음).
+export const PROMPT_VER = '4.5-1';
 
 export function allowFor(settings) {
   const fams = settings.aiAllowedModels?.length ? settings.aiAllowedModels : ['flash', 'flash-lite'];
@@ -77,7 +81,7 @@ export async function analyzeInbox(rec, { budgetMs } = {}) {
   const body = (await getBody(rec.id)) || rec.data.summary || '';
   const src = rec.data.sourceId ? getRecord(rec.data.sourceId) : null;
   const isIncident = rec.data.category === '재해사례';
-  const user = `다음 공개 자료를 분석해 JSON으로 답하세요.\n형식:\n${SCHEMA}\n${isIncident ? INCIDENT_SCHEMA : '"incident"는 null로 두세요.'}\n\n<원문>\n제목: ${rec.data.title}\n출처: ${src?.data.name || rec.data.sourceOrg || '미확인'}\n원문 URL: ${rec.data.url || '미확인'}\n게시일: ${rec.data.publishedAt || '미확인'}\n${rec.data.effectiveAt ? `시행일: ${rec.data.effectiveAt}\n` : ''}본문:\n${maskPII(body).slice(0, 12000)}\n</원문>`;
+  const user = sealTags(`다음 공개 자료를 분석해 JSON으로 답하세요.\n형식:\n${SCHEMA}\n${isIncident ? INCIDENT_SCHEMA : '"incident"는 null로 두세요.'}\n\n<원문>\n제목: ${rec.data.title}\n출처: ${src?.data.name || rec.data.sourceOrg || '미확인'}\n원문 URL: ${rec.data.url || '미확인'}\n게시일: ${rec.data.publishedAt || '미확인'}\n${rec.data.effectiveAt ? `시행일: ${rec.data.effectiveAt}\n` : ''}본문:\n${maskPII(body).slice(0, 12000)}\n</원문>`);
   const out = await runGeminiJson(SYSTEM, user, { allow: allowFor(settings), budgetMs });
   const j = parseJson(out.output);
   if (!j) { const e = new Error('AI 응답을 해석하지 못했습니다(JSON 형식 아님).'); e.badOutput = true; throw e; }
@@ -89,7 +93,7 @@ async function analyzePair(rec, other, budgetMs) {
     body:maskPII(r.data.summary), date:r.data.publishedAt}));
   const user = '두 보도의 공통 사건을 검토하되 각 기사에 명시된 내용만 독립적으로 분석하세요. 다른 기사 근거를 옮기지 마세요. ' +
     '각 id별 형식: '+SCHEMA+(rec.data.category==='재해사례'?INCIDENT_SCHEMA:'')+
-    '\n응답은 {"1":{...},"2":{...}} 형식의 JSON입니다.\n<원문>'+JSON.stringify(articles)+'</원문>';
+    '\n응답은 {"1":{...},"2":{...}} 형식의 JSON입니다.\n'+sealTags('<원문>'+JSON.stringify(articles)+'</원문>');
   const out = await runGeminiJson(SYSTEM,user,{allow:allowFor(getSettings()),budgetMs});
   const j=parseJson(out.output);
   if (![1,2].every(k=>typeof j?.[k]?.summary==='string' && j[k].summary.trim())) throw new Error('묶음 응답 오류');
@@ -108,7 +112,7 @@ function inboxResult(rec,body,j,out) {
     followups: (j.followups || []).slice(0, 7).filter((x) => x && x.title), eduTopics: (j.eduTopics || []).slice(0, 6).map(String),
     contentTopics: (j.contentTopics || []).slice(0, 6).filter((x) => x && x.topic), evidence: (j.evidence || []).slice(0, 6).filter((x) => x && x.quote),
     incident: isIncident && j.incident && typeof j.incident === 'object' ? j.incident : null,
-    sourceUrl: rec.data.url || '', model: out.model, tokens: out.tokens, at: now(), contentHash: rec.data.contentHash || null, reviewed: false,
+    sourceUrl: rec.data.url || '', model: out.model, tokens: out.tokens, at: now(), contentHash: rec.data.contentHash || null, reviewed: false, promptVer: PROMPT_VER,
   };
   // 근거 문장이 원문에 실제로 있는지 확인(없으면 표시)
   const flat = body.replace(/\s+/g, '');
@@ -149,7 +153,7 @@ export async function analyzeLawChange(chg, { budgetMs } = {}) {
   const law = d.lawId ? getRecord(d.lawId) : null;
   const facts = `법령명: ${law?.data.name || d.title}\n개정 유형: ${d.changeType || '확인 필요'}\n진행 단계(공식 API 기준): ${d.lawStatus || '확인 필요'}\n공포·발령일: ${d.promulgatedAt || '확인 필요'}\n시행일: ${d.effectiveAt || '확인 필요'}\n조문 비교 상태: ${d.compareState || '확인 필요'}\n공식 원문 URL: ${d.url || '확인 필요'}`;
   const body = [`[변경 조문 목록] ${d.articles || '없음'}`, `[개정 전 조문]\n${d.before || '(직전 버전 미확보 — 비교 불가)'}`, `[개정 후 조문]\n${d.after || '(비교 불가)'}`, `[부칙·별표·서식]\n${d.annexChanges || ''}\n${d.transition || ''}`, `[제·개정이유]\n${d.purpose || ''}`].join('\n\n');
-  const user = `다음 법령 개정 자료를 분석해 JSON으로 답하세요.\n형식:\n${LAW_SCHEMA}\n\n<원문>\n${facts}\n\n${body.slice(0, 16000)}\n</원문>`;
+  const user = sealTags(`다음 법령 개정 자료를 분석해 JSON으로 답하세요.\n형식:\n${LAW_SCHEMA}\n\n<원문>\n${facts}\n\n${body.slice(0, 16000)}\n</원문>`);
   const out = await runGeminiJson(LAW_SYSTEM, user, { allow: allowFor(settings), budgetMs });
   const j = parseJson(out.output);
   if (!j) { const e = new Error('AI 응답을 해석하지 못했습니다(JSON 형식 아님).'); e.badOutput = true; throw e; }
@@ -163,7 +167,7 @@ export async function analyzeLawChange(chg, { budgetMs } = {}) {
     industryImpact: j.industryImpact && typeof j.industryImpact === 'object' ? j.industryImpact : {},
     raImpact: String(j.raImpact || ''), certImpact: String(j.certImpact || ''), ruleChange: String(j.ruleChange || ''), formChange: String(j.formChange || ''), eduNeed: String(j.eduNeed || ''),
     actions: (j.actions || []).slice(0, 10).map(String), followups: (j.followups || []).slice(0, 6).filter((x) => x && x.title), contentTopics: (j.contentTopics || []).slice(0, 4).filter((x) => x && x.topic),
-    raNeed: oneOf(j.raNeed, ['필요', '검토 필요', '불필요'], '검토 필요'), model: out.model, tokens: out.tokens, at: now(),
+    raNeed: oneOf(j.raNeed, ['필요', '검토 필요', '불필요'], '검토 필요'), model: out.model, tokens: out.tokens, at: now(), promptVer: PROMPT_VER,
   };
 }
 
@@ -205,7 +209,7 @@ export function lawSuggestions(r, chg) {
 }
 const OPT_TASK = ['법령 적용 검토', '사내 기준 개정', '안전보건 서식 개정', '위험성평가 반영', '재인정심사 준비', '사업장 안내', '교육자료 제작', '안전보건 콘텐츠 제작', '현장 적용 검토', '추가 정보 조사', '지속 모니터링'];
 
-import { plan, order, limitOf, reuseKey, related } from './plan.js';
+import { plan, order, limitOf, reuseKey, related, slotAllowance, SLOT_ORDER } from './plan.js';
 
 // 호출 전에 같은 문서에 예약한다. 동시 실행·실패·함수 종료에도 차감된 자리는 되돌리지 않는다.
 // 자동 요청의 일일·월간 예약은 aiQuota.js에서 처리한다.
@@ -238,7 +242,7 @@ export async function trackedQueue(mode, fn, budgetMs = 200000) {
   const locked = await aiLease(budgetMs + 60000, owner);
   const entry = { owner, mode, at:now(), deadline:new Date(started+budgetMs+60000).toISOString() };
   async function save(result) {
-    const waiting = allRecords({ type:'inbox' }).filter(r => r.data.aiStatus === '대기' && r.data.status !== '제외' && !r.demo).length;
+    const waiting = aiStateCounts(allRecords({ type:'inbox' })).pending; // 4.5-D 공통 집계
     const {confirmedIds, ...publicResult}=result;
     const row = { ...entry, waiting, ...publicResult, seconds:Math.round((Date.now()-started)/1000) };
     await fdb().runTransaction(async tx => {
@@ -282,7 +286,7 @@ export function processAiQueue(opts = {}) {
   return trackedQueue(opts.trigger || opts.mode || 'all', () => processAiQueueInner(opts), opts.budgetMs);
 }
 
-async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=0,onlyIds=null,trigger}={}) {
+async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=0,onlyIds=null,trigger,slot=null}={}) {
   const settings = getSettings();
   const started = Date.now();
   const result = { analyzed:0, law:0, fresh:0, backlog:0, reused:0, failed:0, stoppedBy:null };
@@ -301,7 +305,19 @@ async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=
   const scheduled = !!trigger && trigger !== 'select';
   let remaining = Math.min(max ?? available,available);
   const inbox = allRecords({type:'inbox'});
-  const {lanes,hold} = plan(inbox,allRecords({type:'law_change'}));
+  const {lanes,hold} = plan(inbox,allRecords({type:'law_change'}),undefined,{interest:settings.aiInterest||undefined});
+  // 4.5-C 정기 실행은 시간대 배분(누적 상한·이월·긴급 예비)을 넘지 않는다
+  const slotKey = slot || (SLOT_ORDER.includes(trigger) ? trigger : null);
+  if (slotKey && !onlyIds) {
+    const urgentWaiting = Object.values(lanes).reduce((n,l)=>n+l.filter(r=>r.data.priority==='긴급').length,0);
+    const used = usage.today.auto||0;
+    const cap = slotAllowance(slotKey,{settings,used,urgentWaiting});
+    // 시간대 몫이 없고 긴급자료 때문에만 남은 경우: 긴급자료만 처리한다
+    if (!slotAllowance(slotKey,{settings,used,urgentWaiting:0}) && cap > 0)
+      for (const k of Object.keys(lanes)) lanes[k] = lanes[k].filter(r=>r.data.priority==='긴급');
+    if (cap < remaining) { remaining = cap; result.slotCap = cap; }
+    if (!remaining) return stop('이번 시간대 배분 소진 — 다음 시간대로 이월');
+  }
   // 관리자 선택 분석: 고른 자료만 남긴다(법령 분야 제외, 선택 순서와 관계없이 우선순위 정렬 유지)
   if (onlyIds) { const pick = new Set(onlyIds.map(Number)); for (const k of Object.keys(lanes)) lanes[k] = k === 'law' ? [] : lanes[k].filter(r => pick.has(r.id)); }
   const uncertain=new Set(usage.today.pendingIds||[]);
@@ -350,6 +366,7 @@ async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=
       if (i < queue.length && !remaining) {
         if (max != null && max < available) result.stoppedBy = '이번 실행 요청 건수 도달';
         else if (reserve) result.stoppedBy = '영향 분석 배정분 확보 또는 일일 한도 도달';
+        else if (result.slotCap != null) result.stoppedBy = '이번 시간대 배분 도달 — 남은 몫은 다음 시간대로 이월';
         else result.stoppedBy = mLeft <= available ? '월간 AI 한도 도달' : '하루 자동 분석 한도 도달';
       }
       continue;

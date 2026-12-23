@@ -1,5 +1,6 @@
 // AI 분석. 기본은 Google Gemini API(GEMINI_API_KEY), Gemini 키가 없고 OpenAI 키만 있으면 OpenAI API를 사용한다.
 // API 키는 서버 환경변수로만 관리하며 브라우저로 전달하지 않는다. 키가 없으면 '미연동'으로 표시하고 어떤 결과도 만들지 않는다.
+import { sealTags } from '../shared/fence.js';
 import { ENTITIES, titleOf } from '../shared/schema.js';
 import { allRecords, getRecord } from './store.js';
 import { env } from './env.js';
@@ -318,7 +319,7 @@ export async function runAi({ task, recordId, question, extraText }) {
     basis.push(...docs.map((c) => c.code));
   }
   if (extraText) material += `## 추가 자료\n${String(extraText).slice(0, 60000)}\n\n`;
-  const userText = `${def.prompt}\n${question && task !== 'qa' ? `\n추가 요청: ${question}\n` : ''}${task === 'qa' ? `\n질문: ${question}\n` : ''}\n<자료>\n${material}</자료>`;
+  const userText = sealTags(`${def.prompt}\n${question && task !== 'qa' ? `\n추가 요청: ${question}\n` : ''}${task === 'qa' ? `\n질문: ${question}\n` : ''}\n<자료>\n${material}</자료>`);
 
   let out;
   try { out = provider() === 'gemini' ? await runGemini(SYSTEM, maskKnown(maskPII(userText))) : await runOpenai(SYSTEM, maskKnown(maskPII(userText))); } catch (e) { if (!e.notSent) await recordAiUsage({ ok: false, kind: 'manual', quota: !!e.quota }); throw e; }

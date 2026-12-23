@@ -48,9 +48,9 @@ function Diag({ d, at }) {
           <td><Badge cls={DIAG_STATES[x.state].cls}>{x.label}</Badge></td>
           <td>{x.analyzed??'—'}건 · 실패 {x.failed??'—'}{x.slot!=='daily'&&<div>신규 {x.fresh??'—'} · 누적 {x.backlog??'—'} · 재사용 {x.reused??'—'} · 대기열 요청 {x.calls??'—'}</div>}</td>
           <td>{x.stoppedBy||x.label} {x.state==='error'?'예약 로그와 인증 확인':x.state==='warn'?'다음 회차와 실패자료 확인':''}</td>
-          <td>{x.next}</td><td>{x.week} / {x.month}</td><td>{x.average}건 / {x.duration}초</td><td>{x.streak}회 / {x.missing.join(', ')||'없음'}</td><td>{kst(x.lastSuccess)||'—'}</td>
+          <td>{x.next}</td><td>{x.week} / {x.month}{x.slot!=='daily'&&x.limitMonth&&x.limitMonth!=='—'&&<div className="small muted">한도 도달 {x.limitMonth}</div>}</td><td>{x.average}건 / {x.duration}초</td><td>{x.streak}회 / {x.missing.join(', ')||'없음'}</td><td>{kst(x.lastSuccess)||'—'}</td>
         </tr>)}</tbody></table>
-        <p className="small">예정 후 60분까지 지연 허용. 첫 기록 이전·진행·중지·확인 불가는 성공률에서 제외합니다. 처리량은 수집 신규 저장 또는 분석 완료 건수입니다.</p>
+        <p className="small">예정 후 60분까지 지연 허용. 첫 기록 이전·진행·중지·확인 불가는 성공률에서 제외합니다. 하루·시간대 사용량 한도 도달은 정상 동작이므로 성공으로 세고 '한도 도달' 비율을 따로 표시합니다. 처리량은 수집 신규 저장 또는 분석 완료 건수입니다.</p>
       </div>}
       {groups.map((g) => (
         <div key={g} className="card mb-16"><div className="card-h"><h2>{g}</h2></div>

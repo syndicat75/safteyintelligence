@@ -37,10 +37,44 @@ export function aiStateOf(d = {}, env = {}) {
   return 'wait';
 }
 
+// 4.5-D 모든 화면 공통 집계. 삭제·예시 자료는 뺀다.
+// 합계 관계(자동 시험으로 확인):
+//   total = target + excluded            (excluded = excludedOnly + hold)
+//   target = done + running + fail + pending
+//   pending('분석 대기' 대표 숫자) = wait + quota + setup + changed  (= unanalyzed, 예전 이름 유지)
 export function aiStateCounts(records, env = {}) {
   const out = Object.fromEntries(Object.keys(AI_STATES).map((k) => [k, 0]));
-  for (const r of records) out[aiStateOf(r.data, env)] += 1;
-  out.target = records.length - out.excluded;
+  out.hold = 0;
+  let total = 0;
+  for (const r of records) {
+    if (r.deletedAt || r.demo) continue;
+    total += 1;
+    const st = aiStateOf(r.data, env);
+    out[st] += 1;
+    if (st === 'excluded' && r.data.status !== '제외' && r.data.aiStatus === '대기') out.hold += 1;
+  }
+  out.total = total;
+  out.excludedOnly = out.excluded - out.hold;
+  out.target = total - out.excluded;
   out.unanalyzed = out.wait + out.quota + out.setup + out.changed;
+  out.pending = out.unanalyzed;
   return out;
+}
+
+// 화면 공통 환경값(설정·사용량 → aiStateOf env)
+export function aiEnvOf({ aiEnabled, settings = {}, usage = null, limit = 15 }) {
+  const used = usage?.today?.auto || 0;
+  return {
+    aiEnabled: aiEnabled !== false,
+    autoEnabled: settings.aiAutoEnabled !== false && settings.limits3?.autoAnalyze !== false,
+    quotaBlocked: !!usage?.blockedUntil && usage.blockedUntil > new Date().toISOString(),
+    limitLeft: usage ? Math.max(0, limit - used) : undefined,
+  };
+}
+
+// 법령 변경·당사 영향 분석 대기(수집함과 따로 표시한다)
+export function sideQueues(list) {
+  const law = list('law_change').filter((r) => !r.demo && !r.deletedAt && r.data.aiStatus === '대기').length;
+  const impact = list('impact').filter((r) => !r.demo && !r.deletedAt && ['분석 대기', '재분석 필요'].includes(r.data.status)).length;
+  return { law, impact };
 }

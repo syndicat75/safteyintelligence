@@ -26,6 +26,16 @@ export function tabOf(a) {
 }
 
 const norm = (s) => String(s || '').toLowerCase();
+// 4.5-F 업종별 설비·작업 사전: 업종 이름이 없어도 이 단어가 있으면 해당 업종 관련으로 본다
+export const INDUSTRY_WORDS = {
+  레미콘: ['믹서트럭', '배처플랜트', '배칭플랜트', 'b/p', '골재', '사일로', '계량설비', '출하설비', '콘크리트 펌프', '레미콘'],
+  석산: ['채석', '파쇄기', '크러셔', '선별설비', '발파', '토사붕괴', '낙석', '석산', '쇄석'],
+  아스콘: ['아스팔트', '아스콘', '혼합설비', '가열설비', '버너', '저장탱크', '고온작업'],
+  제조업: ['프레스', '사출', '공작기계', '로봇', '제조'],
+  건설업: ['비계', '거푸집', '타워크레인', '굴착', '건설현장', '건설업'],
+  운수업: ['화물차', '지게차', '운송', '상하차'],
+  물류업: ['물류센터', '지게차', '컨베이어', '상하차', '물류'],
+};
 const addDays = (ymd, n) => { const d = new Date(`${ymd}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 
 // 한 자료의 추천 점수와 이유. prefs: { industries, fields, keywords, laws } / ctx: { today, scrapWords }
@@ -34,6 +44,7 @@ export function reasonsFor(a, prefs = {}, ctx = {}) {
   const reasons = []; let score = 0;
   for (const ind of prefs.industries || []) {
     if ((a.industries || []).includes(ind) || text.includes(norm(ind))) { reasons.push(`관심 업종 ${ind} 관련자료`); score += 3; }
+    else { const w = (INDUSTRY_WORDS[ind] || []).find((x) => text.includes(norm(x))); if (w) { reasons.push(`관심 업종 ${ind} 설비·작업(${w})`); score += 2; } }
   }
   for (const kw of prefs.keywords || []) {
     if (kw && text.includes(norm(kw))) { reasons.push(`등록한 키워드 ${kw} 포함`); score += 4; }
@@ -166,4 +177,12 @@ export function briefing(articles = [], prefs = {}, { today, period = 'day', eve
   if (sections[1].items.length) tips.push('관심 업종 재해사례와 같은 작업·설비가 있는지 현장에서 확인하세요.');
   sections.splice(5, 0, { key: 'tips', title: '안전보건 담당자 권장 확인사항', items: tips.map((t) => ({ title: t })), note: tips.length ? '자료 내용에서 자동으로 만든 일반 확인사항이며 법적 의무 판단이 아닙니다.' : '' });
   return { period, from, to: today, newCount: inRange.length, sections };
+}
+
+// 4.5-F 유사자료: 제목·태그·업종 단어가 2개 이상 겹치는 순(같은 자료 제외). AI 호출 없음.
+export function similarTo(a, articles = [], n = 6) {
+  const words = (x) => new Set([...String(x.title || '').split(/[\s,·()[\]「」『』"'.:-]+/), ...(x.tags || []), ...(x.industries || [])].map(norm).filter((w) => w.length >= 2 && !STOP.has(w)));
+  const base = words(a);
+  return articles.filter((x) => x.pid !== a.pid).map((x) => { const w = words(x); let c = 0; for (const t of w) if (base.has(t)) c++; return { x, c }; })
+    .filter((y) => y.c >= 2).sort((p, q) => q.c - p.c || String(q.x.date).localeCompare(String(p.x.date))).slice(0, n).map((y) => ({ ...y.x, common: y.c }));
 }

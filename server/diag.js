@@ -9,6 +9,7 @@ import { collectStatusAll, collectMeta } from './collect/runner.js';
 import { collectEnv } from './collect/routes.js';
 import { sourceHealth, healthSummary } from '../shared/sourceHealth.js';
 import { diagnose, setupGuide } from '../shared/sysDiag.js';
+import { aiStateCounts } from '../shared/aiState.js';
 
 // 운영 작업 기록(백업·보안 규칙 배포) — 새 문서 meta/admin_ops, 기존 데이터 영향 없음
 export async function recordAdminOp(patch) {
@@ -55,7 +56,7 @@ export async function diagFacts() {
     ai: { unavailable:!usage, configured: aiStatus().enabled, paused: s.aiAutoEnabled === false || s.limits3?.autoAnalyze === false, lastAt: usage?.lastAt || null, lastModel: usage?.lastModel || null,
       blockedUntil: usage?.blockedUntil || null, todayCalls: usage?.today?.calls || 0, todayFail: usage?.today?.fail || 0 },
     analysisCron: scheduled ? { failed:scheduled.failed||0,analyzed:scheduled.analyzed||0,reused:scheduled.reused||0,at:scheduled.at, running:!!scheduled.running, deadline:scheduled.deadline, reason:scheduled.stoppedBy || null } : null,
-    aiQueue: { running:!!lastRun?.running,deadline:lastRun?.deadline,wait: inbox.filter((r) => r.data.aiStatus === '대기').length, fail: inbox.filter((r) => r.data.aiStatus === '실패').length, lastRunAt: lastRun?.at || lastRun?.startedAt || null, lastStop: lastRun?.stoppedBy || null },
+    aiQueue: { running:!!lastRun?.running,deadline:lastRun?.deadline,...(() => { const c = aiStateCounts(inbox); return { wait: c.pending, hold: c.hold, fail: c.fail }; })(), lastRunAt: lastRun?.at || lastRun?.startedAt || null, lastStop: lastRun?.stoppedBy || null },
     ops: { backupAt: ops.backupAt || null, rulesAt: ops.rulesAt || null, rulesOk: !!ops.rulesOk },
     guardians: !!s.guardians?.enabled,
     cost: { rated: !!(cc.aiInPer1M || cc.fsReadPer100k), budget: !!cc.monthlyBudget },
