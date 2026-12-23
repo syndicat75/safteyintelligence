@@ -3843,3 +3843,13 @@ test('5-F 법규 이행관리: 법령 변경→초안(확인 후)·중복 방지
   assert.ok(obls.length >= 1 && obls.every((r) => Number(r.data.site) === S1.id));
   assert.equal((await call('POST', `/api/obligations/from-law-change/${lc.id}`, {}, { as: st })).status, 403);
 });
+
+test('5-H 위험성평가 작업표: 저장 시 서버가 입력한 빈도·강도로 다시 계산(임의 점수 무시)', async () => {
+  const ra = (await call('POST', '/api/records', { type: 'ra', data: { title: '[시험5H] 작업표', raMethod: '빈도·강도법', freqMax: 5, sevMax: 4, sheetRows: [{ process: '[가상] 청소', hazard: '끼임', freq: 3, sev: 4, risk: 1 }] } })).body.record;
+  assert.equal(ra.data.sheetRows[0].risk, 12);
+  const p = await call('PATCH', `/api/records/${ra.id}`, { data: { sheetRows: [{ ...ra.data.sheetRows[0], freq: 2, risk: 50, freqAfter: 1, sevAfter: 4, riskAfter: 0 }] } });
+  assert.equal(p.status, 200); assert.equal(p.body.record.data.sheetRows[0].risk, 8); assert.equal(p.body.record.data.sheetRows[0].riskAfter, 4);
+  const bad = await call('PATCH', `/api/records/${ra.id}`, { data: { sheetRows: [{ process: 'x', hazard: 'y', freq: 9, sev: 1, risk: 9 }] } });
+  assert.equal(bad.body.record.data.sheetRows[0].risk, null, '척도 밖 값은 점수 없음');
+  assert.equal(bad.body.record.data.participants || '', '', '참여 기록 자동 작성 없음');
+});

@@ -24,6 +24,7 @@ import { registerCollectRoutes, dailyJob, analysisJob } from './collect/routes.j
 import { aiUsage } from './collect/analyze.js';
 import { featureUsage, spikeAlerts } from '../shared/aiFeatureUsage.js';
 import { oblGuard, draftsFromLawChange, OBL_DONE } from '../shared/obligation.js';
+import { normalizeRows } from '../shared/raSheet.js';
 import { analysisHours } from './collect/schedule.js';
 import { aiStatus, runAi, AI_TASKS } from './ai.js';
 import { safeFetch, extractMeta } from './netguard.js';
@@ -313,6 +314,7 @@ app.post('/api/records', requireEditor, wrap(async (req, res) => {
     const dups = findDuplicates(type, data || {});
     if (dups.length) return res.status(409).json({ error: '중복 가능성이 있는 자료가 있습니다.', duplicates: dups });
   }
+  if (type === 'ra' && Array.isArray(data?.sheetRows)) data.sheetRows = normalizeRows(data.sheetRows, data); // 5-H
   if (type === 'obligation') { const g = oblGuard(null, { status: '적용 여부 검토 필요', ...(data || {}) }); if (g) return res.status(400).json({ error: g }); } // 5-F
   const rec = await createRecord(type, preSave(type, data || {}), { userId: req.user.uid });
   for (const id of links) if (getRecord(id)) link(rec.id, id);
@@ -382,6 +384,7 @@ app.patch('/api/records/:id', requireEditor, wrap(async (req, res) => {
   const body = before ? preSave(before.type, { ...(req.body?.data || {}) }, before) : { ...(req.body?.data || {}) };
   // 사업장 이행 절차 중인 업무의 상태·최종 확인은 절차 API(/api/tasks/:id/flow)로만 바꾼다
   if (before?.type === 'task' && before.data.flow) { delete body.flow; delete body.finalBy; delete body.finalAt; }
+  if (before?.type === 'ra' && Array.isArray(body.sheetRows)) body.sheetRows = normalizeRows(body.sheetRows, { ...before.data, ...body }); // 5-H 계산값은 입력한 빈도·강도로만
   if (before?.type === 'obligation') { const g = oblGuard(before.data, { ...before.data, ...body }); if (g) return res.status(400).json({ error: g }); } // 5-F
   const rec = updateRecord(req.params.id, body, { userId: req.user.uid });
   if (rec.type === 'task') propagateParent(before, rec, req.user.uid);

@@ -182,3 +182,53 @@ test('5-G 사고 동향: 기간·유형 집계, 표본 30건 미만 추세 판�
   assert.equal(c2.allowed, true); assert.equal(c2.diff, 10);
   assert.equal(incidentTrend(big, {}).trendAllowed, true);
 });
+
+import { calcRow, reviewSheet, parseBands, normalizeRows } from '../shared/raSheet.js';
+test('5-H 위험성평가 작업표: 입력값으로만 계산, 사내 기준 없으면 등급 없음, 검토 6종, 참여 기록 미작성', () => {
+  assert.deepEqual(parseBands('1-4:낮음, 5-9:보통, 10-25:높음').map((b) => b.label), ['낮음', '보통', '높음']);
+  assert.deepEqual(parseBands('엉터리'), []);
+  const sheet = { method: '빈도·강도법', freqMax: 5, sevMax: 5, bands: '1-4:낮음, 5-9:보통, 10-25:높음' };
+  assert.deepEqual(calcRow({ freq: 3, sev: 4, freqAfter: 1, sevAfter: 4 }, sheet), { risk: 12, riskAfter: 4, level: '높음', levelAfter: '낮음', errors: [] });
+  const noBand = calcRow({ freq: 3, sev: 4 }, { ...sheet, bands: '' });
+  assert.equal(noBand.risk, 12); assert.equal(noBand.level, '', '사내 기준 없으면 등급 없음');
+  assert.match(calcRow({ freq: 7, sev: 2 }, sheet).errors[0], /빈도는 1~5/);
+  assert.equal(calcRow({ freq: 7, sev: 2 }, sheet).risk, null, '오류 시 점수 만들지 않음');
+  assert.match(calcRow({ freq: 1, sev: 1 }, { method: '빈도·강도법' }).errors[0], /척도/);
+  assert.equal(calcRow({}, sheet).risk, null, '빈칸이면 점수 없음');
+  const rows = [
+    { process: '믹서 청소', hazard: '회전체 끼임', freq: 4, sev: 4, measures: '', owner: '', dueAt: '' },
+    { process: '상차', hazard: '추락', freq: 3, sev: 3, measures: '안전교육 실시', owner: 'A', dueAt: '2027-01-10' },
+    { process: '', hazard: '', freq: 2, sev: 2, measures: '짧음', freqAfter: 3, sevAfter: 3, owner: 'B', dueAt: '2027-01-10' },
+    { process: '정비', hazard: '감전', freq: 2, sev: 5, risk: 99, measures: '분전반 잠금장치(LOTO) 설치 및 작업 전 검전기 확인', owner: 'C', dueAt: '2027-01-10', doneAt: '' },
+  ];
+  const r = reviewSheet(sheet, rows);
+  const kinds = new Set(r.issues.map((x) => x.kind));
+  for (const k of ['누락', '형식적 문구', '대책 구체성', '계산 오류', '전후 논리', '참여 기록']) assert.ok(kinds.has(k), k);
+  assert.ok(r.issues.some((x) => x.row === 1 && /감소대책이 없습니다/.test(x.msg)));
+  assert.ok(r.issues.some((x) => x.row === 3 && /개선 전보다 높/.test(x.msg)));
+  assert.ok(r.issues.some((x) => x.row === 4 && /99/.test(x.msg)));
+  assert.equal(reviewSheet({ ...sheet, participants: '[가상] 기록' }, []).issues.some((x) => x.kind === '참여 기록'), false);
+  const n = normalizeRows([{ freq: 2, sev: 3, risk: 99 }], sheet);
+  assert.equal(n[0].risk, 6, '저장 시 계산값으로 덮어씀');
+  const g3 = reviewSheet({ method: '3단계 판단법', participants: 'x' }, [{ process: 'a', hazard: 'b', grade3: '상', grade3After: '상', measures: '' }]);
+  assert.ok(g3.issues.some((x) => /감소대책이 없습니다/.test(x.msg)));
+});
+
+import { siteReadiness } from '../shared/certReadiness.js';
+test('5-I 사업장별 준비 비교: 건수·누락만, 점수·순위·합격 가능성 없음, 자료 없으면 미등록 표시', () => {
+  const sites = [{ id: 1, data: { name: '[가상] A' } }, { id: 2, data: { name: '[가상] B' } }];
+  const lists = {
+    cert: [{ id: 10, data: { site: 1, title: '재인정', status: '준비 중', auditAt: '2027-02-01' } }],
+    mock: [{ id: 20, createdAt: '2026-12-01', data: { site: 1, mockAt: '2026-12-01', items: [{ no: 1, item: 'x', required: true, met: '미충족', points: null }, { no: 2, item: 'y', met: '충족', aiStatus: '증빙 부족', points: null }] } }],
+    certdoc: [{ id: 30, data: { site: 1, status: '미등록' } }, { id: 31, data: { site: 1, status: '등록 완료' } }],
+    ra: [{ id: 40, data: { site: 1, raMethod: '3단계 판단법', sheetRows: [{ process: 'a', hazard: 'b', grade3: '상', measures: '' }] } }],
+    obligation: [{ id: 50, data: { site: 1, lawName: 'x', status: '진행 중', dueAt: '2026-12-01' } }],
+    criteria: [],
+  };
+  const [a, b] = siteReadiness(sites, lists, '2026-12-23');
+  assert.equal(a.dday, 40); assert.equal(a.requiredUnmet, 1); assert.equal(a.evidenceShort, 1); assert.equal(a.docsDone, 1); assert.equal(a.docsTotal, 2);
+  assert.equal(a.raSheets, 1); assert.ok(a.raIssues >= 2); assert.equal(a.raNoPart, 1); assert.equal(a.oblLate, 1);
+  assert.ok(a.gaps.some((g) => /참여 기록/.test(g)) && a.gaps.some((g) => /기한 경과/.test(g)));
+  assert.ok(b.gaps.includes('인정·재인정 심사 미등록')); assert.equal(b.requiredUnmet, null);
+  for (const k of Object.keys(a)) assert.ok(!/score|rank|rate|prob/i.test(k), `점수류 필드 없음: ${k}`);
+});

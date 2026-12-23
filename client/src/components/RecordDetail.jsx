@@ -10,6 +10,7 @@ import { Badge, DemoBadge, Empty, Modal, Progress, Star, Tabs, Link } from './ui
 import { CellValue } from './RecordList.jsx';
 import { Attachments, HistoryPanel, LinkPicker, LinkedList, RelatedSuggest, TrackPanel, DiffView, AiPanel, AiResult } from './Panels.jsx';
 import { ObligationPanel, LawToObligation } from '../pages/Obligations.jsx';
+import { RaSheetPanel } from '../pages/RaSheet.jsx';
 import ChecklistRunner from './ChecklistRunner.jsx';
 import { Markdown } from './Markdown.jsx';
 import { SubtaskEditor } from './RecordForm.jsx';
@@ -386,6 +387,7 @@ export default function RecordDetail({ id }) {
       {rec.type === 'law_change' && <LawChangeAiBar rec={rec} />}
       {rec.type === 'law_change' && <div className="row mb-12"><LawToObligation rec={rec} /></div>}
       {rec.type === 'obligation' && <ObligationPanel rec={rec} />}
+      {rec.type === 'ra' && <RaSheetPanel rec={rec} />}
       <SuggestionsPanel rec={rec} />
       {rec.type === 'cert' && <CertPanel rec={rec} />}
       {rec.type === 'criteria' && <CriteriaPanel key={rec.updatedAt} rec={rec} />}

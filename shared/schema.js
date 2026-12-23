@@ -1,5 +1,6 @@
 // 공통 데이터 스키마 — 서버(검증·내보내기)와 클라이언트(폼·목록·필터)가 함께 사용한다.
 // 새 항목을 추가하려면 ENTITIES의 fields 배열에 필드를 추가하면 폼·상세·목록·내보내기에 자동 반영된다.
+import { RA_COLS } from './raSheet.js'; // 5-H 위험성평가 작업표 열
 
 export const OPT = {
   priority: ['긴급', '중요', '일반', '참고'],
@@ -83,6 +84,7 @@ export const OPT = {
   ],
   inboxStatus: ['검토 대기', '검토 완료', '정식 등록', '제외'],
   oblStatus: ['적용 여부 검토 필요', '자료 확인 필요', '적용 대상', '해당 없음', '이행 예정', '진행 중', '이행 확인 요청', '이행 확인 완료', '재검토 필요'], // 5-F
+  raMethods: ['빈도·강도법', '3단계 판단법', '체크리스트법', '사용자 정의'], // 5-H
   oblOrigin: ['담당자 등록', '법령 변경에서 초안'],
   oblCycle: ['1회', '수시', '매월', '분기', '반기', '매년', '기타'],
   trackStatus: ['신규', '확인 중', '대응 필요', '대응 중', '후속 확인', '종결', '관련 없음'], // 5-E 모니터링 추적
@@ -486,6 +488,14 @@ export const ENTITIES = {
       F('reviewFlag', '검토 필요(기준 변경)', 'bool', { group: '내용' }),
       F('url', '참고 URL', 'url', { group: '내용' }),
       F('memo', '메모', 'textarea', { group: '내용', wide: true }),
+      // 5-H 위험성평가 작업표(선택): 방법·척도·사내 등급 기준·참여 기록·평가 행
+      F('raMethod', '평가 방법', 'select', { options: 'raMethods', group: '평가표' }),
+      F('freqMax', '빈도 척도 최대', 'number', { group: '평가표', min: 2, max: 10 }),
+      F('sevMax', '강도 척도 최대', 'number', { group: '평가표', min: 2, max: 10 }),
+      F('bands', '사내 위험성 등급 기준', 'text', { group: '평가표', wide: true, help: '예: 1-4:허용 가능, 5-9:개선 필요, 10-20:즉시 개선 — 사내 기준이 없으면 비워 두세요(등급 표시 안 함)' }),
+      F('participants', '근로자 참여 기록', 'textarea', { group: '평가표', wide: true, help: '실제 참여한 근로자·일시·방법(시스템이 작성하지 않음)' }),
+      F('evalDate', '평가일', 'date', { group: '평가표' }),
+      F('sheetRows', '평가표 행', 'rows', { group: '평가표', wide: true, hidden: true, cols: RA_COLS }),
     ],
   },
   cert: {
