@@ -7,7 +7,7 @@
 |---|---|
 | 최신 브랜치 | `feature/phase5-ai-platform` (GitHub push 완료) |
 | 기준 커밋 | `9b0c97c` (4.5단계 기록 커밋) |
-| 운영 main | `03c7b69` (작업 브랜치의 조상, 충돌 없이 병합 가능 — 2026-12-23 확인) |
+| 운영 main | `871ab33` (2026-12-23 5단계 배포, 번들·health·자체 진단 확인) |
 | 마지막 완료 커밋 | 이 문서를 포함한 5-T 문서 마감 커밋(`git log -1 origin/feature/phase5-ai-platform`로 확인) |
 | 미커밋 변경 | 없음 |
 
@@ -19,7 +19,7 @@
 - 다음 개발번호: 없음(5단계 종료). 다음 단계 요청을 기다립니다. 남은 일은 [TODO](../TODO.md) '5단계 이후'.
 
 ## 3. 다음에 할 일
-1. (승인 후) 운영 배포 — [배포 안내](PHASE5_DEPLOYMENT_GUIDE.md) 3절 순서. 배포 후 번들 일치·health·자체 진단, 운영 로그인 조회 확인.
+1. 운영 배포 완료(2026-12-23). 남은 확인: 운영 로그인 조회 확인(검증용 관리자 계정 재설정 후).
 2. 운영 확인 결과를 `PROJECT_STATUS.md`·`CHANGELOG.md`·[시험 보고](PHASE5_TEST_REPORT.md) 미검증 항목에 기록.
 3. 다음 수정 대상 후보: 관리자 첫 화면 자료 나눠 받기(`server/app.js` `/api/bootstrap`, 클라이언트 `client/src/store.jsx`), 수집 자료 동일 사건 묶음(4.5-E 잔여).
 

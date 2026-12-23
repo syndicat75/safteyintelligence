@@ -1,5 +1,11 @@
 # PROJECT_STATUS — 현재 진행 상황
 
+## 2026-12-23 5단계 운영 배포 (KST 16:00 무렵 push)
+- 사용자 승인으로 `feature/phase5-ai-platform` → main fast-forward(`03c7b69..871ab33`), Vercel 자동 배포.
+- 확인(로그인 없이): 운영 화면 번들 `index-B7nCSf0k.js`·`index-Ne3b9aUi.css` = 로컬 빌드, `/api/health` 200(Firestore·Storage ok), `/api/ppt/selftest`(pptx·pdf)·`/api/creative/selftest`(png·jpg·pdf) 통과, `/obligations` 화면 경로 200.
+- 미실행: 배포 전 관리자 '백업 다운로드'(5단계는 기존 데이터 형식을 바꾸지 않고 새 유형·새 필드·새 컬렉션만 추가). 운영 로그인 확인(새 메뉴 열람)은 검증용 관리자 계정 재설정 후 조회만 가능.
+- 운영 자동화 규칙: 없음(기본 꺼짐 그대로). 가디언스 연동: 꺼짐 그대로.
+
 ## 2026-12-23 5단계 AI 자율형 업무관리(feature/phase5-ai-platform, 운영 미배포)
 - 시작점 `9b0c97c`, 운영 main `03c7b69`(작업 브랜치의 조상). 5-A~5-T 개발·검증 완료, **운영 배포 승인 대기**.
 - 검증(로컬 에뮬레이터): 전체 시험 185/185, 화면 점검 79경로×7해상도 553/553, 회원 화면 27/27, 사내 화면 72/72, 캘린더 6/6, 생성 파일 7종 렌더링 확인.
