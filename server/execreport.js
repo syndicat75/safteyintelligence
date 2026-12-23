@@ -38,7 +38,7 @@ export function itemConfig() {
   const saved = Array.isArray(getSettings().execItems) ? getSettings().execItems : [];
   const out = [];
   for (const s of saved) { const def = ITEM[s.key]; if (def && !out.some((x) => x.key === s.key)) out.push({ key: s.key, label: clip(s.label, 40).trim() || def.label, enabled: s.enabled !== false }); }
-  for (const d of MONTHLY_ITEMS) if (!out.some((x) => x.key === d.key)) out.push({ key: d.key, label: d.label, enabled: true });
+  for (const d of MONTHLY_ITEMS) if (!out.some((x) => x.key === d.key)) out.push({ key: d.key, label: d.label, enabled: !d.defaultOff });
   return out;
 }
 

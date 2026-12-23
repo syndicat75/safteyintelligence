@@ -227,7 +227,7 @@ function Feed({ ctx, q, title }) {
         <div className="btn-group" role="group" aria-label="보기 방식">{[['news', '뉴스'], ['card', '카드'], ['list', '목록'], ['table', '표']].map(([k, l]) => <button key={k} className={`btn ${view === k ? 'primary' : ''}`} aria-pressed={view === k} onClick={() => setV(k)}>{l}</button>)}</div>
       </div>
       {s.data?.note && <p className="small muted">{s.data.note}</p>}
-      {s.data?.topTabs?.length > 0 && <p className="small muted" data-testid="m-top-tabs">자주 보는 분야: {s.data.topTabs.map((x) => `${x.tab} ${x.n}회`).join(' · ')}{s.data.hiddenCount ? ` · 숨긴 자료 ${s.data.hiddenCount}건` : ''}</p>}
+      {s.data?.topTabs?.length > 0 && <p className="small muted" data-testid="m-top-tabs">자주 보는 분야: {s.data.topTabs.map((x) => `${x.tab} ${x.n}회`).join(' · ')}{s.data.hiddenCount ? ` · 숨긴 자료 ${s.data.hiddenCount}건` : ''}{s.data.excludedCount ? ` · 제외 설정으로 뺀 자료 ${s.data.excludedCount}건` : ''}</p>}
       <p className="small muted" role="status">{s.data ? `${s.data.total.toLocaleString()}건` : ''}</p>
       <Msg s={s} empty={s.data && !items.length ? (applied ? '검색 결과가 없습니다. 다른 단어로 검색해 보세요.' : tab === '스크랩' ? '스크랩한 자료가 없습니다.' : '해당 분류의 공개 자료가 아직 없습니다.') : ''} />
       {view === 'table' ? (
@@ -651,6 +651,9 @@ function Interests({ ctx }) {
     <h2 className="m-h2 mt-16">관심 분야</h2><Chips label="관심 분야" options={ctx.me.options.fields} value={p.fields} onChange={(v) => setP({ ...p, fields: v })} />
     <h2 className="m-h2 mt-16">관심 키워드</h2><ListInput value={p.keywords} onChange={(v) => setP({ ...p, keywords: v })} placeholder="예: 믹서트럭, 컨베이어, 끼임" />
     <h2 className="m-h2 mt-16">관심 법령</h2><ListInput value={p.laws} onChange={(v) => setP({ ...p, laws: v })} placeholder="예: 산업안전보건기준에 관한 규칙" />
+    <h2 className="m-h2 mt-16">보지 않을 키워드</h2><div data-testid="m-exclude-kw"><ListInput value={p.excludeKeywords || []} onChange={(v) => setP({ ...p, excludeKeywords: v })} placeholder="예: 건설현장, 조선 (최대 30개)" /></div>
+    <h2 className="m-h2 mt-16">보지 않을 기관</h2><div data-testid="m-exclude-ag"><ListInput value={p.excludeAgencies || []} onChange={(v) => setP({ ...p, excludeAgencies: v })} placeholder="자료에 표시된 기관명 그대로 (최대 20개)" /></div>
+    <p className="small muted">제외 설정은 내 맞춤 피드·브리핑·알림에서만 빼며, 자료 자체를 지우거나 다른 회원 화면을 바꾸지 않습니다.</p>
     <label className="check mt-16"><input type="checkbox" checked={p.personalize !== false} onChange={(e) => setP({ ...p, personalize: e.target.checked })} /> 관심사 기반 맞춤 추천 사용 (끄면 최신순으로 표시)</label>
     <p className="small muted">추천은 관심 업종·키워드·분야와 자료 제목·분류를 비교하는 규칙으로 만들며 AI를 쓰지 않습니다.</p>
     <div className="row mt-8" style={{ gap: 8 }}><button className="btn primary" disabled={busy} onClick={save}>{busy ? '저장 중…' : '저장'}</button>

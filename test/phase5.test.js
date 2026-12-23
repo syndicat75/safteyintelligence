@@ -307,3 +307,13 @@ test('5-M 캘린더: 연간 월별 건수·기한 초과, 같은 날·같은 사
   assert.equal(c[0].items.length, 3, '같은 자료 두 일정도 목록에는 표시, 자료 2건 이상일 때만 겹침');
   assert.equal(scheduleConflicts(ev, { from: '2027-04-01' }).length, 0);
 });
+
+import { excludeFilter } from '../shared/personal.js';
+test('5-O 개인 제외 설정: 키워드(대소문자 무관·2자 이상)·기관 일치 자료만 빼고 원본은 그대로', () => {
+  const items = [{ pid: 'a', title: '건설현장 추락 사고', agency: '고용노동부' }, { pid: 'b', title: '레미콘 믹서트럭 끼임', agency: '안전보건공단' }, { pid: 'c', title: 'Crane 점검', tags: ['CRANE'], agency: '기타' }];
+  assert.equal(excludeFilter({})(items[0]), true);
+  const f = excludeFilter({ excludeKeywords: ['건설현장', 'crane', '끼'], excludeAgencies: ['안전보건공단'] });
+  assert.deepEqual(items.filter(f).map((x) => x.pid), [], '키워드·기관으로 모두 제외');
+  assert.deepEqual(items.filter(excludeFilter({ excludeKeywords: ['끼'] })).map((x) => x.pid), ['a', 'b', 'c'], '1글자 키워드는 무시');
+  assert.equal(items.length, 3);
+});

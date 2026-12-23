@@ -42,6 +42,8 @@ export const STATS = [
   { key: 'cert', label: '인정·재인정 진행 현황', unit: '개소', kind: 'point', source: '사업장별 인정현황', basis: '작성 시점 진행 상태(공식 심사점수와 다름)', chart: 'table' },
   { key: 'ppt', label: '교육 PPT 제작', unit: '건', kind: 'count', source: '교육 PPT(제작은 법정교육 실시가 아님)', basis: '등록일', chart: 'bar' },
   { key: 'creative', label: '홍보물 제작(포스터·웹툰 등)', unit: '건', kind: 'count', source: '홍보물 제작', basis: '등록일', chart: 'doughnut' },
+  { key: 'obligations_confirmed', label: '법규 이행 확인 완료', unit: '건', kind: 'count', source: '법규 이행관리(관리자가 증빙 확인한 항목)', basis: '이행 확인일', chart: 'bar' },
+  { key: 'obligations_late', label: '기한 경과 법규 이행 항목', unit: '건', kind: 'point', source: '법규 이행관리(해당 없음·이행 확인 완료 제외)', basis: '작성 시점 법정기한(없으면 내부 목표일) 경과', chart: 'hbar' },
   { key: 'contents_done', label: '콘텐츠 제작 완료', unit: '건', kind: 'count', source: '안전보건 콘텐츠(상태 제작 완료·배포 완료)', basis: '최종 수정일(완료일 필드 없음)', chart: 'bar' },
 ];
 export const STAT = Object.fromEntries(STATS.map((s) => [s.key, s]));
@@ -63,6 +65,7 @@ export const MONTHLY_ITEMS = [
   { key: 'ppt', label: '교육 PPT 제작 실적', stats: ['ppt'], list: 'ppt' },
   { key: 'creative', label: '홍보물 제작 실적', stats: ['creative'], list: 'creative' },
   { key: 'contents', label: '안전보건 콘텐츠 제작 완료', stats: ['contents_done'], list: 'contents' },
+  { key: 'obligations', label: '법규 이행 현황', stats: ['obligations_confirmed', 'obligations_late'], defaultOff: true }, // 5-N: 기존 월간 보고 구성은 그대로(관리자가 켜면 포함)
   { key: 'collect', label: '자동 정보 수집 운영 현황', stats: [], list: 'collect' },
   { key: 'held', label: '미수행·보류 업무와 사유', stats: [], list: 'held' },
   { key: 'proposals', label: '개선 제안사항', stats: [], staff: true },
@@ -84,6 +87,7 @@ export const REPORT_KINDS = {
   '위험성평가·인정심사 현황 보고': { period: 'quarter', items: ['ra', 'cert', 'overdue', 'next', 'opinion'] },
   '사업장 이행 현황 보고': { period: 'month', items: ['sites', 'tasks', 'overdue', 'held', 'opinion'] },
   '교육·홍보 실적 보고': { period: 'quarter', items: ['ppt', 'creative', 'contents', 'opinion'] },
+  '법규 이행 현황 보고': { period: 'quarter', items: ['obligations', 'law_response', 'next', 'opinion'] }, // 5-N
   '수시 보고(특정 주제)': { period: 'month', items: ['issues', 'proposals', 'opinion'] },
 };
 export const PERIOD_LABEL = { week: '주', month: '월', quarter: '분기', half: '반기', year: '연' };
@@ -161,10 +165,12 @@ const COMPUTE = {
   cert: (c) => { const set = c.list('cert'); return { set, breakdown: tally(set, (x) => x.data.status || '확인 필요') }; },
   ppt: (c, r) => { const set = c.list('ppt').filter((x) => inR(kd(x.createdAt), r)); return { set, breakdown: tally(set, (x) => x.data.status || '미분류') }; },
   creative: (c, r) => { const set = c.list('creative').filter((x) => inR(kd(x.createdAt), r)); return { set, breakdown: tally(set, (x) => x.data.kind || '미분류') }; },
+  obligations_confirmed: (c, r) => { const set = c.list('obligation').filter((x) => x.data.status === '이행 확인 완료' && inR(kd(x.data.confirmedAt), r)); return { set, breakdown: tally(set, (x) => (c.get(x.data.site) ? titleOf(c.get(x.data.site)) : '사업장 미지정')) }; },
+  obligations_late: (c) => { const set = c.list('obligation').filter((x) => { const d = String(x.data.legalDue || x.data.dueAt || '').slice(0, 10); return d && d < c.today && !['해당 없음', '이행 확인 완료'].includes(x.data.status); }); return { set, breakdown: tally(set, (x) => (c.get(x.data.site) ? titleOf(c.get(x.data.site)) : '사업장 미지정')) }; },
   contents_done: (c, r) => { const set = c.list('content').filter((x) => ['제작 완료', '배포 완료'].includes(x.data.status) && inR(kd(x.updatedAt), r)); return { set, breakdown: tally(set, (x) => x.data.contentType || '미분류') }; },
 };
 // 통계별로 '자료가 하나라도 등록되어 있는지' 판단하는 유형(없으면 데이터 없음)
-const SOURCE_TYPES = { info_new: ['info', 'inbox'], law_changes: ['law_change'], law_applicable: ['law_change'], incidents: ['incident'], incidents_industry: ['incident'], tasks_assigned: ['task'], tasks_done: ['task'], tasks_overdue: ['task'], site_rate: ['task'], ra: ['ra'], cert: ['cert'], ppt: ['ppt'], creative: ['creative'], contents_done: ['content'] };
+const SOURCE_TYPES = { obligations_confirmed: ['obligation'], obligations_late: ['obligation'], info_new: ['info', 'inbox'], law_changes: ['law_change'], law_applicable: ['law_change'], incidents: ['incident'], incidents_industry: ['incident'], tasks_assigned: ['task'], tasks_done: ['task'], tasks_overdue: ['task'], site_rate: ['task'], ra: ['ra'], cert: ['cert'], ppt: ['ppt'], creative: ['creative'], contents_done: ['content'] };
 
 // ctx: { list(type) — DEMO·삭제 제외 자료, get(id), demoCount(type), today }
 export function computeStats(ctx, range, keys = STATS.map((s) => s.key)) {

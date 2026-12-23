@@ -10,7 +10,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { fauth, fdb, fbucket } from './firebase.js';
 import { allRecords, getRecord, getSettings, setSettings, createRecord, updateRecord, commit, now, cachedUsers, bumpState, sync, getFile, allFilesMeta } from './store.js';
 import { memberId, memberEmail, passwordProblem, memberAiCheck, MEMBER_AI_DEFAULTS, MEMBER_LEVELS, VISIBILITY } from '../shared/member.js';
-import { recommend, briefing, notifyTargets, dueForNotify, inQuiet, scrapWordsOf, tabOf, similarTo, INDUSTRY_OPTIONS, FIELD_OPTIONS } from '../shared/personal.js';
+import { recommend, briefing, excludeFilter, notifyTargets, dueForNotify, inQuiet, scrapWordsOf, tabOf, similarTo, INDUSTRY_OPTIONS, FIELD_OPTIONS } from '../shared/personal.js';
 import { kstToday } from '../shared/schema.js';
 import { publicFeed, pidOf } from './member.js';
 import { requireAdmin, requireEditor, ROLES } from './users.js';
@@ -145,7 +145,7 @@ const NOTIFY_TYPES = ['lawChange', 'lawSoon', 'industryAccident', 'majorAccident
 export const WIDGETS = ['brief', 'urgent', 'newLaws', 'newAccidents', 'industry', 'myTasks', 'due', 'calendar', 'scraps', 'recent', 'edu', 'news', 'recs', 'system', 'usage'];
 function cleanPrefs(src = {}, cur = {}) {
   const out = {};
-  if (src.prefs) out.prefs = { industries: strList(src.prefs.industries, 11, 20, INDUSTRY_OPTIONS), fields: strList(src.prefs.fields, 17, 20, FIELD_OPTIONS), keywords: strList(src.prefs.keywords, 30), laws: strList(src.prefs.laws, 20, 40), personalize: src.prefs.personalize !== false, hidden: strList(src.prefs.hidden ?? cur.prefs?.hidden, 500, 80) }; // 4.5-F 관심 없음(공개자료 pid)
+  if (src.prefs) out.prefs = { industries: strList(src.prefs.industries, 11, 20, INDUSTRY_OPTIONS), fields: strList(src.prefs.fields, 17, 20, FIELD_OPTIONS), keywords: strList(src.prefs.keywords, 30), laws: strList(src.prefs.laws, 20, 40), personalize: src.prefs.personalize !== false, hidden: strList(src.prefs.hidden ?? cur.prefs?.hidden, 500, 80), excludeKeywords: strList(src.prefs.excludeKeywords, 30), excludeAgencies: strList(src.prefs.excludeAgencies, 20, 40) }; // 5-O 제외 키워드·기관 // 4.5-F 관심 없음(공개자료 pid)
   if (src.notify) {
     const n = src.notify; const types = {};
     for (const t of NOTIFY_TYPES) types[t] = n.types?.[t] !== false;
@@ -518,7 +518,7 @@ export function registerMemberRoutes(app, { wrap, aiJson, aiGate }) {
   }));
   app.post(P('/prefs/reset'), wrap(async (req, res) => {
     const p = me(req); const cur = (await perRef(p.uid).get()).data() || {};
-    const prefs = { industries: [], fields: [], keywords: [], laws: [], personalize: true, hidden: [] };
+    const prefs = { industries: [], fields: [], keywords: [], laws: [], personalize: true, hidden: [], excludeKeywords: [], excludeAgencies: [] };
     await perRef(p.uid).set({ ...cur, prefs, updatedAt: now() }, { merge: false });
     res.json({ ok: true, prefs });
   }));
@@ -530,7 +530,8 @@ export function registerMemberRoutes(app, { wrap, aiJson, aiGate }) {
     const scraps = await cachedScraps(p.uid); const feed = feedOf(req); const fm = new Map(feed.map((a) => [a.pid, a]));
     const scrapTitles = scraps.map((s) => fm.get(s.pid)).filter(Boolean);
     const hidden = new Set(prefs.hidden || []);
-    let { personalized, items } = recommend(feed.filter((a) => !hidden.has(a.pid)), prefs, { today: kstToday(), scrapWords: scrapWordsOf(scrapTitles) });
+    const keep = excludeFilter(prefs); const excludedCount = feed.filter((a) => !keep(a)).length;
+    let { personalized, items } = recommend(feed.filter((a) => !hidden.has(a.pid) && keep(a)), prefs, { today: kstToday(), scrapWords: scrapWordsOf(scrapTitles) });
     const tab = String(req.query.tab || '맞춤정보');
     const scrapped = new Set(scraps.map((s) => s.pid).filter(Boolean));
     if (tab === '스크랩') items = feed.filter((a) => scrapped.has(a.pid)).map((a) => ({ ...a, reasons: [] }));
@@ -540,14 +541,14 @@ export function registerMemberRoutes(app, { wrap, aiJson, aiGate }) {
     const views = await listItems(p.uid, 'view', 50).catch(() => []);
     const tabCount = {}; for (const v of views) { const a = fm.get(v.pid); if (a) { const t = tabOf(a); tabCount[t] = (tabCount[t] || 0) + 1; } }
     const topTabs = Object.entries(tabCount).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([tab, n]) => ({ tab, n }));
-    res.json({ topTabs, hiddenCount: hidden.size, personalized, total: items.length, page, items: items.slice((page - 1) * size, page * size).map((a) => ({ ...a, scrapped: scrapped.has(a.pid) })), note: personalized ? '' : prefs.personalize === false ? '개인화 추천을 끈 상태입니다. 최신순으로 표시합니다.' : '관심 업종·분야·키워드를 설정하면 맞춤 정보를 추천합니다. 지금은 최신순 전체 공개자료입니다.' });
+    res.json({ topTabs, hiddenCount: hidden.size, excludedCount, personalized, total: items.length, page, items: items.slice((page - 1) * size, page * size).map((a) => ({ ...a, scrapped: scrapped.has(a.pid) })), note: personalized ? '' : prefs.personalize === false ? '개인화 추천을 끈 상태입니다. 최신순으로 표시합니다.' : '관심 업종·분야·키워드를 설정하면 맞춤 정보를 추천합니다. 지금은 최신순 전체 공개자료입니다.' });
   }));
   app.get(P('/briefing'), wrap(async (req, res) => {
     const p = me(req); const per = (await perRef(p.uid).get()).data() || {};
     const period = req.query.period === 'week' ? 'week' : 'day';
     const library = allRecords({ type: 'pub' }).filter((r) => pubLive(r) && audienceOk(r, req)).map((r) => pubView(r));
     const events = await listItems(p.uid, 'event');
-    res.json({ generatedAt: now(), aiUsed: false, ...briefing(feedOf(req), per.prefs || {}, { today: kstToday(), period, events, library }) });
+    res.json({ generatedAt: now(), aiUsed: false, ...briefing(feedOf(req).filter(excludeFilter(per.prefs || {})), per.prefs || {}, { today: kstToday(), period, events, library }) });
   }));
 
   // 알림센터(4.2-D): 확인할 때 주기·방해금지 시간에 맞춰 관심 자료 알림을 만든다(외부 발송 없음)
@@ -560,7 +561,7 @@ export function registerMemberRoutes(app, { wrap, aiJson, aiGate }) {
       const seen = new Set(existing.map((x) => x.pid).filter(Boolean));
       const since = per.notifyAt ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date(Date.parse(per.notifyAt) - 864e5)) : new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date(Date.now() - 7 * 864e5));
       const types = n.types || {};
-      const targets = notifyTargets(feedOf(req), per.prefs || {}, { since, seen, max: 20 }).filter((t) => (t.kind === '법령 개정' ? types.lawChange !== false : /재해/.test(t.kind) ? types.industryAccident !== false : types.keywords !== false));
+      const targets = notifyTargets(feedOf(req).filter(excludeFilter(per.prefs || {})), per.prefs || {}, { since, seen, max: 20 }).filter((t) => (t.kind === '법령 개정' ? types.lawChange !== false : /재해/.test(t.kind) ? types.industryAccident !== false : types.keywords !== false));
       for (const t of targets) { await itemsRef(p.uid).add({ kind: 'notif', ntype: t.kind, title: t.title, body: t.reason, pid: t.pid, important: t.important, read: false, archived: false, createdAt: nowIso }); created++; }
       // 개인 일정 알림(알림 일수 이내, 같은 일정·날짜 1회)
       if (types.events !== false) {

@@ -186,3 +186,11 @@ export function similarTo(a, articles = [], n = 6) {
   return articles.filter((x) => x.pid !== a.pid).map((x) => { const w = words(x); let c = 0; for (const t of w) if (base.has(t)) c++; return { x, c }; })
     .filter((y) => y.c >= 2).sort((p, q) => q.c - p.c || String(q.x.date).localeCompare(String(p.x.date))).slice(0, n).map((y) => ({ ...y.x, common: y.c }));
 }
+
+// 5-O 개인 제외 설정: 제외 키워드(제목·태그·요약)와 제외 기관. 개인 화면(피드·브리핑·알림)에서만 빼며 원본 자료는 그대로.
+export function excludeFilter(prefs = {}) {
+  const kws = (prefs.excludeKeywords || []).map(norm).filter((k) => k.length >= 2);
+  const ags = new Set((prefs.excludeAgencies || []).map((x) => String(x).trim()).filter(Boolean));
+  if (!kws.length && !ags.size) return () => true;
+  return (a) => !(ags.has(String(a.agency || '').trim()) || (kws.length && kws.some((k) => norm(`${a.title} ${(a.tags || []).join(' ')} ${a.summary || ''}`).includes(k))));
+}

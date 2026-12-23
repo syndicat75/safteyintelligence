@@ -2110,7 +2110,8 @@ test('3-G 경영진 업무보고: 종류 11·항목 20(관리자 편집)·통계
   for (const t of Object.keys(ex.CHART_TYPES)) assert.match(ex.chartSvg(fs0.tasks_assigned, t), /^<svg/);
 
   const cfg = (await call('GET', '/api/execreport/config')).body;
-  assert.equal(Object.keys(cfg.kinds).length, 11); assert.equal(cfg.items.length, 20); assert.equal(cfg.stats.length, 14); assert.equal(Object.keys(cfg.charts).length, 7);
+  assert.equal(Object.keys(cfg.kinds).length, 12); assert.equal(cfg.items.length, 21); assert.equal(cfg.stats.length, 16); // 5-N 법규 이행 보고 1종·항목 1종(기본 꺼짐)·통계 2종 추가
+  assert.equal(cfg.items.find((i) => i.key === 'obligations').enabled, false, '새 항목은 기존 월간 보고 구성에 자동 포함하지 않음'); assert.equal(Object.keys(cfg.charts).length, 7);
   assert.deepEqual(Object.keys(cfg.formats), ['a4', 'ppt1', 'ppt3', 'ppt5', 'detail']);
   // 관리자 항목 편집(이름·사용·순서), 잘못된 키 거부, 일반 설정 API 우회 불가
   const items = cfg.items.map((i) => (i.key === 'collect' ? { ...i, enabled: false } : i.key === 'overview' ? { ...i, label: '이달의 총괄' } : i));
@@ -2133,9 +2134,9 @@ test('3-G 경영진 업무보고: 종류 11·항목 20(관리자 편집)·통계
   r = await call('POST', '/api/execreports', { kind: '월간 업무보고', from, to: today, title: '[시험] 이번 달 경영진 보고' });
   assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(gemCalls.length, n0); // 집계는 AI 없이
   const E = r.body.record; let c = r.body.content;
-  assert.equal(E.data.status, '작성 중'); assert.equal(c.items.length, 20); assert.equal(c.items[0].key, 'issues');
+  assert.equal(E.data.status, '작성 중'); assert.equal(c.items.length, 21); assert.equal(c.items.find((i) => i.key === 'obligations').enabled, false); assert.equal(c.items[0].key, 'issues');
   assert.equal(c.items.find((i) => i.key === 'collect').enabled, false); assert.equal(c.items.find((i) => i.key === 'overview').label, '이달의 총괄');
-  assert.equal(Object.keys(c.stats).length, 14);
+  assert.equal(Object.keys(c.stats).length, 16); // 5-N 통계 2종 추가
   assert.ok(c.stats.law_applicable.value >= 1);
   assert.ok(c.items.find((i) => i.key === 'issues').list.rows.some((row) => row.includes(lc.code)));
   for (const s of Object.values(c.stats)) { assert.ok(s.source && s.basis, s.key); if (s.kind === 'count' && s.prev === 0) assert.match(ex.growthText(s), /증감률 산출 안 함/); }
@@ -3912,4 +3913,31 @@ test('5-L 자동화: 비활성 생성·사전 점검(변경 없음)·확인 후 
   assert.equal(drafts.length, 1); assert.equal(drafts[0].data.status, '미착수');
   assert.equal((await call('DELETE', `/api/admin/automations/${c2.id}`)).status, 200);
   assert.equal((await call('GET', '/api/admin/automations')).body.rules.some((r) => r.id === c2.id), false);
+});
+
+test('5-N 경영진 보고: 법규 이행 현황 보고(이행 확인 완료·기한 경과는 등록 자료로만, 자료 없으면 데이터 없음)', async () => {
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+  const from = `${today.slice(0, 4)}-01-01`;
+  const r = await call('POST', '/api/execreports', { kind: '법규 이행 현황 보고', from, to: today, title: '[시험5N] 법규 이행 보고' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const c = r.body.content;
+  assert.deepEqual(c.items.map((i) => i.key), ['obligations', 'law_response', 'next', 'opinion']);
+  const st = c.stats;
+  assert.ok('obligations_confirmed' in st && 'obligations_late' in st);
+  const n = (await call('GET', '/api/bootstrap')).body.records.filter((x) => x.type === 'obligation');
+  if (!n.length) assert.equal(st.obligations_late.noData, true, '자료 없으면 데이터 없음(0과 구분)');
+  else assert.equal(typeof st.obligations_late.value, 'number');
+});
+
+test('5-O 회원 제외 키워드·기관: 저장 검증(개수 제한)·맞춤 피드에서 제외·초기화 시 비움', async () => {
+  const A = await signUpMember('p5o_' + Date.now().toString(36).slice(-5), 'pass1234o');
+  const put = await call('PUT', '/api/me/prefs', { prefs: { industries: [], fields: [], keywords: [], laws: [], excludeKeywords: [...Array(40)].map((_, i) => `제외어${i}`), excludeAgencies: ['기관A'] } }, { as: A.token });
+  assert.equal(put.status, 200, JSON.stringify(put.body));
+  assert.equal(put.body.prefs.excludeKeywords.length, 30, '최대 30개'); assert.deepEqual(put.body.prefs.excludeAgencies, ['기관A']);
+  const prefs = (await call('GET', '/api/me', null, { as: A.token })).body.prefs;
+  assert.equal(prefs.excludeKeywords.length, 30); assert.deepEqual(prefs.excludeAgencies, ['기관A'], '저장 후 다시 읽어도 유지');
+  const feed = await call('GET', '/api/me/feed', null, { as: A.token });
+  assert.equal(feed.status, 200); assert.equal(typeof feed.body.excludedCount, 'number');
+  const rs = await call('POST', '/api/me/prefs/reset', {}, { as: A.token });
+  assert.deepEqual(rs.body.prefs.excludeKeywords, []); assert.deepEqual(rs.body.prefs.excludeAgencies, []);
 });
