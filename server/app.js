@@ -41,6 +41,7 @@ import { registerPptRoutes, registerPptPublic } from './ppt.js';
 import { registerCreativeRoutes, registerCreativePublic } from './creative.js';
 import { registerExecReportRoutes } from './execreport.js';
 import { registerAssistantRoutes } from './assistant.js';
+import { registerAutomationRoutes, runDailyAutomations } from './automation.js';
 import { fileText } from './doctext.js';
 import { usageCtx, flushUsage, usageReport, pendingUsage } from './usage.js';
 import { stateField } from './store.js';
@@ -160,9 +161,11 @@ app.get('/api/cron/daily', wrap(async (req, res) => {
     if (!allowed) return res.status(429).json({ error: 'already ran recently' });
   }
   const r = await scheduled('daily', kstToday(), () => dailyJob({ totalMs: 280000 }));
+  // 5-L 관리자가 켠 '매일' 자동화 규칙만(기본 없음). 실패해도 일일 작업 결과에 영향 없음
+  const automations = await runDailyAutomations().catch((e) => [{ error: String(e.message || e).slice(0, 120) }]);
   await flushUsage(fdb, { force: true });
   await flushStats().catch(() => {});
-  res.json({ ok: true, at: now(), ...r });
+  res.json({ ok: true, at: now(), ...r, automations });
 }));
 
 // 새 분석 예약은 인증된 요청만 허용한다. 중복 전달은 한국 날짜·시간대별 한 번으로 제한한다.
@@ -671,6 +674,7 @@ registerPptRoutes(app, { wrap, requireEditor, requireAdmin });
 registerCreativeRoutes(app, { wrap, requireEditor, requireAdmin });
 registerExecReportRoutes(app, { wrap, requireEditor, requireAdmin });
 registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin });
+registerAutomationRoutes(app, { wrap, requireAdmin });
 app.get('/api/collect/logs', wrap(async (req, res) => {
   res.json({ logs: await collectLogs(req.query.sourceId ? Number(req.query.sourceId) : null) });
 }));

@@ -2805,7 +2805,7 @@ test('3.5-H 비용 경고·차단: 월간 AI 한도 도달 시 자동·수동 AI
   }
 });
 
-test('3.5-I 권한 전수: 관리자 전용 API 46종 비관리자 403·열람자 쓰기 불가·삭제는 휴지통(복원은 담당자 이상, 영구삭제는 관리자)·사업장 격리(자료·이력·첨부 주소·직접 Storage 읽기)', { timeout: 180000 }, async () => {
+test('3.5-I 권한 전수: 관리자 전용 API 53종 비관리자 403·열람자 쓰기 불가·삭제는 휴지통(복원은 담당자 이상, 영구삭제는 관리자)·사업장 격리(자료·이력·첨부 주소·직접 Storage 읽기)', { timeout: 180000 }, async () => {
   const mkUser = async (email, role, extra = {}) => { const r = await call('POST', '/api/users', { email, name: `권한시험 ${role}`, password: 'perm12345', role, ...extra }); assert.equal(r.status, 200, JSON.stringify(r.body)); return signIn(email, 'perm12345'); };
   const sA = (await call('POST', '/api/records', { type: 'site', force: true, data: { name: '[시험I] 사업장 A', industry: '레미콘' } })).body.record;
   const sB = (await call('POST', '/api/records', { type: 'site', force: true, data: { name: '[시험I] 사업장 B', industry: '아스콘' } })).body.record;
@@ -2825,9 +2825,10 @@ test('3.5-I 권한 전수: 관리자 전용 API 46종 비관리자 403·열람�
     ['PUT', '/api/guardians/settings'], ['POST', '/api/guardians/test'], ['POST', '/api/guardians/send-approved'], ['GET', '/api/guardians/log'], ['GET', '/api/guardians/export'], ['POST', '/api/guardians/import'], ['GET', '/api/guardians/import-template'],
     ['GET', '/api/ai/center'], ['POST', '/api/ai/center/estimate'], ['POST', '/api/ai/center/run'], ['POST', '/api/ai/center/requeue-changed'], ['POST', '/api/ai/center/pause'], ['POST', '/api/ai/center/stop'],
     ['GET', '/api/admin/ai-quality'], ['PATCH', '/api/admin/ai-quality/x'], ['POST', `/api/records/${doc.id}/related-hide`], ['POST', '/api/obligations/1/confirm'],
+    ['GET', '/api/admin/automations'], ['POST', '/api/admin/automations'], ['PATCH', '/api/admin/automations/x'], ['DELETE', '/api/admin/automations/x'], ['POST', '/api/admin/automations/x/dry-run'], ['POST', '/api/admin/automations/x/run'], ['GET', '/api/admin/automations/x/history'],
     ['POST', '/api/collect/probe'], ['POST', '/api/collect/law-diag'], ['POST', '/api/collect/setup'], ['POST', `/api/docdrafts/${doc.id}/approve`], ['POST', `/api/users/requests/x/approve`],
   ];
-  assert.equal(ADMIN.length, 46); // 4.5-L·Q 관리자 전용 3종(backups·policies 조회·초안 등록), 5-R 2종(AI 답변 품질 조회·검토), 5-D 1종(관련 자료 제안 숨김), 5-F 1종(이행 확인) 추가
+  assert.equal(ADMIN.length, 53); // 5-L 자동화 7종, 4.5-L·Q 관리자 전용 3종(backups·policies 조회·초안 등록), 5-R 2종(AI 답변 품질 조회·검토), 5-D 1종(관련 자료 제안 숨김), 5-F 1종(이행 확인) 추가
   const leaks = [];
   for (const [m, u] of ADMIN) for (const [who, t] of [['user', ut], ['viewer', vt], ['site', st]]) {
     const r = await call(m, u, m === 'GET' ? undefined : {}, { as: t });
@@ -3870,4 +3871,45 @@ test('5-J/5-K 교육 유인물·정답지 내려받기, 웹툰 컷 수 선택(8�
   assert.equal(w.status, 200);
   const sp = await call('GET', `/api/creatives/${w.body.record.id}/spec`);
   assert.equal(sp.body.spec.cuts.length, 8);
+});
+
+test('5-L 자동화: 비활성 생성·사전 점검(변경 없음)·확인 후 켜기·수동 실행·중복 방지·업무 초안·기록', async () => {
+  const u = (await call('POST', '/api/users', { email: 'u5l@example.com', name: '[시험5L] 담당', password: 'u5l123456', role: 'user' })).body;
+  const uid = u.users.find((x) => x.email === 'u5l@example.com').id;
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+  const t1 = (await call('POST', '/api/records', { type: 'task', data: { title: '[시험5L] 기한 임박 1', status: '미착수', dueAt: today, assignee: uid } })).body.record;
+  const t2 = (await call('POST', '/api/records', { type: 'task', data: { title: '[시험5L] 기한 임박 2', status: '미착수', dueAt: today } })).body.record;
+  const base = { name: '[시험5L] 오늘 기한', trigger: 'daily', target: { type: 'task', where: [{ field: 'dueAt', op: 'dueWithin', value: 0 }, { field: 'title', op: 'notEmpty' }, { field: 'status', op: 'eq', value: '미착수' }] }, action: { kind: 'notify', title: '기한 확인', to: 'owner' }, maxPerRun: 10, cooldownDays: 7 };
+  assert.equal((await call('POST', '/api/admin/automations', { ...base, action: { kind: 'email' } })).status, 400, '외부 발송 동작 없음');
+  const c = await call('POST', '/api/admin/automations', { ...base, enabled: true });
+  assert.equal(c.status, 200); assert.equal(c.body.rule.enabled, false, '생성 시 항상 꺼짐');
+  const id = c.body.rule.id;
+  const ut = await signIn('u5l@example.com', 'u5l123456');
+  assert.equal((await call('POST', `/api/admin/automations/${id}/dry-run`, {}, { as: ut })).status, 403);
+  const before = (await call('GET', '/api/bootstrap')).body.records.filter((r) => r.type === 'task').length;
+  const dry = await call('POST', `/api/admin/automations/${id}/dry-run`, {});
+  assert.equal(dry.status, 200); assert.ok(dry.body.plan.some((p) => p.recordId === t1.id) && dry.body.plan.some((p) => p.recordId === t2.id));
+  assert.equal((await call('GET', '/api/bootstrap')).body.records.filter((r) => r.type === 'task').length, before, '사전 점검은 변경 없음');
+  assert.equal((await call('GET', `/api/admin/automations/${id}/history`)).body.history.length, 0);
+  assert.equal((await call('PATCH', `/api/admin/automations/${id}`, { enabled: true })).status, 400, '확인 없이 켤 수 없음');
+  assert.equal((await call('PATCH', `/api/admin/automations/${id}`, { enabled: true, confirm: true })).body.rule.enabled, true);
+  assert.equal((await call('POST', `/api/admin/automations/${id}/run`, {})).status, 400);
+  const run = await call('POST', `/api/admin/automations/${id}/run`, { confirm: true });
+  assert.equal(run.status, 200); assert.ok(run.body.done >= 1); assert.ok(run.body.errors.some((e) => e.includes(t2.code)), '담당자 없는 자료는 오류로 기록');
+  const notes = (await call('GET', '/api/notifications', null, { as: ut })).body;
+  assert.ok(JSON.stringify(notes).includes('[자동화] 기한 확인'), '담당자에게 앱 안 알림');
+  const again = await call('POST', `/api/admin/automations/${id}/run`, { confirm: true });
+  assert.ok(again.body.dedup >= 1 && !again.body.plan.some((p) => p.recordId === t1.id), '중복 방지');
+  const h = (await call('GET', `/api/admin/automations/${id}/history`)).body.history;
+  assert.equal(h.length, 2); assert.ok(h[1].done >= 1);
+  const ed = await call('PATCH', `/api/admin/automations/${id}`, { name: '[시험5L] 이름 변경' });
+  assert.equal(ed.body.rule.enabled, false, '내용 변경 시 다시 꺼짐');
+  // 업무 초안 동작
+  const c2 = (await call('POST', '/api/admin/automations', { ...base, name: '[시험5L] 업무 초안', trigger: 'manual', action: { kind: 'create_task', title: '후속 확인' }, maxPerRun: 1 })).body.rule;
+  const r2 = await call('POST', `/api/admin/automations/${c2.id}/run`, { confirm: true });
+  assert.equal(r2.body.done, 1); assert.ok(r2.body.overLimit >= 1, '한도 초과분은 다음으로');
+  const drafts = (await call('GET', '/api/bootstrap')).body.records.filter((r) => r.type === 'task' && /\[자동화 초안\] 후속 확인/.test(r.data.title));
+  assert.equal(drafts.length, 1); assert.equal(drafts[0].data.status, '미착수');
+  assert.equal((await call('DELETE', `/api/admin/automations/${c2.id}`)).status, 200);
+  assert.equal((await call('GET', '/api/admin/automations')).body.rules.some((r) => r.id === c2.id), false);
 });

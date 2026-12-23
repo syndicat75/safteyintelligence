@@ -1260,6 +1260,7 @@ export const MENU = [
     { label: '정보 수집처 관리', path: '/sources' },
     { label: '공개자료 관리', path: '/pubadmin' },
     { label: '시스템 상태 진단', path: '/system', adminOnly: true },
+    { label: '사용자 지정 자동화', path: '/automations', adminOnly: true },
     { label: '초기 설정 도우미', path: '/system?tab=setup', adminOnly: true },
     { label: '비용 및 사용량', path: '/settings?tab=usage', adminOnly: true },
     { label: 'AI·자동 모니터링 설정', path: '/settings?tab=monitor' },

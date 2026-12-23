@@ -261,3 +261,29 @@ test('5-K 웹툰 컷 수 4·6·8·10·12: 흐름 유지(첫·마지막 컷 보�
   assert.equal(fitCuts(base, 7).length, 5, '허용되지 않은 컷 수는 그대로');
   assert.equal(sanitizeSpec('웹툰', { cuts: fitCuts(base, 12) }).cuts.length, 12);
 });
+
+import { cleanRule, matchRecords, planRun, pruneKeys } from '../shared/automation.js';
+test('5-L 자동화 규칙: 검증(조건 필수·날짜 연산·외부 동작 없음)·대상 일치·중복 방지·한도', () => {
+  const fieldsOf = () => [{ key: 'status', label: '상태', type: 'select' }, { key: 'dueAt', label: '기한', type: 'date' }, { key: 'title', label: '제목', type: 'text' }];
+  assert.match(cleanRule({}, fieldsOf).error, /이름/);
+  assert.match(cleanRule({ name: 'a', target: { type: 'task', where: [] }, action: { kind: 'notify' } }, fieldsOf).error, /조건을 1개 이상/);
+  assert.match(cleanRule({ name: 'a', target: { type: 'task', where: [{ field: 'title', op: 'overdue' }] }, action: { kind: 'notify' } }, fieldsOf).error, /날짜 항목/);
+  assert.match(cleanRule({ name: 'a', target: { type: 'task', where: [{ field: 'status', op: 'eq', value: 'x' }] }, action: { kind: 'email' } }, fieldsOf).error, /동작/);
+  assert.match(cleanRule({ name: 'a', target: { type: 'user', where: [] } }, fieldsOf).error, /대상/);
+  const c = cleanRule({ name: '기한 임박', target: { type: 'task', where: [{ field: 'dueAt', op: 'dueWithin', value: '7' }, { field: 'status', op: 'in', value: '미착수,진행 중' }] }, action: { kind: 'notify', to: 'nobody' }, maxPerRun: 999 }, fieldsOf);
+  assert.equal(c.rule.maxPerRun, 50); assert.equal(c.rule.action.to, 'owner'); assert.equal(c.rule.target.where[0].value, 7); assert.equal('enabled' in c.rule, false);
+  const recs = [
+    { id: 1, type: 'task', data: { dueAt: '2026-12-25', status: '미착수' } },
+    { id: 2, type: 'task', data: { dueAt: '2026-12-25', status: '완료' } },
+    { id: 3, type: 'task', data: { dueAt: '2027-02-01', status: '미착수' } },
+    { id: 4, type: 'task', demo: true, data: { dueAt: '2026-12-24', status: '미착수' } },
+    { id: 5, type: 'task', data: { dueAt: '2026-12-24', status: '진행 중' } },
+    { id: 6, type: 'task', data: { dueAt: '2026-12-26', status: '진행 중' } },
+  ];
+  const m = matchRecords(c.rule, recs, '2026-12-23');
+  assert.deepEqual(m.map((r) => r.id), [1, 5, 6]);
+  const p = planRun({ ...c.rule, maxPerRun: 1 }, m, { 5: '2026-12-20' }, '2026-12-23');
+  assert.deepEqual(p.plan.map((x) => x.recordId), [1]); assert.equal(p.dedup, 1); assert.equal(p.overLimit, 1);
+  assert.equal(planRun(c.rule, m, { 5: '2026-12-01' }, '2026-12-23').dedup, 0, '중복 방지 기간 지나면 다시 대상');
+  assert.deepEqual(Object.keys(pruneKeys({ a: '2025-01-01', b: '2026-12-01' }, '2026-12-23')), ['b']);
+});
