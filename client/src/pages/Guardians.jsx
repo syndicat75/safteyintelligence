@@ -54,8 +54,8 @@ export function GxHubPage() {
             .map(([l, v, to]) => <button key={l} className="kpi" onClick={() => navigate(to)}><div className="k">{l}</div><div className="v">{v ?? '-'}<small>건</small></div></button>)}
         </div>
         <div className="grid2">
-          <div className="card card-b"><h3 className="mb-8">보내는 자료 11종</h3><table className="tbl compact"><tbody>{d.sendTypes.map((t) => <tr key={t.type}><td>{t.label}</td><td className="small muted">{t.type}</td><td>{d.state.send[t.type] ? <Badge cls="blue">허용</Badge> : <Badge cls="gray">꺼짐</Badge>}</td></tr>)}</tbody></table></div>
-          <div className="card card-b"><h3 className="mb-8">받는 자료 10종</h3><table className="tbl compact"><tbody>{d.recvTypes.map((t) => <tr key={t.type}><td>{t.label}</td><td className="small muted">{t.apply ? `반영 대상: ${{ site: '사업장', task: '업무', event: '일정' }[t.apply]}` : '참고 보관'}</td><td>{d.state.recv[t.type] ? <Badge cls="blue">허용</Badge> : <Badge cls="gray">꺼짐</Badge>}</td></tr>)}</tbody></table></div>
+          <div className="card card-b"><h3 className="mb-8">보내는 자료 {d.sendTypes.length}종</h3><table className="tbl compact"><tbody>{d.sendTypes.map((t) => <tr key={t.type}><td>{t.label}</td><td className="small muted">{t.type}</td><td>{d.state.send[t.type] ? <Badge cls="blue">허용</Badge> : <Badge cls="gray">꺼짐</Badge>}</td></tr>)}</tbody></table></div>
+          <div className="card card-b"><h3 className="mb-8">받는 자료 {d.recvTypes.length}종</h3><table className="tbl compact"><tbody>{d.recvTypes.map((t) => <tr key={t.type}><td>{t.label}</td><td className="small muted">{t.apply ? `반영 대상: ${{ site: '사업장', task: '업무', event: '일정' }[t.apply]}` : '참고 보관'}</td><td>{d.state.recv[t.type] ? <Badge cls="blue">허용</Badge> : <Badge cls="gray">꺼짐</Badge>}</td></tr>)}</tbody></table></div>
         </div>
       </>}
     </div>

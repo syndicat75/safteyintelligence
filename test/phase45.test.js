@@ -293,3 +293,13 @@ test('4.5-O 규모별 모의분석·절감 권장: 단가 없으면 비용 null,
   assert.match(costTips({ daily: [], estimate: { missing: ['ai'] }, budget: {} })[0], /단가 미입력/);
   assert.match(costTips({ daily: [], estimate: { missing: [] }, budget: {} })[0], /필요해 보이지 않/);
 });
+
+test('4.5-R 교육 PPT 안내 전송 종류: 검토 완료 이후만, 슬라이드·메모·파일은 보내지 않음', async () => {
+  const { GX_SEND } = await import('../shared/guardians.js');
+  const d = GX_SEND.edu_ppt_notice;
+  assert.equal(d.entity, 'ppt');
+  assert.equal(d.when({ data: { status: '초안(검토 전)' } }), false);
+  assert.equal(d.when({ data: { status: '검토 완료' } }), true);
+  for (const k of ['blocks', 'memo', 'logoFileId', 'characterFileId', 'sourceIds']) assert.ok(!d.fields.includes(k), k);
+  assert.equal(Object.keys(GX_SEND).length, 12);
+});

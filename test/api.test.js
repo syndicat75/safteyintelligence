@@ -1723,7 +1723,7 @@ test('3-D 세이프티 가디언스 연동: 기본 꺼짐·승인 전 전송 불
   let r = await call('GET', '/api/guardians/status');
   assert.equal(r.status, 200);
   assert.equal(r.body.state.enabled, false); assert.equal(r.body.state.configured, false); assert.equal(r.body.state.level, 'none');
-  assert.equal(r.body.sendTypes.length, 11); assert.equal(r.body.recvTypes.length, 10);
+  assert.equal(r.body.sendTypes.length, 12, '4.5-R 교육 PPT 안내 추가로 12종'); assert.equal(r.body.recvTypes.length, 10);
   assert.ok(!JSON.stringify(r.body).includes('test-gx-secret'));
   // 서명 없는 수신 거부
   assert.equal((await call('POST', '/api/guardians/inbound', { schema: 'si-sg/1' }, { as: '' })).status, 401);

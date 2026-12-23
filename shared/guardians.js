@@ -19,7 +19,7 @@ export const GX_MENUS = [
   { key: 'log', label: '연동 기록·상대측 준비사항', path: '/guardians/log' },
 ];
 
-// 보내는 자료 11종 (세이프티 인텔리전스 → 세이프티 가디언스)
+// 보내는 자료 12종 (세이프티 인텔리전스 → 세이프티 가디언스) — 4.5-R 교육 PPT 안내 추가
 // fields: 전송 허용 필드(그 외는 보내지 않음). site: 대상 사업장 필드
 export const GX_SEND = {
   law_change_notice: { label: '법령·제도 변경 안내', entity: 'law_change', site: 'targetSites', fields: ['title', 'promulgationNo', 'articles', 'changeType', 'lawStatus', 'promulgatedAt', 'effectiveAt', 'companyApplyAt', 'keyChanges', 'obligations', 'workerItems', 'industries', 'url'] },
@@ -32,6 +32,8 @@ export const GX_SEND = {
   calendar_event: { label: '안전보건 일정', entity: 'event', fields: ['title', 'kind', 'date', 'endDate'] },
   cert_schedule: { label: '인정·재인정 심사 일정', entity: 'cert', site: 'site', fields: ['title', 'kind', 'status', 'validUntil', 'applyPlanAt', 'auditAt', 'nextPrepAt'] },
   regulation_notice: { label: '사내 규정 개정 안내', entity: 'docdraft', fields: ['title', 'kind', 'body'], when: (r) => r.data.status === '승인' },
+  // 4.5-R 교육 PPT 안내(검토 완료 이후만, 슬라이드 본문은 보내지 않고 안내 정보만)
+  edu_ppt_notice: { label: '교육 PPT 안내', entity: 'ppt', fields: ['title', 'target', 'purpose', 'audience', 'industries', 'durationMin', 'slideCount', 'status'], when: (r) => ['검토 완료', '자료실 등록'].includes(r.data.status) },
   safety_notice: { label: '안전보건 정보 공지', entity: 'info', fields: ['title', 'infoTypes', 'postedAt', 'effectiveAt', 'industries', 'summary', 'url'] },
 };
 
