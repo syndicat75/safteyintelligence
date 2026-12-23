@@ -516,6 +516,7 @@ test('자동 정보 모니터링: 기본 수집처 설정 → RSS 수집 → 중
   boot = (await call('GET', '/api/bootstrap')).body;
   assert.equal(boot.records.filter((r) => r.type === 'inbox').length, inbox0 + 2);
   assert.equal(boot.records.find((r) => r.id === a.id).data.changed, true);
+  { const ld = boot.records.find((r) => r.id === a.id).data.lastDiff; assert.ok(ld && Array.isArray(ld.added) && ld.added.length >= 1 && ld.added.every((x) => x.length <= 200), '5-E 변경 부분 요약 저장'); }
   assert.ok((await call('GET', `/api/records/${a.id}/history`)).body.history.some((h) => h.action === 'source-changed'));
   const logs = (await call('GET', `/api/collect/logs?sourceId=${sid}`)).body.logs;
   assert.ok(logs.length >= 3 && logs.every((l) => l.ok));
@@ -2804,7 +2805,7 @@ test('3.5-H 비용 경고·차단: 월간 AI 한도 도달 시 자동·수동 AI
   }
 });
 
-test('3.5-I 권한 전수: 관리자 전용 API 44종 비관리자 403·열람자 쓰기 불가·삭제는 휴지통(복원은 담당자 이상, 영구삭제는 관리자)·사업장 격리(자료·이력·첨부 주소·직접 Storage 읽기)', { timeout: 180000 }, async () => {
+test('3.5-I 권한 전수: 관리자 전용 API 45종 비관리자 403·열람자 쓰기 불가·삭제는 휴지통(복원은 담당자 이상, 영구삭제는 관리자)·사업장 격리(자료·이력·첨부 주소·직접 Storage 읽기)', { timeout: 180000 }, async () => {
   const mkUser = async (email, role, extra = {}) => { const r = await call('POST', '/api/users', { email, name: `권한시험 ${role}`, password: 'perm12345', role, ...extra }); assert.equal(r.status, 200, JSON.stringify(r.body)); return signIn(email, 'perm12345'); };
   const sA = (await call('POST', '/api/records', { type: 'site', force: true, data: { name: '[시험I] 사업장 A', industry: '레미콘' } })).body.record;
   const sB = (await call('POST', '/api/records', { type: 'site', force: true, data: { name: '[시험I] 사업장 B', industry: '아스콘' } })).body.record;
@@ -2823,10 +2824,10 @@ test('3.5-I 권한 전수: 관리자 전용 API 44종 비관리자 403·열람�
     ['PUT', '/api/assistant/settings'], ['PUT', '/api/creative/image-settings'], ['PUT', '/api/execreport/items'], ['PUT', '/api/ppt/blocks'],
     ['PUT', '/api/guardians/settings'], ['POST', '/api/guardians/test'], ['POST', '/api/guardians/send-approved'], ['GET', '/api/guardians/log'], ['GET', '/api/guardians/export'], ['POST', '/api/guardians/import'], ['GET', '/api/guardians/import-template'],
     ['GET', '/api/ai/center'], ['POST', '/api/ai/center/estimate'], ['POST', '/api/ai/center/run'], ['POST', '/api/ai/center/requeue-changed'], ['POST', '/api/ai/center/pause'], ['POST', '/api/ai/center/stop'],
-    ['GET', '/api/admin/ai-quality'], ['PATCH', '/api/admin/ai-quality/x'],
+    ['GET', '/api/admin/ai-quality'], ['PATCH', '/api/admin/ai-quality/x'], ['POST', `/api/records/${doc.id}/related-hide`],
     ['POST', '/api/collect/probe'], ['POST', '/api/collect/law-diag'], ['POST', '/api/collect/setup'], ['POST', `/api/docdrafts/${doc.id}/approve`], ['POST', `/api/users/requests/x/approve`],
   ];
-  assert.equal(ADMIN.length, 44); // 4.5-L·Q 관리자 전용 3종(backups·policies 조회·초안 등록), 5-R 2종(AI 답변 품질 조회·검토) 추가
+  assert.equal(ADMIN.length, 45); // 4.5-L·Q 관리자 전용 3종(backups·policies 조회·초안 등록), 5-R 2종(AI 답변 품질 조회·검토), 5-D 1종(관련 자료 제안 숨김) 추가
   const leaks = [];
   for (const [m, u] of ADMIN) for (const [who, t] of [['user', ut], ['viewer', vt], ['site', st]]) {
     const r = await call(m, u, m === 'GET' ? undefined : {}, { as: t });
@@ -3795,4 +3796,17 @@ test('5-C 업무비서 분야·질문 기록: 자동 분류 표시, 직접 고�
   assert.ok([401, 403].includes((await call('GET', '/api/assistant/history', null, { as: M.token })).status), '일반회원은 사내 비서 기록 없음');
   const d = await call('DELETE', '/api/assistant/history'); assert.equal(d.status, 200);
   assert.equal((await call('GET', '/api/assistant/history')).body.history.length, 0);
+});
+
+test('5-D 관련 자료 제안 숨김: 관리자만, 자료에 기록·다시 표시, 실제 연결은 그대로', async () => {
+  const a = (await call('POST', '/api/records', { type: 'info', data: { title: '[시험5D] 컨베이어 방호장치 안내' } })).body.record;
+  const b = (await call('POST', '/api/records', { type: 'incident', data: { title: '[시험5D] 컨베이어 방호장치 끼임' } })).body.record;
+  const h = await call('POST', `/api/records/${a.id}/related-hide`, { targetId: b.id });
+  assert.equal(h.status, 200); assert.deepEqual(h.body.hidden, [b.id]);
+  assert.equal((await call('POST', `/api/records/${a.id}/related-hide`, { targetId: 999999 })).status, 400);
+  const s = await call('POST', `/api/records/${a.id}/related-hide`, { targetId: b.id, show: true });
+  assert.deepEqual(s.body.hidden, []);
+  assert.equal((await call('POST', '/api/users', { email: 'ed5d@example.com', name: '[시험5D] 담당', password: 'ed5d12345', role: 'user' })).status, 200);
+  const ed = await signIn('ed5d@example.com', 'ed5d12345');
+  assert.equal((await call('POST', `/api/records/${a.id}/related-hide`, { targetId: b.id }, { as: ed })).status, 403, '담당자는 숨김 불가');
 });

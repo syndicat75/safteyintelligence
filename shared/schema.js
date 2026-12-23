@@ -82,6 +82,7 @@ export const OPT = {
     '업종별 안전보건정보', '안전보건교육 자료', '산업재해 사례집', '사내 업무 참고자료', '안전보건 콘텐츠 결과물',
   ],
   inboxStatus: ['검토 대기', '검토 완료', '정식 등록', '제외'],
+  trackStatus: ['신규', '확인 중', '대응 필요', '대응 중', '후속 확인', '종결', '관련 없음'], // 5-E 모니터링 추적
   aiStatus: ['검토 대기', '확정', '폐기'],
   // ───── 2단계: 당사 안전보건 기준정보 ─────
   siteIndustries: ['레미콘', '석산', '아스콘', '본사', '기타'],
@@ -267,6 +268,8 @@ export const ENTITIES = {
       F('legalNature', '법적 성격', 'select', { options: 'legalNature', group: '적용 검토', filter: true, tab: 'analysis' }),
       F('applicability', '당사 적용 여부', 'select', { options: 'applicability', group: '적용 검토', list: true, filter: true, default: '추가 검토 필요', tab: 'analysis' }),
       F('reviewStatus', '검토상태', 'select', { options: 'reviewStatus', group: '검토정보', list: true, filter: true, default: '신규 등록' }),
+      F('track', '모니터링 상태', 'select', { options: 'trackStatus', group: '검토정보', filter: true }), // 5-E
+      F('trackNote', '후속 확인 메모', 'textarea', { group: '검토정보', wide: true }),
       F('reviewedAt', '검토일', 'date', { group: '검토정보' }),
       F('reviewResult', '검토 결과', 'textarea', { group: '검토정보', wide: true, tab: 'analysis' }),
       F('followupNeeded', '후속조치 필요', 'bool', { group: '후속관리' }),
@@ -948,6 +951,8 @@ export const ENTITIES = {
       F('important', '중요 후보', 'bool', { list: true }),
       F('changed', '변경 감지', 'bool'),
       F('favorite', '즐겨찾기', 'bool'),
+      F('track', '모니터링 상태', 'select', { options: 'trackStatus', filter: true }), // 5-E(비어 있으면 검토 상태로 표시)
+      F('trackNote', '후속 확인 메모', 'textarea', { wide: true }),
       F('memo', '검토 메모', 'textarea', { wide: true }),
     ],
   },

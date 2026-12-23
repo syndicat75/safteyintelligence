@@ -96,3 +96,52 @@ test('5-C 분야 분류: 12개 분야, 동점·무관 질문은 일반, 직접 �
   assert.equal(pick.auto, false); assert.ok(pick.sources.includes('law_current'));
   for (const d of DOMAINS) assert.ok(d.checks.length >= 2 && d.words.length >= 3, d.key);
 });
+
+import { relatedBundle } from '../shared/knowledge.js';
+test('5-D 관련 자료 묶음: 이유 표시, 업종만 같으면 제외, 이미 연결·숨김·예시 제외', () => {
+  const R = (id, type, data, extra = {}) => ({ id, code: `${type}-${id}`, type, data, ...extra });
+  const base = R(1, 'law_change', { title: '컨베이어 방호장치 기준 개정', lawName: '산업안전보건기준에 관한 규칙', industries: ['레미콘'], relatedHidden: [6] });
+  const all = [
+    base,
+    R(2, 'incident', { title: '레미콘 공장 컨베이어 방호장치 미설치 끼임', industries: ['레미콘'] }),
+    R(3, 'task', { title: '방호장치 점검', relatedLaw: '산업안전보건기준에 관한 규칙' }),
+    R(4, 'incident', { title: '석산 발파 사고', industries: ['레미콘'] }), // 업종만 같음
+    R(5, 'content', { title: '컨베이어 방호장치 교육' }), // 이미 연결
+    R(6, 'incident', { title: '컨베이어 방호장치 사고 사례' }), // 숨김
+    R(7, 'incident', { title: '컨베이어 방호장치 [DEMO]' }, { demo: true }),
+  ];
+  const b = relatedBundle(base, all, new Set([5]));
+  const ids = b.groups.flatMap((g) => g.items.map((x) => x.rec.id));
+  assert.deepEqual(ids.sort(), [2, 3]);
+  const inc = b.groups.find((g) => g.key === 'incident').items[0];
+  assert.ok(inc.reasons.some((r) => r.startsWith('제목 공통어')) && inc.reasons.includes('같은 업종'));
+  assert.ok(b.groups.find((g) => g.key === 'task').items[0].reasons.some((r) => r.startsWith('같은 법령')));
+  assert.equal(b.hiddenCount, 1);
+});
+
+import { trackOf, lineDiff, followThread } from '../shared/infoTrack.js';
+test('5-E 모니터링 추적: 상태 표시(저장값 우선), 변경 부분만, 같은 주제 흐름', () => {
+  assert.deepEqual(trackOf({ data: { track: '대응 필요' } }), { status: '대응 필요', derived: false });
+  assert.equal(trackOf({ data: { status: '제외' } }).status, '관련 없음');
+  assert.equal(trackOf({ data: { reviewStatus: '지속 모니터링' } }).status, '후속 확인');
+  assert.equal(trackOf({ data: {} }).derived, true);
+  const d = lineDiff('잠금장치를 설치한다. 정비 전 전원을 차단한다.', '잠금장치를 설치한다. 정비 전 전원을 차단하고 표지를 부착한다.');
+  assert.deepEqual(d.removed, ['정비 전 전원을 차단한다.']); assert.deepEqual(d.added, ['정비 전 전원을 차단하고 표지를 부착한다.']);
+  assert.ok(lineDiff('', 'x'.repeat(500)).added[0].length === 200);
+  const R = (id, title, date, src = 'A') => ({ id, code: 'INB-' + id, type: 'inbox', data: { title, publishedAt: date, source: src } });
+  const base = R(1, '레미콘 믹서트럭 끼임 사고 예방 대책 발표', '2026-12-01');
+  const all = [base, R(2, '레미콘 믹서트럭 끼임 사고 예방 대책 후속 점검 결과', '2026-12-15'), R(3, '레미콘 믹서트럭 정비', '2026-12-10', 'B'), R(4, '레미콘 믹서트럭 점검', '2026-12-11')];
+  const th = followThread(base, all);
+  assert.deepEqual(th.map((x) => x.rec.id), [4, 2]);
+  assert.equal(th.find((x) => x.rec.id === 2).after, true);
+});
+
+import { DOC_FORMATS, formatOf } from '../shared/docFormats.js';
+import { SUPPORTED, extractText } from '../server/extract.js';
+test('5-P 지원 형식 표가 서버 추출 처리와 일치(가짜 지원 표시 없음)', async () => {
+  for (const f of DOC_FORMATS.filter((x) => x.status === '자동 추출')) for (const e of f.ext) assert.ok(SUPPORTED[e], `서버 지원 ${e}`);
+  const r = await extractText(Buffer.from('x'), 'a.jpg'); assert.equal(r.status, 'OCR 필요');
+  const o = await extractText(Buffer.from('x'), 'a.doc'); assert.equal(o.status, '변환 필요');
+  assert.equal(formatOf('규정.HWPX').label, '한글 HWPX'); assert.equal(formatOf('a.zip'), null);
+  const t = await extractText(Buffer.from('제1조(목적) 이 규정은 안전을 위한다.'), 'a.txt'); assert.ok(t.chars > 0 && t.units.some((u) => String(u.loc).includes('제1조')), JSON.stringify(t.units).slice(0, 200));
+});

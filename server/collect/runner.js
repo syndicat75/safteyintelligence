@@ -1,6 +1,7 @@
 // 자동 수집 실행기: 수집처별 독립 실행(오류 격리), 시간 예산 안에서 분할 처리 → 남은 작업은 다음 실행에서 이어서,
 // 중복 실행 방지(잠금), 제한적 재시도, 수집 이력 기록, 중복 등록 방지와 기존 자료 변경 감지.
 import crypto from 'node:crypto';
+import { lineDiff } from '../../shared/infoTrack.js';
 import { fdb } from '../firebase.js';
 import { now, getSettings, allRecords, createRecord, updateRecord, getRecord, commit, bumpState, stateField } from '../store.js';
 import { kstToday } from '../../shared/schema.js';
@@ -146,7 +147,9 @@ export async function saveItems(src, items, { onNew, onChanged } = {}) {
     if (it.effectiveAt) patch.effectiveAt = it.effectiveAt;
     if (prev.data.status === '제외') patch.status = '검토 대기';
     if (prev.data.aiStatus === '완료' && aiOn) patch.aiStatus = '대기';
-    const upd = updateRecord(prev.id, patch, { action: 'source-changed', extra: { sig: contentHash, contentHash, changeCount: (prev.data.changeCount || 0) + 1, lastChangedAt: now() } });
+    // 5-E 변경 부분만 보기: 요약(최대 800자) 기준 추가·삭제 문장 최대 6줄씩만 저장(자료 크기 최소화)
+    const lastDiff = lineDiff(prev.data.summary, patch.summary);
+    const upd = updateRecord(prev.id, patch, { action: 'source-changed', extra: { sig: contentHash, contentHash, changeCount: (prev.data.changeCount || 0) + 1, lastChangedAt: now(), lastDiff } });
     await saveBody(prev.id, it.body);
     changed++;
     try { await reflectInbox(upd, { sourceChanged: true }); } catch (e) { console.error('reflect', upd.id, e.message); }

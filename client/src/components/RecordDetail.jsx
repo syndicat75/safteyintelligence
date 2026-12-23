@@ -8,7 +8,7 @@ import { useStore, navigate, useRoute, setQuery } from '../store.jsx';
 import { api } from '../api.js';
 import { Badge, DemoBadge, Empty, Modal, Progress, Star, Tabs, Link } from './ui.jsx';
 import { CellValue } from './RecordList.jsx';
-import { Attachments, HistoryPanel, LinkPicker, LinkedList, DiffView, AiPanel, AiResult } from './Panels.jsx';
+import { Attachments, HistoryPanel, LinkPicker, LinkedList, RelatedSuggest, TrackPanel, DiffView, AiPanel, AiResult } from './Panels.jsx';
 import ChecklistRunner from './ChecklistRunner.jsx';
 import { Markdown } from './Markdown.jsx';
 import { SubtaskEditor } from './RecordForm.jsx';
@@ -380,6 +380,7 @@ export default function RecordDetail({ id }) {
       </div><div className="small muted mt-8">만든 자료는 모두 '초안(검토 전)'으로 저장되며 담당자 검토 후 사용합니다. 업무 등록은 입력 화면에서 확인 후 저장됩니다(자동 배정 없음).</div></div>}
       {rec.type === 'incident' && <IncidentFlowPanel rec={rec} />}
       <DraftPanel rec={rec} />
+      {(rec.type === 'inbox' || rec.type === 'info') && <TrackPanel rec={rec} />}
       {rec.type === 'inbox' && <InboxReflect rec={rec} />}
       {rec.type === 'law_change' && <LawChangeAiBar rec={rec} />}
       <SuggestionsPanel rec={rec} />
@@ -432,7 +433,7 @@ export default function RecordDetail({ id }) {
           {tab === 'impacts' && <SiteImpacts site={rec} />}
           {tab === 'tasks' && <>{store.canEdit && <div className="row mb-8"><button className="btn sm primary" onClick={newTask}>+ 후속조치 업무 등록</button><button className="btn sm" onClick={() => setModal('link-task')}>기존 업무 연결</button></div>}<LinkedList rec={rec} type="task" emptyText="연결된 업무·후속조치가 없습니다." /></>}
           {tab === 'contents' && <>{store.canEdit && <div className="row mb-8"><button className="btn sm primary" onClick={newContent}>+ 콘텐츠 제작 과제 등록</button><button className="btn sm" onClick={() => setModal('link-content')}>기존 콘텐츠 연결</button></div>}<LinkedList rec={rec} type="content" emptyText="연결된 콘텐츠 제작 과제가 없습니다. 하나의 정보로 교육자료·포스터·웹툰·TBM 등 여러 콘텐츠를 만들 수 있습니다." /></>}
-          {tab === 'links' && <>{store.canEdit && <div className="row mb-8"><button className="btn sm" onClick={() => setModal('link')}>+ 관련 자료 연결</button></div>}<LinkedList rec={rec} /></>}
+          {tab === 'links' && <>{store.canEdit && <div className="row mb-8"><button className="btn sm" onClick={() => setModal('link')}>+ 관련 자료 연결</button></div>}<LinkedList rec={rec} /><RelatedSuggest rec={rec} /></>}
           {tab === 'files' && <Attachments rec={rec} />}
           {tab === 'history' && <HistoryPanel rec={rec} />}
           {tab === 'ai' && <AiPanel rec={rec} tasks={aiTasks} />}

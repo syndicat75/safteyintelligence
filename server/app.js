@@ -333,6 +333,18 @@ app.post('/api/records/bulk-create', requireEditor, wrap(async (req, res) => {
 
 // 확정된 경영진 업무보고는 일반 편집·복제·일괄 수정으로 바꿀 수 없다(메모만 허용)
 const finalLocked = (rec) => rec?.type === 'execreport' && rec.data?.status === '확정';
+// 5-D 관련 자료 제안 숨김/다시 표시(관리자, 자료에 기록·이력 남김, 실제 연결(link)은 바꾸지 않음)
+app.post('/api/records/:id/related-hide', requireAdmin, wrap(async (req, res) => {
+  const rec = getRecord(req.params.id); if (!rec || rec.deletedAt) return res.status(404).json({ error: '자료를 찾을 수 없습니다.' });
+  const target = Number(req.body?.targetId); if (!getRecord(target)) return res.status(400).json({ error: '대상 자료가 없습니다.' });
+  const cur = new Set((Array.isArray(rec.data.relatedHidden) ? rec.data.relatedHidden : []).map(Number));
+  if (req.body?.show) cur.delete(target); else cur.add(target);
+  if (cur.size > 200) return res.status(400).json({ error: '숨김은 자료당 200건까지입니다.' });
+  updateRecord(rec.id, {}, { userId: req.user.uid, extra: { relatedHidden: [...cur] } });
+  addHistory(rec.id, req.user.uid, 'related-hide', [{ field: 'relatedHidden', from: '', to: `${req.body?.show ? '다시 표시' : '숨김'} ${getRecord(target).code}` }]);
+  await commit();
+  res.json({ ok: true, hidden: [...cur] });
+}));
 app.patch('/api/records/:id', requireEditor, wrap(async (req, res) => {
   const before = getRecord(req.params.id);
   if (finalLocked(before)) { const keys = Object.keys(req.body?.data || {}); if (keys.some((k) => k !== 'memo')) return res.status(409).json({ error: '확정된 보고서는 바꿀 수 없습니다(메모만 수정 가능). 고칠 때는 새 판을 만드세요.' }); }
