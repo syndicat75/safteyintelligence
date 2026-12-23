@@ -91,3 +91,6 @@
 - 작성: ISSUES·TEST_REPORT·SECURITY_REPORT·COST_REPORT·PERFORMANCE_REPORT·OPERATION_GUIDE·BACKUP_GUIDE·DEPLOYMENT_GUIDE·HANDOVER·FINAL_REPORT.
 - 갱신: PROJECT_STATUS·CHANGELOG·TODO·ARCHITECTURE·README·CLAUDE.md·AGENTS.md(공통 규칙 동일 갱신).
 - 운영 배포: **안 함**(승인 대기). GitHub push: 권한 없음(403) → git 번들로 전달.
+
+## 2026-12-23 · 운영 배포
+- 승인 후 main fast-forward `20e0814..25ec272`, Vercel 자동 배포. 번들 일치(`index-Dt0NWJJc.js`), health 200, 자체 진단 통과, `/today` 200. 운영 데이터 변경 없음. 기록 커밋은 작업 브랜치에만(main 재배포 방지).

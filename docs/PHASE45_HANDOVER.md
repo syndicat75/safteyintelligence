@@ -5,7 +5,7 @@
 ## 1. 브랜치·커밋
 - 작업 브랜치: `feature/phase4.5-intelligence` (로컬). 기준 커밋 `a5b748a`(운영 main `20e0814` + 운영 확인 기록).
 - 4.5 커밋: `238a4fd`(1~3차) → `27e00fd`(G·H) → `de27aec`(I·J) → `63408c4`(K) → `89fbbe0`(M) → `b216fbf`(N) → `288b4d7`(O) → `c241ffa`(R) → `b41d0ef`·`9276e43`(S) → `7ceef67`(문서·표) → `8845956`(시험 보고·최종 보고).
-- GitHub: 2026-12-23 사용자 GitHub 재연결 후 `origin/feature/phase4.5-intelligence`에 push 완료(`2b2cad5`까지). main(`20e0814`)은 그대로.
+- GitHub: 2026-12-23 사용자 GitHub 재연결 후 `origin/feature/phase4.5-intelligence`에 push 완료(`2b2cad5`까지). 2026-12-23 main fast-forward·운영 배포(`25ec272`).
 - 미커밋 변경: 없음(문서 커밋 후 기준).
 
 ## 2. 단계 상태
