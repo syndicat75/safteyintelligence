@@ -223,3 +223,27 @@ test('4.5-H 사고사례 흐름: 공식·추정·생성 구분, 기존 자료 �
   const st2 = Object.fromEntries(incidentFlow({ ...inc, data: { ...inc.data, causeStatus: '확정' } }, { linked: () => [], list: () => [] }).map((s) => [s.key, s.state]));
   assert.equal(st2.cause, 'fact'); assert.equal(st2.causes, 'fact');
 });
+
+test('4.5-I 조문 단위 신설·삭제·수정 구분, 원문 없으면 비교 안 함', async () => {
+  const { articleDiff } = await import('../shared/articleDiff.js');
+  const before = '제1조(목적) 이 법은 안전을 목적으로 한다.\n제2조(정의) 용어의 뜻은 다음과 같다.\n제3조(의무) 사업주는 조치하여야 한다.';
+  const after = '제1조(목적) 이 법은 안전을 목적으로 한다.\n제2조(정의) 용어의 뜻은 다음과 같이 정한다.\n제3조 삭제 <2027. 1. 1.>\n제3조의2(신설 의무) 사업주는 점검하여야 한다.';
+  const d = articleDiff(before, after);
+  assert.equal(d.ok, true);
+  assert.deepEqual(d.rows.map((r) => [r.article, r.kind]), [['제1조', '유지'], ['제2조', '수정'], ['제3조', '삭제'], ['제3조의2', '신설']]);
+  assert.deepEqual(d.counts, { 유지: 1, 수정: 1, 삭제: 1, 신설: 1 });
+  assert.equal(articleDiff('', after).ok, false); assert.match(articleDiff('', after).reason, /원문/);
+  assert.equal(articleDiff('조문 없음 본문', '다른 본문').ok, false);
+});
+
+test('4.5-J 검색 보조: 유사어 확장·오타 추천·자동완성', async () => {
+  const { matchExpanded, didYouMean, suggest, vocabOf } = await import('../shared/searchAssist.js');
+  assert.ok(matchExpanded('컨베이어 협착 사고 발생', '컨베이어 끼임'), '끼임=협착');
+  assert.ok(matchExpanded('산안법 개정', '산업안전보건법'));
+  assert.ok(!matchExpanded('지게차 전도', '컨베이어 끼임'));
+  const vocab = vocabOf(['컨베이어 끼임 사고', '컨베이어 방호덮개', '믹서트럭 세척 중 추락', '위험성평가 지침 개정']);
+  assert.equal(didYouMean('컨베이아 끼임', vocab), '컨베이어 끼임');
+  assert.equal(didYouMean('컨베이어', vocab), '', '사전에 있으면 추천 없음');
+  assert.ok(suggest('믹', vocab).includes('믹서트럭'));
+  assert.ok(suggest('석산 컨', vocab).every((s) => s.startsWith('석산 컨')));
+});
