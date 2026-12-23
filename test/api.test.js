@@ -2804,7 +2804,7 @@ test('3.5-H 비용 경고·차단: 월간 AI 한도 도달 시 자동·수동 AI
   }
 });
 
-test('3.5-I 권한 전수: 관리자 전용 API 39종 비관리자 403·열람자 쓰기 불가·삭제는 휴지통(복원은 담당자 이상, 영구삭제는 관리자)·사업장 격리(자료·이력·첨부 주소·직접 Storage 읽기)', { timeout: 180000 }, async () => {
+test('3.5-I 권한 전수: 관리자 전용 API 42종 비관리자 403·열람자 쓰기 불가·삭제는 휴지통(복원은 담당자 이상, 영구삭제는 관리자)·사업장 격리(자료·이력·첨부 주소·직접 Storage 읽기)', { timeout: 180000 }, async () => {
   const mkUser = async (email, role, extra = {}) => { const r = await call('POST', '/api/users', { email, name: `권한시험 ${role}`, password: 'perm12345', role, ...extra }); assert.equal(r.status, 200, JSON.stringify(r.body)); return signIn(email, 'perm12345'); };
   const sA = (await call('POST', '/api/records', { type: 'site', force: true, data: { name: '[시험I] 사업장 A', industry: '레미콘' } })).body.record;
   const sB = (await call('POST', '/api/records', { type: 'site', force: true, data: { name: '[시험I] 사업장 B', industry: '아스콘' } })).body.record;
@@ -2825,7 +2825,7 @@ test('3.5-I 권한 전수: 관리자 전용 API 39종 비관리자 403·열람�
     ['GET', '/api/ai/center'], ['POST', '/api/ai/center/estimate'], ['POST', '/api/ai/center/run'], ['POST', '/api/ai/center/requeue-changed'], ['POST', '/api/ai/center/pause'], ['POST', '/api/ai/center/stop'],
     ['POST', '/api/collect/probe'], ['POST', '/api/collect/law-diag'], ['POST', '/api/collect/setup'], ['POST', `/api/docdrafts/${doc.id}/approve`], ['POST', `/api/users/requests/x/approve`],
   ];
-  assert.equal(ADMIN.length, 39);
+  assert.equal(ADMIN.length, 42); // 4.5-L·Q 관리자 전용 3종(backups·policies 조회·초안 등록) 추가
   const leaks = [];
   for (const [m, u] of ADMIN) for (const [who, t] of [['user', ut], ['viewer', vt], ['site', st]]) {
     const r = await call(m, u, m === 'GET' ? undefined : {}, { as: t });
