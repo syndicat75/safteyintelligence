@@ -1,5 +1,11 @@
 # PROJECT_STATUS — 현재 진행 상황
 
+## 2026-12-23 4.5단계 개발·검증 — 운영 배포 승인 대기
+- 브랜치 `feature/phase4.5-intelligence`(기준 `a5b748a`). **GitHub push 불가**(세션 권한 읽기 전용, 403) → git 번들로 전달. main 병합·운영 배포·운영 데이터/환경변수/보안 규칙 변경 없음.
+- 구현: 4.5-A~R(AI 대기 공통 집계·우선순위 대기열·시간대 배분·지표 분리, 수집처 품질, 업종 맞춤 추천, 약관 버전·가입 제한, 지시 주입 차단, 백업 미리보기, 오늘의 업무비서, 사고사례 대응 흐름, 조문 단위 비교, 검색 보조, 브리핑 비교, 일정 반복·ics, 화면 오류 복구·설정 동기화, 스크랩 캐시·회원 목록 페이지, 가디언스 교육 PPT 안내).
+- 시험: 전체 153/153(새 에뮬레이터), 4.5 단위 19/19, 화면 전수 점검 Chromium 6해상도(결과 `docs/PHASE45_TEST_REPORT.md`). Firefox·WebKit 미검증(브라우저 미설치).
+- 상세: [최종 보고](docs/PHASE45_FINAL_REPORT.md) · [인수인계](docs/PHASE45_HANDOVER.md) · [진행 기록](docs/PHASE45_PROGRESS.md).
+
 ## 2026-12-23 4단계 운영 배포 (KST 07:54 push)
 - 사용자 승인으로 `feature/phase4-platform` → main fast-forward(`4fb35c8..77bcb17`), Vercel 자동 배포.
 - 확인(로그인 없이): 운영 화면 번들 `index-Dtf2fc1j.js`·`index-EsRrgzor.css` = 로컬 빌드, `/api/health` 200(firebase 설정 완료), `/api/ppt/selftest`·`/api/creative/selftest` 통과, `/api/pub/meta`·`/api/pub/feed` 200, 비로그인 `/api/bootstrap` 401, 외부 글꼴 CDN 참조 없음.

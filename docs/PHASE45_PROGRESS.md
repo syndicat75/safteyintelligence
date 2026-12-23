@@ -83,3 +83,11 @@
 ## 2026-12-23 · 7차(4.5-S) 진행
 - 전체 시험(새 에뮬레이터): **153/153 통과**(134.8초). 1회차 실패 1건 = 3.5-I 관리자 전용 API 목록 수(39 → 42, 4.5-L·Q에서 관리자 전용 3종 추가) — 목록이 늘어난 것이므로 기대 수를 42로 갱신(검증 완화 아님).
 - 전수 화면 점검(Chromium, 76경로 × 6해상도 = 456): 1회차 실패 7건 → `/execreport/print` 번호 없이 열면 '불러오는 중'에서 멈춤(5해상도), `/sources` 수집 기록 표 1024px 가로 넘침 → 수정(`9276e43`). 재점검 결과는 시험 보고서에 기록.
+- 3회차 455/456: 남은 넘침이 '수집처 연결 상태' 표로 특정 → 가로 스크롤(`7ceef67`). **4회차 456/456 통과.**
+- 기존 화면 점검 회귀: ui-member 27/27, ui-company 72/72.
+- 50 시나리오 판정표: `docs/PHASE45_TEST_REPORT.md`(✅ 47 · 🔸 3 · 미검증 항목 별도 기록).
+
+## 2026-12-23 · 7차(4.5-T) 문서
+- 작성: ISSUES·TEST_REPORT·SECURITY_REPORT·COST_REPORT·PERFORMANCE_REPORT·OPERATION_GUIDE·BACKUP_GUIDE·DEPLOYMENT_GUIDE·HANDOVER·FINAL_REPORT.
+- 갱신: PROJECT_STATUS·CHANGELOG·TODO·ARCHITECTURE·README·CLAUDE.md·AGENTS.md(공통 규칙 동일 갱신).
+- 운영 배포: **안 함**(승인 대기). GitHub push: 권한 없음(403) → git 번들로 전달.

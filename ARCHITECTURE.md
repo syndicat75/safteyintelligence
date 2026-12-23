@@ -1,5 +1,11 @@
 # ARCHITECTURE — 시스템 구조
 
+## 4.5단계 추가 구조(2026-12-23, feature/phase4.5-intelligence)
+- 규칙 모듈(`shared/`, 서버·브라우저 공통, AI 호출 없음): `aiState`(상태 집계)·`aiPriority`(우선순위)·`aiRates`(지표)·`sourceQuality`·`fence`(외부 자료 경계 봉인)·`today`(오늘의 업무비서)·`incidentFlow`·`articleDiff`·`searchAssist`·`briefDelta`·`calendarPlus`(반복·ics)·`scaleModel`(규모 모의).
+- 새 API: `GET /api/sources/quality`, `POST /api/me/hide`, `POST /api/me/prefs/reset`, `GET·POST /api/admin/policies…`, `GET /api/admin/backups`. `/api/me/prefs`에 사내 사용자 `desk`(즐겨찾기·위젯). `/api/admin/members`에 `page·size·sort=ai`. `/api/recs/action`에 `progress·complete·snooze`.
+- 새 저장 위치: `policies/{terms|privacy}`, `meta/member_signup`(서버 전용 — 기존 규칙의 기본 차단). 설정 `aiSlotPlan`·`aiInterest`(`DEFAULT_SETTINGS`). 일정 필드 `repeat·repeatUntil·priority·done`.
+- 화면: `/today`, 사고사례 상세 '대응 흐름', 비교 화면 조문 표, 캘린더 도구줄, `ScreenBoundary`·`ScrollTop`(`components/Resilience.jsx`), `deskSync.js`.
+
 ## 4단계 추가 구조(2026-12-23, feature/phase4-platform)
 - **회원 서비스**: `server/members.js`(attachMember, `/api/pub/*` 공개, `/api/me/*` 개인, `/api/admin/members*`·`/api/admin/member-settings`·`/api/pubadmin/*` 관리), `server/member.js`(공개 필드 변환 `publicArticles`·`pidOf`), `shared/member.js`(아이디·비밀번호 규칙, 등급·상태), `shared/personal.js`(맞춤 추천·탭·반복 일정·ICS·알림 주기).
 - **새 Firestore 컬렉션(서버 전용, 브라우저 기본 거부)**: `members/{uid}`(아이디·등급·상태·복구코드 해시·AI 사용량), `personal/{uid}`(관심사·알림·화면·위젯) + `personal/{uid}/items`(scrap·memo·event·folder·view·download·search·notif), `member_admin_log`, `pub_stats`, `meta/member_usage`. 사내 백업(`BACKUP_COLLECTIONS`)에는 포함하지 않음.
