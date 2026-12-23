@@ -287,3 +287,23 @@ test('5-L 자동화 규칙: 검증(조건 필수·날짜 연산·외부 동작 �
   assert.equal(planRun(c.rule, m, { 5: '2026-12-01' }, '2026-12-23').dedup, 0, '중복 방지 기간 지나면 다시 대상');
   assert.deepEqual(Object.keys(pruneKeys({ a: '2025-01-01', b: '2026-12-01' }, '2026-12-23')), ['b']);
 });
+
+import { yearSummary, scheduleConflicts } from '../shared/calendarPlus.js';
+test('5-M 캘린더: 연간 월별 건수·기한 초과, 같은 날·같은 사업장 주요 일정 겹침만 표시(완료·기간 밖 제외)', () => {
+  const ev = [
+    { key: 'a', date: '2027-03-02', kind: '인정·재인정심사', state: '', rec: { id: 1, data: { site: 7 } } },
+    { key: 'b', date: '2027-03-02', kind: '법정 기한', state: '', rec: { id: 2, data: { site: 7 } } },
+    { key: 'c', date: '2027-03-02', kind: '교육 준비', state: '', rec: { id: 3, data: { site: 8 } } },
+    { key: 'd', date: '2027-03-05', kind: '특별점검', state: '완료', rec: { id: 4, data: { site: 7 } } },
+    { key: 'e', date: '2027-03-05', kind: '특별점검', state: '', rec: { id: 5, data: { site: 7 } } },
+    { key: 'f', date: '2027-03-02', kind: '월간 보고서 작성', state: '' },
+    { key: 'g', date: '2027-01-10', kind: '법정 기한', state: '기한 초과', rec: { id: 6, data: {} } },
+    { key: 'h', date: '2027-03-02', kind: '법정 기한', state: '', rec: { id: 1, data: { site: 7 } } },
+  ];
+  const y = yearSummary(ev, '2027');
+  assert.equal(y.length, 12); assert.equal(y[2].total, 7); assert.equal(y[0].over, 1); assert.equal(y[2].kinds['법정 기한'], 2);
+  const c = scheduleConflicts(ev, { from: '2027-03-01', to: '2027-03-31' });
+  assert.equal(c.length, 1); assert.equal(c[0].date, '2027-03-02'); assert.equal(String(c[0].site), '7');
+  assert.equal(c[0].items.length, 3, '같은 자료 두 일정도 목록에는 표시, 자료 2건 이상일 때만 겹침');
+  assert.equal(scheduleConflicts(ev, { from: '2027-04-01' }).length, 0);
+});

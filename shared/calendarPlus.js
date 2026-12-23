@@ -46,3 +46,28 @@ function fold(line) {
   out.push(cur);
   return out.join('\r\n ');
 }
+
+// 5-M 연간 보기: 월별 건수(유형별·기한 초과). 일정 자체는 기존 buildEvents 결과를 쓴다.
+export function yearSummary(events, year) {
+  const months = Array.from({ length: 12 }, (_, i) => ({ ym: `${year}-${String(i + 1).padStart(2, '0')}`, total: 0, over: 0, kinds: {} }));
+  for (const e of events) {
+    if (!String(e.date || '').startsWith(`${year}-`)) continue;
+    const m = months[Number(e.date.slice(5, 7)) - 1]; if (!m) continue;
+    m.total++; if (e.state === '기한 초과') m.over++; m.kinds[e.kind] = (m.kinds[e.kind] || 0) + 1;
+  }
+  return months;
+}
+
+// 5-M 일정 겹침 확인: 같은 날·같은 사업장에 주요 일정이 2건 이상이면 확인 대상으로 표시(자동 조정 없음)
+export const MAJOR_KINDS = ['인정·재인정심사', '법정 기한', '특별점검', '교육 준비', '정기위험성평가', '수시위험성평가', '법령 시행일', '안전검사', '사업장 점검', '법규 이행 기한'];
+export function scheduleConflicts(events, { from = '', to = '9999-12-31', siteOf = (e) => e.rec?.data?.site || '' } = {}) {
+  const m = new Map();
+  for (const e of events) {
+    if (!MAJOR_KINDS.includes(e.kind) || e.state === '완료' || e.date < from || e.date > to) continue;
+    const site = siteOf(e); const k = `${e.date}|${site}`;
+    if (!m.has(k)) m.set(k, []); m.get(k).push(e);
+  }
+  return [...m.entries()].filter(([, list]) => new Set(list.map((x) => x.rec?.id ?? x.key)).size >= 2)
+    .map(([k, list]) => ({ date: k.split('|')[0], site: k.split('|')[1], items: list }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+}
