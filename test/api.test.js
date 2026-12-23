@@ -2804,7 +2804,7 @@ test('3.5-H 비용 경고·차단: 월간 AI 한도 도달 시 자동·수동 AI
   }
 });
 
-test('3.5-I 권한 전수: 관리자 전용 API 42종 비관리자 403·열람자 쓰기 불가·삭제는 휴지통(복원은 담당자 이상, 영구삭제는 관리자)·사업장 격리(자료·이력·첨부 주소·직접 Storage 읽기)', { timeout: 180000 }, async () => {
+test('3.5-I 권한 전수: 관리자 전용 API 44종 비관리자 403·열람자 쓰기 불가·삭제는 휴지통(복원은 담당자 이상, 영구삭제는 관리자)·사업장 격리(자료·이력·첨부 주소·직접 Storage 읽기)', { timeout: 180000 }, async () => {
   const mkUser = async (email, role, extra = {}) => { const r = await call('POST', '/api/users', { email, name: `권한시험 ${role}`, password: 'perm12345', role, ...extra }); assert.equal(r.status, 200, JSON.stringify(r.body)); return signIn(email, 'perm12345'); };
   const sA = (await call('POST', '/api/records', { type: 'site', force: true, data: { name: '[시험I] 사업장 A', industry: '레미콘' } })).body.record;
   const sB = (await call('POST', '/api/records', { type: 'site', force: true, data: { name: '[시험I] 사업장 B', industry: '아스콘' } })).body.record;
@@ -2823,9 +2823,10 @@ test('3.5-I 권한 전수: 관리자 전용 API 42종 비관리자 403·열람�
     ['PUT', '/api/assistant/settings'], ['PUT', '/api/creative/image-settings'], ['PUT', '/api/execreport/items'], ['PUT', '/api/ppt/blocks'],
     ['PUT', '/api/guardians/settings'], ['POST', '/api/guardians/test'], ['POST', '/api/guardians/send-approved'], ['GET', '/api/guardians/log'], ['GET', '/api/guardians/export'], ['POST', '/api/guardians/import'], ['GET', '/api/guardians/import-template'],
     ['GET', '/api/ai/center'], ['POST', '/api/ai/center/estimate'], ['POST', '/api/ai/center/run'], ['POST', '/api/ai/center/requeue-changed'], ['POST', '/api/ai/center/pause'], ['POST', '/api/ai/center/stop'],
+    ['GET', '/api/admin/ai-quality'], ['PATCH', '/api/admin/ai-quality/x'],
     ['POST', '/api/collect/probe'], ['POST', '/api/collect/law-diag'], ['POST', '/api/collect/setup'], ['POST', `/api/docdrafts/${doc.id}/approve`], ['POST', `/api/users/requests/x/approve`],
   ];
-  assert.equal(ADMIN.length, 42); // 4.5-L·Q 관리자 전용 3종(backups·policies 조회·초안 등록) 추가
+  assert.equal(ADMIN.length, 44); // 4.5-L·Q 관리자 전용 3종(backups·policies 조회·초안 등록), 5-R 2종(AI 답변 품질 조회·검토) 추가
   const leaks = [];
   for (const [m, u] of ADMIN) for (const [who, t] of [['user', ut], ['viewer', vt], ['site', st]]) {
     const r = await call(m, u, m === 'GET' ? undefined : {}, { as: t });
@@ -3398,7 +3399,9 @@ test('4.0-B 복구코드: 1회용·재발급 시 이전 코드 무효·아이디
   // 사내 계정은 이 경로로 재설정 불가
   assert.equal((await call('POST', '/api/auth/recover', { id: 'admin', code: c2[2], password: 'newpass456' }, { as: '' })).status, 400);
   // 복구 이메일: 등록(미인증)·삭제, 가상 주소 거부
-  assert.equal((await call('PUT', '/api/me/recovery/email', { email: 'x@id.safety-intelligence.invalid' }, { as: A.token })).status, 400);
+  // 비밀번호 재설정 후 이전 로그인 토큰은 무효(서버가 폐기 여부 확인)이므로 새로 로그인한 토큰으로 확인한다
+  const fresh = await signIn('p4rec@id.safety-intelligence.invalid', 'newpass123');
+  assert.equal((await call('PUT', '/api/me/recovery/email', { email: 'x@id.safety-intelligence.invalid' }, { as: fresh })).status, 400);
 });
 
 test('4.0-E 관리자 회원관리: 통계·정지/해제·등급·기능 제한·조치 기록·회사 권한 부여·관리자 잠김 방지', { timeout: 60000 }, async () => {
@@ -3744,4 +3747,30 @@ test('4.3-C 시나리오 14: 일반회원 AI 한도 도달 → 추가 호출 차
     srv.kill();
     await call('PUT', '/api/admin/member-settings', { ai: { enabled: false } });
   }
+});
+
+test('5-R AI 답변 평가·오류 신고: 본인 등록, 관리자만 검토·상태 변경, 질문자 계정 미노출', async () => {
+  const M = await signUpMember('p5fb', 'pass1234f');
+  assert.equal((await call('POST', '/api/assistant/feedback', { kind: '아무거나', question: 'q' })).status, 400);
+  const r = await call('POST', '/api/assistant/feedback', { kind: '오류 신고', question: '컨베이어 끼임 관련 법령', note: '없는 조문 인용', withAi: true });
+  assert.equal(r.status, 200);
+  await call('POST', '/api/assistant/feedback', { kind: '도움됨', question: '컨베이어 끼임 관련 법령' });
+  const mq = await call('GET', '/api/admin/ai-quality', null, { as: M.token });
+  assert.ok([401, 403].includes(mq.status), '일반회원은 품질 화면 불가');
+  const q = (await call('GET', '/api/admin/ai-quality')).body;
+  const item = q.review.find((x) => x.id === r.body.id);
+  assert.ok(item && item.status === '검토 대기' && !('uid' in item), '검토 목록에 있고 계정은 빠짐');
+  assert.ok(!q.review.some((x) => x.kind === '도움됨'), '도움됨은 검토 목록에서 제외');
+  assert.equal(q.stats.feedback.report >= 1, true);
+  assert.equal((await call('PATCH', `/api/admin/ai-quality/${r.body.id}`, { status: '없는 상태' })).status, 400);
+  assert.equal((await call('PATCH', `/api/admin/ai-quality/${r.body.id}`, { status: '수정 반영', resolution: '조문 확인 후 답변 규칙 보강' })).status, 200);
+  const q2 = (await call('GET', '/api/admin/ai-quality')).body;
+  assert.equal(q2.review.find((x) => x.id === r.body.id).status, '수정 반영');
+  // 사업장 계정: 평가는 가능(본인 기록), 품질 화면·검토는 불가
+  const site = (await call('POST', '/api/records', { type: 'site', data: { name: '[시험5R] 사업장', industry: '레미콘' } })).body;
+  assert.equal((await call('POST', '/api/users', { email: 'site5r@example.com', name: '[시험5R] 현장', password: 'site5r1234', role: 'site', siteIds: [site.id] })).status, 200);
+  const st = await signIn('site5r@example.com', 'site5r1234');
+  assert.equal((await call('POST', '/api/assistant/feedback', { kind: '수정 요청', question: '끼임 예방' }, { as: st })).status, 200);
+  assert.equal((await call('GET', '/api/admin/ai-quality', null, { as: st })).status, 403);
+  assert.equal((await call('PATCH', `/api/admin/ai-quality/${r.body.id}`, { status: '보류' }, { as: st })).status, 403);
 });

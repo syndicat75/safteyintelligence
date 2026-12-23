@@ -93,6 +93,31 @@ function BoardPanel({ board, nav }) {
 }
 
 // 4.5-C 시간대 배분(관리자 설정)
+// 5-R AI 답변 품질(업무비서 답변 기록·평가·오류 신고 검토) — 신뢰도 백분율은 만들지 않음
+function QualityPanel() {
+  const store = useStore(); const [q, setQ] = useState(null); const [err, setErr] = useState('');
+  const load = () => api.get('/api/admin/ai-quality').then(setQ).catch((e) => setErr(e.message));
+  useEffect(() => { load(); }, []);
+  if (err) return <section className="card card-b small muted" data-testid="ai-quality">AI 답변 품질: 불러오지 못했습니다({err}).</section>;
+  if (!q) return null;
+  const s = q.stats; const pct = (v) => (v == null ? '기록 없음' : `${v}%`);
+  const setSt = async (id, status) => { try { await api.patch(`/api/admin/ai-quality/${id}`, { status }); store.toast('검토 상태를 바꿨습니다.'); load(); } catch (e) { store.toast(e.message, 'error'); } };
+  return <section className="card card-b" data-testid="ai-quality"><h3>AI 답변 품질 · 최근 {q.days}일(업무비서)</h3>
+    <div className="row" style={{ gap: 16, flexWrap: 'wrap' }}>
+      <span>AI 답변 {s.answers}건</span><span>생성 실패율 {pct(s.failRate)}</span><span>재사용률 {pct(s.reuseRate)}</span>
+      <span title="근거 표시 없음·자료에 없는 법령명·조문·날짜 등으로 검증에서 뺀 문장의 비율">검증 제외 문장 비율 {pct(s.dropRate)}</span>
+      <span>평가: 도움됨 {s.feedback.good} · 도움 안 됨 {s.feedback.bad} · 오류 신고 {s.feedback.report} · 수정 요청 {s.feedback.fix}</span>
+    </div>
+    {Object.keys(s.reasons).length > 0 && <p className="small muted">제외 사유: {Object.entries(s.reasons).map(([k, v]) => `${k} ${v}`).join(' · ')}</p>}
+    <p className="small muted">수치는 저장된 답변 기록에서 계산한 실제 값이며 정답률·신뢰도가 아닙니다. 질문자 계정은 표시하지 않습니다.</p>
+    {q.review.length === 0 ? <p className="small muted">검토할 오류 신고·수정 요청이 없습니다.</p> :
+      <div className="table-wrap"><table className="tbl compact"><thead><tr><th>접수</th><th>종류</th><th>질문</th><th>내용</th><th>상태</th></tr></thead><tbody>
+        {q.review.map((f) => <tr key={f.id}><td>{fmtDateTime(f.at)}</td><td>{f.kind}</td><td>{f.question}</td><td className="small">{f.note || '-'}</td>
+          <td><select className="input" value={f.status} onChange={(e) => setSt(f.id, e.target.value)} aria-label="검토 상태">{q.statuses.map((x) => <option key={x}>{x}</option>)}</select></td></tr>)}
+      </tbody></table></div>}
+  </section>;
+}
+
 function SlotPanel({ plan, used, onSave, busy }) {
   const [f, setF] = useState(null);
   const names = { morning: '07:30', midday: '11:30', afternoon: '16:30', urgent: '긴급 예비' };
@@ -202,6 +227,7 @@ export default function AiCenter(){
     <StatusPanel data={data}/>
     {data.rates && <RatesPanel rates={data.rates} flow={data.flow}/>}
     {data.board && <BoardPanel board={data.board} nav={navigate}/>}
+    <QualityPanel/>
     {data.slotPlan && <SlotPanel plan={data.slotPlan} used={used} busy={busy} onSave={(f)=>load(async()=>{await api.put('/api/settings',{aiSlotPlan:f}); setNotice(f?'시간대 배분 비율을 저장했습니다.':'기본 배분(7·4·3·1)으로 되돌렸습니다.');})}/>}
     {data.stalePrompt>0 && <div className="notice info small" data-testid="ai-stale-prompt">이전 분석 기준으로 만든 결과 {data.stalePrompt}건이 있습니다(현재 기준 {data.promptVer}). 자동으로 다시 호출하지 않으며, 필요한 자료만 선택 분석으로 재검토하세요.</div>}
     <div className="row"><b>수집함 {stats.total}건</b> · 누적 완료 {stats.completed}건 · 오늘 수집 {stats.newToday}건 · 오늘 신규 분석 {stats.analyzedToday}건 (재사용 제외)</div>

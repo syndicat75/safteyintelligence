@@ -5,6 +5,7 @@ import { api } from '../api.js';
 import { PageHead, Badge, Link, Modal } from '../components/ui.jsx';
 import { SOURCE, ANSWER_PARTS, LEGAL_KEYS, ORIGIN_LABEL } from '@shared/assistant.js';
 import { OPT, ENTITIES, titleOf } from '@shared/schema.js';
+import { ANSWER_CLASS } from '@shared/citeCheck.js';
 
 const CRUMB = '15. 안전보건 AI 업무비서';
 const RECENT_KEY = 'si:assistantRecent';
@@ -24,7 +25,7 @@ function Part({ k, label, ans, ai, onRef }) {
     {k === 'laws' ? <LawPart laws={ans.laws} ai={ai} onRef={onRef} />
       : k === 'references' ? <RefPart refs={ans.references} />
         : <ul className="as-list">{rule.map((x, i) => <li key={i}>{x.text}<Refs refs={x.refs} onRef={onRef} /></li>)}{!rule.length && <li className="muted">해당 내용 없음</li>}</ul>}
-    {k !== 'laws' && k !== 'references' && aiArr.length > 0 && <div className="as-ai"><Badge cls="orange">{ORIGIN_LABEL.ai}</Badge><ul className="as-list">{aiArr.map((x, i) => <li key={i}>{x.text}<Refs refs={x.refs} onRef={onRef} /></li>)}</ul></div>}
+    {k !== 'laws' && k !== 'references' && aiArr.length > 0 && <div className="as-ai"><Badge cls="orange">{ORIGIN_LABEL.ai}</Badge> <span className="small muted">{ANSWER_CLASS[k]}</span><ul className="as-list">{aiArr.map((x, i) => <li key={i}>{x.text}<Refs refs={x.refs} onRef={onRef} /></li>)}</ul></div>}
   </div>;
 }
 
@@ -76,6 +77,27 @@ export function ReportNoteModal({ rec, onClose }) {
   const text = `${rec.code} ${titleOf(rec)}${rec.data.effectiveAt ? ` (시행 ${rec.data.effectiveAt})` : ''}${rec.data.occurredAt ? ` (발생 ${rec.data.occurredAt})` : ''}`;
   const data = { init: { itemKey: rec.type === 'incident' ? 'incidents' : 'law_response', text }, textKey: 'text', refIds: [rec.id], question: titleOf(rec), includesAi: false };
   return <ActionModal kind="to-report" data={data} onClose={onClose} onDone={() => { store.toast('보고서 참고 메모에 추가했습니다.'); onClose(); }} />;
+}
+
+// 5-R 답변 평가·오류 신고(관리자 검토 목록으로 들어감)
+function Feedback({ question, ai, refIds }) {
+  const store = useStore(); const [sent, setSent] = useState(''); const [form, setForm] = useState(null);
+  const send = async (kind, note = '') => {
+    try { await api.post('/api/assistant/feedback', { kind, question, note, withAi: !!ai, model: ai?.model || '', refIds }); setSent(kind); setForm(null); store.toast(kind === '도움됨' || kind === '도움 안 됨' ? '평가를 저장했습니다.' : '관리자 검토 목록에 등록했습니다.'); }
+    catch (e) { store.toast(e.message, 'error'); }
+  };
+  if (sent) return <div className="small muted mt-8" data-testid="as-feedback-done">답변 평가: {sent} — 감사합니다.</div>;
+  return <div className="row mt-8" style={{ gap: 6, flexWrap: 'wrap' }} data-testid="as-feedback">
+    <span className="small muted">이 답변이</span>
+    <button className="btn xs" onClick={() => send('도움됨')}>도움됨</button>
+    <button className="btn xs" onClick={() => send('도움 안 됨')}>도움 안 됨</button>
+    <button className="btn xs" onClick={() => setForm({ kind: '오류 신고', note: '' })}>오류 신고</button>
+    <button className="btn xs" onClick={() => setForm({ kind: '수정 요청', note: '' })}>수정 요청</button>
+    {form && <Modal title={form.kind} onClose={() => setForm(null)} footer={<><button className="btn" onClick={() => setForm(null)}>취소</button><button className="btn primary" disabled={!form.note.trim()} onClick={() => send(form.kind, form.note)}>보내기</button></>}>
+      <p className="small muted">무엇이 틀렸는지(법령명·조문·날짜·근거 누락 등)와 올바른 내용을 알고 있다면 적어 주세요. 관리자가 검토합니다. 개인정보는 적지 마세요.</p>
+      <textarea className="input" rows={5} value={form.note} onChange={(e) => setForm({ ...form, note: e.target.value })} aria-label="내용" />
+    </Modal>}
+  </div>;
 }
 
 export function AssistantPage() {
@@ -166,6 +188,7 @@ export function AssistantPage() {
         {ai && <div className="small muted mt-8">AI 전송: {ai.sent.map((s) => s.ref).join(', ')} ({ai.sentChars}자{ai.inputCut ? ', 상한으로 일부 잘림' : ''}){ai.notSent ? ` · 사내 자료 ${ai.notSent}건 미전송` : ''}{ai.cached ? ' · 같은 질문의 이전 결과 재사용(추가 호출 없음)' : ''}{ai.dropped ? ` · 검증에서 제외한 문장 ${ai.dropped}건(${ai.dropReasons.join(', ')})` : ''}</div>}
       </div>
       {ANSWER_PARTS.map(([k, label]) => <Part key={k} k={k} label={label} ans={res.answer} ai={ai?.ai} onRef={onRef} />)}
+      <Feedback key={res.question + (ai ? ':ai' : '')} question={res.question} ai={ai} refIds={res.hits.slice(0, 10).map((h) => h.id).filter(Boolean)} />
       {res.topics?.length > 0 && <div className="card mb-12"><div className="card-title">교육 주제 후보(규칙 기반)</div><ul className="as-list">{res.topics.map((t) => <li key={t.no}>{t.topic} <span className="small muted">— {t.criterion} · {t.reason}</span> {canEdit && <button className="btn xs" onClick={() => navigate(`/ppt/new?title=${encodeURIComponent(t.topic)}&target=${encodeURIComponent(t.target || '')}&sources=${t.sourceIds.join(',')}`)}>PPT로 만들기</button>}</li>)}</ul></div>}
       <div className="card mb-12"><div className="card-title">검색 결과 목록</div>
         {res.hits.length<res.total&&<button className="btn sm" disabled={!!busy} onClick={async()=>{

@@ -22,6 +22,7 @@ import { exportRecords, parseImport, templateFor } from './xlsx.js';
 import { collectStatusAll, collectLogs, runNotifier } from './jobs.js';
 import { registerCollectRoutes, dailyJob, analysisJob } from './collect/routes.js';
 import { aiUsage } from './collect/analyze.js';
+import { featureUsage, spikeAlerts } from '../shared/aiFeatureUsage.js';
 import { analysisHours } from './collect/schedule.js';
 import { aiStatus, runAi, AI_TASKS } from './ai.js';
 import { safeFetch, extractMeta } from './netguard.js';
@@ -828,7 +829,8 @@ app.get('/api/admin/usage', requireAdmin, wrap(async (req, res) => {
   const [days, snap] = await Promise.all([usageReport(fdb, 14), fdb().doc('meta/snap').get()]);
   const sm = snap.exists ? snap.data() : null;
   const ai = await aiUsage().catch(() => null);
-  res.json({ days, ai, cost: getSettings().costConfig || {}, summary: costSummary({ ai, fsDays: days }), pending: pendingUsage(), snapshot: sm && { rev: sm.rev, chunks: sm.chunks, bytes: sm.bytes, records: sm.records, at: sm.at }, stamp: stateStamp() });
+  const features = ai ? { week: featureUsage(ai.recentDays, 7), month: featureUsage(ai.recentDays, 31), spikes: spikeAlerts(ai.recentDays, kstToday()) } : null; // 5-S
+  res.json({ days, ai, features, cost: getSettings().costConfig || {}, summary: costSummary({ ai, fsDays: days }), pending: pendingUsage(), snapshot: sm && { rev: sm.rev, chunks: sm.chunks, bytes: sm.bytes, records: sm.records, at: sm.at }, stamp: stateStamp() });
 }));
 // Storage 실측(버킷 목록 조회 — 관리자가 누를 때만, 10분 캐시)
 app.get('/api/admin/usage/storage', requireAdmin, wrap(async (req, res) => { res.json(await storageActual(fbucket())); }));

@@ -88,6 +88,7 @@ export default function UsagePanel() {
   if (last && num(c.fsWriteDailyWarn) != null && last.writes > num(c.fsWriteDailyWarn)) warns.push(`${last.date} Firestore 쓰기 ${last.writes.toLocaleString()}건 — 경고 기준 초과`);
   if (num(c.aiDailyCallWarn) != null && (ai.today?.calls || 0) > num(c.aiDailyCallWarn)) warns.push(`오늘 Gemini 호출 ${ai.today.calls}회 — 경고 기준 ${c.aiDailyCallWarn}회 초과`);
   if (monthCost != null && num(c.monthlyBudget) != null && monthCost > num(c.monthlyBudget)) warns.push(`이번 달 추정 비용이 월 예산 경고 기준을 넘었습니다.`);
+  for (const sp of u.features?.spikes || []) warns.push(`${sp.label} 오늘 ${sp.today}회 — 직전 7일 평균 ${sp.avg7}회의 2배 이상(급증)`);
   if (ai.blockedUntil && ai.blockedUntil > new Date().toISOString()) warns.push(`Gemini 무료 사용량 초과 응답 — ${fmtDateTime(ai.blockedUntil)}까지 자동 분석 대기`);
   async function save() {
     try { await api.put('/api/settings', { costConfig: cfg }); await store.reload(); await load(); store.toast('저장되었습니다.'); } catch (e) { store.toast(e.message, 'error'); }
@@ -97,6 +98,12 @@ export default function UsagePanel() {
       <div className="notice info mb-16"><div><b>앱 내부 계측 추정치입니다.</b> 서버가 직접 센 Firestore 문서 읽기·쓰기와 Gemini 호출·토큰 수이며, 실제 청구액·잔여 무료 한도와 다를 수 있습니다. 정확한 값은 Firebase 콘솔(사용량·결제)과 Google AI Studio에서 확인하세요. 단가·경고 기준은 비워 두면 비용·한도를 추정하지 않습니다. 유료 API·유료 모델로 자동 전환하지 않습니다.</div></div>
       {u.summary && <CostSummary s={u.summary} cur={cur} />}
       {warns.length > 0 && <div className="notice warn mb-16"><div><b>경고</b><ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{warns.map((w) => <li key={w}>{w}</li>)}</ul></div></div>}
+      {u.features && <div className="card mb-16" data-testid="usage-features"><div className="card-title">기능별 AI 호출 수(기록 기준)</div>
+        {u.features.week.length === 0 ? <p className="small muted">최근 7일 기록된 AI 호출이 없습니다.</p> :
+          <div className="table-wrap"><table className="tbl compact"><thead><tr><th>기능</th><th className="num">최근 7일</th><th className="num">최근 31일</th></tr></thead><tbody>
+            {u.features.month.map((f) => <tr key={f.kind}><td>{f.label}</td><td className="num">{(u.features.week.find((w) => w.kind === f.kind)?.calls || 0).toLocaleString()}</td><td className="num">{f.calls.toLocaleString()}</td></tr>)}
+          </tbody></table></div>}
+        <p className="small muted">서버가 기록한 호출 수만 표시합니다(재사용·캐시는 호출로 세지 않음). 금액은 위 단가를 입력한 경우에만 추정합니다.</p></div>}
       <div className="stat-strip mb-16">
         <span>오늘 Firestore 읽기<b>{last ? last.reads.toLocaleString() : '기록 없음'}</b></span><span>쓰기<b>{last ? last.writes.toLocaleString() : '-'}</b></span><span>전체 로드<b>{last ? last.fullLoads : '-'}</b></span>
         <span>오늘 Gemini 호출<b>{ai.today?.calls || 0}</b></span><span>기존 결과 재사용<b>{ai.today?.reused || 0}</b></span><span>이번 달 추정 비용<b>{money(monthCost, cur)}</b></span>

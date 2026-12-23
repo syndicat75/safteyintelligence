@@ -55,7 +55,7 @@ const SITE_ALLOW = [
   ['GET', /^\/api\/sites\/\d+\/tasks$/],
   // AI 업무비서: 검색·답변은 canSee 범위 자료만, 즐겨찾기는 본인 것만
   ['GET', /^\/api\/assistant\/(config|favorites)$/],
-  ['POST', /^\/api\/assistant\/(search|ai|favorites)$/],
+  ['POST', /^\/api\/assistant\/(search|ai|favorites|feedback)$/], // 5-R 답변 평가는 본인 기록만
   ['DELETE', /^\/api\/assistant\/favorites\/[\w-]+$/],
   // 4단계 개인 기능(본인 자료만)·공개 자료(공개용 필드만)
   ['GET', /^\/api\/(me(\/[\w-]+)*|pub\/[\w/-]+)$/],

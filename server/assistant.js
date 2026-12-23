@@ -13,6 +13,7 @@ import { artNums, topicRecommendations } from './ppt.js';
 import { appendReportNote, loadContent } from './execreport.js';
 import { kstToday, kstDateOf, titleOf } from '../shared/schema.js';
 import { computeStats } from '../shared/execreport.js';
+import { unknownLaws, ASSISTANT_PROMPT_VER, qualityStats } from '../shared/citeCheck.js';
 import {
   SOURCES, SOURCE, PUBLIC_SOURCES, ANSWER_PARTS, EXAMPLES, parseQuestion, parsedForClient, searchRecords, hitView, ruleAnswer, recordText, answerText, RE_INJECT, addDaysS,
 } from '../shared/assistant.js';
@@ -141,6 +142,7 @@ export function validateAiAnswer(data, sentMap) {
     if (artNums(text).some((a) => !arts.has(a))) { dropped++; reasons.push('자료에 없는 조문 번호'); return null; }
     const ds = new Set(datesIn(src));
     if (datesIn(text).some((d) => !ds.has(d))) { dropped++; reasons.push('자료에 없는 날짜'); return null; }
+    if (unknownLaws(text, src).length) { dropped++; reasons.push('자료에 없는 법령명'); return null; }
     if (RE_INJECT.test(text)) { dropped++; reasons.push('지시문 형태'); return null; }
     return { text, refs, origin: 'ai' };
   };
@@ -153,7 +155,8 @@ export function validateAiAnswer(data, sentMap) {
     const ref = String(l?.ref || '').trim().toUpperCase(); if (!sentMap.has(ref)) { dropped++; reasons.push('근거 표시 없음'); return null; }
     const line = okLine({ text: l?.aiOpinion, refs: [ref] }); return line ? { ref, aiOpinion: line.text } : null;
   }).filter(Boolean);
-  return { ai: out, dropped, reasons: [...new Set(reasons)] };
+  const kept = Object.values(out).reduce((n, a) => n + (Array.isArray(a) ? a.length : 0), 0);
+  return { ai: out, dropped, kept, reasons: [...new Set(reasons)] };
 }
 
 const AI_SYSTEM = `${AI_RULES}
@@ -162,6 +165,11 @@ const AI_SYSTEM = `${AI_RULES}
 - 법적 의무, 공식 해석, 일반 권장사항, 당신의 의견을 섞지 말고 구분합니다. 의견은 laws[].aiOpinion 에만 씁니다.
 - 업무를 승인하거나 사람·사업장에 배정하라고 단정하지 않습니다(후속조치는 '검토 권장' 형태).`;
 const AI_SCHEMA = '{"core":[{"text":"","refs":["S1"]}],"detail":[{"text":"","refs":["S1"]}],"laws":[{"ref":"S1","aiOpinion":""}],"company":[{"text":"","refs":["S2"]}],"followups":[{"text":"","refs":["S1"]}],"needsCheck":[{"text":""}]}';
+
+// 5-R 답변 품질 기록(서버 전용 컬렉션, 실패해도 답변은 계속)
+const logAnswer = (d) => fdb().collection('ai_answers').add({ at: now(), promptVer: ASSISTANT_PROMPT_VER, ...d }).catch(() => {});
+export const FEEDBACK_KINDS = ['도움됨', '도움 안 됨', '오류 신고', '수정 요청'];
+export const FEEDBACK_STATUS = ['검토 대기', '수정 반영', '문제 없음', '보류'];
 
 export function registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin }) {
   app.get('/api/assistant/config', wrap(async (req, res) => {
@@ -193,9 +201,14 @@ export function registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin
     });
     const input = `기준일(한국 표준시): ${r.today}\n질문: ${neutral(r.q)}\n\n${blocks.join('\n\n')}`;
     let out;
-    try { out = await aiJson({ kind: 'assistant', system: AI_SYSTEM, input, schema: AI_SCHEMA }); } catch (e) { return bad(res, e.expose ? e.message : 'AI 호출에 실패했습니다.', e.status || 502); }
+    try { out = await aiJson({ kind: 'assistant', system: AI_SYSTEM, input, schema: AI_SCHEMA }); } catch (e) {
+      logAnswer({ failed: true, reason: e.expose ? e.message.slice(0, 80) : '호출 실패' });
+      return bad(res, e.expose ? e.message : 'AI 호출에 실패했습니다.', e.status || 502);
+    }
     const v = validateAiAnswer(out.data, sentMap);
-    res.json({ ai: v.ai, dropped: v.dropped, dropReasons: v.reasons, sent: pick.map(([x]) => ({ ref: x.ref, code: x.code, title: x.title })), notSent: skippedInternal, sentChars: input.length, model: out.model, cached: !!out.cached, at: out.at, inputCut: !!out.inputCut, text: answerText(r.q, r.answer, { asOf: r.today, ai: v.ai }) });
+    // 5-R 답변 기록(개인정보 없음: 질문 원문·사용자 저장 안 함, 근거 번호·검증 결과만)
+    logAnswer({ kept: v.kept, dropped: v.dropped, reasons: v.reasons, cached: !!out.cached, model: out.model || '', sources: pick.map(([x]) => x.code).slice(0, 8) });
+    res.json({ ai: v.ai, dropped: v.dropped, kept: v.kept, dropReasons: v.reasons, promptVer: ASSISTANT_PROMPT_VER, sent: pick.map(([x]) => ({ ref: x.ref, code: x.code, title: x.title })), notSent: skippedInternal, sentChars: input.length, model: out.model, cached: !!out.cached, at: out.at, inputCut: !!out.inputCut, text: answerText(r.q, r.answer, { asOf: r.today, ai: v.ai }) });
   }));
 
   // ───────── 즐겨찾기(개인) ─────────
@@ -214,6 +227,38 @@ export function registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin
   }));
   app.delete('/api/assistant/favorites/:id', wrap(async (req, res) => {
     await favCol(req.user.uid).doc(String(req.params.id).replace(/[^\w-]/g, '')).delete(); res.json({ ok: true });
+  }));
+
+  // ───────── 5-R 답변 평가·오류 신고(본인 기록, 관리자 검토) ─────────
+  app.post('/api/assistant/feedback', wrap(async (req, res) => {
+    const b = req.body || {};
+    const kind = FEEDBACK_KINDS.includes(b.kind) ? b.kind : null; if (!kind) return bad(res, '평가 종류가 올바르지 않습니다.');
+    const question = clip(b.question, 300).trim(); if (!question) return bad(res, '질문이 없습니다.');
+    const refs = (Array.isArray(b.refIds) ? b.refIds : []).map(Number).map((id) => getRecord(id)).filter((r) => r && canSee(req.user, r)).slice(0, 10).map((r) => r.code);
+    const ref = await fdb().collection('ai_feedback').add({
+      kind, question, note: clip(b.note, 1000), part: clip(b.part, 40), refs, withAi: !!b.withAi, model: clip(b.model, 60), promptVer: ASSISTANT_PROMPT_VER,
+      uid: req.user.uid, status: kind === '도움됨' ? '문제 없음' : '검토 대기', at: now(),
+    });
+    res.json({ id: ref.id });
+  }));
+  app.get('/api/admin/ai-quality', requireAdmin, wrap(async (req, res) => {
+    const since = new Date(Date.now() - 30 * 86400000).toISOString();
+    const [a, f] = await Promise.all([
+      fdb().collection('ai_answers').where('at', '>=', since).limit(2000).get(),
+      fdb().collection('ai_feedback').orderBy('at', 'desc').limit(300).get(),
+    ]);
+    const answers = a.docs.map((d) => d.data()); const feedback = f.docs.map((d) => ({ id: d.id, ...d.data() }));
+    // 관리자 화면에는 작성자 계정 대신 '작성자 있음'만 표시(개인 식별 최소화)
+    res.json({ days: 30, stats: qualityStats(answers, feedback), kinds: FEEDBACK_KINDS, statuses: FEEDBACK_STATUS,
+      review: feedback.filter((x) => x.kind !== '도움됨').slice(0, 100).map(({ uid, ...x }) => ({ ...x, mine: uid === req.user.uid })) });
+  }));
+  app.patch('/api/admin/ai-quality/:id', requireAdmin, wrap(async (req, res) => {
+    const st = req.body?.status; if (!FEEDBACK_STATUS.includes(st)) return bad(res, '상태가 올바르지 않습니다.');
+    const ref = fdb().collection('ai_feedback').doc(String(req.params.id).replace(/[^\w-]/g, ''));
+    const doc = await ref.get(); if (!doc.exists) return bad(res, '평가 기록을 찾을 수 없습니다.', 404);
+    const hist = Array.isArray(doc.data().history) ? doc.data().history.slice(-19) : [];
+    await ref.update({ status: st, resolution: clip(req.body?.resolution, 1000), reviewedAt: now(), history: [...hist, { at: now(), status: st, by: req.user.name || '관리자' }] });
+    res.json({ ok: true });
   }));
 
   // ───────── 사용자 확인 후 실행(편집 권한) ─────────
