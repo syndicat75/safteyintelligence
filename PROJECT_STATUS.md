@@ -1,5 +1,8 @@
 # PROJECT_STATUS — 현재 진행 상황
 
+## 2026-12-23 4.5 후속 배포(Link 속성 전달)
+- 사용자 승인으로 main fast-forward `25ec272..03c7b69`. 운영 번들 `index-Co3nh8bV.js` = 로컬 빌드(바로가기 점검 표식 포함 확인), `/api/health` 200, PPT·홍보물 자체 진단 통과. 운영 데이터 변경 없음.
+
 ## 2026-12-23 4.5단계 운영 배포 (KST 14:08 push)
 - 사용자 승인으로 `feature/phase4.5-intelligence` → main fast-forward(`20e0814..25ec272`), Vercel 자동 배포.
 - 확인(로그인 없이): 운영 화면 번들 `index-Dt0NWJJc.js`·`index-Ne3b9aUi.css` = 로컬 빌드, `/api/health` 200(Firestore·Storage ok), `/api/ppt/selftest`·`/api/creative/selftest` 통과, `/today` 200.
