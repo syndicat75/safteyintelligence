@@ -1165,6 +1165,7 @@ export const MENU = [
     { label: '전체 정보', path: '/info' },
     ...OPT.infoTypes.map((t) => ({ label: t === '위험성평가' ? '위험성평가 관련 정보' : t === '중대재해 및 산업재해 사례' ? '산업재해 및 중대재해' : t, path: t === '중대재해 및 산업재해 사례' ? '/incidents' : `/info?infoTypes=${enc(t)}` })),
     ...OPT.industries.map((i) => ({ label: `업종별 — ${i === '공통' ? '공통 산업안전보건' : i}`, path: `/industry/${i}` })),
+    { label: '사고 동향 분석', path: '/incidents/trends' },
     { label: '안전보건 자료실', path: '/library' },
     { label: '자동 정보 수집함', path: '/inbox' },
   ] },

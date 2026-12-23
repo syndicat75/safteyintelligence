@@ -164,3 +164,21 @@ test('5-F 법규 이행 규칙: 근거 법령 필수, 사업장 없으면 확정
   const s = oblSummary([{ data: { status: '진행 중', site: 1, dueAt: '2026-12-01' } }, { data: { status: '이행 확인 완료', site: 1, dueAt: '2026-12-01', article: '제1조' } }], '2026-12-23');
   assert.equal(s.overdue, 1); assert.equal(s.noArticle, 1); assert.deepEqual(s.bySite[1], { total: 2, done: 1, late: 1 });
 });
+
+import { incidentTrend, comparePeriods } from '../shared/incidentTrend.js';
+test('5-G 사고 동향: 기간·유형 집계, 표본 30건 미만 추세 판단 안 함, 비교는 두 기간 10건 이상만, 비율 없음', () => {
+  const mk = (i, date, extra = {}) => ({ id: i, data: { occurredAt: date, accidentType: i % 2 ? '끼임' : '떨어짐', industries: ['레미콘'], ...extra } });
+  const list = [...Array(12)].map((_, i) => mk(i, `2026-0${(i % 9) + 1}-10`)).concat([mk(100, '', {}), mk(101, '2026-05-01', { industries: ['석산'] }), { id: 102, demo: true, data: { occurredAt: '2026-05-01' } }]);
+  const t = incidentTrend(list, { from: '2026-01-01', to: '2026-12-31', industry: '레미콘' });
+  assert.equal(t.n, 12); assert.equal(t.trendAllowed, false); assert.equal(t.noDate, 1);
+  assert.ok(t.limits.some((l) => /재해율/.test(l)) && t.limits.some((l) => /30건 미만/.test(l)));
+  assert.deepEqual(t.byType.map((x) => x.key).sort(), ['끼임', '떨어짐']);
+  assert.equal(t.periods[0].key, '2026-01');
+  assert.equal(JSON.stringify(t).includes('%'), false, '비율 표시 없음');
+  const c = comparePeriods(list, { from: '2025-01-01', to: '2025-12-31' }, { from: '2026-01-01', to: '2026-12-31' });
+  assert.equal(c.allowed, false); assert.equal(c.diff, null);
+  const big = [...Array(40)].map((_, i) => mk(i, i < 15 ? '2025-03-01' : '2026-03-01'));
+  const c2 = comparePeriods(big, { from: '2025-01-01', to: '2025-12-31' }, { from: '2026-01-01', to: '2026-12-31' });
+  assert.equal(c2.allowed, true); assert.equal(c2.diff, 10);
+  assert.equal(incidentTrend(big, {}).trendAllowed, true);
+});
