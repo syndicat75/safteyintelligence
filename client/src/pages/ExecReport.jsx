@@ -112,7 +112,10 @@ function SlidesView({ c, mode }) {
 export function ExecPrintPage() {
   const store = useStore(); const { query } = useRoute();
   const [c, setC] = useState(null); const mode = ['a4', 'detail'].includes(query.mode) ? query.mode : 'detail';
-  useEffect(() => { api.get(`/api/execreports/${Number(query.id)}/content`).then((r) => setC(r.content)).catch((e) => store.toast(e.message, 'error')); }, [query.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [err, setErr] = useState('');
+  useEffect(() => { setErr(''); setC(null); if (!Number(query.id)) return; api.get(`/api/execreports/${Number(query.id)}/content`).then((r) => setC(r.content)).catch((e) => { setErr(e.message); store.toast(e.message, 'error'); }); }, [query.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 4.5-S 보고서 번호 없이 열거나 불러오기에 실패하면 '불러오는 중'에 머물지 않고 안내한다
+  if (!Number(query.id) || err) return <div className="card card-b" data-testid="exec-print-empty"><h3>인쇄할 보고서를 찾지 못했습니다</h3><p className="small muted">{err || '보고서 목록에서 인쇄할 보고서를 열고 \'인쇄용 보기\'를 누르세요.'}</p><button className="btn primary" onClick={() => navigate('/execreports')}>보고서 목록</button></div>;
   if (!c) return <div className="muted">불러오는 중…</div>;
   return <div><div className="row mb-16 no-print" style={{ gap: 8 }}><button className="btn primary" onClick={() => window.print()}>인쇄</button><button className="btn" onClick={() => navigate(`/execreports/${query.id}`)}>보고서로 돌아가기</button><span className="small muted">{SUMMARY_FORMATS[mode]} · 브라우저 인쇄(또는 PDF로 저장)</span></div><DocView c={c} mode={mode} /></div>;
 }

@@ -260,7 +260,7 @@ export function SourcesPage() {
         cardExtra={(r) => { const c = store.collect.find((x) => x.id === r.id) || {}; return <span className="small muted">마지막 성공: {c.lastSuccessAt ? fmtDateTime(c.lastSuccessAt) : '없음'}{c.lastOk === false && <> · <Badge cls="red">최근 실패</Badge></>}</span>; }} />
       {logs && (
         <div className="card mt-16"><div className="card-h"><h2>수집 기록 (최근 200건)</h2><button className="btn sm ghost" onClick={() => setLogs(null)}>닫기</button></div>
-          {logs.length ? <table className="tbl compact"><thead><tr><th>일시</th><th>수집처</th><th>결과</th><th>신규</th><th>변경</th><th>메시지</th></tr></thead><tbody>{logs.map((l) => <tr key={l.id}><td className="small nowrap">{fmtDateTime(l.at)}</td><td>{store.get(l.source_id)?.data.name || '-'}</td><td>{l.ok ? <Badge cls="green">성공</Badge> : <Badge cls="red">실패</Badge>}</td><td>{l.new_count}</td><td>{l.changed_count}</td><td className="small">{l.message}</td></tr>)}</tbody></table> : <Empty>수집 기록이 없습니다.</Empty>}
+          {logs.length ? <div className="table-wrap"><table className="tbl compact"><thead><tr><th>일시</th><th>수집처</th><th>결과</th><th>신규</th><th>변경</th><th>메시지</th></tr></thead><tbody>{logs.map((l) => <tr key={l.id}><td className="small nowrap">{fmtDateTime(l.at)}</td><td>{store.get(l.source_id)?.data.name || '-'}</td><td>{l.ok ? <Badge cls="green">성공</Badge> : <Badge cls="red">실패</Badge>}</td><td>{l.new_count}</td><td>{l.changed_count}</td><td className="small">{l.message}</td></tr>)}</tbody></table></div> : <Empty>수집 기록이 없습니다.</Empty>}
         </div>
       )}
     </div>

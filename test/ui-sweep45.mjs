@@ -49,7 +49,7 @@ try {
       await page.waitForTimeout(700);
       const info = await page.evaluate(() => {
         const main = document.querySelector('main.content') || document.body;
-        const over = [...main.querySelectorAll('*')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > innerWidth + 2 && getComputedStyle(el).position !== 'fixed' && !el.closest('.table-wrap,[style*="overflow"],pre,.ai-bars'); }).slice(0, 3).map((el) => el.tagName + '.' + String(el.className).slice(0, 30));
+        const over = [...main.querySelectorAll('*')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > innerWidth + 2 && getComputedStyle(el).position !== 'fixed' && !el.closest('.table-wrap,[style*="overflow"],pre,.ai-bars'); }).slice(0, 3).map((el) => el.tagName + '.' + String(el.className).slice(0, 30) + (el.tagName === 'TABLE' ? `[${(el.closest('.card')?.querySelector('h2,h3')?.innerText || '').slice(0, 30)}|${(el.querySelector('th')?.innerText || '').slice(0, 20)}]` : ''));
         return { text: main.innerText.trim().length, notFound: /페이지를 찾을 수 없/.test(main.innerText), scroll: document.documentElement.scrollWidth > innerWidth + 1, over };
       });
       const name = `${w}×${h} ${route}`;
