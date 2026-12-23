@@ -722,7 +722,7 @@ export function SourceStatusTable({ st, compact, onChanged }) {
   return (
     <>
       {!compact && <HealthSummary st={st} sources={sources} stMap={stMap} />}
-      <table className="tbl compact">
+      <div className="table-wrap"><table className="tbl compact">
         <thead><tr><th>수집처</th><th className="hide-sm">수집 방식</th>{!compact && <th className="hide-sm">자동화 검증</th>}<th>연결 상태</th><th className="hide-sm">마지막 성공</th>{!compact && <th className="hide-sm">다음 예정</th>}<th className="hide-sm">최근 결과</th>{!compact && store.canEdit && <th />}</tr></thead>
         <tbody>{sources.filter((s) => !compact || s.data.active).map((src) => {
           const s = stMap.get(src.id);
@@ -767,7 +767,7 @@ export function SourceStatusTable({ st, compact, onChanged }) {
             </tr>
           );
         })}</tbody>
-      </table>
+      </table></div>
       {test && (
         <Modal title={`연결 테스트 — ${test.src.data.name}`} onClose={() => setTest(null)} footer={<button className="btn" onClick={() => setTest(null)}>닫기</button>}>
           {test.r.ok ? <>
