@@ -1724,7 +1724,7 @@ test('3-D 세이프티 가디언스 연동: 기본 꺼짐·승인 전 전송 불
   let r = await call('GET', '/api/guardians/status');
   assert.equal(r.status, 200);
   assert.equal(r.body.state.enabled, false); assert.equal(r.body.state.configured, false); assert.equal(r.body.state.level, 'none');
-  assert.equal(r.body.sendTypes.length, 12, '4.5-R 교육 PPT 안내 추가로 12종'); assert.equal(r.body.recvTypes.length, 10);
+  assert.equal(r.body.sendTypes.length, 14, '4.5-R 교육 PPT 안내, 5-Q 법규 이행·작업표 추가로 14종'); assert.equal(r.body.recvTypes.length, 10);
   assert.ok(!JSON.stringify(r.body).includes('test-gx-secret'));
   // 서명 없는 수신 거부
   assert.equal((await call('POST', '/api/guardians/inbound', { schema: 'si-sg/1' }, { as: '' })).status, 401);
@@ -3954,4 +3954,19 @@ test('5-P 비서 검색: 사내 문서는 이미 추출한 본문에서 위치(�
   const after = await call('POST', '/api/assistant/search', { question: '컨베이어 정비 기준 잠금장치' });
   const h1 = after.body.hits.find((h) => h.id === rd.id);
   assert.ok(h1.locations.length >= 1); assert.ok(h1.locations.some((l) => /제7조/.test(l.loc) && l.snippet.includes('잠금장치')), JSON.stringify(h1.locations));
+});
+
+test('5-Q 가디언스 보내기 유형 2종: 법규 이행(적용 확정 후만)·위험성평가 작업표(담당자 열·참여자 제외)', async () => {
+  const site = (await call('POST', '/api/records', { type: 'site', data: { name: '[시험5Q] 사업장', industry: '레미콘' } })).body.record;
+  const ob = (await call('POST', '/api/records', { type: 'obligation', data: { title: '[시험5Q] 정기 점검', lawName: '산업안전보건법', article: '제36조', site: site.id } })).body.record;
+  let pv = (await call('GET', `/api/guardians/preview/${ob.id}`)).body;
+  assert.ok(!pv.types.some((t) => t.type === 'obligation_notice'), '적용 여부 검토 전에는 보낼 수 없음');
+  await call('PATCH', `/api/records/${ob.id}`, { data: { status: '적용 대상', reviewNote: '내부 검토 메모' } });
+  pv = (await call('GET', `/api/guardians/preview/${ob.id}?type=obligation_notice`)).body;
+  assert.equal(pv.preview.payload.article, '제36조'); assert.equal(pv.preview.payload.reviewNote, undefined, '검토 의견은 보내지 않음');
+  const ra = (await call('POST', '/api/records', { type: 'ra', data: { title: '[시험5Q] 작업표', site: site.id, raMethod: '빈도·강도법', freqMax: 5, sevMax: 4, participants: '참여자 기록', sheetRows: [{ process: '출하', hazard: '끼임', freq: 2, sev: 3, measures: '방호덮개', owner: '담당자 이름' }] } })).body.record;
+  pv = (await call('GET', `/api/guardians/preview/${ra.id}?type=ra_worksheet`)).body;
+  const row = pv.preview.payload.sheetRows[0];
+  assert.equal(row.hazard, '끼임'); assert.equal(row.risk, 6, '입력값으로 계산된 위험성'); assert.equal(row.owner, undefined, '담당자 열 제외');
+  assert.equal(pv.preview.payload.participants, undefined, '참여자 기록 제외');
 });

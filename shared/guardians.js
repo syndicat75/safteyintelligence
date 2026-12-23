@@ -34,6 +34,10 @@ export const GX_SEND = {
   regulation_notice: { label: '사내 규정 개정 안내', entity: 'docdraft', fields: ['title', 'kind', 'body'], when: (r) => r.data.status === '승인' },
   // 4.5-R 교육 PPT 안내(검토 완료 이후만, 슬라이드 본문은 보내지 않고 안내 정보만)
   edu_ppt_notice: { label: '교육 PPT 안내', entity: 'ppt', fields: ['title', 'target', 'purpose', 'audience', 'industries', 'durationMin', 'slideCount', 'status'], when: (r) => ['검토 완료', '자료실 등록'].includes(r.data.status) },
+  // 5-Q 법규 이행 항목(적용 여부가 정해진 항목만, 검토 의견·증빙 설명·확인자는 보내지 않음)
+  obligation_notice: { label: '법규 이행 항목 안내', entity: 'obligation', site: 'site', fields: ['title', 'status', 'lawName', 'article', 'basisText', 'sourceUrl', 'effectiveAt', 'cycle', 'legalDue', 'dueAt', 'action'], when: (r) => !['적용 여부 검토 필요', '자료 확인 필요'].includes(r.data.status) },
+  // 5-Q 위험성평가 작업표(행 단위, 담당자 이름·근로자 참여 기록은 보내지 않음)
+  ra_worksheet: { label: '위험성평가 작업표', entity: 'ra', site: 'site', fields: ['title', 'raMethod', 'freqMax', 'sevMax', 'bands', 'evalDate', 'sheetRows'], when: (r) => (r.data.sheetRows || []).length > 0 },
   safety_notice: { label: '안전보건 정보 공지', entity: 'info', fields: ['title', 'infoTypes', 'postedAt', 'effectiveAt', 'industries', 'summary', 'url'] },
 };
 
@@ -53,6 +57,8 @@ export const GX_RECV = {
 };
 
 // 개인정보로 보이는 키는 수신 시 무조건 버린다(화이트리스트에 실수로 들어가도 차단)
+// 5-Q 작업표 행에서 보낼 열(담당자 owner 등 사람 이름 열 제외)
+export const GX_RA_ROW_COLS = ['process', 'hazard', 'cause', 'current', 'freq', 'sev', 'grade3', 'check', 'risk', 'measures', 'dueAt', 'freqAfter', 'sevAfter', 'grade3After', 'riskAfter', 'doneAt'];
 export const GX_PII_KEYS = /name$|phone|email|birth|address|resident|signature|photo|victim|uid|account/i;
 const PII_OK = new Set(['name', 'templateName']); // 사업장명·양식명은 허용
 

@@ -10,7 +10,7 @@
 import crypto from 'node:crypto';
 import ExcelJS from 'exceljs';
 import { OPT, ENTITIES, kstToday } from '../shared/schema.js';
-import { GX_SCHEMA, GX_SEND, GX_RECV, GX_OUT_STATUS, GX_IN_STATUS, cleanInbound, scrubText } from '../shared/guardians.js';
+import { GX_RA_ROW_COLS, GX_SCHEMA, GX_SEND, GX_RECV, GX_OUT_STATUS, GX_IN_STATUS, cleanInbound, scrubText } from '../shared/guardians.js';
 import { fdb } from './firebase.js';
 import { getSettings, setSettings, getRecord, allRecords, createRecord, updateRecord, addHistory, commit, now } from './store.js';
 import { safeFetch } from './netguard.js';
@@ -93,6 +93,7 @@ async function recordMapBySg(sgType, sgId) {
 // ───────── 보내기 자료 만들기 ─────────
 function valueOut(f, v) {
   if (v === undefined || v === null || v === '') return undefined;
+  if (f?.type === 'rows' && f.key === 'sheetRows') return (v || []).slice(0, 300).map((row) => Object.fromEntries(GX_RA_ROW_COLS.filter((k) => row[k] !== undefined && row[k] !== null && row[k] !== '').map((k) => [k, typeof row[k] === 'string' ? scrubText(row[k]).slice(0, 1000) : row[k]]))); // 5-Q
   if (f?.type === 'checkitems') return (v || []).map((it) => ({ category: scrubText(it.category || it.group || ''), text: scrubText(it.text || it.title || '') })).filter((x) => x.text).slice(0, 300);
   if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' ? scrubText(x) : x)).filter((x) => typeof x === 'string' || typeof x === 'number');
   if (typeof v === 'string') return scrubText(v).slice(0, 8000);

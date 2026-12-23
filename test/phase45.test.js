@@ -301,5 +301,5 @@ test('4.5-R 교육 PPT 안내 전송 종류: 검토 완료 이후만, 슬라이�
   assert.equal(d.when({ data: { status: '초안(검토 전)' } }), false);
   assert.equal(d.when({ data: { status: '검토 완료' } }), true);
   for (const k of ['blocks', 'memo', 'logoFileId', 'characterFileId', 'sourceIds']) assert.ok(!d.fields.includes(k), k);
-  assert.equal(Object.keys(GX_SEND).length, 12);
+  assert.equal(Object.keys(GX_SEND).length, 14); // 5-Q 2종 추가
 });
