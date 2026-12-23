@@ -143,8 +143,9 @@ export function Pager({ page, total, size, onPage, onSize }) {
   );
 }
 
-export function Link({ to, children, className, title }) {
-  return <a href={to} className={className} title={title} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate(to); }}>{children}</a>;
+export function Link({ to, children, className, title, ...rest }) {
+  // data-testid·aria-* 등 나머지 속성도 전달(이전에는 버려져 화면 점검이 바로가기를 찾지 못함)
+  return <a {...rest} href={to} className={className} title={title} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate(to); }}>{children}</a>;
 }
 
 export function MultiPick({ options, value = [], onChange }) {
