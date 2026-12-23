@@ -335,7 +335,7 @@ test('5-T 교육 PPT 문장 정리: 목록 번호·기호만 지우고 문장 �
   assert.deepEqual(linesOf('1. 운전 정지\n2) 잠금장치 부착\n- 표지 부착\n• 2인 1조'), ['운전 정지', '잠금장치 부착', '표지 부착', '2인 1조']);
 });
 
-import { occurredFromText, accidentTypeFromText, accidentTypeHint, fillPatch } from '../shared/incidentFill.js';
+import { occurredFromText, occurredFromTitleCode, accidentTypeFromText, accidentTypeHint, fillPatch } from '../shared/incidentFill.js';
 test('사고사례 보완 규칙: 원문 날짜·연월만, 가린 일자·미래·여러 날짜는 단정 안 함', () => {
   assert.equal(occurredFromText('2025.01.25.(토) 07:35경 원주시').date, '2025-01-25');
   assert.equal(occurredFromText("'26.11.3. 사고 속보").date, '2026-11-03');
@@ -364,4 +364,26 @@ test('사고 동향: 발생 연·월 사례는 그 달로 집계하고 제한사
   const t = incidentTrend([{ id: 1, data: { occurredMonth: '2021-03', disclosedAt: '2026-12-01' } }, { id: 2, data: { occurredAt: '2021-03-09' } }], { unit: 'year' });
   assert.deepEqual(t.periods.map((p) => [p.key, p.n]), [['2021', 2]]);
   assert.ok(t.limits.some((l) => /연·월만 있는 사례 1건/.test(l)));
+});
+
+test('사고사례 보완 규칙 2: 두 자리 연도·가린 일자·제목 사례번호, 연도만·게시 표현은 쓰지 않음', () => {
+  const o = (t) => { const r = occurredFromText(t); return r.date || r.month || ''; };
+  assert.equal(o('‘24. 7. 00. (수) 11:40분경 울진군'), '2024-07');
+  assert.equal(o('‘09년 7월 15일(수) 오후3시'), '2009-07-15');
+  assert.equal(o('‘08년 7월 충북소재'), '2008-07');
+  assert.equal(o('97년 2월 ○일 15 : 40분경 서울'), '1997-02');
+  assert.equal(o('근속 12년 3월 차 근로자'), '', '따옴표 없는 2000년대 두 자리 연도는 기간 표현과 구분 못해 쓰지 않음');
+  assert.equal(o('2009.2.○○(화), 14:45경'), '2009-02');
+  assert.equal(o('1999. 5.○○ 10:57경 부산'), '1999-05');
+  assert.equal(o('2001. 10. ○일 11:00경'), '2001-10');
+  assert.equal(o('2011. 8월 OOO작업장'), '2011-08');
+  assert.equal(o('1999년 ○월 ○일 16:25분경'), '', '연도만 있으면 쓰지 않음');
+  assert.equal(o("'26년 11월 중대재해사이렌 자료 공개"), '', '게시 시점 표현은 발생 시점이 아님');
+  assert.equal(occurredFromTitleCode('컨베이어 롤러에 협착(200909)'), '2009-09');
+  assert.equal(occurredFromTitleCode('테일풀리에 협착(0901)'), '2009-01');
+  assert.equal(occurredFromTitleCode('사례(201313)'), '', '없는 월');
+  const p1 = fillPatch({ title: '연신롤에 협착(200909)', overview: '작업장에서 협착' });
+  assert.equal(p1.patch.occurredMonth, '2009-09'); assert.equal(p1.basis.occurredMonth, '제목 사례번호(연·월)');
+  const p2 = fillPatch({ title: '충돌(200907)', overview: '‘09년 7월 15일 하차중' });
+  assert.equal(p2.patch.occurredAt, '2009-07-15', '본문 날짜가 있으면 본문 우선');
 });

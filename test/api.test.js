@@ -4000,6 +4000,15 @@ test('사고사례 정보 보완: 관리자만·미리보기는 변경 없음·�
   assert.equal(R(c).accidentType, '부딪힘'); assert.equal(R(d).accidentType, '미확인');
   const h = await call('GET', `/api/records/${a.id}/history`);
   if (h.status === 200) assert.ok(JSON.stringify(h.body).includes('incident-fill'));
+  // 이미 보완한 사례를 다시 보완해도 처음 값으로 한 번에 되돌릴 수 있음(되돌리기 기록 병합)
+  const e = await mk({ title: '[시험보완] 재보완(200909)', overview: '작업장에서 협착', accidentType: '미확인' });
+  await call('POST', '/api/incidents/fill/run', { confirm: true, ids: [e.id] });
+  let E = (await call('GET', '/api/bootstrap')).body.records.find((r) => r.id === e.id).data;
+  assert.equal(E.occurredMonth, '2009-09'); assert.equal(E.accidentType, '끼임'); assert.equal(E.fillLog.basis.occurredMonth, '제목 사례번호(연·월)');
+  await call('PATCH', `/api/records/${e.id}`, { data: { occurredMonth: '' } }); // 담당자가 연월을 지운 뒤 다시 보완
+  await call('POST', '/api/incidents/fill/run', { confirm: true, ids: [e.id] });
+  E = (await call('GET', '/api/bootstrap')).body.records.find((r) => r.id === e.id).data;
+  assert.equal(E.fillLog.prev.accidentType, '미확인', '처음 보완 전 값 유지'); assert.deepEqual(Object.keys(E.fillLog.set).sort(), ['accidentType', 'occurredMonth']);
   // 담당자가 그 뒤 고친 항목은 되돌리지 않음
   await call('PATCH', `/api/records/${b.id}`, { data: { accidentType: '끼임' } });
   assert.equal((await call('POST', '/api/incidents/fill/undo', {})).status, 400);
@@ -4008,4 +4017,5 @@ test('사고사례 정보 보완: 관리자만·미리보기는 변경 없음·�
   const recs2 = (await call('GET', '/api/bootstrap')).body.records; const R2 = (x) => recs2.find((r) => r.id === x.id).data;
   assert.equal(R2(a).occurredMonth, ''); assert.equal(R2(a).accidentType, '미확인'); assert.equal(R2(a).fillLog, null);
   assert.equal(R2(b).occurredAt, ''); assert.equal(R2(b).accidentType, '끼임', '담당자 수정값 유지');
+  assert.equal(R2(e).accidentType, '미확인'); assert.equal(R2(e).occurredMonth, '', '재보완 사례도 처음 값으로 복구');
 });

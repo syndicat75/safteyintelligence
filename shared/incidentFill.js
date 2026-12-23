@@ -33,26 +33,52 @@ export function accidentTypeHint(text) {
 
 const pad = (n) => String(n).padStart(2, '0');
 const validDate = (y, m, d) => { const dt = new Date(Date.UTC(y, m - 1, d)); return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d; };
+const Q = "['‘’`]"; // 연도 앞 따옴표('24·‘24)
+const HIDE = '(?:○+|O+|ㅇ+|0{1,2}|[xX]+)'; // 가린 일자(○일·00·OO)
 const FULL_RE = /(?<![\d])((?:19|20)\d{2})\s*(?:년|\.|-)\s*(\d{1,2})\s*(?:월|\.|-)\s*(\d{1,2})\s*(?:일|\.)?(?![\d])/g;
-const SHORT_RE = /'(\d{2})\s*\.\s*(\d{1,2})\s*\.\s*(\d{1,2})\s*\.?(?![\d])/g; // '26.11.3. 형식(공단 사고 속보)
-const YM_RE = /(?<![\d])((?:19|20)\d{2})\s*년\s*(\d{1,2})\s*월(?!\s*\d{1,2}\s*일)/g;
+const FULL_HIDE_RE = new RegExp(`(?<![\\d])((?:19|20)\\d{2})\\s*(?:년|\\.|-)\\s*(\\d{1,2})\\s*(?:월|\\.|-)\\s*${HIDE}\\s*(?:일|\\.)?(?![\\dA-Za-z])`, 'g');
+const SHORT_RE = new RegExp(`${Q}(\\d{2})\\s*\\.\\s*(\\d{1,2})\\s*\\.\\s*(\\d{1,2}|${HIDE})\\s*\\.?(?![\\d])`, 'g'); // '26.11.3. ·‘24. 7. 00.
+// 두 자리 연도 + 년: 따옴표가 있거나('09년 7월) 1980~1999년(97년 2월)일 때만 — '근속 12년' 같은 기간 표현과 구분
+const Y2_RE = new RegExp(`(?<![\\d.])(${Q})?(\\d{2})\\s*년\\s*(\\d{1,2})\\s*월(?:\\s*(\\d{1,2}|${HIDE})\\s*일)?`, 'g');
+const YM_RE = /(?<![\d])((?:19|20)\d{2})\s*(?:년|\.)\s*(\d{1,2})\s*월(?!\s*\d{1,2}\s*일)/g;
+const y2 = (yy) => (+yy >= 50 ? 1900 : 2000) + +yy;
 
 // 원문에서 발생 시점: 서로 다른 완전한 날짜가 정확히 1개면 date, 아니면 연·월이 1개면 month. notAfter(YYYY-MM-DD) 이후 날짜는 버림.
+// 일자를 가린 표기('2024. 10. 00.', '97년 2월 ○일', '2009.2.○○')는 연·월만 쓴다. 연도만 있는 표기('1999년 ○월 ○일')는 쓰지 않는다.
 export function occurredFromText(text, { notAfter = '' } = {}) {
   const t = String(text || '');
   const limit = notAfter || '9999-12-31';
-  const dates = new Set();
-  const zeroDay = new Set(); // '2024. 10. 00.'처럼 일자를 가린 표기는 연·월만 쓴다
-  for (const m of t.matchAll(FULL_RE)) { const y = +m[1], mo = +m[2], d = +m[3]; if (validDate(y, mo, d)) dates.add(`${y}-${pad(mo)}-${pad(d)}`); else if (d === 0 && mo >= 1 && mo <= 12) zeroDay.add(`${y}-${pad(mo)}`); }
-  for (const m of t.matchAll(SHORT_RE)) { const y = 2000 + +m[1], mo = +m[2], d = +m[3]; if (validDate(y, mo, d)) dates.add(`${y}-${pad(mo)}-${pad(d)}`); }
+  const dates = new Set(); const months = new Set();
+  // 날짜 바로 뒤가 '자료 공개·발간·배포' 등이면 발생 시점이 아니라 게시 시점이므로 쓰지 않는다
+  const PUB = /^[^.\n]{0,25}?(공개|발간|발행|배포|게시|소식지|뉴스레터)/;
+  const isPub = (m) => PUB.test(t.slice(m.index + m[0].length, m.index + m[0].length + 30));
+  const each = (re, fn) => { for (const m of t.matchAll(re)) if (!isPub(m)) fn(m); };
+  const addD = (y, mo, d) => { if (validDate(y, mo, d)) dates.add(`${y}-${pad(mo)}-${pad(d)}`); else if (mo >= 1 && mo <= 12) months.add(`${y}-${pad(mo)}`); };
+  const addM = (y, mo) => { if (mo >= 1 && mo <= 12) months.add(`${y}-${pad(mo)}`); };
+  each(FULL_RE, (m) => addD(+m[1], +m[2], +m[3]));
+  each(FULL_HIDE_RE, (m) => addM(+m[1], +m[2]));
+  each(SHORT_RE, (m) => { if (/^\d+$/.test(m[3])) addD(2000 + +m[1], +m[2], +m[3]); else addM(2000 + +m[1], +m[2]); });
+  each(Y2_RE, (m) => {
+    const y = y2(m[2]); if (!m[1] && !(y >= 1980 && y <= 1999)) return;
+    if (m[4] && /^\d+$/.test(m[4])) addD(y, +m[3], +m[4]); else addM(y, +m[3]);
+  });
   const okDates = [...dates].filter((x) => x <= limit);
   if (okDates.length === 1) return { date: okDates[0], month: '', basis: '원문 날짜' };
   if (okDates.length > 1) return { date: '', month: '', basis: `원문에 날짜 ${okDates.length}개 — 단정하지 않음` };
-  const months = new Set(zeroDay);
-  for (const m of t.matchAll(YM_RE)) { const y = +m[1], mo = +m[2]; if (mo >= 1 && mo <= 12) months.add(`${y}-${pad(mo)}`); }
+  each(YM_RE, (m) => addM(+m[1], +m[2]));
   const okMonths = [...months].filter((x) => x <= limit.slice(0, 7));
   if (okMonths.length === 1) return { date: '', month: okMonths[0], basis: '원문 연·월(일자 미상)' };
   return { date: '', month: '', basis: okMonths.length > 1 ? `원문에 연·월 ${okMonths.length}개 — 단정하지 않음` : '원문에 발생 시점 없음' };
+}
+
+// 공단 재해사례 제목 끝 사례번호 '(200909)'·'(0901)' = 발생 연·월(본문 날짜가 있는 사례 12건 모두 일치 확인). 본문에 시점이 없을 때만 쓴다.
+export function occurredFromTitleCode(title, { notAfter = '' } = {}) {
+  const m = String(title || '').match(/\((?:((?:19|20)\d{2})|(\d{2}))(\d{2})\)\s*$/);
+  if (!m) return '';
+  const y = m[1] ? +m[1] : y2(m[2]); const mo = +m[3];
+  if (mo < 1 || mo > 12) return '';
+  const v = `${y}-${pad(mo)}`;
+  return notAfter && v > notAfter.slice(0, 7) ? '' : v;
 }
 
 // 보완 미리보기 요약(서버가 만든 변경 목록 → 화면 표시용 집계)
@@ -77,8 +103,10 @@ export function fillPatch(data = {}, extraText = '', { today = '' } = {}) {
     const notAfter = String(data.disclosedAt || today || '').slice(0, 10);
     let o = occurredFromText(own, { notAfter });
     if (!o.date && !o.month && /없음/.test(o.basis)) o = occurredFromText(all, { notAfter });
+    const code = !o.date && !o.month && /없음/.test(o.basis) ? occurredFromTitleCode(data.title, { notAfter }) : '';
     if (o.date) { patch.occurredAt = o.date; basis.occurredAt = o.basis; }
     else if (o.month && !data.occurredMonth) { patch.occurredMonth = o.month; basis.occurredMonth = o.basis; }
+    else if (code && !data.occurredMonth) { patch.occurredMonth = code; basis.occurredMonth = '제목 사례번호(연·월)'; }
   }
   if (emptyish(data.accidentType)) {
     const text = accidentTypeHits(own).length ? own : all;

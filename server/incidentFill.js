@@ -13,6 +13,12 @@ function sourceText(inb) {
   return [strip(inb.data.summary), ...raw.map(strip)].join('\n');
 }
 
+// 이미 보완한 사례를 다시 보완하면 처음 값(prev)과 처음 해시를 유지해 한 번에 모두 되돌릴 수 있게 한다.
+function mergeLog(old, cur) {
+  if (!old?.set) return cur;
+  return { ...cur, prev: { ...cur.prev, ...old.prev }, set: { ...old.set, ...cur.set }, basis: { ...(old.basis || {}), ...(cur.basis || {}) }, prevAutoHash: old.prevAutoHash ?? cur.prevAutoHash };
+}
+
 export function planFill({ ids = null } = {}) {
   const today = kstToday();
   const want = ids ? new Set(ids.map(Number)) : null;
@@ -27,7 +33,7 @@ export function planFill({ ids = null } = {}) {
     items.push({
       id: r.id, title: String(r.data.title || '').slice(0, 120),
       changes: Object.entries(patch).map(([field, to]) => ({ field, from: r.data[field] ?? '', to, basis: basis[field] })),
-      patch, inbId: inb && !inb.deletedAt ? inb.id : null,
+      patch, basis, inbId: inb && !inb.deletedAt ? inb.id : null,
     });
   }
   return { scanned, items, skippedConfirmed, summary: fillSummary(items) };
@@ -48,7 +54,7 @@ export async function runFill({ ids = null, userId = null } = {}) {
     const next = { ...r.data, ...it.patch };
     // 손대지 않은 초안이면 변경 판정 해시도 맞춰, 이후 원문 갱신 시 평소처럼 자동 갱신되게 한다.
     const autoHash = wasUntouched ? stable('incident', pick(next, [...new Set([...keys, ...Object.keys(it.patch)])])) : r.data.autoHash;
-    updateRecord(r.id, it.patch, { userId, action: 'incident-fill', extra: { autoHash: autoHash ?? null, fillLog: { at: now(), by: userId, prev, set: it.patch, prevAutoHash: r.data.autoHash ?? null } } });
+    updateRecord(r.id, it.patch, { userId, action: 'incident-fill', extra: { autoHash: autoHash ?? null, fillLog: mergeLog(r.data.fillLog, { at: now(), by: userId, prev, set: it.patch, basis: it.basis, prevAutoHash: r.data.autoHash ?? null }) } });
     applied++;
   }
   await commit();
@@ -72,7 +78,7 @@ export async function undoFill({ userId = null } = {}) {
 export function registerIncidentFillRoutes(app, { wrap, requireAdmin }) {
   app.get('/api/incidents/fill/preview', requireAdmin, wrap(async (req, res) => {
     const p = planFill();
-    res.json({ scanned: p.scanned, summary: p.summary, skippedConfirmed: p.skippedConfirmed, items: p.items.slice(0, 300).map(({ patch, inbId, ...x }) => x),
+    res.json({ scanned: p.scanned, summary: p.summary, skippedConfirmed: p.skippedConfirmed, items: p.items.slice(0, 300).map(({ patch, basis, inbId, ...x }) => x),
       undoable: allRecords({ type: 'incident' }).filter((r) => r.data.fillLog?.set).length });
   }));
   app.post('/api/incidents/fill/run', requireAdmin, wrap(async (req, res) => {

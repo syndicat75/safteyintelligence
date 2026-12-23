@@ -11,7 +11,7 @@ import { allRecords, getRecord, createRecord, updateRecord, link, commit, now, g
 import { OPT, DEFAULT_TAXONOMY, sanitize } from '../../shared/schema.js';
 import { aiStatus } from '../ai.js';
 import { industriesFromText } from './keywords.js';
-import { accidentTypeFromText, accidentTypeHint, occurredFromText } from '../../shared/incidentFill.js';
+import { accidentTypeFromText, accidentTypeHint, occurredFromText, occurredFromTitleCode } from '../../shared/incidentFill.js';
 
 export const AUTO_DRAFT = '자동 반영(검토 전 초안)';
 export const CONFIRMED = '정식 등록(담당자 확인)';
@@ -143,7 +143,9 @@ export function incidentDataOf(inb, ai = currentAi(inb)) {
   const accAi = OPT.accidentTypes.includes(x.accidentType) && x.accidentType !== '기타' ? x.accidentType : '';
   const causes = clean(x.causes);
   const review = (v) => (v === true ? '검토 필요' : v === false ? '불필요' : U);
-  const fromText = occurredFromText(text, { notAfter: String(d.publishedAt || d.collectedAt || '').slice(0, 10) });
+  const notAfter = String(d.publishedAt || d.collectedAt || '').slice(0, 10);
+  const fromText = occurredFromText(text, { notAfter });
+  if (!fromText.date && !fromText.month) fromText.month = occurredFromTitleCode(d.title, { notAfter });
   const occurred = isDate(x.occurredAt) ? x.occurredAt : isDate(d.occurredAt) ? d.occurredAt : fromText.date;
   const accType = accAi || accidentTypeFromText(text) || U;
   const hint = accType === U ? accidentTypeHint(text) : '';
