@@ -1,7 +1,7 @@
 # 4.5단계 배포·롤백 안내(승인 후에만 실행)
 
 ## 1. 현재 상태
-- 작업 브랜치 `feature/phase4.5-intelligence`(기준 `a5b748a`). 운영 배포 없음. GitHub push는 저장소 권한(읽기 전용)으로 거부되어, 작업 내용은 git 번들(`handoff/`, 저장소 제외 폴더)로 전달.
+- 작업 브랜치 `feature/phase4.5-intelligence`(기준 `a5b748a`). 운영 배포 없음. GitHub 작업 브랜치 push 완료(2026-12-23, 사용자 재연결 후). main은 그대로.
 - 운영 환경변수 변경 없음, 보안 규칙 변경 없음(새 컬렉션 `policies`·`meta/member_signup`은 서버 전용 → 기존 규칙의 기본 차단).
 
 ## 2. 배포 전 확인(로컬)

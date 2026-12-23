@@ -60,7 +60,7 @@ Firefox·WebKit·Windows 실기·실제 휴대폰은 **미검증**.
 `docs/PHASE45_SECURITY_REPORT.md` 참고. 에뮬레이터와 가상 계정으로만 검증했다. 운영을 대상으로 한 공격성 시험은 하지 않았다.
 
 ## 13. GitHub 상태
-로컬 브랜치 `feature/phase4.5-intelligence`에 커밋했다. **push는 실패**했다(이 세션의 GitHub 권한이 읽기 전용, 403). 대신 git 번들 파일로 전달한다.
+`feature/phase4.5-intelligence`를 GitHub에 push했다(사용자 GitHub 재연결 후, `2b2cad5`까지). main은 바뀌지 않았다(`20e0814`).
 
 ## 14. 운영 배포
 안 함. 운영 데이터·환경변수·보안 규칙도 바꾸지 않았다.

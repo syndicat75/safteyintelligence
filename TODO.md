@@ -1,7 +1,7 @@
 # TODO — 다음 작업 목록
 
 ## 4.5단계 이후(2026-12-23)
-- [ ] (사용자) GitHub 연결·Claude GitHub App 설치 → 작업 브랜치 push
+- [x] (사용자) GitHub 연결·Claude GitHub App 설치 → 작업 브랜치 push(2026-12-23)
 - [ ] (승인) 4.5 운영 배포 — [배포 안내](docs/PHASE45_DEPLOYMENT_GUIDE.md)
 - [ ] 수집 자료 동일 사건 기사 묶음·삭제 링크 표시(4.5-E 잔여)
 - [ ] 넓은 표 카드형 전환(목록 외 화면), 사내 첫 화면 지연 로딩
