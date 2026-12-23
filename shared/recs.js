@@ -10,7 +10,9 @@ import { hash } from './match.js';
 
 export const REC_CATS = ['회사 차원 대응사항', '본사 안전보건 담당자 업무', '사업장 담당자 업무', '법령 개정 대응', '위험성평가 관련 업무', '안전점검 관련 업무', '교육 및 콘텐츠 제작', '사내 규정 개정', '경영진 보고 필요사항', '추가 확인 및 모니터링'];
 export const REC_SOURCES = ['자동수집 정보 AI 분석', '당사 영향 분석 권장사항', '법령 변경사항 대응 필요사항', '사업장별 영향 분석', '산업재해 유사사고 예방대책', '위험성평가 반영 검토', '인정·재인정 심사 준비사항', '사내 규정 및 문서 개정 필요사항', '교육자료 제작 권장사항', '특별점검 권장사항'];
-export const REC_STATUS = ['미처리', '담당자 지정', '업무 등록', '조치 요청', '검토 완료', '해당 없음', '보류'];
+export const REC_STATUS = ['미처리', '담당자 지정', '업무 등록', '조치 요청', '진행 중', '검토 완료', '완료', '해당 없음', '보류'];
+// 4.5-G 끝난 상태: 원본이 바뀌면 '변경 재검토'를 안내한다
+export const REC_CLOSED = ['검토 완료', '완료', '해당 없음'];
 export const REC_OPEN = ['미처리', '담당자 지정'];
 export const REC_PERIODS = [['open', '전체 미처리 추천'], ['today', '오늘 생성된 추천'], ['7d', '최근 7일'], ['30d', '최근 30일'], ['month', '이번 달'], ['all', '전체 기간'], ['custom', '사용자 지정']];
 export const REC_ACTIONS = {
@@ -19,9 +21,13 @@ export const REC_ACTIONS = {
   // 3.5-E 추가 전환
   tbm: 'TBM 자료 등록', notice: '사내 공지 초안', ruleRev: '사내 규정 개정 검토 업무', exec: '경영진 보고 항목 지정', link: '기존 자료와 연결',
   reanalyze: 'AI 재분석 요청', confirm: '담당자 확정', feedback: 'AI 결과 평가',
+  // 4.5-G
+  progress: '진행 중', complete: '완료', snooze: '나중에 알림',
 };
 // 상태(status)를 바꾸지 않는 처리: 확정·평가·연결·보고 지정·재분석 요청·초안
-export const REC_META_ACTIONS = ['confirm', 'feedback', 'link', 'exec', 'reanalyze', 'draft', 'notice'];
+export const REC_META_ACTIONS = ['confirm', 'feedback', 'link', 'exec', 'reanalyze', 'draft', 'notice', 'snooze'];
+// 4.5-G 원본 변경 감지용 서명: 제목·근거·공식 날짜·원문 변경 여부·AI 분석 시각. 같으면 같은 추천(반복 생성 안 함)
+export const recSig = (r) => [r.title, r.reason, r.facts?.effectiveAt, r.facts?.promulgatedAt, r.facts?.publishedAt, r.sourceChanged ? 1 : 0, r.aiAt || ''].join('|');
 const PRI = { 긴급: 4, 중요: 3, 일반: 2, 참고: 1 };
 // 3.5-E 대응 우선순위(P1~P4)와 법적 구분은 서로 다른 축이다. 우선순위는 '얼마나 빨리', 법적 구분은 '어떤 성격의 근거인가'.
 export const REC_P = {
@@ -282,7 +288,12 @@ export function buildRecs(ctx) {
     const st = owner?.data.recState?.[r.key];
     r.state = st || null;
     applyConfirm(r, st);
-    if (st?.status) { r.status = st.status; r.assignee = st.assignee || ''; r.createdIds = st.created || {}; r.from = 'saved'; continue; }
+    if (st?.status) {
+      r.status = st.status; r.assignee = st.assignee || ''; r.createdIds = st.created || {}; r.from = 'saved';
+      r.snoozeUntil = st.snoozeUntil && st.snoozeUntil > today ? st.snoozeUntil : '';
+      r.reviewNeeded = REC_CLOSED.includes(st.status) && !!st.sig && st.sig !== recSig(r);
+      continue;
+    }
     r.status = '미처리'; r.createdIds = {}; r.assignee = '';
     const lg = r.legacy || {};
     const holders = [owner, ...arr(lg.refl).map(get)].filter(Boolean);

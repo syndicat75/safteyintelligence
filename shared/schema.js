@@ -1114,6 +1114,7 @@ const enc = encodeURIComponent;
 export const MENU = [
   { no: '01', label: '홈', icon: 'home', path: '/', children: [
     { label: '메인 대시보드', path: '/' },
+    { label: '오늘의 업무비서', path: '/today' },
     { label: '오늘의 브리핑(중요 정보)', path: '/briefing' },
     { label: '알림센터', path: '/notifications' },
   ] },

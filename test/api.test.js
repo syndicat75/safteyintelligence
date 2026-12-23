@@ -2530,6 +2530,15 @@ test('AI 업무 추천 통합: 저장된 법령 AI 결과 소급·확인 후 업
     assert.equal((await c9('POST', '/api/users', { email: 'rec-viewer@example.com', name: '추천 조회자', password: 'viewer1234', role: 'viewer' })).status, 200);
     const vt = await signIn('rec-viewer@example.com', 'viewer1234');
     assert.equal((await c9('POST', '/api/recs/action', { key: ra.key, action: 'done' }, vt)).status, 403);
+    // 4.5-G 진행 중·완료·나중에 알림(상태 유지)·끝낸 뒤 원본이 그대로면 재검토 안내 없음
+    r = await c9('POST', '/api/recs/action', { key: ra.key, action: 'progress' }); assert.equal(r.body.state.status, '진행 중');
+    assert.equal((await c9('POST', '/api/recs/action', { key: ra.key, action: 'snooze', date: '2000-01-01' })).status, 400, '과거 날짜로 미루기 불가');
+    r = await c9('POST', '/api/recs/action', { key: ra.key, action: 'snooze', date: '2099-01-01' }); assert.equal(r.status, 200); assert.equal(r.body.state.status, '진행 중'); assert.equal(r.body.state.snoozeUntil, '2099-01-01');
+    r = await c9('POST', '/api/recs/action', { key: ra.key, action: 'complete', note: '조치 완료' }); assert.equal(r.body.state.status, '완료'); assert.ok(r.body.state.sig, '끝낸 시점 원본 서명 저장');
+    const { buildRecs: br } = await import('../shared/recs.js');
+    const boot9 = (await c9('GET', '/api/bootstrap')).body.records; const m9 = new Map(boot9.map((x) => [x.id, x]));
+    const again = br({ list: (t) => boot9.filter((x) => x.type === t), get: (id) => m9.get(id), today: kToday() }).recs.find((x) => x.key === ra.key);
+    assert.equal(again.status, '완료'); assert.equal(again.reviewNeeded, false); assert.equal(again.snoozeUntil, '2099-01-01');
     assert.equal(gemCalls.length, nGem); // 처리·소급 동안 Gemini 호출 없음
   } finally { p9.kill(); }
 });

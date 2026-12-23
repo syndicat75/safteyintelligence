@@ -183,3 +183,43 @@ test('4.5-P 외부 자료 경계 봉인: 데이터 안의 닫는 태그·system 
   assert.equal(sealTags('태그 없음'), '태그 없음');
   assert.equal(sealTags('<자료>\n정상 자료\n</자료>'), '<자료>\n정상 자료\n</자료>');
 });
+
+test('4.5-G 오늘의 업무비서: 기한 임박·초과·이번 주·다음 주·완료, 나중에 알림 숨김, 완료 후 원본 변경 시만 재검토', async () => {
+  const { todayBoard, weekRange } = await import('../shared/today.js');
+  const { recSig, REC_CLOSED } = await import('../shared/recs.js');
+  const today = '2026-12-23'; // 수요일
+  assert.deepEqual(weekRange(today), ['2026-12-21', '2026-12-27']);
+  assert.deepEqual(weekRange(today, 1), ['2026-12-28', '2027-01-03']);
+  const T = (id, status, dueAt, extra = {}) => ({ id, type: 'task', code: `T-${id}`, data: { title: `업무${id}`, status, dueAt, ...extra } });
+  const recs = { task: [T(1, '미착수', '2026-12-24'), T(2, '진행 중', '2026-12-20'), T(3, '미착수', '2026-12-30'), T(4, '완료', '2026-12-22', { doneAt: '2026-12-22' }), T(5, '미착수', '2026-12-26'), { ...T(6, '미착수', '2026-12-01'), deletedAt: 'x' }],
+    law_change: [{ id: 10, type: 'law_change', data: { title: '개정', effectiveAt: '2027-01-10', reviewStatus: '신규 등록' } }] };
+  const list = (t) => recs[t] || [];
+  const rec = (key, extra = {}) => ({ key, title: key, reason: 'r', p: 'P1', status: '미처리', cats: ['위험성평가 검토'], dues: {}, facts: {}, ...extra });
+  const b = todayBoard({ list, recs: [rec('a'), rec('b', { snoozeUntil: '2026-12-30' }), rec('c', { status: '검토 완료', reviewNeeded: true })], today });
+  const ids = (k) => b.sections[k].map((x) => x.rec.id ?? x.rec.key);
+  assert.deepEqual(ids('dueSoon'), [1, 5]); assert.deepEqual(ids('overdue'), [2]);
+  assert.deepEqual(ids('thisWeek').sort(), [1, 5]); assert.deepEqual(ids('nextWeek'), [3]); assert.deepEqual(ids('done'), [4]);
+  assert.deepEqual(ids('urgent'), ['a'], '미룬 추천(b)은 숨김'); assert.deepEqual(ids('ra'), ['a']); assert.deepEqual(ids('review'), ['c']);
+  assert.equal(b.snoozed, 1); assert.deepEqual(ids('lawSoon'), [10]); assert.equal(b.sections.lawSoon[0].dday, 18);
+  // 재검토 서명: 같은 원본이면 같고, 시행일·원문 변경 시 달라진다
+  const r0 = { title: 't', reason: 'r', facts: { effectiveAt: '2027-01-01' }, aiAt: 'x' };
+  assert.equal(recSig(r0), recSig({ ...r0 })); assert.notEqual(recSig(r0), recSig({ ...r0, facts: { effectiveAt: '2027-02-01' } }));
+  assert.ok(REC_CLOSED.includes('완료') && !REC_CLOSED.includes('보류'));
+});
+
+test('4.5-H 사고사례 흐름: 공식·추정·생성 구분, 기존 자료 재사용(중복 생성 방지 근거)', async () => {
+  const { incidentFlow } = await import('../shared/incidentFlow.js');
+  const inc = { id: 7, type: 'incident', data: { overview: '개요', causeStatus: '추정', estimatedCause: '추정 원인', directCause: '직접', extraPrevention: '제안' } };
+  const ppt = { id: 20, type: 'ppt', data: { sourceIds: ['7'] } };
+  const tbm = { id: 21, type: 'creative', data: { kind: 'TBM 자료', sourceIds: ['7'] } };
+  const task = { id: 22, type: 'task', data: { title: '[특별점검] 믹서', taskType: '현장 적용 검토' } };
+  const other = { id: 23, type: 'ppt', data: { sourceIds: ['8'] } };
+  const lists = { ppt: [ppt, other], creative: [tbm] };
+  const st = Object.fromEntries(incidentFlow(inc, { linked: () => [task], list: (t) => lists[t] || [] }).map((s) => [s.key, s]));
+  assert.equal(st.overview.state, 'fact'); assert.equal(st.cause.state, 'estimate', '공식 확정 전 원인은 추정');
+  assert.equal(st.causes.state, 'estimate'); assert.equal(st.prevention.state, 'estimate');
+  assert.equal(st.ppt.state, 'made'); assert.deepEqual(st.ppt.items.map((x) => x.id), [20], '다른 사고 PPT는 제외');
+  assert.equal(st.tbm.state, 'made'); assert.equal(st.checklist.state, 'made'); assert.equal(st.ra.state, 'todo'); assert.equal(st.poster.state, 'todo');
+  const st2 = Object.fromEntries(incidentFlow({ ...inc, data: { ...inc.data, causeStatus: '확정' } }, { linked: () => [], list: () => [] }).map((s) => [s.key, s.state]));
+  assert.equal(st2.cause, 'fact'); assert.equal(st2.causes, 'fact');
+});

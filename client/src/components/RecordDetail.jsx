@@ -23,6 +23,7 @@ import { ExecPanel } from '../pages/ExecReport.jsx';
 import { KIND_OF_CONTENT_TYPE } from '@shared/creative.js';
 import { statusBadges, STATUS_CLS, STATUS_HELP } from '@shared/status.js';
 import { ReportNoteModal } from '../pages/Assistant.jsx';
+import { incidentFlow, FLOW_STATE, FLOW_TASKS } from '@shared/incidentFlow.js';
 
 const AI_TASKS_BY_TYPE = {
   info: ['summarize', 'legal', 'applicability', 'tasks', 'ra', 'edu', 'creative', 'similar'],
@@ -377,6 +378,7 @@ export default function RecordDetail({ id }) {
         <button className="btn sm" onClick={() => navigate(`/ppt/new?sources=${rec.id}`)}>교육 PPT 제작</button>
         <button className="btn sm" onClick={() => navigate(`/creative/new?kind=${encodeURIComponent('포스터')}&posterType=${encodeURIComponent('재해사례 경고')}&title=${encodeURIComponent(`[사고사례 전파] ${titleOf(rec).replace(/^\[DEMO\]\s*/, '')}`.slice(0, 80))}&sources=${rec.id}`)}>사고사례 전파자료 작성</button>
       </div><div className="small muted mt-8">만든 자료는 모두 '초안(검토 전)'으로 저장되며 담당자 검토 후 사용합니다. 업무 등록은 입력 화면에서 확인 후 저장됩니다(자동 배정 없음).</div></div>}
+      {rec.type === 'incident' && <IncidentFlowPanel rec={rec} />}
       <DraftPanel rec={rec} />
       {rec.type === 'inbox' && <InboxReflect rec={rec} />}
       {rec.type === 'law_change' && <LawChangeAiBar rec={rec} />}
@@ -447,3 +449,38 @@ export default function RecordDetail({ id }) {
 }
 
 export { entityPath };
+
+// 4.5-H 사고사례 업무 흐름: 15단계별 원문·추정·생성 자료 구분, 필요한 업무만 골라 한 번에 등록(규칙 기반, AI 호출 없음)
+function IncidentFlowPanel({ rec }) {
+  const store = useStore();
+  const steps = incidentFlow(rec, { linked: (id) => store.linked(id), list: (t) => store.list(t) });
+  const [pick, setPick] = useState(() => new Set());
+  const [busy, setBusy] = useState(false);
+  const state = Object.fromEntries(steps.map((s) => [s.key, s.state]));
+  const make = async () => {
+    const chosen = FLOW_TASKS.filter((t) => pick.has(t.key) && state[t.key] !== 'made');
+    if (!chosen.length) return;
+    if (!(await store.confirm(`선택한 업무 ${chosen.length}건을 '미착수'로 등록하고 이 사고사례와 연결합니다. 담당자는 등록 후 지정합니다. 계속할까요?`, { ok: '등록' }))) return;
+    setBusy(true);
+    try {
+      const base = titleOf(rec).replace(/^\[DEMO\]\s*/, '');
+      for (const t of chosen) await api.post('/api/records', { type: 'task', links: [rec.id], data: { title: `${t.title} ${base}`.slice(0, 200), taskType: t.taskType, industries: rec.data.industries || [], status: '미착수', startAt: kstToday(), priority: rec.data.priority || '일반', memo: `${t.memo}\n근거: ${rec.code} ${base}` } });
+      await store.sync(); setPick(new Set()); store.toast(`업무 ${chosen.length}건을 등록했습니다.`);
+    } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
+  };
+  return (
+    <div className="card card-b mb-16" data-testid="incident-flow">
+      <h3>사고사례 대응 흐름</h3>
+      <p className="small muted">원문·공식 값, 추정(검토 전), 생성된 자료를 구분합니다. 이미 만든 자료는 다시 만들지 않고 연결된 자료를 보여 줍니다. 각 결과물은 기존 제작 기능(PPT·홍보물·보고서)이 같은 근거 자료를 재사용합니다.</p>
+      <div className="table-wrap"><table className="tbl compact"><thead><tr><th>#</th><th>단계</th><th>상태</th><th>내용·자료</th></tr></thead><tbody>
+        {steps.map((s) => { const [lbl, cls] = FLOW_STATE[s.state]; return (
+          <tr key={s.key} data-testid={`flow-${s.key}`}><td>{s.no}</td><td>{s.label}</td><td><Badge cls={cls}>{lbl}</Badge></td>
+            <td className="small">{s.note}{s.items.map((x) => <div key={x.id}><Link to={entityPath(x)}>{x.code} {titleOf(x)}</Link> <span className="muted">{x.data.status || ''}</span></div>)}
+              {store.canEdit && s.go && s.state !== 'made' && <button className="btn xs ml-8" onClick={() => navigate(s.go)}>만들기</button>}
+              {store.canEdit && FLOW_TASKS.some((t) => t.key === s.key) && s.state !== 'made' && <label className="check small ml-8"><input type="checkbox" checked={pick.has(s.key)} onChange={(e) => setPick((p) => { const n = new Set(p); e.target.checked ? n.add(s.key) : n.delete(s.key); return n; })} /> 업무로 등록</label>}
+            </td></tr>); })}
+      </tbody></table></div>
+      {store.canEdit && <button className="btn primary sm mt-8" disabled={busy || !pick.size} onClick={make} data-testid="flow-make">선택한 업무 등록({pick.size})</button>}
+    </div>
+  );
+}

@@ -152,7 +152,7 @@ export function RecDetail({ r, onClose }) {
         <Field k="AI 분석일(추론)">{r.ai ? <>{fmtDateTime(r.aiAt)}{r.model ? <span className="small muted"> · 모델 {r.model}</span> : null}<div className="small muted">추천 이유·해야 할 일·실행방법은 AI 추론(검토 전 초안)입니다. 사실 항목은 위 '원문 정보'를 기준으로 하세요.</div></> : <span className="muted">AI 분석 아님(규칙 기반 · 기준일 {fmtDate(r.aiDate)})</span>}</Field>
         {r.ai && <Field k="AI 결과 평가">{r.feedback ? <>{r.feedback.rating || (r.feedback.useful ? '도움 됨' : '도움 안 됨')} · {store.userName(r.feedback.by)} {fmtDate(r.feedback.at)}{r.feedback.note ? ` — ${r.feedback.note}` : ''}</> : <span className="muted">평가 없음</span>}</Field>}
         {r.links?.length ? <Field k="연결한 기존 자료">{r.links.map((id) => store.get(id)).filter(Boolean).map((x) => <div key={x.id}><a href={entityPath(x)} onClick={(e) => { e.preventDefault(); onClose(); navigate(entityPath(x)); }}>{x.code} {x.data.title || x.data.name}</a></div>)}</Field> : null}
-        <Field k="진행상태">{r.status}{r.assignee && ` · 담당자 ${store.userName(r.assignee)}`}{r.from && r.from !== 'saved' ? <div className="small muted">기존 처리 기록에서 소급</div> : null}</Field>
+        <Field k="진행상태">{r.reviewNeeded && <span className="badge warn mr-8" data-testid="rec-review-needed">원본 변경 — 재검토 필요</span>}{r.snoozeUntil && <span className="badge mr-8">{fmtDate(r.snoozeUntil)}까지 알림 미룸</span>}{r.status}{r.assignee && ` · 담당자 ${store.userName(r.assignee)}`}{r.from && r.from !== 'saved' ? <div className="small muted">기존 처리 기록에서 소급</div> : null}</Field>
         <Field k="추천 출처">{r.source}</Field>
       </div>
       {created.length > 0 && <div className="mt-8 small">생성된 자료: {created.map((c) => <a key={c.id} className="mr-8" href={entityPath(c)} onClick={(e) => { e.preventDefault(); onClose(); navigate(entityPath(c)); }}>{c.code} {c.data.title}</a>)}</div>}
@@ -175,7 +175,10 @@ export function RecDetail({ r, onClose }) {
         {store.isAdmin && r.ownerType === 'inbox' && r.ai && <B a="reanalyze" onClick={async () => { if (await store.confirm('이 자료를 AI 분석 대기열에 다시 등록합니다. 즉시 호출하지 않고 다음 정기 실행 또는 관리센터 선택 분석에서 처리되며 무료 사용량 1건을 사용합니다. 진행할까요?', { ok: '대기열 등록' })) act('reanalyze'); }} />}
         <B a="confirm" onClick={() => setModal({ kind: 'confirm', legal: r.legal, p: r.p, companyDue: r.dues?.company || '' })} />
         {r.ai && <B a="feedback" onClick={() => setModal({ kind: 'feedback', v: '' })} />}
+        <B a="progress" />
         <B a="done" onClick={() => setModal({ kind: 'done', v: '' })} />
+        <B a="complete" onClick={() => setModal({ kind: 'complete', v: '' })} />
+        <B a="snooze" onClick={() => setModal({ kind: 'snooze', v: '' })} />
         <B a="na" onClick={() => setModal({ kind: 'na', v: '' })} />
         <B a="hold" onClick={() => setModal({ kind: 'hold', v: '' })} />
         {!isOpenRec(r) && <B a="reopen" />}
@@ -219,7 +222,11 @@ export function RecDetail({ r, onClose }) {
       {modal?.kind === 'calendar' && <Modal title="캘린더 등록" onClose={() => setModal(null)} footer={<button className="btn primary" disabled={!modal.v || !!busy} onClick={() => act('calendar', { date: modal.v })}>등록</button>}>
         <input type="date" className="input" aria-label="일자" value={modal.v} onChange={(e) => setModal({ ...modal, v: e.target.value })} />
       </Modal>}
-      {['done', 'na', 'hold'].includes(modal?.kind) && <Modal title={REC_ACTIONS[modal.kind]} onClose={() => setModal(null)} footer={<button className="btn primary" disabled={!!busy || (modal.kind === 'na' && !modal.v.trim())} onClick={() => act(modal.kind, { note: modal.v })}>저장</button>}>
+      {modal?.kind === 'snooze' && <Modal title="나중에 알림" onClose={() => setModal(null)} footer={<button className="btn primary" disabled={!!busy || !modal.v} onClick={() => act('snooze', { date: modal.v })}>저장</button>}>
+        <input type="date" className="input" aria-label="다시 알릴 날짜" value={modal.v} onChange={(e) => setModal({ ...modal, v: e.target.value })} />
+        <div className="small muted mt-8">이 날짜까지 '오늘의 업무비서'에서 숨깁니다. 처리 상태는 바뀌지 않습니다.</div>
+      </Modal>}
+      {['done', 'complete', 'na', 'hold'].includes(modal?.kind) && <Modal title={REC_ACTIONS[modal.kind]} onClose={() => setModal(null)} footer={<button className="btn primary" disabled={!!busy || (modal.kind === 'na' && !modal.v.trim())} onClick={() => act(modal.kind, { note: modal.v })}>저장</button>}>
         <textarea className="input" rows={3} placeholder={modal.kind === 'na' ? '해당 없음 사유(필수)' : '메모(선택)'} value={modal.v} onChange={(e) => setModal({ ...modal, v: e.target.value })} aria-label="메모" />
         <div className="small muted mt-8">처리 기록은 원본 자료의 변경 이력에 남습니다. '미처리로 되돌리기'로 다시 열 수 있습니다.</div>
       </Modal>}

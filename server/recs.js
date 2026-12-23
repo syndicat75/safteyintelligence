@@ -5,7 +5,7 @@ import {qualityOptions} from '../shared/recs.js';
 // - 같은 추천에서 같은 종류의 자료는 한 번만 생성(삭제된 경우에만 다시 생성)
 // - 외부 발송(이메일·문자·공문 발송) 없음. 사업장 배정 시 앱 내 알림만(기존 2-D 배정 기능)
 import { OPT, kstToday } from '../shared/schema.js';
-import { buildRecs, REC_ACTIONS, REC_LEGAL, REC_P, letterDraft, noticeDraft } from '../shared/recs.js';
+import { buildRecs, REC_ACTIONS, REC_LEGAL, REC_P, REC_CLOSED, recSig, letterDraft, noticeDraft } from '../shared/recs.js';
 import { allRecords, getRecord, createRecord, updateRecord, addHistory, link, commit, now, cachedUsers } from './store.js';
 import { assignTask } from './tasks.js';
 import { isSiteUser } from './access.js';
@@ -143,6 +143,12 @@ export async function recAction(user, body = {}) {
       st.feedback = { ...(qualityOptions.includes(body.rating)?{rating:body.rating}:{useful:body.useful}), note: String(note || '').slice(0, 500), at: now(), by: user.uid };
       break;
     case 'done': st.status = '검토 완료'; break;
+    case 'progress': st.status = '진행 중'; break;
+    case 'complete': st.status = '완료'; break;
+    case 'snooze': {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || '')) || date <= today) throw err('다시 알릴 날짜(내일 이후)를 선택하세요.');
+      st.snoozeUntil = date; break;
+    }
     case 'na': st.status = '해당 없음'; break;
     case 'hold': st.status = '보류'; break;
     case 'reopen': st.status = st.assignee ? '담당자 지정' : '미처리'; break;
@@ -152,6 +158,7 @@ export async function recAction(user, body = {}) {
   st.log.push({ at: now(), by: user.uid, action, ...(action==='feedback'?{feedback:st.feedback}:{}), from: before, to: st.status, note: String(note || '').slice(0, 1000), ...(result.created ? { createdId: result.created.id, duplicate: result.duplicate } : {}) });
   st.log = st.log.slice(-50);
   st.title = r.title; st.updatedAt = now(); st.by = user.uid;
+  if (REC_CLOSED.includes(st.status)) st.sig = recSig(r); // 4.5-G 끝낸 시점의 원본 서명 — 이후 원본이 바뀌면 재검토 안내
   updateRecord(owner.id, {}, { userId: user.uid, action: 'rec-action', extra: { recState: { ...(owner.data.recState || {}), [key]: st } } });
   addHistory(owner.id, user.uid, 'rec-action', [{ field: `추천 업무: ${r.title.slice(0, 80)}`, from: before, to: `${st.status}${result.created && !result.duplicate ? ` (${REC_ACTIONS[action]} → ${result.created.code})` : ''}${note ? ` — ${String(note).slice(0, 200)}` : ''}` }]);
   await commit();
