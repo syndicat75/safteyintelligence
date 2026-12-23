@@ -14,6 +14,7 @@ import { appendReportNote, loadContent } from './execreport.js';
 import { kstToday, kstDateOf, titleOf } from '../shared/schema.js';
 import { computeStats } from '../shared/execreport.js';
 import { unknownLaws, ASSISTANT_PROMPT_VER, qualityStats } from '../shared/citeCheck.js';
+import { resolveDomain } from '../shared/assistantDomains.js';
 import {
   SOURCES, SOURCE, PUBLIC_SOURCES, ANSWER_PARTS, EXAMPLES, parseQuestion, parsedForClient, searchRecords, hitView, ruleAnswer, recordText, answerText, RE_INJECT, addDaysS,
 } from '../shared/assistant.js';
@@ -102,7 +103,9 @@ async function runSearch(user, body) {
   if (q.length < 2) throw err(400, '질문을 입력하세요.');
   const today = kstToday();
   const parsed = parseQuestion(q, today);
-  const srcs = Array.isArray(body.sources) ? body.sources.filter((s) => SOURCE[s]) : [];
+  const domain = resolveDomain(q, body.domain); // 5-C 분야(직접 고른 경우만 검색 범위 적용)
+  let srcs = Array.isArray(body.sources) ? body.sources.filter((s) => SOURCE[s]) : [];
+  if (!srcs.length && !domain.auto) srcs = domain.sources.filter((s) => SOURCE[s]);
   const wantReports = (srcs.length ? srcs : [...parsed.sources]).includes('reports') || (!srcs.length && !parsed.sources.size);
   const recs = await visibleRecords(user, wantReports);
   const opts = { sources: srcs, today, limit: Math.min(50, Math.max(5, Number(body.limit) || 20)), includeDemo: !!body.includeDemo, industries: Array.isArray(body.industries) ? body.industries.slice(0, 4) : null, from: /^\d{4}-\d{2}-\d{2}$/.test(body.from || '') ? body.from : null, to: /^\d{4}-\d{2}-\d{2}$/.test(body.to || '') ? body.to : null, txOf };
@@ -115,7 +118,7 @@ async function runSearch(user, body) {
   const views = res.hits.map((h, i) => hitView(h, i+opts.offset, { txOf }));
   const ex = await extras(parsed, recs, views, hitRecs, user);
   const answer = ruleAnswer(q, parsed, views, hitRecs, { ...ex, freshness: freshness(recs), demoSkipped: res.demoSkipped, total: res.total, scopeNote: isSiteUser(user) ? '사업장 담당자 권한: 공개 자료와 내 사업장 자료만 검색했습니다.' : '' }, today);
-  return { q, today, parsed, res, hitRecs, views, answer, topics: ex.topics.slice(0, 10) };
+  return { q, today, parsed, res, hitRecs, views, answer, topics: ex.topics.slice(0, 10), domain };
 }
 
 // AI로 보낼 수 있는 자료인가(기본: 공개 자료만)
@@ -166,6 +169,15 @@ const AI_SYSTEM = `${AI_RULES}
 - 업무를 승인하거나 사람·사업장에 배정하라고 단정하지 않습니다(후속조치는 '검토 권장' 형태).`;
 const AI_SCHEMA = '{"core":[{"text":"","refs":["S1"]}],"detail":[{"text":"","refs":["S1"]}],"laws":[{"ref":"S1","aiOpinion":""}],"company":[{"text":"","refs":["S2"]}],"followups":[{"text":"","refs":["S1"]}],"needsCheck":[{"text":""}]}';
 
+// 5-C 질문 기록: 사용자별 하위 컬렉션, 50건 초과분 정리(실패해도 검색은 계속)
+const histCol = (uid) => fdb().collection(`users/${uid}/assistant_history`);
+async function saveHistory(uid, h) {
+  try {
+    await histCol(uid).add({ ...h, at: now() });
+    const old = await histCol(uid).orderBy('at', 'desc').offset(50).limit(20).get();
+    if (old.size) { const b = fdb().batch(); old.docs.forEach((d) => b.delete(d.ref)); await b.commit(); }
+  } catch { /* 기록 실패는 무시 */ }
+}
 // 5-R 답변 품질 기록(서버 전용 컬렉션, 실패해도 답변은 계속)
 const logAnswer = (d) => fdb().collection('ai_answers').add({ at: now(), promptVer: ASSISTANT_PROMPT_VER, ...d }).catch(() => {});
 export const FEEDBACK_KINDS = ['도움됨', '도움 안 됨', '오류 신고', '수정 요청'];
@@ -182,7 +194,9 @@ export function registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin
   }));
   app.post('/api/assistant/search', wrap(async (req, res) => {
     const r = await runSearch(req.user, req.body || {});
-    res.json({ question: r.q, asOf: r.today, parsed: parsedForClient(r.parsed), counts:r.res.counts,total: r.res.total, scanned: r.res.scanned, demoSkipped: r.res.demoSkipped, hits: r.views, answer: r.answer, topics: r.topics, text: answerText(r.q, r.answer, { asOf: r.today }), mode: 'rule' });
+    // 5-C 질문 기록(본인 것만, 최근 50건 유지; 답변 본문은 저장하지 않음)
+    if (!req.body?.offset) await saveHistory(req.user.uid, { question: r.q, domain: r.domain.key, hits: r.res.total || 0, refs: r.views.slice(0, 5).map((v) => v.ref) });
+    res.json({ domain: { key: r.domain.key, label: r.domain.label, auto: r.domain.auto, checks: r.domain.checks, alternatives: r.domain.alternatives || [] }, question: r.q, asOf: r.today, parsed: parsedForClient(r.parsed), counts:r.res.counts,total: r.res.total, scanned: r.res.scanned, demoSkipped: r.res.demoSkipped, hits: r.views, answer: r.answer, topics: r.topics, text: answerText(r.q, r.answer, { asOf: r.today }), mode: 'rule' });
   }));
   // AI 답변 초안(요청 시만) — 상위 일부 발췌만 전송
   app.post('/api/assistant/ai', wrap(async (req, res) => {
@@ -199,7 +213,7 @@ export function registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin
       sentMap.set(v.ref, `${v.title}\n${body}`);
       return `<자료 id="${v.ref}" 구분="${v.sourceLabels.join('/')}" 날짜="${v.date}" 상태="${v.draft ? '검토 전 초안' : '등록 자료'}">\n제목: ${neutral(v.title)}\n${body}\n</자료>`;
     });
-    const input = `기준일(한국 표준시): ${r.today}\n질문: ${neutral(r.q)}\n\n${blocks.join('\n\n')}`;
+    const input = `기준일(한국 표준시): ${r.today}\n질문 분야: ${r.domain.label}\n질문: ${neutral(r.q)}\n\n${blocks.join('\n\n')}`;
     let out;
     try { out = await aiJson({ kind: 'assistant', system: AI_SYSTEM, input, schema: AI_SCHEMA }); } catch (e) {
       logAnswer({ failed: true, reason: e.expose ? e.message.slice(0, 80) : '호출 실패' });
@@ -227,6 +241,15 @@ export function registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin
   }));
   app.delete('/api/assistant/favorites/:id', wrap(async (req, res) => {
     await favCol(req.user.uid).doc(String(req.params.id).replace(/[^\w-]/g, '')).delete(); res.json({ ok: true });
+  }));
+
+  // ───────── 5-C 질문 기록(본인) ─────────
+  app.get('/api/assistant/history', wrap(async (req, res) => {
+    const snap = await histCol(req.user.uid).orderBy('at', 'desc').limit(50).get().catch(() => ({ docs: [] }));
+    res.json({ history: snap.docs.map((d) => ({ id: d.id, ...d.data() })) });
+  }));
+  app.delete('/api/assistant/history', wrap(async (req, res) => {
+    const snap = await histCol(req.user.uid).limit(500).get(); const b = fdb().batch(); snap.docs.forEach((d) => b.delete(d.ref)); await b.commit(); res.json({ ok: true, deleted: snap.size });
   }));
 
   // ───────── 5-R 답변 평가·오류 신고(본인 기록, 관리자 검토) ─────────

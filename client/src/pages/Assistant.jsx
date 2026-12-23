@@ -2,10 +2,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useStore, useRoute, navigate } from '../store.jsx';
 import { api } from '../api.js';
+import { fmtDateTime } from '../util.js';
 import { PageHead, Badge, Link, Modal } from '../components/ui.jsx';
 import { SOURCE, ANSWER_PARTS, LEGAL_KEYS, ORIGIN_LABEL } from '@shared/assistant.js';
 import { OPT, ENTITIES, titleOf } from '@shared/schema.js';
 import { ANSWER_CLASS } from '@shared/citeCheck.js';
+import { DOMAINS, DOMAIN } from '@shared/assistantDomains.js';
 
 const CRUMB = '15. 안전보건 AI 업무비서';
 const RECENT_KEY = 'si:assistantRecent';
@@ -100,17 +102,33 @@ function Feedback({ question, ai, refIds }) {
   </div>;
 }
 
+// 5-C 질문 기록(본인, 최근 50건, 서버 저장) — 지우기 가능
+function HistoryButton({ onPick }) {
+  const store = useStore(); const [list, setList] = useState(null);
+  const load = () => api.get('/api/assistant/history').then((r) => setList(r.history)).catch((e) => store.toast(e.message, 'error'));
+  const clear = async () => { if (!(await store.confirm('내 질문 기록을 모두 지웁니다.'))) return; await api.del('/api/assistant/history'); setList([]); };
+  return <>
+    <button className="btn sm" data-testid="as-history-open" onClick={load}>내 질문 기록</button>
+    {list && <Modal title="내 질문 기록(최근 50건)" onClose={() => setList(null)} footer={<><button className="btn" disabled={!list.length} onClick={clear}>모두 지우기</button><button className="btn primary" onClick={() => setList(null)}>닫기</button></>}>
+      {list.length ? <ul className="plain" data-testid="as-history">{list.map((h) => <li key={h.id} className="mb-4"><button className="btn xs ghost" onClick={() => { setList(null); onPick(h.question); }}>{h.question}</button>
+        <span className="small muted"> {DOMAIN[h.domain]?.label || '일반'} · 검색 {h.hits}건 · {fmtDateTime(h.at)}</span></li>)}</ul>
+        : <p className="muted">기록이 없습니다.</p>}
+      <p className="small muted">질문과 검색 건수만 저장하고 답변 본문은 저장하지 않습니다. 본인만 볼 수 있습니다.</p>
+    </Modal>}
+  </>;
+}
+
 export function AssistantPage() {
   const store = useStore(); const { query } = useRoute();
   const [cfg, setCfg] = useState(null);
   const [q, setQ] = useState(query.q || '');
-  const [flt, setFlt] = useState({ sources: [], industries: [], from: '', to: '', includeDemo: false });
+  const [flt, setFlt] = useState({ sources: [], industries: [], from: '', to: '', includeDemo: false, domain: 'auto' });
   const [res, setRes] = useState(null); const [ai, setAi] = useState(null);
   const [busy, setBusy] = useState(''); const [modal, setModal] = useState(null);
   const [rec, setRec] = useState(recent);
   useEffect(() => { api.get('/api/assistant/config').then(setCfg).catch((e) => store.toast(e.message, 'error')); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (query.q) ask(query.q); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const body = (question) => ({ question, sources: flt.sources, industries: flt.industries, from: flt.from, to: flt.to, includeDemo: flt.includeDemo });
+  const body = (question) => ({ question, domain: flt.domain, sources: flt.sources, industries: flt.industries, from: flt.from, to: flt.to, includeDemo: flt.includeDemo });
   const ask = async (question = q) => {
     if (!String(question).trim()) return;
     setBusy('search'); setAi(null);
@@ -148,6 +166,9 @@ export function AssistantPage() {
       <textarea className="input" rows={2} value={q} placeholder="예: 레미콘 공장 컨베이어 관련 사고사례를 찾아줘." onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); } }} maxLength={500} aria-label="질문" />
       <div className="row mt-8" style={{ gap: 6, flexWrap: 'wrap' }}>
         <button className="btn primary" disabled={!!busy || !q.trim()} onClick={() => ask()}>{busy === 'search' ? '검색 중…' : '질문하기'}</button>
+        <label className="small">분야 <select className="input sm" data-testid="as-domain" value={flt.domain} onChange={(e) => setFlt({ ...flt, domain: e.target.value })} title="직접 고르면 그 분야 자료로 검색 범위를 좁힙니다">
+          <option value="auto">자동 분류</option>{DOMAINS.map((d) => <option key={d.key} value={d.key}>{d.label}</option>)}</select></label>
+        <HistoryButton onPick={(x) => { setQ(x); ask(x); }} />
         <details><summary className="small">검색 조건(대상·업종·기간)</summary>
           <div className="mt-8"><div className="small muted mb-4">검색 대상 14종 — 선택하지 않으면 질문에서 자동 판단</div>
             <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>{(cfg?.sources || []).map((s) => <label key={s.key} className="chip"><input type="checkbox" checked={flt.sources.includes(s.key)} onChange={() => setFlt({ ...flt, sources: toggle(flt.sources, s.key) })} /> {s.label}</label>)}</div>
@@ -167,6 +188,7 @@ export function AssistantPage() {
       <div className="card mb-12">
         <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           <Badge cls="blue">{ORIGIN_LABEL.rule}</Badge>{ai && <Badge cls="orange">{ORIGIN_LABEL.ai} 포함</Badge>}
+          {res.domain && <Badge cls="outline" data-testid="as-domain-badge">분야: {res.domain.label}{res.domain.auto ? '(자동)' : ''}</Badge>}
           <span className="small muted">기준일 {res.asOf}(한국 표준시) · 검색 {res.total}건 / 검사 {res.scanned}건{res.demoSkipped ? ` · DEMO ${res.demoSkipped}건 제외` : ''}</span>
           <span className="small">날짜 기준 {res.parsed.field} · 중요도 {res.parsed.grades?.join('·')||'전체'} · 검토 {res.parsed.review||'전체'} · 업무 {res.parsed.overdueOnly?'기한 초과':res.parsed.openOnly?'미완료':'전체'} · 유형 {res.parsed.sources.map(s=>SOURCE[s]?.label||s).join('·')||'전체'}</span>
           <span className="small">직접 {res.counts.direct} · 공통 {res.counts.common} · 우선 {Math.min(5,res.total)} · 추가 {Math.max(0,res.total-5)} · 날짜 미상 제외 {res.counts.missing}
@@ -187,6 +209,9 @@ export function AssistantPage() {
         </div>
         {ai && <div className="small muted mt-8">AI 전송: {ai.sent.map((s) => s.ref).join(', ')} ({ai.sentChars}자{ai.inputCut ? ', 상한으로 일부 잘림' : ''}){ai.notSent ? ` · 사내 자료 ${ai.notSent}건 미전송` : ''}{ai.cached ? ' · 같은 질문의 이전 결과 재사용(추가 호출 없음)' : ''}{ai.dropped ? ` · 검증에서 제외한 문장 ${ai.dropped}건(${ai.dropReasons.join(', ')})` : ''}</div>}
       </div>
+      {res.domain?.checks?.length > 0 && <div className="card mb-12" data-testid="as-checks"><div className="card-title">{res.domain.label} — 확인할 항목(안내)</div>
+        <ul className="as-list">{res.domain.checks.map((c) => <li key={c}>{c}</li>)}</ul>
+        <p className="small muted">분야별 일반 확인 항목입니다. 법적 의무·기준값은 근거 자료 원문으로 확인하세요.{res.domain.auto && res.domain.alternatives?.length ? ` 관련 분야: ${res.domain.alternatives.map((k) => DOMAIN[k]?.label).filter(Boolean).join(', ')}` : ''}</p></div>}
       {ANSWER_PARTS.map(([k, label]) => <Part key={k} k={k} label={label} ans={res.answer} ai={ai?.ai} onRef={onRef} />)}
       <Feedback key={res.question + (ai ? ':ai' : '')} question={res.question} ai={ai} refIds={res.hits.slice(0, 10).map((h) => h.id).filter(Boolean)} />
       {res.topics?.length > 0 && <div className="card mb-12"><div className="card-title">교육 주제 후보(규칙 기반)</div><ul className="as-list">{res.topics.map((t) => <li key={t.no}>{t.topic} <span className="small muted">— {t.criterion} · {t.reason}</span> {canEdit && <button className="btn xs" onClick={() => navigate(`/ppt/new?title=${encodeURIComponent(t.topic)}&target=${encodeURIComponent(t.target || '')}&sources=${t.sourceIds.join(',')}`)}>PPT로 만들기</button>}</li>)}</ul></div>}

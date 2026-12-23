@@ -82,3 +82,17 @@ test('5-B 업무총괄센터: 이번 달·다음 달·계절 참고·완료 후 
   assert.equal(nextRepeatDue('2026-12-01', '반복 안 함'), null);
   assert.equal(seasonTopics('2026-07-01').some((t) => t.key === 'heat'), true);
 });
+
+import { classifyDomain, resolveDomain, DOMAINS } from '../shared/assistantDomains.js';
+test('5-C 분야 분류: 12개 분야, 동점·무관 질문은 일반, 직접 고른 분야만 검색 범위 적용', () => {
+  assert.equal(DOMAINS.length, 12);
+  assert.equal(classifyDomain('컨베이어 끼임 사고 사례').key, 'incident');
+  assert.equal(classifyDomain('MSDS 물질안전보건자료 비치').key, 'chem');
+  assert.equal(classifyDomain('위험성평가 감소대책 작성').key, 'ra');
+  assert.equal(classifyDomain('오늘 날씨').key, 'general');
+  const auto = resolveDomain('지게차 방호장치', 'auto');
+  assert.equal(auto.key, 'equip'); assert.equal(auto.auto, true); assert.deepEqual(auto.sources, [], '자동 분류는 범위를 좁히지 않음');
+  const pick = resolveDomain('아무 질문', 'law');
+  assert.equal(pick.auto, false); assert.ok(pick.sources.includes('law_current'));
+  for (const d of DOMAINS) assert.ok(d.checks.length >= 2 && d.words.length >= 3, d.key);
+});

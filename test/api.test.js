@@ -3783,3 +3783,16 @@ test('5-B 업무 새 필드·상태 저장(예상 소요·절차·결과물·반
   const u = await call('PATCH', `/api/records/${r.body.record.id}`, { data: { status: '재검토' } });
   assert.equal(u.status, 200); assert.equal((u.body.record || u.body).data.status, '재검토');
 });
+
+test('5-C 업무비서 분야·질문 기록: 자동 분류 표시, 직접 고른 분야 범위, 기록 본인만·지우기', async () => {
+  const r = await call('POST', '/api/assistant/search', { question: '컨베이어 끼임 사고 사례' });
+  assert.equal(r.status, 200); assert.equal(r.body.domain.key, 'incident'); assert.equal(r.body.domain.auto, true);
+  const r2 = await call('POST', '/api/assistant/search', { question: '개정 사항', domain: 'law' });
+  assert.equal(r2.body.domain.auto, false); assert.ok(r2.body.parsed.sources.every((s) => ['law_current', 'law_upcoming', 'notice', 'interp', 'cases'].includes(s)));
+  const h = (await call('GET', '/api/assistant/history')).body.history;
+  assert.ok(h.length >= 2 && h[0].question === '개정 사항' && !('answer' in h[0]));
+  const M = await signUpMember('p5hist', 'pass1234h');
+  assert.ok([401, 403].includes((await call('GET', '/api/assistant/history', null, { as: M.token })).status), '일반회원은 사내 비서 기록 없음');
+  const d = await call('DELETE', '/api/assistant/history'); assert.equal(d.status, 200);
+  assert.equal((await call('GET', '/api/assistant/history')).body.history.length, 0);
+});
