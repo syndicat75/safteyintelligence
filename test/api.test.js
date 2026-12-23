@@ -3970,3 +3970,42 @@ test('5-Q 가디언스 보내기 유형 2종: 법규 이행(적용 확정 후만
   assert.equal(row.hazard, '끼임'); assert.equal(row.risk, 6, '입력값으로 계산된 위험성'); assert.equal(row.owner, undefined, '담당자 열 제외');
   assert.equal(pv.preview.payload.participants, undefined, '참여자 기록 제외');
 });
+
+test('사고사례 정보 보완: 관리자만·미리보기는 변경 없음·확인 후 실행·담당자 확인 자료와 입력값 유지·되돌리기', async () => {
+  const AUTO = '자동 반영(검토 전 초안)';
+  const mk = async (data) => (await call('POST', '/api/records', { type: 'incident', data: { draftState: AUTO, ...data } })).body.record;
+  const a = await mk({ title: '[시험보완] 컨베이어 청소 중 사고', overview: '2021년 3월 공장에서 재해자가 컨베이어 벨트에 팔이 말림', accidentType: '미확인' });
+  const b = await mk({ title: '[시험보완] 호퍼 사고', overview: '2011. 02. 07(월) 호퍼에 추락하여 스크류에 협착', accidentType: '미확인' });
+  const c = await mk({ title: '[시험보완] 담당자 입력 유지', overview: '2020년 5월 지게차에 깔려 사망', accidentType: '부딪힘', occurredAt: '2020-05-03' });
+  const d = await mk({ title: '[시험보완] 확인 완료 자료', overview: '2019년 4월 덤프트럭에 치여 사망', accidentType: '미확인', draftState: '정식 등록(담당자 확인)' });
+  assert.equal((await call('POST', '/api/users', { email: 'fillv@example.com', name: '[시험보완] 조회자', password: 'fillv1234', role: 'viewer' })).status, 200);
+  const vt = await signIn('fillv@example.com', 'fillv1234');
+  assert.equal((await call('GET', '/api/incidents/fill/preview', null, { as: vt })).status, 403);
+  assert.equal((await call('POST', '/api/incidents/fill/run', { confirm: true }, { as: vt })).status, 403);
+  const before = (await call('GET', '/api/bootstrap')).body.records.find((r) => r.id === a.id).data;
+  const p = await call('GET', '/api/incidents/fill/preview');
+  assert.equal(p.status, 200);
+  const pa = p.body.items.find((x) => x.id === a.id); const pb = p.body.items.find((x) => x.id === b.id);
+  assert.deepEqual(pa.changes.map((x) => [x.field, x.to]), [['occurredMonth', '2021-03'], ['accidentType', '끼임']]);
+  assert.deepEqual(pb.changes.map((x) => [x.field, x.to]), [['occurredAt', '2011-02-07'], ['accidentTypeHint', '원문에 여러 유형 표현(떨어짐·끼임) — 담당자 선택 필요']]);
+  assert.ok(!p.body.items.some((x) => x.id === c.id), '담당자 입력값이 있으면 대상 아님');
+  assert.ok(!p.body.items.some((x) => x.id === d.id) && p.body.skippedConfirmed >= 1, '담당자 확인 자료는 제외');
+  assert.deepEqual((await call('GET', '/api/bootstrap')).body.records.find((r) => r.id === a.id).data, before, '미리보기는 변경 없음');
+  assert.equal((await call('POST', '/api/incidents/fill/run', {})).status, 400, '확인 없이 실행 불가');
+  const run = await call('POST', '/api/incidents/fill/run', { confirm: true, ids: [a.id, b.id, c.id, d.id] });
+  assert.equal(run.status, 200); assert.equal(run.body.applied, 2);
+  const recs = (await call('GET', '/api/bootstrap')).body.records; const R = (x) => recs.find((r) => r.id === x.id).data;
+  assert.equal(R(a).occurredMonth, '2021-03'); assert.equal(R(a).accidentType, '끼임'); assert.ok(!R(a).occurredAt, '연·월만 있으면 발생일은 비워 둠');
+  assert.equal(R(b).occurredAt, '2011-02-07'); assert.equal(R(b).accidentType, '미확인', '여러 유형이면 단정하지 않음');
+  assert.equal(R(c).accidentType, '부딪힘'); assert.equal(R(d).accidentType, '미확인');
+  const h = await call('GET', `/api/records/${a.id}/history`);
+  if (h.status === 200) assert.ok(JSON.stringify(h.body).includes('incident-fill'));
+  // 담당자가 그 뒤 고친 항목은 되돌리지 않음
+  await call('PATCH', `/api/records/${b.id}`, { data: { accidentType: '끼임' } });
+  assert.equal((await call('POST', '/api/incidents/fill/undo', {})).status, 400);
+  const u = await call('POST', '/api/incidents/fill/undo', { confirm: true });
+  assert.equal(u.status, 200); assert.ok(u.body.reverted >= 2);
+  const recs2 = (await call('GET', '/api/bootstrap')).body.records; const R2 = (x) => recs2.find((r) => r.id === x.id).data;
+  assert.equal(R2(a).occurredMonth, ''); assert.equal(R2(a).accidentType, '미확인'); assert.equal(R2(a).fillLog, null);
+  assert.equal(R2(b).occurredAt, ''); assert.equal(R2(b).accidentType, '끼임', '담당자 수정값 유지');
+});

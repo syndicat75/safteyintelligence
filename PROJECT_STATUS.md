@@ -1,5 +1,10 @@
 # PROJECT_STATUS — 현재 진행 상황
 
+## 2026-12-23 사고사례 정보 보완(feature/phase5-ai-platform, 운영 미배포·운영 미실행)
+- 규칙 기반(AI 호출 없음) 발생 시점·재해 유형 보완과 관리자 미리보기·실행·되돌리기 구현. 수집 단계 구조화도 같은 규칙으로 바뀌어 새로 들어오는 사례부터 적용.
+- 운영 자료 사본 모의 계산: 211건 대상(발생일 19·발생 연·월 168·유형 39·유형 후보 71). 발생 시점을 찾지 못한 사례 약 66건은 그대로 '없음'.
+- 시험 189/189, 보완 화면 9/9. 운영 반영: main 배포 승인 → 운영 미리보기 확인 → 실행 승인 순서(실행 전 관리자 '백업 다운로드' 권장).
+
 ## 2026-12-23 5단계 운영 배포 (KST 16:00 무렵 push)
 - 사용자 승인으로 `feature/phase5-ai-platform` → main fast-forward(`03c7b69..871ab33`), Vercel 자동 배포.
 - 확인(로그인 없이): 운영 화면 번들 `index-B7nCSf0k.js`·`index-Ne3b9aUi.css` = 로컬 빌드, `/api/health` 200(Firestore·Storage ok), `/api/ppt/selftest`(pptx·pdf)·`/api/creative/selftest`(png·jpg·pdf) 통과, `/obligations` 화면 경로 200.

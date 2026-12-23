@@ -3,6 +3,7 @@ import React, { useMemo, useState } from 'react';
 import { useStore, useRoute, navigate } from '../store.jsx';
 import { kstToday } from '../util.js';
 import { PageHead, Badge } from '../components/ui.jsx';
+import { api } from '../api.js';
 import { incidentTrend, comparePeriods, MIN_TREND_N } from '@shared/incidentTrend.js';
 
 const TABS = ['', '레미콘', '석산', '아스콘'];
@@ -14,6 +15,34 @@ function Bars({ rows, label }) {
     {rows.length ? <table className="tbl compact"><tbody>{rows.map((r) => <tr key={r.key}><td style={{ width: '40%' }}>{r.key}</td>
       <td><div style={{ background: 'var(--blue-200, #bcd3f5)', height: 10, borderRadius: 4, width: `${(r.n / max) * 100}%`, minWidth: 2 }} aria-hidden /></td><td className="num" style={{ width: 50 }}>{r.n}</td></tr>)}</tbody></table>
       : <p className="small muted">해당 사례 없음</p>}</div>;
+}
+
+const FIELD_LABEL = { occurredAt: '발생일', occurredMonth: '발생 연·월', accidentType: '재해 유형', accidentTypeHint: '유형 후보' };
+// 관리자 전용: 원문 표현으로 비어 있는 발생 시점·재해 유형만 채운다(AI 호출 없음). 미리보기 → 확인 후 실행 → 되돌리기.
+function FillPanel() {
+  const store = useStore(); const [p, setP] = useState(null); const [busy, setBusy] = useState(false);
+  const preview = async () => { setBusy(true); try { setP(await api.get('/api/incidents/fill/preview')); } catch (e) { store.toast(e.message, 'error'); } setBusy(false); };
+  const act = async (url, msg) => {
+    if (!window.confirm(msg)) return;
+    setBusy(true);
+    try { const r = await api.post(url, { confirm: true }); store.toast(r.applied !== undefined ? `${r.applied}건 보완했습니다.` : `${r.reverted}건 되돌렸습니다${r.keptEdited ? `(그 뒤 담당자가 고친 항목 ${r.keptEdited}개는 유지)` : ''}.`); await store.reload?.(); setP(null); } catch (e) { store.toast(e.message, 'error'); }
+    setBusy(false);
+  };
+  const s = p?.summary;
+  return <div className="card card-b mb-12" data-testid="fill-panel">
+    <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'center' }}><b>사례 정보 보완(관리자)</b>
+      <span className="small muted">원문에 적힌 날짜·연월·재해형태 표현으로 비어 있거나 '미확인'인 항목만 채웁니다. AI 호출 없음 · 담당자 확인 자료와 입력값은 바꾸지 않음 · 되돌리기 가능.</span>
+      <button className="btn sm" disabled={busy} onClick={preview} data-testid="fill-preview">미리보기</button></div>
+    {p && <div className="mt-8 small">
+      <p>검사 {p.scanned}건 중 보완 대상 <b>{s.records}건</b> — 발생일 {s.occurredAt} · 발생 연·월 {s.occurredMonth} · 재해 유형 {s.accidentType} · 유형 후보만 기록 {s.hint}{p.skippedConfirmed ? ` · 담당자 확인 자료 ${p.skippedConfirmed}건 제외` : ''}</p>
+      {s.records > 0 && <div className="table-wrap" style={{ maxHeight: 280, overflow: 'auto' }}><table className="tbl compact" data-testid="fill-items"><thead><tr><th>사례</th><th>보완 내용</th><th>근거</th></tr></thead><tbody>
+        {p.items.slice(0, 100).map((it) => <tr key={it.id}><td>{it.title}</td><td>{it.changes.map((c) => <div key={c.field}>{FIELD_LABEL[c.field] || c.field}: {String(c.from || '(빈칸)')} → <b>{c.to}</b></div>)}</td><td className="muted">{it.changes.map((c) => <div key={c.field}>{c.basis}</div>)}</td></tr>)}
+      </tbody></table>{p.items.length > 100 && <p className="muted">상위 100건만 표시(전체 {p.items.length}건 실행)</p>}</div>}
+      <div className="row mt-8" style={{ gap: 6 }}>
+        {s.records > 0 && <button className="btn sm primary" disabled={busy} data-testid="fill-run" onClick={() => act('/api/incidents/fill/run', `재해사례 ${s.records}건의 빈 항목을 채웁니다. 각 사례에 이전 값이 남아 되돌릴 수 있습니다. 실행할까요?`)}>보완 실행</button>}
+        {p.undoable > 0 && <button className="btn sm" disabled={busy} data-testid="fill-undo" onClick={() => act('/api/incidents/fill/undo', `보완한 ${p.undoable}건을 되돌립니다(그 뒤 담당자가 고친 항목은 유지). 진행할까요?`)}>보완 되돌리기({p.undoable})</button>}
+      </div></div>}
+  </div>;
 }
 
 export function IncidentTrendsPage() {
@@ -40,6 +69,7 @@ export function IncidentTrendsPage() {
       <Bars rows={t.byEquipment} label="설비별(상위 10)" />
       <Bars rows={t.byCause} label="원인 확정 여부" />
     </div>
+    {store.isAdmin && <div className="mt-12"><FillPanel /></div>}
     {!list.length && <p className="muted mt-12">등록된 재해사례가 없습니다. 수집함에서 재해사례를 정식 등록하면 집계됩니다.</p>}
     <p className="small mt-12"><a href="/incidents" onClick={(e) => { e.preventDefault(); navigate('/incidents'); }}>재해사례 목록으로</a></p>
   </div>;

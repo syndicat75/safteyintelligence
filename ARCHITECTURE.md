@@ -2,7 +2,7 @@
 
 ## 5단계 추가 구조(2026-12-23, feature/phase5-ai-platform)
 - 규칙 모듈(`shared/`, AI 호출 없음):
-  - `obligation`(법규 이행 상태 규칙·초안·요약), `incidentTrend`, `raSheet`(작업표 계산·점검), `certReadiness`
+  - `obligation`(법규 이행 상태 규칙·초안·요약), `incidentTrend`, `incidentFill`(재해사례 발생 시점·유형 원문 규칙, 수집 구조화와 소급 보완 공용 — `server/incidentFill.js` 미리보기·실행·되돌리기, 재해사례 새 필드 `occurredMonth`·`accidentTypeHint`), `raSheet`(작업표 계산·점검), `certReadiness`
   - `eduHandout`(퀴즈·유인물), `automation`(규칙 검증·일치·실행 계획), `calendarPlus`(연간 요약·겹침)
   - `docFormats`(지원 형식·문서 내 위치), `personal.excludeFilter`
 - 새 records 유형: `obligation`(OBL, 사업장 범위 `SITE_SCOPED`). `ra`에 작업표 필드(`sheetRows` 등, 300행).

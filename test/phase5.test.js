@@ -334,3 +334,34 @@ test('5-T 교육 PPT 문장 정리: 목록 번호·기호만 지우고 문장 �
   assert.deepEqual(linesOf('청소 전 운전 정지\n2인 1조 작업\n1.5m 이상 거리 유지'), ['청소 전 운전 정지', '2인 1조 작업', '1.5m 이상 거리 유지']);
   assert.deepEqual(linesOf('1. 운전 정지\n2) 잠금장치 부착\n- 표지 부착\n• 2인 1조'), ['운전 정지', '잠금장치 부착', '표지 부착', '2인 1조']);
 });
+
+import { occurredFromText, accidentTypeFromText, accidentTypeHint, fillPatch } from '../shared/incidentFill.js';
+test('사고사례 보완 규칙: 원문 날짜·연월만, 가린 일자·미래·여러 날짜는 단정 안 함', () => {
+  assert.equal(occurredFromText('2025.01.25.(토) 07:35경 원주시').date, '2025-01-25');
+  assert.equal(occurredFromText("'26.11.3. 사고 속보").date, '2026-11-03');
+  assert.deepEqual([occurredFromText('2021년 3월 공장에서').date, occurredFromText('2021년 3월 공장에서').month], ['', '2021-03']);
+  assert.equal(occurredFromText('2024. 10. 00.( ) 06:51 채석장').month, '2024-10', '가린 일자는 연·월만');
+  assert.equal(occurredFromText('2006년 11월 ○일 경남').month, '2006-11');
+  assert.equal(occurredFromText('2030년 1월 5일 예정', { notAfter: '2026-12-23' }).date, '', '게시일 이후 날짜는 버림');
+  const two = occurredFromText('2020년 1월 2일 발생, 2020년 3월 4일 송치');
+  assert.equal(two.date, ''); assert.match(two.basis, /단정하지 않음/);
+  assert.equal(occurredFromText('사고 개요만 있음').basis, '원문에 발생 시점 없음');
+});
+test('사고사례 보완 규칙: 재해 유형은 표현 1종일 때만, 원인·대책 문구와 화상 단독은 근거로 쓰지 않음', () => {
+  assert.equal(accidentTypeFromText('벨트컨베이어에 왼팔이 말림'), '끼임');
+  assert.equal(accidentTypeFromText('후진하는 덤프트럭에 깔려 사망'), '깔림·뒤집힘');
+  assert.equal(accidentTypeFromText('바닥에 깔린 파쇄 광석이 침하되어 매몰'), '', "'깔린'(놓인)은 근거 아님");
+  assert.equal(accidentTypeFromText('호퍼에 추락하여 스크류에 협착'), '');
+  assert.match(accidentTypeHint('호퍼에 추락하여 스크류에 협착'), /떨어짐·끼임/);
+  assert.equal(accidentTypeFromText('고열 소각재가 비래되어 화상'), '', '화상과 다른 유형이 섞이면 단정 안 함');
+  assert.match(accidentTypeHint('고열 소각재가 비래되어 화상'), /맞음·화상/);
+  assert.equal(accidentTypeFromText('수증기폭발에 의한 화상'), '폭발');
+  assert.equal(accidentTypeFromText('사다리에서 추락 재해발생 원인: 끼임 방지 덮개 미설치'), '떨어짐', '원인 부분은 보지 않음');
+  const { patch } = fillPatch({ title: 'x', overview: '2019년 4월 지게차에 부딪혀 사망', accidentType: '끼임', occurredAt: '2019-04-02' });
+  assert.deepEqual(patch, {}, '담당자 입력값은 바꾸지 않음');
+});
+test('사고 동향: 발생 연·월 사례는 그 달로 집계하고 제한사항에 표시', () => {
+  const t = incidentTrend([{ id: 1, data: { occurredMonth: '2021-03', disclosedAt: '2026-12-01' } }, { id: 2, data: { occurredAt: '2021-03-09' } }], { unit: 'year' });
+  assert.deepEqual(t.periods.map((p) => [p.key, p.n]), [['2021', 2]]);
+  assert.ok(t.limits.some((l) => /연·월만 있는 사례 1건/.test(l)));
+});

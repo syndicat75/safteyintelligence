@@ -40,6 +40,7 @@ import { registerGuardiansRoutes, registerGuardiansPublic } from './guardians.js
 import { registerPptRoutes, registerPptPublic } from './ppt.js';
 import { registerCreativeRoutes, registerCreativePublic } from './creative.js';
 import { registerExecReportRoutes } from './execreport.js';
+import { registerIncidentFillRoutes } from './incidentFill.js';
 import { registerAssistantRoutes } from './assistant.js';
 import { registerAutomationRoutes, runDailyAutomations } from './automation.js';
 import { fileText } from './doctext.js';
@@ -664,6 +665,7 @@ registerCollectRoutes(app, { wrap, requireEditor, requireAdmin });
 registerBaseRoutes(app, { wrap, requireEditor, requireAdmin });
 registerImpactRoutes(app, { wrap, requireEditor, requireAdmin });
 registerReviewRoutes(app, { wrap, requireEditor, requireAdmin });
+registerIncidentFillRoutes(app, { wrap, requireAdmin });
 registerTaskRoutes(app, { wrap, requireEditor, requireAdmin });
 registerRecRoutes(app, { wrap, requireEditor });
 registerDiagRoutes(app, { wrap, requireAdmin });
