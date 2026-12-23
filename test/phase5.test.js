@@ -335,7 +335,7 @@ test('5-T 교육 PPT 문장 정리: 목록 번호·기호만 지우고 문장 �
   assert.deepEqual(linesOf('1. 운전 정지\n2) 잠금장치 부착\n- 표지 부착\n• 2인 1조'), ['운전 정지', '잠금장치 부착', '표지 부착', '2인 1조']);
 });
 
-import { occurredFromText, occurredFromTitleCode, accidentTypeFromText, accidentTypeHint, fillPatch } from '../shared/incidentFill.js';
+import { occurredFromText, occurredFromTitleCode, accidentTypeFromTitle, accidentTypeFromText, accidentTypeHint, fillPatch } from '../shared/incidentFill.js';
 test('사고사례 보완 규칙: 원문 날짜·연월만, 가린 일자·미래·여러 날짜는 단정 안 함', () => {
   assert.equal(occurredFromText('2025.01.25.(토) 07:35경 원주시').date, '2025-01-25');
   assert.equal(occurredFromText("'26.11.3. 사고 속보").date, '2026-11-03');
@@ -386,4 +386,20 @@ test('사고사례 보완 규칙 2: 두 자리 연도·가린 일자·제목 사
   assert.equal(p1.patch.occurredMonth, '2009-09'); assert.equal(p1.basis.occurredMonth, '제목 사례번호(연·월)');
   const p2 = fillPatch({ title: '충돌(200907)', overview: '‘09년 7월 15일 하차중' });
   assert.equal(p2.patch.occurredAt, '2009-07-15', '본문 날짜가 있으면 본문 우선');
+});
+
+test('사고사례 보완 규칙 3: 제목의 재해형태 1종이 본문 후보 안에 있을 때만 유형 확정', () => {
+  const body = (x) => `재해자가 ${x}`;
+  assert.equal(accidentTypeFromTitle('벨트컨베이어에 협착', body('추락 위험이 있는 곳에서 벨트에 끼여')), '끼임');
+  assert.equal(accidentTypeFromTitle('파쇄기 체결용 볼트 절단작업중 추락사고', body('절단 중 떨어져')), '떨어짐', '작업명 절단은 결과가 아님');
+  assert.equal(accidentTypeFromTitle('몰드 청소중 전도기에 협착', body('전도되며 끼여')), '끼임', '설비명 전도기 제외');
+  assert.equal(accidentTypeFromTitle('[사고사망 속보] [12/8, 충북] 판넬 절단 작업 중 화재가 발생', body('절단 중 화재')), '화재');
+  assert.equal(accidentTypeFromTitle('연신롤에 협착(200909)', body('롤에 끼여 부딪힘')), '끼임');
+  assert.equal(accidentTypeFromTitle('호퍼에 추락하여 스크류에 협착', body('추락하여 협착')), '', '제목에 유형 2종');
+  assert.equal(accidentTypeFromTitle('이동식 사다리에서 전도', body('전도되어 부딪힘')), '', '사람의 전도는 넘어짐·떨어짐과 구분 불가');
+  assert.equal(accidentTypeFromTitle('[SIF 고위험요인] 컨베이어 / 2023년 재해자가 추락', body('추락 후 끼여')), '', 'SIF 형식 제목');
+  assert.equal(accidentTypeFromTitle('지게차에 협착', body('지게차에 부딪혀 떨어짐')), '', '본문 후보에 없는 유형은 쓰지 않음');
+  assert.equal(accidentTypeFromTitle('지게차에 협착', body('지게차에 끼여')), '', '본문이 1종이면 본문 규칙이 정함(제목 규칙은 쓰지 않음)');
+  const p = fillPatch({ title: '분쇄기 추입구로 추락', overview: '추락하여 스크류에 끼여 사망', accidentType: '미확인' });
+  assert.equal(p.patch.accidentType, '떨어짐'); assert.equal(p.basis.accidentType, '제목의 재해형태(본문 후보 중 1종)');
 });

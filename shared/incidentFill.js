@@ -25,6 +25,19 @@ export function accidentTypeFromText(text) {
   return hits.length === 1 && !burnConflict(text, hits) ? hits[0] : ''; // 여러 유형이 섞이면 단정하지 않음
 }
 // 단정하지 않은 경우 담당자가 고를 후보 문구(유형은 '미확인' 유지)
+// 제목의 재해형태: 제목(사례 요약)에 유형 표현이 1종뿐이고, 그 유형이 본문 후보(여러 유형 표현) 중 하나일 때만 쓴다.
+// 작업명('절단작업')·설비명('전도기')은 결과가 아니므로 빼고, 사람이 '전도'된 경우(넘어짐/떨어짐)와 구분이 안 되는 맨 '전도'는 쓰지 않는다.
+// 'SIF 고위험요인 / 본문 첫머리' 형식 제목은 사례 요약이 아니라서 쓰지 않는다.
+export function accidentTypeFromTitle(title, bodyText) {
+  let t = String(title || '');
+  if (/\[SIF/i.test(t) || t.includes(' / ')) return '';
+  t = t.replace(/\[[^\]]*\]/g, ' ').replace(/\(\d{4,6}\)\s*$/, ' ').replace(/(절단|용접|해체|철거|낙하물\s*방지)\s*작업/g, ' ').replace(/전도기/g, ' ');
+  const hits = ACC_RULES.filter(([, re]) => re.test(t)).map(([k]) => k);
+  if (hits.length !== 1) return '';
+  if (hits[0] === '깔림·뒤집힘' && !/깔림|깔려|뒤집힘|넘어진\s*(장비|지게차|차량|기계)/.test(t)) return '';
+  const body = accidentTypeHits(bodyText);
+  return body.length > 1 && body.includes(hits[0]) ? hits[0] : '';
+}
 export function accidentTypeHint(text) {
   const hits = accidentTypeHits(text);
   if (burnConflict(text, hits)) return `원문 표현(${[...hits, '화상'].join('·')}) — 담당자 선택 필요`;
@@ -111,7 +124,9 @@ export function fillPatch(data = {}, extraText = '', { today = '' } = {}) {
   if (emptyish(data.accidentType)) {
     const text = accidentTypeHits(own).length ? own : all;
     const t = accidentTypeFromText(text);
+    const tt = t ? '' : accidentTypeFromTitle(data.title, text);
     if (t) { patch.accidentType = t; basis.accidentType = '원문 재해형태 표현 1종'; }
+    else if (tt) { patch.accidentType = tt; basis.accidentType = '제목의 재해형태(본문 후보 중 1종)'; }
     else { const h = accidentTypeHint(text); if (h && h !== data.accidentTypeHint) { patch.accidentTypeHint = h; basis.accidentTypeHint = '후보만 기록(유형은 미확인 유지)'; } }
   }
   return { patch, basis };

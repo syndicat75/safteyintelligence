@@ -11,7 +11,7 @@ import { allRecords, getRecord, createRecord, updateRecord, link, commit, now, g
 import { OPT, DEFAULT_TAXONOMY, sanitize } from '../../shared/schema.js';
 import { aiStatus } from '../ai.js';
 import { industriesFromText } from './keywords.js';
-import { accidentTypeFromText, accidentTypeHint, occurredFromText, occurredFromTitleCode } from '../../shared/incidentFill.js';
+import { accidentTypeFromText, accidentTypeFromTitle, accidentTypeHint, occurredFromText, occurredFromTitleCode } from '../../shared/incidentFill.js';
 
 export const AUTO_DRAFT = '자동 반영(검토 전 초안)';
 export const CONFIRMED = '정식 등록(담당자 확인)';
@@ -147,7 +147,7 @@ export function incidentDataOf(inb, ai = currentAi(inb)) {
   const fromText = occurredFromText(text, { notAfter });
   if (!fromText.date && !fromText.month) fromText.month = occurredFromTitleCode(d.title, { notAfter });
   const occurred = isDate(x.occurredAt) ? x.occurredAt : isDate(d.occurredAt) ? d.occurredAt : fromText.date;
-  const accType = accAi || accidentTypeFromText(text) || U;
+  const accType = accAi || accidentTypeFromText(text) || accidentTypeFromTitle(d.title, text) || U;
   const hint = accType === U ? accidentTypeHint(text) : '';
   const proc = [raw.sifLclsfNm, raw.sifMclsfNm, raw.sifSclsfNm].map(clean).filter(Boolean).join(' > ');
   return {
