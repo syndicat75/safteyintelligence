@@ -62,7 +62,9 @@ export const OPT = {
   eventKinds: [
     '법령 공포일', '법령 시행일', '신규 제도 적용일', '정기위험성평가', '수시위험성평가', '인정·재인정심사',
     '인정 유효기간 만료', '후속조치 완료 예정', '콘텐츠 제작', '정기교육 자료 제작', '월간 보고서 작성', '기타 안전보건 일정',
+    '안전보건교육', '안전검사', '사업장 점검', '업무보고', '개인 일정', // 4.5-M 추가(기존 값 유지)
   ],
+  eventRepeats: ['반복 안 함', '매주', '매월', '분기', '매년'],
   sourceCategories: [
     '국가법령정보센터', '고용노동부', '한국산업안전보건공단', '산업안전보건연구원', '위험성평가 지원시스템(KRAS)',
     'KS 관련 기관', '학회·협회', '지방고용노동관서', '관련 공공기관', '전문 언론', '업종 관련 기관·협회', '기타',
@@ -580,6 +582,10 @@ export const ENTITIES = {
       F('kind', '일정 유형', 'select', { options: 'eventKinds', list: true, filter: true }),
       F('date', '일자', 'date', { required: true, list: true }),
       F('endDate', '종료일', 'date'),
+      F('repeat', '반복', 'select', { options: 'eventRepeats', default: '반복 안 함' }),
+      F('repeatUntil', '반복 종료일', 'date', { help: '비워 두면 캘린더에 보이는 기간까지 반복' }),
+      F('priority', '중요도', 'select', { options: 'priority', list: true, filter: true }),
+      F('done', '완료', 'bool', { list: true, filter: true }),
       F('memo', '메모', 'textarea', { wide: true }),
     ],
   },

@@ -263,3 +263,21 @@ test('4.5-K 브리핑 기간 비교: 앞 기간 같은 길이, 0 기준 증감�
   assert.equal(b.work.today.length, 1); assert.equal(b.work.done.length, 1); assert.equal(b.work.overdue, 1); assert.equal(b.work.next.length, 1);
   assert.deepEqual(b.hazards, [['끼임', 1]]);
 });
+
+test('4.5-M 반복 일정 전개·기한 상태·ics 내보내기', async () => {
+  const { expandRepeat, dueState, toICS } = await import('../shared/calendarPlus.js');
+  assert.deepEqual(expandRepeat('2026-01-31', '매월', '', '2026-01-01', '2026-04-30'), ['2026-01-31', '2026-02-28', '2026-03-31', '2026-04-30'], '말일 보정');
+  assert.deepEqual(expandRepeat('2026-12-01', '매주', '2026-12-15', '2026-12-05', '2027-01-31'), ['2026-12-08', '2026-12-15'], '종료일까지');
+  assert.deepEqual(expandRepeat('2026-12-01', '반복 안 함', '', '2026-12-01', '2026-12-31'), ['2026-12-01']);
+  assert.equal(expandRepeat('2020-01-01', '매주', '', '2020-01-01', '2099-12-31').length, 400, '최대 횟수 제한');
+  assert.equal(dueState('2026-12-20', '2026-12-23', false), '기한 초과');
+  assert.equal(dueState('2026-12-25', '2026-12-23', false), '기한 임박');
+  assert.equal(dueState('2027-02-25', '2026-12-23', false), '예정');
+  assert.equal(dueState('2026-12-20', '2026-12-23', true), '완료');
+  const ics = toICS([{ key: '12:법령 시행일:2027-01-01', date: '2027-01-01', kind: '법령 시행일', title: '시행; 확인, 필요' }]);
+  assert.match(ics, /BEGIN:VCALENDAR\r\n/); assert.match(ics, /DTSTART;VALUE=DATE:20270101\r\nDTEND;VALUE=DATE:20270102/);
+  assert.match(ics, /SUMMARY:\[법령 시행일\] 시행\\; 확인\\, 필요/); assert.match(ics, /UID:12:_+:2027-01-01@/);
+  const long = toICS([{ key: "k", date: "2027-01-01", kind: "법령 시행일", title: "가".repeat(60) }]);
+  for (const l of long.split("\r\n")) assert.ok(new TextEncoder().encode(l).length <= 75, "75바이트 접기");
+  assert.ok(long.includes("\r\n 가"), "이어지는 줄은 공백으로 시작");
+});

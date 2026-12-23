@@ -3507,6 +3507,15 @@ test('4.0-A 가입 중단 설정: 새 아이디 계정은 서버가 정리, 기�
   assert.equal((await call('PUT', '/api/admin/member-settings', { signupOpen: true })).status, 200);
 });
 
+test('4.5-M 일정 반복·중요도·완료 필드 저장(기존 일정 필드 유지)', async () => {
+  const r = await call('POST', '/api/records', { type: 'event', data: { title: '[시험] 월간 합동점검', kind: '사업장 점검', date: '2099-01-31', repeat: '매월', repeatUntil: '2099-06-30', priority: '중요' } });
+  assert.equal(r.status, 200); const ev = r.body.record;
+  assert.equal(ev.data.repeat, '매월'); assert.equal(ev.data.priority, '중요'); assert.equal(ev.data.kind, '사업장 점검');
+  const p = await call('PATCH', `/api/records/${ev.id}`, { data: { done: true } });
+  assert.equal(p.status, 200); assert.equal(p.body.record.data.done, true); assert.equal(p.body.record.data.repeat, '매월', '다른 필드 유지');
+  assert.equal(p.body.record.data.title, '[시험] 월간 합동점검');
+});
+
 test('4.5-L 약관·처리방침 버전(초안→법률 검토 확정, 확정본 불변)·회원 동의 버전 기록·가입 남용 제한', { timeout: 60000 }, async () => {
   // 기본: 확정본 없음 → 가입 화면에 초안(법률 검토 전)으로 표시
   let meta = (await call('GET', '/api/pub/meta', null, { as: '' })).body;
