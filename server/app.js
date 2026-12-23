@@ -23,6 +23,7 @@ import { collectStatusAll, collectLogs, runNotifier } from './jobs.js';
 import { registerCollectRoutes, dailyJob, analysisJob } from './collect/routes.js';
 import { aiUsage } from './collect/analyze.js';
 import { featureUsage, spikeAlerts } from '../shared/aiFeatureUsage.js';
+import { oblGuard, draftsFromLawChange, OBL_DONE } from '../shared/obligation.js';
 import { analysisHours } from './collect/schedule.js';
 import { aiStatus, runAi, AI_TASKS } from './ai.js';
 import { safeFetch, extractMeta } from './netguard.js';
@@ -312,6 +313,7 @@ app.post('/api/records', requireEditor, wrap(async (req, res) => {
     const dups = findDuplicates(type, data || {});
     if (dups.length) return res.status(409).json({ error: '중복 가능성이 있는 자료가 있습니다.', duplicates: dups });
   }
+  if (type === 'obligation') { const g = oblGuard(null, { status: '적용 여부 검토 필요', ...(data || {}) }); if (g) return res.status(400).json({ error: g }); } // 5-F
   const rec = await createRecord(type, preSave(type, data || {}), { userId: req.user.uid });
   for (const id of links) if (getRecord(id)) link(rec.id, id);
   await commit();
@@ -345,6 +347,33 @@ app.post('/api/records/:id/related-hide', requireAdmin, wrap(async (req, res) =>
   await commit();
   res.json({ ok: true, hidden: [...cur] });
 }));
+// 5-F 법규 이행: 법령 변경 → 이행 항목 초안(사용자 확인, AI 호출 없음) / 관리자 이행 확인(증빙 필요)
+app.post('/api/obligations/from-law-change/:id', requireEditor, wrap(async (req, res) => {
+  const lc = getRecord(req.params.id); if (!lc || lc.type !== 'law_change' || lc.deletedAt) return res.status(404).json({ error: '법령 변경 자료를 찾을 수 없습니다.' });
+  const law = lc.data.lawId ? getRecord(lc.data.lawId) : null;
+  const drafts = draftsFromLawChange(lc, law?.data?.name || '');
+  if (!drafts.length) return res.status(400).json({ error: '근거 법령명이 연결되지 않아 이행 항목을 만들 수 없습니다. 법령 변경 자료에 법령을 먼저 연결하세요.' });
+  if (req.body?.confirm !== true) return res.json({ preview: drafts });
+  const exist = allRecords({ type: 'obligation' }).filter((r) => Number(r.data.lawChange) === lc.id);
+  const made = [];
+  for (const d of drafts) {
+    if (exist.some((r) => String(r.data.site || '') === String(d.site || ''))) continue; // 같은 사업장 중복 생성 방지
+    const r = await createRecord('obligation', d, { userId: req.user.uid }); link(r.id, lc.id); made.push(r.id);
+  }
+  await commit();
+  res.json({ created: made.length, skipped: drafts.length - made.length, ids: made });
+}));
+app.post('/api/obligations/:id/confirm', requireAdmin, wrap(async (req, res) => {
+  const r = getRecord(req.params.id); if (!r || r.type !== 'obligation' || r.deletedAt) return res.status(404).json({ error: '이행 항목을 찾을 수 없습니다.' });
+  if (r.data.status !== '이행 확인 요청') return res.status(409).json({ error: "'이행 확인 요청' 상태인 항목만 확인할 수 있습니다." });
+  const hasFile = allFilesMeta().some((f) => Number(f.record_id) === r.id && !f.deleted);
+  if (!String(r.data.evidence || '').trim() && !hasFile) return res.status(400).json({ error: '증빙 설명 또는 첨부 증빙이 없어 확인할 수 없습니다.' });
+  if (req.body?.confirm !== true) return res.status(400).json({ error: '확인 표시(confirm)가 필요합니다.' });
+  updateRecord(r.id, {}, { userId: req.user.uid, action: 'obligation-confirm', extra: { status: OBL_DONE, confirmedBy: req.user.uid, confirmedAt: now(), reviewNote: String(req.body?.note || r.data.reviewNote || '').slice(0, 1000) } });
+  addHistory(r.id, req.user.uid, 'obligation-confirm', [{ field: 'status', from: r.data.status, to: OBL_DONE }]);
+  await commit();
+  res.json({ ok: true });
+}));
 app.patch('/api/records/:id', requireEditor, wrap(async (req, res) => {
   const before = getRecord(req.params.id);
   if (finalLocked(before)) { const keys = Object.keys(req.body?.data || {}); if (keys.some((k) => k !== 'memo')) return res.status(409).json({ error: '확정된 보고서는 바꿀 수 없습니다(메모만 수정 가능). 고칠 때는 새 판을 만드세요.' }); }
@@ -353,6 +382,7 @@ app.patch('/api/records/:id', requireEditor, wrap(async (req, res) => {
   const body = before ? preSave(before.type, { ...(req.body?.data || {}) }, before) : { ...(req.body?.data || {}) };
   // 사업장 이행 절차 중인 업무의 상태·최종 확인은 절차 API(/api/tasks/:id/flow)로만 바꾼다
   if (before?.type === 'task' && before.data.flow) { delete body.flow; delete body.finalBy; delete body.finalAt; }
+  if (before?.type === 'obligation') { const g = oblGuard(before.data, { ...before.data, ...body }); if (g) return res.status(400).json({ error: g }); } // 5-F
   const rec = updateRecord(req.params.id, body, { userId: req.user.uid });
   if (rec.type === 'task') propagateParent(before, rec, req.user.uid);
   // 기준정보(공정·설비·위험요인 등) 이름 변경 시 사업장 등에서 선택한 값도 함께 바꾼다
@@ -589,6 +619,7 @@ app.post('/api/records/bulk-upsert', requireEditor, wrap(async (req, res) => {
   const { type, rows = [], skipDuplicates = true } = req.body || {};
   if (!RECORD_TYPES.includes(type) || ENTITIES[type].hiddenType) return res.status(400).json({ error: '알 수 없는 데이터 유형입니다.' });
   if (rows.length > 2000) return res.status(400).json({ error: '한 번에 2,000행까지 가져올 수 있습니다.' });
+  if (type === 'obligation') for (let i = 0; i < rows.length; i++) { const cur = rows[i]?.id ? getRecord(rows[i].id) : null; const g = oblGuard(cur?.data || null, { status: '적용 여부 검토 필요', ...(cur?.data || {}), ...(rows[i]?.data || {}) }); if (g) return res.status(400).json({ error: `${i + 1}행: ${g}` }); } // 5-F
   const created = []; const updated = []; const skipped = []; const errors = [];
   for (let i = 0; i < rows.length; i++) {
     const { data = {}, id } = rows[i] || {};

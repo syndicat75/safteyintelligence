@@ -82,6 +82,9 @@ export const OPT = {
     '업종별 안전보건정보', '안전보건교육 자료', '산업재해 사례집', '사내 업무 참고자료', '안전보건 콘텐츠 결과물',
   ],
   inboxStatus: ['검토 대기', '검토 완료', '정식 등록', '제외'],
+  oblStatus: ['적용 여부 검토 필요', '자료 확인 필요', '적용 대상', '해당 없음', '이행 예정', '진행 중', '이행 확인 요청', '이행 확인 완료', '재검토 필요'], // 5-F
+  oblOrigin: ['담당자 등록', '법령 변경에서 초안'],
+  oblCycle: ['1회', '수시', '매월', '분기', '반기', '매년', '기타'],
   trackStatus: ['신규', '확인 중', '대응 필요', '대응 중', '후속 확인', '종결', '관련 없음'], // 5-E 모니터링 추적
   aiStatus: ['검토 대기', '확정', '폐기'],
   // ───── 2단계: 당사 안전보건 기준정보 ─────
@@ -768,6 +771,29 @@ export const ENTITIES = {
       F('active', '사용', 'bool', { default: true, filter: true }),
     ],
   },
+  // 5-F 법규 이행관리: 법령 근거가 있는 의무만, 사업장별로 적용 여부·이행·증빙을 관리. '이행 확인 완료'는 관리자 확인 API로만.
+  obligation: {
+    label: '법규 이행 항목', prefix: 'OBL', titleKey: 'title', path: 'obligations',
+    fields: [
+      F('title', '의무 내용', 'text', { required: true, wide: true, group: '기본정보' }),
+      F('status', '이행 상태', 'select', { options: 'oblStatus', group: '기본정보', list: true, filter: true, default: '적용 여부 검토 필요' }),
+      F('site', '대상 사업장', 'site', { group: '기본정보', list: true, filter: true, help: '사업장이 없으면 적용 대상·해당 없음을 확정할 수 없습니다.' }),
+      F('lawName', '근거 법령', 'text', { group: '근거', list: true, required: true }),
+      F('article', '근거 조문', 'text', { group: '근거', help: '원문에서 확인한 조문만 입력(모르면 비워 두고 자료 확인 필요)' }),
+      F('basisText', '근거 원문 발췌', 'textarea', { group: '근거', wide: true }),
+      F('sourceUrl', '원문 링크', 'url', { group: '근거' }),
+      F('lawChange', '관련 법령 변경', 'ref', { refType: 'law_change', group: '근거' }),
+      F('effectiveAt', '시행일', 'date', { group: '일정', list: true }),
+      F('cycle', '이행 주기', 'select', { options: 'oblCycle', group: '일정' }),
+      F('legalDue', '법정기한', 'date', { group: '일정', help: '법령 원문에 기한이 있는 경우만' }),
+      F('dueAt', '내부 목표일', 'date', { group: '일정', list: true }),
+      F('owner', '담당자', 'user', { group: '이행', list: true, filter: true }),
+      F('action', '이행 방법·조치 내용', 'textarea', { group: '이행', wide: true }),
+      F('evidence', '증빙 설명', 'textarea', { group: '이행', wide: true, help: '증빙 파일은 첨부자료 탭에 등록' }),
+      F('reviewNote', '검토 의견', 'textarea', { group: '이행', wide: true }),
+      F('origin', '작성 구분', 'select', { options: 'oblOrigin', group: '기본정보', default: '담당자 등록' }),
+    ],
+  },
   regdoc: {
     label: '사내 규정·관리문서', prefix: 'RDC', titleKey: 'title', path: 'regdocs',
     fields: [
@@ -1172,6 +1198,7 @@ export const MENU = [
     { label: '개정 전후 비교', path: '/changes/compare' },
     { label: '시행 예정 사항', path: '/changes?view=upcoming' },
     { label: '사내 적용 검토', path: '/changes?view=review' },
+    { label: '법규 이행관리', path: '/obligations' },
     { label: '대응 필요 사항', path: '/changes?view=response' },
     { label: '법령·지침 마스터', path: '/laws' },
     { label: '사내 규정 및 관리문서 목록', path: '/regdocs' },

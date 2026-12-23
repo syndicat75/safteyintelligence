@@ -145,3 +145,22 @@ test('5-P 지원 형식 표가 서버 추출 처리와 일치(가짜 지원 표�
   assert.equal(formatOf('규정.HWPX').label, '한글 HWPX'); assert.equal(formatOf('a.zip'), null);
   const t = await extractText(Buffer.from('제1조(목적) 이 규정은 안전을 위한다.'), 'a.txt'); assert.ok(t.chars > 0 && t.units.some((u) => String(u.loc).includes('제1조')), JSON.stringify(t.units).slice(0, 200));
 });
+
+import { oblGuard, draftsFromLawChange, oblSummary } from '../shared/obligation.js';
+test('5-F 법규 이행 규칙: 근거 법령 필수, 사업장 없으면 확정 불가, 확인 완료는 관리자만, 완료 후 변경 제한', () => {
+  assert.match(oblGuard(null, { title: 'x', status: '적용 여부 검토 필요' }), /근거 법령/);
+  assert.match(oblGuard(null, { lawName: '산업안전보건법', status: '적용 대상' }), /사업장/);
+  assert.equal(oblGuard(null, { lawName: '산업안전보건법', status: '자료 확인 필요' }), '');
+  assert.match(oblGuard({ lawName: 'a', status: '이행 확인 요청', site: 1 }, { lawName: 'a', status: '이행 확인 완료', site: 1 }), /관리자/);
+  const done = { lawName: 'a', status: '이행 확인 완료', site: 1, action: 'x' };
+  assert.match(oblGuard(done, { ...done, action: 'y' }), /재검토/);
+  assert.match(oblGuard(done, { ...done, status: '진행 중' }), /재검토 필요/);
+  assert.equal(oblGuard(done, { ...done, status: '재검토 필요' }), '');
+  assert.deepEqual(draftsFromLawChange({ id: 5, data: { title: 't' } }), [], '법령명 없으면 초안 없음');
+  const one = draftsFromLawChange({ id: 5, data: { title: '[가상] 개정' } }, '산업안전보건법');
+  assert.equal(one.length, 1); assert.equal(one[0].status, '자료 확인 필요'); assert.equal(one[0].article, '');
+  const two = draftsFromLawChange({ id: 5, data: { title: '[가상] 개정', targetSites: [1, 2], article: '제36조' } }, '산업안전보건법');
+  assert.deepEqual(two.map((x) => [x.site, x.status, x.article]), [[1, '적용 여부 검토 필요', '제36조'], [2, '적용 여부 검토 필요', '제36조']]);
+  const s = oblSummary([{ data: { status: '진행 중', site: 1, dueAt: '2026-12-01' } }, { data: { status: '이행 확인 완료', site: 1, dueAt: '2026-12-01', article: '제1조' } }], '2026-12-23');
+  assert.equal(s.overdue, 1); assert.equal(s.noArticle, 1); assert.deepEqual(s.bySite[1], { total: 2, done: 1, late: 1 });
+});

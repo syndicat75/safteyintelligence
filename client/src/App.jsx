@@ -36,6 +36,7 @@ import AiCenter from './pages/AiCenter.jsx';
 import * as B from './pages/Base.jsx';
 import * as CE from './pages/Cert.jsx';
 import * as DI from './pages/DocImpact.jsx';
+import { ObligationsPage } from './pages/Obligations.jsx';
 
 // ───────── 테마 (라이트/다크/시스템) ─────────
 function applyTheme() {
@@ -110,7 +111,7 @@ const LIST_ROUTES = {
   '/checklists': L.ChecklistsPage, '/reports': ReportsPage, '/library': L.LibraryPage, '/sources': L.SourcesPage, '/settings': SettingsPage,
   '/search': SearchPage, '/notifications': NotificationsPage, '/ra': L.RaPage, '/certs': CE.CertsPage, '/certs/hub': CE.CertHubPage, '/certs/improve': CE.CertImprovePage, '/certs/schedule': CE.CertSchedulePage, '/certs/history': CE.CertHistoryPage,
   '/criteria': CE.CriteriaPage, '/criteria/changes': CE.CriteriaChangesPage, '/mocks': CE.MocksPage, '/certdocs': CE.CertDocsPage,
-  '/docs/hub': DI.DocHubPage, '/docs/run': DI.DocRunPage, '/docimpacts': DI.DocImpactsPage, '/docdrafts': DI.DocDraftsPage, '/docs/stricter': DI.StricterPage, '/docs/extract': DI.ExtractPage, '/ai': L.AiListPage,
+  '/obligations': ObligationsPage, '/docs/hub': DI.DocHubPage, '/docs/run': DI.DocRunPage, '/docimpacts': DI.DocImpactsPage, '/docdrafts': DI.DocDraftsPage, '/docs/stricter': DI.StricterPage, '/docs/extract': DI.ExtractPage, '/ai': L.AiListPage,
   '/creative/new': CR.CreativeNewPage, '/creatives': CR.CreativeListPage, '/creative/images': CR.CreativeImagesPage,
   '/execreport/new': EX.ExecNewPage, '/execreports': EX.ExecListPage, '/execreport/items': EX.ExecItemsPage, '/execreport/print': EX.ExecPrintPage,
   '/assistant': AS.AssistantPage, '/assistant/favorites': AS.AssistantFavoritesPage,

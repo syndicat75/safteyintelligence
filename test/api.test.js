@@ -2805,7 +2805,7 @@ test('3.5-H 비용 경고·차단: 월간 AI 한도 도달 시 자동·수동 AI
   }
 });
 
-test('3.5-I 권한 전수: 관리자 전용 API 45종 비관리자 403·열람자 쓰기 불가·삭제는 휴지통(복원은 담당자 이상, 영구삭제는 관리자)·사업장 격리(자료·이력·첨부 주소·직접 Storage 읽기)', { timeout: 180000 }, async () => {
+test('3.5-I 권한 전수: 관리자 전용 API 46종 비관리자 403·열람자 쓰기 불가·삭제는 휴지통(복원은 담당자 이상, 영구삭제는 관리자)·사업장 격리(자료·이력·첨부 주소·직접 Storage 읽기)', { timeout: 180000 }, async () => {
   const mkUser = async (email, role, extra = {}) => { const r = await call('POST', '/api/users', { email, name: `권한시험 ${role}`, password: 'perm12345', role, ...extra }); assert.equal(r.status, 200, JSON.stringify(r.body)); return signIn(email, 'perm12345'); };
   const sA = (await call('POST', '/api/records', { type: 'site', force: true, data: { name: '[시험I] 사업장 A', industry: '레미콘' } })).body.record;
   const sB = (await call('POST', '/api/records', { type: 'site', force: true, data: { name: '[시험I] 사업장 B', industry: '아스콘' } })).body.record;
@@ -2824,10 +2824,10 @@ test('3.5-I 권한 전수: 관리자 전용 API 45종 비관리자 403·열람�
     ['PUT', '/api/assistant/settings'], ['PUT', '/api/creative/image-settings'], ['PUT', '/api/execreport/items'], ['PUT', '/api/ppt/blocks'],
     ['PUT', '/api/guardians/settings'], ['POST', '/api/guardians/test'], ['POST', '/api/guardians/send-approved'], ['GET', '/api/guardians/log'], ['GET', '/api/guardians/export'], ['POST', '/api/guardians/import'], ['GET', '/api/guardians/import-template'],
     ['GET', '/api/ai/center'], ['POST', '/api/ai/center/estimate'], ['POST', '/api/ai/center/run'], ['POST', '/api/ai/center/requeue-changed'], ['POST', '/api/ai/center/pause'], ['POST', '/api/ai/center/stop'],
-    ['GET', '/api/admin/ai-quality'], ['PATCH', '/api/admin/ai-quality/x'], ['POST', `/api/records/${doc.id}/related-hide`],
+    ['GET', '/api/admin/ai-quality'], ['PATCH', '/api/admin/ai-quality/x'], ['POST', `/api/records/${doc.id}/related-hide`], ['POST', '/api/obligations/1/confirm'],
     ['POST', '/api/collect/probe'], ['POST', '/api/collect/law-diag'], ['POST', '/api/collect/setup'], ['POST', `/api/docdrafts/${doc.id}/approve`], ['POST', `/api/users/requests/x/approve`],
   ];
-  assert.equal(ADMIN.length, 45); // 4.5-L·Q 관리자 전용 3종(backups·policies 조회·초안 등록), 5-R 2종(AI 답변 품질 조회·검토), 5-D 1종(관련 자료 제안 숨김) 추가
+  assert.equal(ADMIN.length, 46); // 4.5-L·Q 관리자 전용 3종(backups·policies 조회·초안 등록), 5-R 2종(AI 답변 품질 조회·검토), 5-D 1종(관련 자료 제안 숨김), 5-F 1종(이행 확인) 추가
   const leaks = [];
   for (const [m, u] of ADMIN) for (const [who, t] of [['user', ut], ['viewer', vt], ['site', st]]) {
     const r = await call(m, u, m === 'GET' ? undefined : {}, { as: t });
@@ -3809,4 +3809,37 @@ test('5-D 관련 자료 제안 숨김: 관리자만, 자료에 기록·다시 �
   assert.equal((await call('POST', '/api/users', { email: 'ed5d@example.com', name: '[시험5D] 담당', password: 'ed5d12345', role: 'user' })).status, 200);
   const ed = await signIn('ed5d@example.com', 'ed5d12345');
   assert.equal((await call('POST', `/api/records/${a.id}/related-hide`, { targetId: b.id }, { as: ed })).status, 403, '담당자는 숨김 불가');
+});
+
+test('5-F 법규 이행관리: 법령 변경→초안(확인 후)·중복 방지·확정 제한·관리자 증빙 확인·사업장 계정 범위', async () => {
+  const S1 = (await call('POST', '/api/records', { type: 'site', data: { name: '[시험5F] 사업장 A', industry: '레미콘' } })).body.record;
+  const S2 = (await call('POST', '/api/records', { type: 'site', data: { name: '[시험5F] 사업장 B', industry: '석산' } })).body.record;
+  const law = (await call('POST', '/api/records', { type: 'law', data: { name: '[가상] 시험안전법', kind: '법률' } })).body.record;
+  const lc = (await call('POST', '/api/records', { type: 'law_change', data: { title: '[가상] 시험안전법 개정', lawId: law.id, targetSites: [S1.id, S2.id], effectiveAt: '2027-03-01' }, force: true })).body.record;
+  const pv = await call('POST', `/api/obligations/from-law-change/${lc.id}`, {});
+  assert.equal(pv.status, 200); assert.equal(pv.body.preview.length, 2); assert.equal(pv.body.preview[0].lawName, '[가상] 시험안전법');
+  const mk = await call('POST', `/api/obligations/from-law-change/${lc.id}`, { confirm: true });
+  assert.equal(mk.body.created, 2);
+  assert.equal((await call('POST', `/api/obligations/from-law-change/${lc.id}`, { confirm: true })).body.created, 0, '같은 사업장 중복 생성 없음');
+  // 근거 없는 등록·사업장 없는 확정·직접 완료 금지
+  assert.equal((await call('POST', '/api/records', { type: 'obligation', data: { title: '근거 없음' } })).status, 400);
+  assert.equal((await call('POST', '/api/records', { type: 'obligation', data: { title: 'x', lawName: '[가상] 시험안전법', status: '적용 대상' } })).status, 400);
+  const id = mk.body.ids[0];
+  assert.equal((await call('PATCH', `/api/records/${id}`, { data: { status: '이행 확인 완료' } })).status, 400);
+  assert.equal((await call('PATCH', `/api/records/${id}`, { data: { status: '이행 확인 요청' } })).status, 200);
+  assert.equal((await call('POST', `/api/obligations/${id}/confirm`, { confirm: true })).status, 400, '증빙 없으면 확인 불가');
+  await call('PATCH', `/api/records/${id}`, { data: { evidence: '[시험] 점검표 사본 첨부' } });
+  assert.equal((await call('POST', '/api/users', { email: 'u5f@example.com', name: '[시험5F] 담당', password: 'u5f123456', role: 'user' })).status, 200);
+  const ut = await signIn('u5f@example.com', 'u5f123456');
+  assert.equal((await call('POST', `/api/obligations/${id}/confirm`, { confirm: true }, { as: ut })).status, 403, '담당자는 확인 불가');
+  assert.equal((await call('POST', `/api/obligations/${id}/confirm`, { confirm: true, note: '확인' })).status, 200);
+  assert.equal((await call('PATCH', `/api/records/${id}`, { data: { action: '변경' } })).status, 400, '확인 완료 후 내용 변경 불가');
+  assert.equal((await call('PATCH', `/api/records/${id}`, { data: { status: '재검토 필요' } })).status, 200);
+  // 사업장 계정: 자기 사업장 항목만 보임
+  assert.equal((await call('POST', '/api/users', { email: 's5f@example.com', name: '[시험5F] 현장', password: 's5f123456', role: 'site', siteIds: [S1.id] })).status, 200);
+  const st = await signIn('s5f@example.com', 's5f123456');
+  const sb = (await call('GET', '/api/bootstrap', null, { as: st })).body;
+  const obls = sb.records.filter((r) => r.type === 'obligation');
+  assert.ok(obls.length >= 1 && obls.every((r) => Number(r.data.site) === S1.id));
+  assert.equal((await call('POST', `/api/obligations/from-law-change/${lc.id}`, {}, { as: st })).status, 403);
 });

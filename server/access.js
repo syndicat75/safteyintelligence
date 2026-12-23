@@ -6,7 +6,7 @@
 import { getRecord, cachedUsers } from './store.js';
 
 const PUBLIC_TYPES = new Set(['info', 'law', 'law_change', 'incident', 'process', 'equipment', 'hazard', 'chemical', 'event', 'criteria']);
-const SITE_SCOPED = new Set(['task', 'ra', 'checklist', 'cert', 'mock', 'certdoc']); // data.site 로 범위 판단
+const SITE_SCOPED = new Set(['task', 'ra', 'checklist', 'cert', 'mock', 'certdoc', 'obligation']); // 5-F 이행 항목은 자기 사업장 것만(읽기) // data.site 로 범위 판단
 
 export const isSiteUser = (u) => u?.role === 'site';
 export function scopeOf(u) {
