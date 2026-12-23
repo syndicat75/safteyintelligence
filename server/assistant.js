@@ -5,8 +5,10 @@
 //   · 자료는 <자료> 태그 안 데이터로만 취급(지시문 무시), 근거 표시 없는 문장·자료에 없는 조문 번호·날짜 문장은 버림
 // - 실행: 즐겨찾기(개인), 자료실 저장·후속조치 초안·보고서 메모 추가·교육 주제 등록은 사용자 확인(confirm) 후에만.
 //   AI·업무비서는 업무를 승인하거나 사업장·담당자에게 배정하지 않는다.
+import { findLocations } from '../shared/docFormats.js';
+import { fileText } from './doctext.js';
 import { fdb } from './firebase.js';
-import { allRecords, getRecord, createRecord, link, commit, getSettings, setSettings, now, stateStamp } from './store.js';
+import { allRecords, getRecord, createRecord, link, commit, getSettings, setSettings, now, stateStamp, allFilesMeta } from './store.js';
 import { canSee, isSiteUser } from './access.js';
 import { aiJson, aiGate, AI_RULES } from './ai3.js';
 import { artNums, topicRecommendations } from './ppt.js';
@@ -116,6 +118,12 @@ async function runSearch(user, body) {
   const res = searchRecords(recs, parsed, opts);
   const hitRecs = res.hits.map((h) => h.r);
   const views = res.hits.map((h, i) => hitView(h, i+opts.offset, { txOf }));
+  // 5-P 사내 문서는 이미 추출한 본문에서 질문 낱말 위치를 찾아 붙인다(상위 5건, 새 추출 없음)
+  for (const v of views.filter((x) => x.type === 'regdoc').slice(0, 5)) {
+    const f = allFilesMeta().filter((x) => Number(x.record_id) === v.id && !x.deleted && x.extract?.chars).sort((a, b) => String(b.uploaded_at).localeCompare(String(a.uploaded_at)))[0];
+    if (!f) { v.locations = []; v.locationNote = '본문 추출 전 — 문서 화면에서 텍스트 추출 후 위치 확인 가능'; continue; }
+    try { v.locations = findLocations((await fileText(f.id)).units, parsed.terms); v.locationNote = v.locations.length ? `${f.original_name}` : '본문에서 질문 낱말을 찾지 못함'; } catch { v.locations = []; v.locationNote = '본문을 읽지 못함'; }
+  }
   const ex = await extras(parsed, recs, views, hitRecs, user);
   const answer = ruleAnswer(q, parsed, views, hitRecs, { ...ex, freshness: freshness(recs), demoSkipped: res.demoSkipped, total: res.total, scopeNote: isSiteUser(user) ? '사업장 담당자 권한: 공개 자료와 내 사업장 자료만 검색했습니다.' : '' }, today);
   return { q, today, parsed, res, hitRecs, views, answer, topics: ex.topics.slice(0, 10), domain };

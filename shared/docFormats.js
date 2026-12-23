@@ -13,3 +13,19 @@ export const DOC_FORMATS = [
 ];
 export const FORMAT_LIMIT_MB = 30;
 export const formatOf = (name) => { const e = (String(name || '').toLowerCase().match(/\.([a-z0-9]+)$/) || [])[1] || ''; return DOC_FORMATS.find((f) => f.ext.includes(e)) || null; };
+
+// 5-P 문서 내 위치: 이미 추출해 둔 본문(units: [{loc, text}])에서 질문 낱말이 나오는 위치를 찾는다(추출·AI 호출 없음).
+export function findLocations(units = [], terms = [], max = 3) {
+  const ts = [...new Set(terms.map((t) => String(t || '').trim().toLowerCase()).filter((t) => t.length >= 2))].slice(0, 8);
+  if (!ts.length) return [];
+  const out = [];
+  for (const u of units) {
+    const text = String(u.text || ''); const low = text.toLowerCase();
+    const hit = ts.filter((t) => low.includes(t));
+    if (!hit.length) continue;
+    const at = low.indexOf(hit[0]);
+    const snippet = `${at > 40 ? '…' : ''}${text.slice(Math.max(0, at - 40), at + 80).replace(/\s+/g, ' ').trim()}${at + 80 < text.length ? '…' : ''}`;
+    out.push({ loc: String(u.loc || '').slice(0, 60) || '위치 정보 없음', terms: hit, snippet });
+  }
+  return out.sort((a, b) => b.terms.length - a.terms.length).slice(0, max);
+}

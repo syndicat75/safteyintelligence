@@ -3941,3 +3941,17 @@ test('5-O 회원 제외 키워드·기관: 저장 검증(개수 제한)·맞춤 
   const rs = await call('POST', '/api/me/prefs/reset', {}, { as: A.token });
   assert.deepEqual(rs.body.prefs.excludeKeywords, []); assert.deepEqual(rs.body.prefs.excludeAgencies, []);
 });
+
+test('5-P 비서 검색: 사내 문서는 이미 추출한 본문에서 위치(조문)·발췌 표시, 추출 전 문서는 안내만', async () => {
+  const rd = (await call('POST', '/api/records', { type: 'regdoc', data: { status: '사용 중', title: '[시험5P] 컨베이어 정비 기준', docKind: '작업 기준', security: '사내 한정' } })).body.record;
+  const text = '제1조(목적) 이 기준은 정비 작업의 안전을 정한다.\n제7조(잠금) 컨베이어 정비 전 잠금장치를 설치하고 전원 차단을 확인한다.';
+  const p = (await call('POST', '/api/files/prepare', { recordId: rd.id, files: [{ name: '기준.txt', size: Buffer.byteLength(text) }] })).body.files[0];
+  await storageUpload(p.path, text, token); await call('POST', '/api/files/commit', { recordId: rd.id, files: [{ id: p.id, path: p.path, name: '기준.txt' }] });
+  const before = await call('POST', '/api/assistant/search', { question: '컨베이어 정비 기준 잠금장치' });
+  const h0 = before.body.hits.find((h) => h.id === rd.id);
+  assert.ok(h0, '제목으로 검색됨'); assert.deepEqual(h0.locations, []); assert.match(h0.locationNote, /추출 전/);
+  assert.equal((await call('POST', `/api/files/${p.id}/extract`, {})).body.status, '추출 완료');
+  const after = await call('POST', '/api/assistant/search', { question: '컨베이어 정비 기준 잠금장치' });
+  const h1 = after.body.hits.find((h) => h.id === rd.id);
+  assert.ok(h1.locations.length >= 1); assert.ok(h1.locations.some((l) => /제7조/.test(l.loc) && l.snippet.includes('잠금장치')), JSON.stringify(h1.locations));
+});

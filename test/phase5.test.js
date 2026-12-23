@@ -317,3 +317,14 @@ test('5-O 개인 제외 설정: 키워드(대소문자 무관·2자 이상)·기
   assert.deepEqual(items.filter(excludeFilter({ excludeKeywords: ['끼'] })).map((x) => x.pid), ['a', 'b', 'c'], '1글자 키워드는 무시');
   assert.equal(items.length, 3);
 });
+
+import { findLocations } from '../shared/docFormats.js';
+test('5-P 문서 내 위치: 이미 추출한 본문에서 질문 낱말 위치·발췌, 많이 일치한 순, 낱말 없으면 빈 목록', () => {
+  const units = [{ loc: '3쪽', text: '컨베이어 청소 작업 전에는 반드시 전원을 차단한다.' }, { loc: '제5조', text: '컨베이어 정비 시 잠금장치를 설치하고 전원 차단을 확인한다.' }, { loc: '7쪽', text: '보호구 지급 기준' }];
+  const r = findLocations(units, ['컨베이어', '잠금장치', '전원']);
+  assert.deepEqual(r.map((x) => x.loc), ['제5조', '3쪽']);
+  assert.ok(r[0].snippet.includes('컨베이어'));
+  assert.deepEqual(findLocations(units, ['x']), [], '1글자 낱말 무시');
+  assert.deepEqual(findLocations(units, ['없는말']), []);
+  assert.equal(findLocations([{ text: '긴 '.repeat(200) + '컨베이어' }], ['컨베이어'])[0].loc, '위치 정보 없음');
+});
