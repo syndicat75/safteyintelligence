@@ -58,12 +58,31 @@ function RelatedIncidents({ ra }) {
   );
 }
 
+// 재해사례 정리할 일: 발생 시점 없음·날짜 없음·유형 후보만 있음 → 목록 필터로 이동
+function IncidentGaps() {
+  const store = useStore(); const rows = store.list('incident');
+  const hasTime = (d) => d.occurredAt || /^\d{4}-\d{2}$/.test(d.occurredMonth || '');
+  const notime = rows.filter((r) => !hasTime(r.data)).length;
+  const nodate = rows.filter((r) => !hasTime(r.data) && !r.data.disclosedAt).length;
+  const hint = rows.filter((r) => r.data.accidentTypeHint && (!r.data.accidentType || r.data.accidentType === '미확인')).length;
+  if (!notime && !hint) return null;
+  const go = (k) => (e) => { e.preventDefault(); navigate(`/incidents?${k}=1`); };
+  return <div className="card card-b mb-16 stat-strip" data-testid="incident-gaps">
+    <span>정리할 사례</span>
+    <span><a href="/incidents?notime=1" onClick={go('notime')}>발생 시점 없음</a><b>{notime}</b></span>
+    <span><a href="/incidents?nodate=1" onClick={go('nodate')}>그중 게시일도 없음(동향 집계 제외)</a><b>{nodate}</b></span>
+    <span><a href="/incidents?typehint=1" onClick={go('typehint')}>유형 후보만 있음</a><b>{hint}</b></span>
+    <span className="small muted" style={{ alignSelf: 'center' }}>원문에 있는 날짜·유형만 입력하세요(추정 금지). 연·월만 있으면 '발생 연·월'에 2021-03 형식.</span>
+  </div>;
+}
+
 export function IncidentsPage() {
   return (
     <div>
       <PageHead crumb="02. 산업안전보건 정보 모니터링" title="중대재해 및 산업재해 사례" desc="자동 수집된 재해 자료는 발생일·업종·공정·설비·재해 유형·원인·예방대책 등으로 자동 구조화되어 초안으로 등록됩니다. 원문에 없는 항목은 추정하지 않고 '미확인'으로 표시하며, 원인이 공식 확정되지 않은 사례는 '추정'·'조사 중'·'미확인'으로 표시합니다." />
       <DraftStrip type="incident" />
-      <RecordList type="incident" columns={['title', 'draftState', 'accidentType', 'industries', 'occurredAt', 'disclosedAt', 'causeStatus', 'raReview']} defaultSort="occurredAt" />
+      <IncidentGaps />
+      <RecordList type="incident" columns={['title', 'draftState', 'accidentType', 'industries', 'occurredAt', 'occurredMonth', 'disclosedAt', 'causeStatus', 'raReview']} defaultSort="occurredAt" />
     </div>
   );
 }

@@ -60,7 +60,8 @@ export function IncidentTrendsPage() {
       <select className="input sm" value={unit} onChange={(e) => setUnit(e.target.value)} aria-label="집계 단위"><option value="month">월별</option><option value="quarter">분기별</option><option value="year">연도별</option></select>
     </div>
     <div className="notice info small mb-12" data-testid="trend-limits"><div><b>표본 {t.n}건</b> · {t.from} ~ {t.to}{t.industry ? ` · ${t.industry}` : ''} {!t.trendAllowed && <Badge cls="orange">추세 판단 안 함(표본 {MIN_TREND_N}건 미만)</Badge>}
-      <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{t.limits.map((l) => <li key={l}>{l}</li>)}</ul></div></div>
+      <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>{t.limits.map((l) => <li key={l}>{l}</li>)}</ul>
+      {t.noDate > 0 && <a href="/incidents?nodate=1" data-testid="trend-nodate-link" onClick={(e) => { e.preventDefault(); navigate('/incidents?nodate=1'); }}>발생일·게시일이 없는 사례 목록에서 정리하기</a>}</div></div>
     <div className="card card-b mb-12 small">전년 같은 기간과 비교: {cmp.allowed ? <>작년 {cmp.a}건 → 올해 {cmp.b}건(차이 {cmp.diff > 0 ? '+' : ''}{cmp.diff}건) · <span className="muted">{cmp.note}</span></> : <span className="muted">작년 {cmp.a}건·올해 {cmp.b}건 — {cmp.note}</span>}</div>
     <div className="grid-2" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 12 }}>
       <Bars rows={t.periods} label={`기간별 건수(${unit === 'month' ? '월' : unit === 'quarter' ? '분기' : '연'})`} />

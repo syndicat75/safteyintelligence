@@ -47,6 +47,18 @@ try {
   await p.click('[data-testid="fill-undo"]'); await p.waitForTimeout(2500);
   t = await p.locator('main').innerText();
   ok('되돌리기 후 원래대로', /발생일·공개일이 없는 사례 2건/.test(t), t.slice(0, 400));
+  // 정리용 필터: 되돌린 뒤 두 사례 모두 발생 시점·게시일 없음, 유형 후보는 없음
+  await p.click('[data-testid="trend-nodate-link"]'); await p.waitForTimeout(1200);
+  ok('동향 → 날짜 없는 사례 목록 이동', /\/incidents\?nodate=1$/.test(p.url()) && /발생일·게시일 모두 없음/.test(await p.locator('main').innerText()));
+  ok('날짜 없음 필터 결과 2건', await p.locator('main table.tbl tbody tr').count() === 2);
+  t = await p.locator('[data-testid="incident-gaps"]').innerText();
+  ok('정리할 사례 건수 표시', /발생 시점 없음\s*2/.test(t) && /유형 후보만 있음\s*0/.test(t), t);
+  await api('POST', '/api/incidents/fill/run', { confirm: true });
+  await p.reload(); await p.waitForSelector('[data-testid="incident-gaps"]', { timeout: 20000 }).catch(() => {});
+  t = (await p.locator('main').innerText());
+  ok('보완 후 날짜 없음 0건·유형 후보 1건', /발생 시점 없음\s*0/.test(t) && /유형 후보만 있음\s*1/.test(t), t.slice(0, 300));
+  await p.evaluate((to) => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')); }, '/incidents?typehint=1'); await p.waitForTimeout(1200);
+  ok('유형 후보 필터 1건(호퍼 사고)', await p.locator('main table.tbl tbody tr').count() === 1 && /호퍼 사고/.test(await p.locator('main table.tbl tbody').innerText()));
   const m = await browser.newContext({ viewport: { width: 390, height: 844 }, storageState: await ctx.storageState() });
   const mp = await m.newPage(); await mp.goto(BASE + '/incidents/trends'); await mp.waitForTimeout(2500);
   ok('모바일 가로 넘침 없음', await mp.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
