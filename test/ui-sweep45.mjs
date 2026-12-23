@@ -1,4 +1,4 @@
-// 4.5-A·S 전수 화면 점검: 모든 등록 경로 × 해상도 6종에서 화면 오류·빈 화면·가로 넘침·API 5xx·잘못된 경로를 찾는다.
+// 4.5-A·S·5-T 전수 화면 점검: 모든 등록 경로 × 해상도 7종(5-T에서 1440×900 추가)에서 화면 오류·빈 화면·가로 넘침·API 5xx·잘못된 경로를 찾는다.
 // 로컬 에뮬레이터 demo-safety 전용 — 실행 시 에뮬레이터 자료를 지운다. 운영 금지.
 // 사용: npm run build 후 에뮬레이터 실행 상태에서 node test/ui-sweep45.mjs <캡처 폴더> [chromium|firefox|webkit]
 import { spawn } from 'node:child_process';
@@ -21,7 +21,7 @@ for (let i = 0; i < 300; i++) { try { await fetch(`${BASE}/api/config`); break; 
 const app = readFileSync(ROOT + 'client/src/App.jsx', 'utf8');
 const block = app.slice(app.indexOf('const LIST_ROUTES'), app.indexOf('};', app.indexOf('const LIST_ROUTES')));
 const routes = [...new Set([...block.matchAll(/'(\/[^']*)'\s*:/g)].map((m) => m[1]))];
-const SIZES = [[1920, 1080], [1366, 768], [1024, 768], [430, 932], [390, 844], [360, 800]];
+const SIZES = [[1920, 1080], [1440, 900], [1366, 768], [1024, 768], [430, 932], [390, 844], [360, 800]];
 const results = []; const fails = [];
 const ok = (n, c, x = '') => { const l = `${c ? 'PASS' : 'FAIL'} ${n}${x ? ` — ${x}` : ''}`; results.push(l); if (!c) { fails.push(l); console.error(l); } };
 try {

@@ -328,3 +328,9 @@ test('5-P 문서 내 위치: 이미 추출한 본문에서 질문 낱말 위치�
   assert.deepEqual(findLocations(units, ['없는말']), []);
   assert.equal(findLocations([{ text: '긴 '.repeat(200) + '컨베이어' }], ['컨베이어'])[0].loc, '위치 정보 없음');
 });
+
+import { linesOf } from '../shared/ppt.js';
+test('5-T 교육 PPT 문장 정리: 목록 번호·기호만 지우고 문장 앞 숫자(2인 1조, 1.5m)는 유지', () => {
+  assert.deepEqual(linesOf('청소 전 운전 정지\n2인 1조 작업\n1.5m 이상 거리 유지'), ['청소 전 운전 정지', '2인 1조 작업', '1.5m 이상 거리 유지']);
+  assert.deepEqual(linesOf('1. 운전 정지\n2) 잠금장치 부착\n- 표지 부착\n• 2인 1조'), ['운전 정지', '잠금장치 부착', '표지 부착', '2인 1조']);
+});

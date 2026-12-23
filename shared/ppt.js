@@ -65,7 +65,7 @@ export function slideBoxes(ratio, layout) {
 // 텍스트 정리
 export const clip = (s, n = 400) => String(s ?? '').replace(/\r/g, '').trim().slice(0, n);
 export function linesOf(text, max = 8) {
-  return String(text || '').split(/\n|(?<=[.。])\s+|·\s|•\s|\s-\s/).map((x) => x.replace(/^[\s\-•·○●▪◦*\d.)]+/, '').trim()).filter((x) => x.length > 1).slice(0, max);
+  return String(text || '').split(/\n|(?<=[.。])\s+|·\s|•\s|\s-\s/).map((x) => x.replace(/^(?:\s*(?:[\-•·○●▪◦*]+|\d{1,3}[.)](?!\d)))+\s*/, '').trim()) /* 5-T: 번호(1. 2))만 지우고 '2인 1조'·'1.5m' 같은 숫자는 유지 */.filter((x) => x.length > 1).slice(0, max);
 }
 
 export function sanitizeSlide(s, i = 0) {
