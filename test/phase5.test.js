@@ -232,3 +232,32 @@ test('5-I 사업장별 준비 비교: 건수·누락만, 점수·순위·합격 
   assert.ok(b.gaps.includes('인정·재인정 심사 미등록')); assert.equal(b.requiredUnmet, null);
   for (const k of Object.keys(a)) assert.ok(!/score|rank|rate|prob/i.test(k), `점수류 필드 없음: ${k}`);
 });
+
+import { quizFromSlides, handoutHtml } from '../shared/eduHandout.js';
+import { fitCuts, sanitizeSpec } from '../shared/creative.js';
+test('5-J 퀴즈·정답지·유인물: 근거 문장으로만, 정답 별도 쪽, 이수 기록 아님', () => {
+  const slides = [
+    { block: 'title', title: '[가상] 교육', bullets: [] },
+    { block: 'rules', title: '안전수칙', bullets: ['믹서 내부 청소 전 전원을 차단하고 잠금장치를 설치한다', '회전체 정지를 확인한 후 작업한다', '(담당자 작성 필요)'] },
+    { block: 'checkpoint', title: '점검 포인트', bullets: ['방호덮개 설치 상태 확인'] },
+    { block: 'rules', title: '빈 슬라이드', needsInput: true, bullets: ['근거 없음 문장입니다 이것은'] },
+  ];
+  const q = quizFromSlides(slides);
+  assert.equal(q.items.length, 3);
+  assert.equal(q.items[0].type, 'O/X'); assert.equal(q.items[0].answer, 'O');
+  const blank = q.items[1]; assert.equal(blank.type, '빈칸'); assert.ok(blank.q.includes('(        )'));
+  assert.ok('회전체 정지를 확인한 후 작업한다'.includes(blank.answer) && blank.answer.length >= 2, '정답은 지운 낱말');
+  assert.ok(!q.items.some((x) => /근거 없음/.test(x.q)), '작성 필요 슬라이드 제외');
+  const h = handoutHtml({ title: '[가상] 교육' }, slides, q);
+  assert.ok(h.startsWith('<!DOCTYPE html>') && /퀴즈 정답\(강사용\)/.test(h) && /class="brk"/.test(h));
+  assert.ok(/이수 기록이 아닙니다/.test(h)); assert.ok(!/서명:/.test(h));
+  assert.equal(quizFromSlides([]).items.length, 0);
+  assert.ok(!/<script/i.test(handoutHtml({ title: '<script>x</script>' }, [], { items: [], note: '' })), '제목 이스케이프');
+});
+test('5-K 웹툰 컷 수 4·6·8·10·12: 흐름 유지(첫·마지막 컷 보존), 늘어난 컷은 작성 필요, 12컷까지 저장', () => {
+  const base = ['상황', '위험', '사고', '방법', '마무리'].map((x) => ({ scene: x, narration: '', lines: [] }));
+  for (const n of [4, 6, 8, 10, 12]) { const c = fitCuts(base, n); assert.equal(c.length, n); assert.equal(c[0].scene, '상황'); assert.equal(c[n - 1].scene, '마무리'); }
+  assert.ok(fitCuts(base, 8).filter((c) => /담당자 작성 필요/.test(c.scene)).length === 3);
+  assert.equal(fitCuts(base, 7).length, 5, '허용되지 않은 컷 수는 그대로');
+  assert.equal(sanitizeSpec('웹툰', { cuts: fitCuts(base, 12) }).cuts.length, 12);
+});

@@ -6,6 +6,18 @@ export const CREATIVE_KINDS = ['포스터', '카드뉴스', '웹툰', 'TBM 자�
 export const CREATIVE_STATUS = ['초안(검토 전)', '검토 중', '검토 완료', '자료실 등록', '폐기'];
 // 기존 콘텐츠 제작 과제(content.contentType)와 연결
 export const KIND_OF_CONTENT_TYPE = { '안전보건 포스터': '포스터', 카드뉴스: '카드뉴스', '안전보건 웹툰': '웹툰', 'TBM 자료': 'TBM 자료', '홈페이지 게시용 콘텐츠': '홈페이지 게시글' };
+// 5-K 웹툰 컷 수 선택: 기본 흐름(상황→위험→사고 암시→올바른 방법→마무리)을 유지하고, 늘어난 컷은 빈칸(담당자 작성)으로 채운다
+export const WEBTOON_CUT_COUNTS = [4, 6, 8, 10, 12];
+export function fitCuts(cuts, n) {
+  const N = WEBTOON_CUT_COUNTS.includes(Number(n)) ? Number(n) : cuts.length;
+  if (!N || N === cuts.length) return cuts;
+  const blank = (scene) => ({ scene, narration: '', lines: [] });
+  if (N < cuts.length) { const keep = [...cuts]; while (keep.length > N) keep.splice(Math.max(1, keep.length - 2), 1); return keep; }
+  const out = [...cuts.slice(0, -1)]; const extra = N - cuts.length;
+  const mid = ['위험 신호 — 무엇이 이상한가요?', '동료의 확인(가상 장면)', '작업 전 점검 장면', '보호구 착용 장면', '작업 중지·보고 장면', '관리감독자 확인 장면', '교훈 정리'];
+  for (let i = 0; i < extra; i++) out.splice(Math.min(out.length, 2 + i), 0, blank(`${mid[i % mid.length]} ${NEEDS_INPUT}`));
+  return [...out, cuts[cuts.length - 1]];
+}
 export const AI_IMAGE_LABEL = 'AI로 만든 그림(실제 사진 아님)';
 export const WEBTOON_DISCLAIMER = '이 웹툰은 안전교육을 위해 재구성한 가상의 장면입니다. 등장인물은 실제 인물이 아니며, 실제 사업장·재해와 세부 내용이 다를 수 있습니다.';
 export const TBM_SIGN_NOTE = '참석자 확인란은 참석자가 직접 작성합니다(이름·서명 자동 입력 없음).';
@@ -132,7 +144,7 @@ export function sanitizeSpec(kind, s = {}) {
   const base = { orgName: clip(s.orgName, 60), dateText: clip(s.dateText, 40), sourceNote: clip(s.sourceNote, 300), aiFields: arr(s.aiFields, 40, 40) };
   if (kind === '포스터') return { ...base, posterType: POSTER_TYPES[s.posterType] ? s.posterType : '안전수칙 안내', design: DESIGNS[s.design] ? s.design : '네이비 기본', size: SIZES[s.size] ? s.size : 'A3', headline: clip(s.headline, 60), sub: clip(s.sub, 120), bullets: arr(s.bullets, 6, 80), picto: PICTOS[s.picto] ? s.picto : '', image: img(s.image), qr: { url: safeUrl(s.qr?.url), label: clip(s.qr?.label, 40) } };
   if (kind === '카드뉴스') return { ...base, design: DESIGNS[s.design] ? s.design : '네이비 기본', cardSize: CARD_SIZES[s.cardSize] ? s.cardSize : '정사각 1080', cards: (Array.isArray(s.cards) ? s.cards : []).slice(0, 12).map((c) => ({ title: clip(c?.title, 50), body: arr(c?.body, 6, 90), picto: PICTOS[c?.picto] ? c.picto : '', image: img(c?.image) })) };
-  if (kind === '웹툰') return { ...base, step: Math.min(10, Math.max(1, Number(s.step) || 1)), message: clip(s.message, 120), characters: (Array.isArray(s.characters) ? s.characters : []).slice(0, 4).map((c) => ({ name: clip(c?.name, 12), role: clip(c?.role, 40) })).filter((c) => c.name), cuts: (Array.isArray(s.cuts) ? s.cuts : []).slice(0, 10).map((c) => ({ scene: clip(c?.scene, 200), narration: clip(c?.narration, 100), lines: (Array.isArray(c?.lines) ? c.lines : []).slice(0, 3).map((l) => ({ who: clip(l?.who, 12), text: clip(l?.text, 80) })).filter((l) => l.text), image: img(c?.image) })), disclaimer: WEBTOON_DISCLAIMER };
+  if (kind === '웹툰') return { ...base, step: Math.min(10, Math.max(1, Number(s.step) || 1)), message: clip(s.message, 120), characters: (Array.isArray(s.characters) ? s.characters : []).slice(0, 4).map((c) => ({ name: clip(c?.name, 12), role: clip(c?.role, 40) })).filter((c) => c.name), cuts: (Array.isArray(s.cuts) ? s.cuts : []).slice(0, 12).map((c) => ({ scene: clip(c?.scene, 200), narration: clip(c?.narration, 100), lines: (Array.isArray(c?.lines) ? c.lines : []).slice(0, 3).map((l) => ({ who: clip(l?.who, 12), text: clip(l?.text, 80) })).filter((l) => l.text), image: img(c?.image) })), disclaimer: WEBTOON_DISCLAIMER };
   if (kind === 'TBM 자료') return { ...base, work: clip(s.work, 200), place: clip(s.place, 80), hazards: arr(s.hazards, 8, 120), rules: arr(s.rules, 10, 120), checks: arr(s.checks, 10, 100), emergency: arr(s.emergency, 4, 120), attendeeRows: Math.min(30, Math.max(5, Number(s.attendeeRows) || 10)) };
   if (kind === '홈페이지 게시글') return { ...base, title: clip(s.title, 120), summary: clip(s.summary, 400), sections: (Array.isArray(s.sections) ? s.sections : []).slice(0, 8).map((x) => ({ heading: clip(x?.heading, 80), paragraphs: arr(x?.paragraphs, 6, 600) })).filter((x) => x.heading || x.paragraphs.length), links: (Array.isArray(s.links) ? s.links : []).slice(0, 10).map((l) => ({ label: clip(l?.label, 120), url: safeUrl(l?.url) })).filter((l) => l.label), image: img(s.image) };
   return base;

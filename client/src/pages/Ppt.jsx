@@ -170,6 +170,7 @@ export function PptPanel({ rec }) {
           <button className="btn sm primary" disabled={busy || !dirty} onClick={save}>{dirty ? '저장' : '저장됨'}</button>
           <button className="btn sm" disabled={busy} onClick={() => out('pptx')}>PPTX</button>
           <button className="btn sm" disabled={busy} onClick={() => out('pdf')}>PDF</button>
+          <button className="btn sm" disabled={busy} data-testid="ppt-handout" title="핵심 내용·퀴즈·정답지(별도 쪽). 브라우저에서 열어 인쇄하거나 PDF로 저장" onClick={async () => { if (dirty && !(await save())) return; try { download(await api.blob('GET', `/api/ppts/${rec.id}/handout`), `${rec.data.title}_유인물.html`); } catch (e) { store.toast(e.message, 'error'); } }}>유인물·정답지(인쇄용)</button>
           <button className="btn sm" disabled={busy} onClick={library}>자료실 등록</button>
         </div>
       </div>

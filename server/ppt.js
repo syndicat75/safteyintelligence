@@ -4,6 +4,7 @@
 // - 출력: 편집 가능한 PPTX(텍스트 상자·표·그림·발표자 메모, 글꼴 Noto Sans KR), PDF(Noto Sans KR 부분 내장), 자료실 등록
 // - 넘침 검사: Noto Sans KR 글자 폭으로 줄바꿈을 계산해 상자 높이를 넘으면 경고
 // - PPT 제작·다운로드는 법정교육 실시·이수가 아니다(교육 이력·콘텐츠 상태를 바꾸지 않음).
+import { quizFromSlides, handoutHtml } from '../shared/eduHandout.js';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -540,6 +541,18 @@ export function registerPptRoutes(app, { wrap, requireEditor, requireAdmin }) {
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(fname(rec, 'pdf'))}`);
     res.end(buf);
+  }));
+  // 5-J 퀴즈·정답지·유인물(슬라이드 근거 문장 그대로, AI 호출 없음)
+  app.get('/api/ppts/:id/quiz', requireEditor, wrap(async (req, res) => {
+    const rec = getPpt(req, res); if (!rec) return;
+    res.json(quizFromSlides(await loadSlides(rec.id)));
+  }));
+  app.get('/api/ppts/:id/handout', requireEditor, wrap(async (req, res) => {
+    const rec = getPpt(req, res); if (!rec) return;
+    const html = handoutHtml({ title: rec.data.title, target: rec.data.target || '', orgName: rec.data.orgName || '' }, await loadSlides(rec.id));
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(fname(rec, 'html').replace(/\.html$/, '_유인물.html'))}`);
+    res.end(html);
   }));
   app.post('/api/ppts/:id/library', requireEditor, wrap(async (req, res) => {
     const rec = getPpt(req, res); if (!rec) return;

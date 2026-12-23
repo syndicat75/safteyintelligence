@@ -8,7 +8,7 @@ import { createRequire } from 'node:module';
 import { zipSync, strToU8 } from 'fflate';
 import { Document, Packer, Paragraph, TextRun, Table, TableRow, TableCell, WidthType, HeadingLevel } from 'docx';
 import { OPT } from '../shared/schema.js';
-import {
+import { fitCuts,
   CREATIVE_KINDS, POSTER_TYPES, DESIGNS, SIZES, CARD_SIZES, PICTOS, WEBTOON_STEPS, NEEDS_INPUT, PRINT_DPI, KIND_OF_CONTENT_TYPE,
   WEBTOON_DISCLAIMER, TBM_SIGN_NOTE, HOMEPAGE_NOTE, AI_IMAGE_LABEL,
   sanitizeSpec, checkSpec, imagesOf, posterSvg, cardSvgs, webtoonSvg, tbmSvgs, homepageHtml, homepageText, imagePrompt, dpiOf,
@@ -49,13 +49,13 @@ export function draftSpec(kind, meta, recs) {
     return sanitizeSpec(kind, {
       ...base, step: 1, message: rules[0] || NEEDS_INPUT,
       characters: [{ name: '작업자 A', role: '현장 작업자(가상 인물)' }, { name: '관리감독자 B', role: '관리감독자(가상 인물)' }],
-      cuts: [
+      cuts: fitCuts([
         { scene: `작업 상황 — ${inc[0] || NEEDS_INPUT}`, narration: '', lines: [{ who: '작업자 A', text: NEEDS_INPUT }] },
         { scene: `위험한 순간 — ${cause[0] || NEEDS_INPUT}`, narration: '', lines: [] },
         { scene: '사고 장면(잔혹하지 않게, 결과만 암시)', narration: inc[1] || NEEDS_INPUT, lines: [] },
         { scene: '올바른 작업 방법', narration: '', lines: [{ who: '관리감독자 B', text: rules[0] || NEEDS_INPUT }] },
         { scene: '마무리', narration: rules[1] || rules[0] || NEEDS_INPUT, lines: [] },
-      ],
+      ], meta.cutCount),
     });
   }
   if (kind === 'TBM 자료') {
@@ -85,7 +85,7 @@ function validateAiSpec(kind, ai, spec, srcText) {
   if (kind === '카드뉴스') { const cards = (Array.isArray(ai.cards) ? ai.cards : []).map((c) => ({ title: ok(c?.title) ? c.title : '', body: L(c?.body, 4) })).filter((c) => c.title && c.body.length); if (cards.length) { next.cards = [spec.cards[0], ...cards.slice(0, 8)].map((c, i) => ({ ...(spec.cards[i] || {}), ...c })); fields.push('cards'); } }
   if (kind === '웹툰') {
     const names = spec.characters.map((c) => c.name);
-    const cuts = (Array.isArray(ai.cuts) ? ai.cuts : []).slice(0, 8).map((c, i) => ({ ...(spec.cuts[i] || {}), scene: ok(c?.scene) ? c.scene : (spec.cuts[i]?.scene || NEEDS_INPUT), narration: ok(c?.narration) ? c.narration : '', lines: (Array.isArray(c?.lines) ? c.lines : []).filter((l) => ok(l?.text)).slice(0, 3).map((l) => ({ who: names.includes(l.who) ? l.who : (names[0] || '작업자 A'), text: l.text })) }));
+    const cuts = (Array.isArray(ai.cuts) ? ai.cuts : []).slice(0, Math.max(4, spec.cuts.length)).map((c, i) => ({ ...(spec.cuts[i] || {}), scene: ok(c?.scene) ? c.scene : (spec.cuts[i]?.scene || NEEDS_INPUT), narration: ok(c?.narration) ? c.narration : '', lines: (Array.isArray(c?.lines) ? c.lines : []).filter((l) => ok(l?.text)).slice(0, 3).map((l) => ({ who: names.includes(l.who) ? l.who : (names[0] || '작업자 A'), text: l.text })) }));
     if (cuts.length) { next.cuts = cuts; fields.push('cuts'); } if (ok(ai.message)) { next.message = ai.message; fields.push('message'); }
   }
   if (kind === 'TBM 자료') for (const k of ['hazards', 'rules', 'checks']) { const v = L(ai[k], 8); if (v.length) { next[k] = v; fields.push(k); } }
@@ -97,7 +97,7 @@ async function aiDraft(kind, meta, recs, spec) {
   const r = await aiJson({
     kind: 'creative',
     system: `당신은 사업장 안전보건 홍보물(${kind}) 문장 초안을 만드는 도우미입니다.\n${AI_RULES}\n- 쉬운 우리말, 짧은 문장. 등장인물은 '작업자 A', '관리감독자 B' 같은 가상 이름만 씁니다(실명·연락처 금지).\n- <자료>에 없는 사고 내용·법령 조문·수치는 만들지 마세요.`,
-    input: `제목: ${meta.title}\n종류: ${kind}\n<자료>\n${src}\n</자료>`,
+    input: `제목: ${meta.title}\n종류: ${kind}${kind === '웹툰' && spec.cuts?.length ? `\n컷 수: ${spec.cuts.length}컷` : ''}\n<자료>\n${src}\n</자료>`,
     schema: AI_SHAPE[kind],
   });
   return { ...validateAiSpec(kind, r.data || {}, spec, src), cached: r.cached };
@@ -297,7 +297,7 @@ export function registerCreativeRoutes(app, { wrap, requireEditor, requireAdmin 
     const content = b.contentId ? getRecord(b.contentId) : null;
     const ids = [...new Set([...(b.sourceIds || []).map(Number), ...(content && canSee(req.user, content) ? [content.id] : [])])];
     const srcs = sourcesOf(req, ids).slice(0, 30);
-    const meta = { title: clip(b.title, 120).trim(), orgName: clip(b.orgName, 60), dateText: clip(b.dateText, 40), posterType: b.posterType, design: b.design, size: b.size };
+    const meta = { title: clip(b.title, 120).trim(), orgName: clip(b.orgName, 60), dateText: clip(b.dateText, 40), posterType: b.posterType, design: b.design, size: b.size, cutCount: Number(b.cutCount) || 0 };
     let spec = draftSpec(b.kind, meta, srcs);
     let ai = null;
     if (b.ai) {
@@ -325,7 +325,7 @@ export function registerCreativeRoutes(app, { wrap, requireEditor, requireAdmin 
   app.post('/api/creatives/:id/redraft', requireEditor, wrap(async (req, res) => {
     const rec = getC(req, res); if (!rec) return;
     const srcs = sourcesOf(req, rec.data.sourceIds); const old = await loadSpec(rec);
-    const meta = { title: rec.data.title, orgName: old.orgName, dateText: old.dateText, posterType: old.posterType, design: old.design, size: old.size };
+    const meta = { title: rec.data.title, orgName: old.orgName, dateText: old.dateText, posterType: old.posterType, design: old.design, size: old.size, cutCount: (old.cuts || []).length };
     let spec; let ai = null;
     if (req.body?.mode === 'ai') {
       if (!srcs.length) return bad(res, '근거 자료가 없어 AI 초안을 만들 수 없습니다.');

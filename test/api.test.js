@@ -3853,3 +3853,21 @@ test('5-H 위험성평가 작업표: 저장 시 서버가 입력한 빈도·강�
   assert.equal(bad.body.record.data.sheetRows[0].risk, null, '척도 밖 값은 점수 없음');
   assert.equal(bad.body.record.data.participants || '', '', '참여 기록 자동 작성 없음');
 });
+
+test('5-J/5-K 교육 유인물·정답지 내려받기, 웹툰 컷 수 선택(8컷)', async () => {
+  const inc = (await call('POST', '/api/records', { type: 'incident', data: { title: '[시험5J] 컨베이어 끼임', accidentType: '끼임', summary: '[가상] 청소 중 끼임', causes: '정지하지 않고 청소', preventions: '청소 전 전원을 차단하고 잠금장치를 설치한다' } })).body.record;
+  const p = await call('POST', '/api/ppts', { title: '[시험5J] 끼임 예방', target: '근로자 정기교육', sourceIds: [inc.id], blocks: ['cover', 'incident', 'cause', 'rules', 'quiz', 'closing'], durationMin: 10 });
+  assert.equal(p.status, 200);
+  const id = p.body.record.id;
+  const q = await call('GET', `/api/ppts/${id}/quiz`);
+  assert.equal(q.status, 200); assert.ok(Array.isArray(q.body.items)); assert.ok(q.body.note);
+  const h = await call('GET', `/api/ppts/${id}/handout`, null, { raw: true });
+  assert.equal(h.status, 200); assert.match(h.headers.get('content-type'), /text\/html/);
+  const html = await h.text(); assert.ok(html.includes('[시험5J] 끼임 예방') && html.includes('이수 기록이 아닙니다'));
+  const mem = (await signUpMember('m5j' + Date.now().toString(36).slice(-5), 'm5j123456!')).token;
+  assert.ok([401, 403].includes((await call('GET', `/api/ppts/${id}/handout`, null, { as: mem })).status), '회원은 내려받기 불가');
+  const w = await call('POST', '/api/creatives', { kind: '웹툰', title: '[시험5K] 8컷 웹툰', cutCount: 8, sourceIds: [inc.id] });
+  assert.equal(w.status, 200);
+  const sp = await call('GET', `/api/creatives/${w.body.record.id}/spec`);
+  assert.equal(sp.body.spec.cuts.length, 8);
+});

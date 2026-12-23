@@ -9,6 +9,7 @@ import { PageHead, Badge, Link, Empty, DemoBadge, Modal } from '../components/ui
 import {
   CREATIVE_KINDS, POSTER_TYPES, DESIGNS, SIZES, CARD_SIZES, PICTOS, WEBTOON_STEPS, NEEDS_INPUT, AI_IMAGE_LABEL, KIND_OF_CONTENT_TYPE,
   WEBTOON_DISCLAIMER, TBM_SIGN_NOTE, HOMEPAGE_NOTE, sanitizeSpec, checkSpec, imagesOf, posterSvg, cardSvgs, webtoonSvg, tbmSvgs, homepageHtml, homepageText, pictoSvg,
+  WEBTOON_CUT_COUNTS,
 } from '@shared/creative.js';
 
 const CRUMB = '06. 안전보건 콘텐츠 제작 · 홍보물';
@@ -33,7 +34,7 @@ export function CreativeNewPage() {
   const { query } = useRoute();
   const content = query.contentId ? store.get(query.contentId) : null;
   const [cfg, setCfg] = useState(null);
-  const [f, setF] = useState(() => ({ kind: CREATIVE_KINDS.includes(query.kind) ? query.kind : (content && KIND_OF_CONTENT_TYPE[content.data.contentType]) || '포스터', title: query.title || content?.data.title || '', orgName: store.settings.orgName || '', dateText: '', posterType: POSTER_TYPES[query.posterType] ? query.posterType : '안전수칙 안내', design: '네이비 기본', size: 'A3', industries: [] }));
+  const [f, setF] = useState(() => ({ kind: CREATIVE_KINDS.includes(query.kind) ? query.kind : (content && KIND_OF_CONTENT_TYPE[content.data.contentType]) || '포스터', title: query.title || content?.data.title || '', orgName: store.settings.orgName || '', dateText: '', posterType: POSTER_TYPES[query.posterType] ? query.posterType : '안전수칙 안내', design: '네이비 기본', size: 'A3', cutCount: 6, industries: [] }));
   const [src, setSrc] = useState(() => new Set([...String(query.sources || '').split(',').map(Number).filter(Boolean), ...(content ? store.linkedIds(content.id).filter((id) => SRC_TYPES.includes(store.get(id)?.type)) : [])]));
   const [q, setQ] = useState(''); const [qt, setQt] = useState('');
   const [busy, setBusy] = useState(false);
@@ -66,6 +67,7 @@ export function CreativeNewPage() {
             <label><div className="label">크기(7)</div><select className="input" value={f.size} onChange={(e) => set('size', e.target.value)}>{cfg.sizes.map((s) => <option key={s.key} value={s.key}>{s.label}{s.print ? ` · ${s.px.join('×')}px(300dpi)` : ''}</option>)}</select></label>
           </>}
           {['포스터', '카드뉴스'].includes(f.kind) && <label><div className="label">디자인(8)</div><select className="input" value={f.design} onChange={(e) => set('design', e.target.value)}>{cfg.designs.map((t) => <option key={t}>{t}</option>)}</select></label>}
+          {f.kind === '웹툰' && <label><div className="label">컷 수</div><select className="input" data-testid="cr-cutcount" value={f.cutCount} onChange={(e) => set('cutCount', Number(e.target.value))}>{WEBTOON_CUT_COUNTS.map((n) => <option key={n} value={n}>{n}컷</option>)}</select></label>}
           <label><div className="label">표시 날짜(선택)</div><input className="input" value={f.dateText} placeholder="예: 2026년 12월" onChange={(e) => set('dateText', e.target.value)} /></label>
         </div>
         {f.kind === '웹툰' && <div className="small muted mt-8">웹툰은 10단계({cfg.webtoonSteps.join(' → ')})로 만듭니다. 등장인물은 가상 이름만 사용하며, 면책 문구가 항상 들어갑니다.</div>}
