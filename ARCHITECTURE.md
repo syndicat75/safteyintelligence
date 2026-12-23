@@ -1,5 +1,20 @@
 # ARCHITECTURE — 시스템 구조
 
+## 5단계 추가 구조(2026-12-23, feature/phase5-ai-platform)
+- 규칙 모듈(`shared/`, AI 호출 없음):
+  - `obligation`(법규 이행 상태 규칙·초안·요약), `incidentTrend`, `raSheet`(작업표 계산·점검), `certReadiness`
+  - `eduHandout`(퀴즈·유인물), `automation`(규칙 검증·일치·실행 계획), `calendarPlus`(연간 요약·겹침)
+  - `docFormats`(지원 형식·문서 내 위치), `personal.excludeFilter`
+- 새 records 유형: `obligation`(OBL, 사업장 범위 `SITE_SCOPED`). `ra`에 작업표 필드(`sheetRows` 등, 300행).
+- 새 API:
+  - `POST /api/obligations/from-law-change/:id`, `POST /api/obligations/:id/confirm`(관리자)
+  - `/api/admin/automations*` 7개(관리자), `GET /api/ppts/:id/quiz`·`/handout`
+  - `/api/assistant/history`·`feedback`, `/api/admin/ai-quality*`, `POST /api/records/:id/related-hide`
+- 새 Firestore 컬렉션(서버 전용, 브라우저 기본 거부): `automations`, `automation_runs`, `ai_answers`, `ai_feedback`.
+- 정기 작업: `/api/cron/daily`가 `dailyJob` 뒤 `runDailyAutomations()` 실행. 켜진 규칙만 실행하며 주기는 바꾸지 않았습니다.
+- 가디언스: `GX_SEND` 14종(`obligation_notice`, `ra_worksheet` 추가), 작업표 행 허용 열 `GX_RA_ROW_COLS`.
+- 화면: `/obligations`, `/incidents/trends`, `/automations`, 캘린더 연간 보기, 위험성평가 작업표 패널, 사업장별 준비 비교, PPT 유인물 버튼, 회원 제외 설정.
+
 ## 4.5단계 추가 구조(2026-12-23, feature/phase4.5-intelligence)
 - 규칙 모듈(`shared/`, 서버·브라우저 공통, AI 호출 없음): `aiState`(상태 집계)·`aiPriority`(우선순위)·`aiRates`(지표)·`sourceQuality`·`fence`(외부 자료 경계 봉인)·`today`(오늘의 업무비서)·`incidentFlow`·`articleDiff`·`searchAssist`·`briefDelta`·`calendarPlus`(반복·ics)·`scaleModel`(규모 모의).
 - 새 API: `GET /api/sources/quality`, `POST /api/me/hide`, `POST /api/me/prefs/reset`, `GET·POST /api/admin/policies…`, `GET /api/admin/backups`. `/api/me/prefs`에 사내 사용자 `desk`(즐겨찾기·위젯). `/api/admin/members`에 `page·size·sort=ai`. `/api/recs/action`에 `progress·complete·snooze`.
