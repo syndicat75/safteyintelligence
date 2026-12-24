@@ -7,12 +7,13 @@ import { useStore, useRoute, navigate, setQuery } from '../store.jsx';
 import { api } from '../api.js';
 import { nextEffective, fmtDate, fmtDateTime, kstToday, kstDate, addDays, weekStart, daysBetween, dday, entityPath, OPT } from '../util.js';
 import { Badge, Empty, PageHead, Spinner, Tabs, Link, Modal, TagInput } from '../components/ui.jsx';
-import { HistoryPanel, LinkedList } from '../components/Panels.jsx';
+import { HistoryPanel, LinkedList, RelationNote } from '../components/Panels.jsx';
 import { RecBriefCard, useRecs, recLink } from './Recs.jsx';
 import { recCounts, isOpenRec } from '@shared/recs.js';
 import { aiStateOf, aiStateCounts } from '@shared/aiState.js';
 const PENDING_AI = ['wait', 'quota', 'setup', 'changed'];
 import { sourceHealth, healthSummary, SOURCE_HEALTH } from '@shared/sourceHealth.js';
+import { FOCUS } from '@shared/collectDiag.js';
 
 const LAW_CATS = ['법령 변경', '입법·행정예고', '고시·지침'];
 const PRI = { 긴급: 4, 중요: 3, 일반: 2, 참고: 1 };
@@ -97,6 +98,7 @@ const TABS = [
   { key: 'reviewed', label: '검토 완료', f: (r) => ['검토 완료', '정식 등록'].includes(r.data.status) },
   { key: 'low', label: '관련성 낮음', f: (r) => r.data.relevance === '낮음' && r.data.status !== '제외' },
   { key: 'changed', label: '기존 자료 변경', f: (r) => r.data.changed && r.data.status !== '제외' },
+  { key: 'rel', label: '정정·후속·중복 후보', f: (r) => (!!r.data.relKind || !!r.data.correctedBy) && r.data.status !== '제외' }, // 5.5-E
   { key: 'excluded', label: '제외', f: (r) => r.data.status === '제외' },
   { key: 'all', label: '전체', f: () => true },
 ];
@@ -107,7 +109,11 @@ function InboxBadges({ r }) {
       {r.data.category && <Badge cls="outline">{r.data.category}</Badge>}
       {r.data.priority && <Badge v={r.data.priority} />}
       {r.data.important && <Badge cls="orange">중요 후보</Badge>}
-      {r.data.changed && <Badge cls="indigo">원문 변경</Badge>}
+      {r.data.changed && <Badge cls="indigo">{r.data.changeImportant ? '원문 중요 변경' : '원문 변경'}</Badge>}
+      {r.data.relKind === 'correction' && <Badge cls="red">정정 보도</Badge>}
+      {r.data.relKind === 'followup' && <Badge cls="blue">후속 보도</Badge>}
+      {r.data.relKind === 'duplicate' && <Badge cls="orange">중복 후보</Badge>}
+      {r.data.correctedBy && <Badge cls="red">정정 보도 있음</Badge>}
       {r.data.aiStatus === '완료' && <Badge cls="ai">AI 분석(검토 전)</Badge>}
       {r.data.aiStatus === '대기' && <Badge cls="gray">AI 대기</Badge>}
       {r.data.aiStatus === '실패' && <Badge cls="red">AI 실패</Badge>}
@@ -425,6 +431,8 @@ export function InboxDetail({ id }) {
       </PageHead>
       <div className="mb-8"><InboxBadges r={rec} /> <Badge v={d.status} /></div>
       {d.changed && <div className="notice warn mb-16">원문 또는 첨부자료가 이전 수집 이후 변경되었습니다({rec.data.changeCount || 1}회). 아래 "변경 이력"에서 바뀐 내용을 확인하세요.</div>}
+      {d.changed && (d.changeImportant || d.lastAttAdded?.length > 0) && <div className="notice danger mb-16 small" data-testid="change-important"><b>중요 변경</b>{d.changeNote ? ` — ${d.changeNote}` : ''}</div>}
+      {(d.relKind || d.correctedBy) && <div className="card card-b mb-16"><RelationNote rec={rec} /></div>}
       {store.canEdit && (
         <div className="card mb-16"><div className="card-b row" style={{ flexWrap: 'wrap', gap: 6 }}>
           <b className="small">바로 만들기:</b>
@@ -784,6 +792,11 @@ export function SourceStatusTable({ st, compact, onChanged }) {
         <Modal title={`연결 테스트 — ${test.src.data.name}`} onClose={() => setTest(null)} footer={<button className="btn" onClick={() => setTest(null)}>닫기</button>}>
           {test.r.ok ? <>
             <div className="notice info mb-8">연결 성공 · 응답 {test.r.count}건 · {test.r.ms}ms {test.r.note ? `· ${test.r.note}` : ''} (저장하지 않음)</div>
+            {test.r.readCheck && <div className={`notice ${test.r.readCheck.missed || (test.r.readCheck.fetched && test.r.readCheck.invalid / test.r.readCheck.fetched >= 0.5) ? 'warn' : 'info'} mb-8 small`} data-testid="read-check">
+              <b>읽기 진단</b> — 읽은 항목 {test.r.readCheck.fetched}건 · 이미 저장 {test.r.readCheck.stored} · 새 자료 {test.r.readCheck.fresh} · 누락 의심 {test.r.readCheck.missed} · 제목 없음 {test.r.readCheck.invalid}
+              {test.r.readCheck.missed > 0 && <><div className="mt-4">마지막 성공 수집일보다 먼저 게시됐는데 저장되지 않은 항목입니다. [누락 재수집]을 누르면 다음 수집에서 다시 확인합니다.</div>
+                <ul className="plain mt-4">{test.r.readCheck.missedSamples.map((x, i) => <li key={i}>{x.postedAt} · {x.title}</li>)}</ul></>}
+            </div>}
             {test.r.samples?.length ? <ul>{test.r.samples.map((x, i) => <li key={i} className="small">{fmtDate(x.postedAt) || '게시일 미확인'} · {x.title}</li>)}</ul> : <Empty>응답에 항목이 없습니다.</Empty>}
             {!test.r.count && test.r.emptyBody && <div className="notice warn mt-4 small">응답에 항목이 없습니다. 응답 원문 앞부분(인증키 가림): <code>{test.r.emptyBody}</code></div>}
             {test.r.rawSample && <details className="mt-4"><summary className="small">응답 항목 원문(첫 건) — 공식 명세의 항목명과 비교</summary>
@@ -813,6 +826,78 @@ export function EnvStatus({ st }) {
   );
 }
 
+
+// 5.5-E 정보 수집 진단: 수집 요청 성공과 실제로 읽은 자료를 구분하고 누락 가능성·중복률·관련성·원문 링크·접근 제한·중점 기관 대응을 표시(저장값 집계)
+const LV_CLS = { 높음: 'red', 중간: 'orange', 낮음: 'green', '확인 불가': 'gray' };
+const READ_CLS = { ok: 'green', empty: 'blue', suspect: 'red', unknown: 'gray', none: 'gray' };
+const COV_CLS = { '자동 수집 중': 'green', '자동 수집 오류·미실행': 'orange', '수동 확인만': 'gray', '수집처 없음': 'red' };
+const FOCUS_LABEL = Object.fromEntries(FOCUS.map((f) => [f.key, f.label]));
+function linkSummary(l) {
+  if (!l.check) return <span className="muted">점검 전</span>;
+  const n = l.check.results?.length || 0; const ok = (l.check.results || []).filter((x) => x.verdict === '정상').length;
+  return <span title={(l.check.results || []).map((x) => `${x.verdict}${x.detail ? `(${x.detail})` : ''} · ${x.title}`).join('\n')}><Badge cls={ok === n ? 'green' : 'orange'}>정상 {ok}/{n}</Badge> <span className="muted">{fmtDate(l.check.at)}</span></span>;
+}
+export function CollectDiagnosis() {
+  const store = useStore();
+  const [d, setD] = useState(null); const [err, setErr] = useState(''); const [busy, setBusy] = useState(null); const [lvl, setLvl] = useState('');
+  const load = (fresh) => api.get(`/api/collect/diagnosis${fresh ? '?fresh=1' : ''}`).then((x) => { setD(x); setErr(''); }).catch((e) => setErr(e.message));
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  async function linkCheck(row) {
+    setBusy(row.id);
+    try {
+      const r = await api.post(`/api/sources/${row.id}/linkcheck`, {});
+      if (!r.ok) store.toast(`${row.name}: ${r.error}`, 'error');
+      else { const bad = r.linkCheck.results.filter((x) => x.verdict !== '정상').length; store.toast(`${row.name}: 원문 링크 ${r.linkCheck.results.length}건 점검 · 이상 ${bad}건`, bad ? 'error' : 'ok'); }
+      await load(true);
+    } catch (e) { store.toast(e.message, 'error'); }
+    setBusy(null);
+  }
+  const rows = (d?.rows || []).filter((r) => !lvl || r.missing.level === lvl);
+  return (
+    <div className="card mb-16" data-testid="collect-diag">
+      <div className="card-h"><h2>정보 수집 진단</h2><span className="small muted">수집 요청 성공과 실제로 읽은 자료를 구분합니다 · 저장된 수집 기록만 집계(외부 호출 없음)</span>
+        <div className="row"><button className="btn sm" onClick={() => load(true)}>다시 집계</button></div></div>
+      <div className="card-b">
+        {err && <div className="notice warn">{err}</div>}
+        {!d && !err && <Spinner />}
+        {d && <>
+          <div className="row mb-8" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }} data-testid="diag-summary">
+            {[['높음', d.summary.high], ['중간', d.summary.mid], ['낮음', d.summary.low], ['확인 불가', d.summary.na]].map(([k, n]) => <button key={k} className={`btn xs ${lvl === k ? 'primary' : ''}`} aria-pressed={lvl === k} onClick={() => setLvl(lvl === k ? '' : k)}>누락 가능성 {k} {n}</button>)}
+            <Badge cls={d.summary.readSuspect ? 'red' : 'green'}>읽기 이상 {d.summary.readSuspect}곳</Badge>
+            <Badge cls={d.summary.restricted ? 'orange' : 'green'}>접근 제한 {d.summary.restricted}곳</Badge>
+            {(d.relations || []).map((r) => <Link key={r.key} to="/inbox?tab=rel"><Badge cls="blue">{r.label} {r.count}</Badge></Link>)}
+          </div>
+          <details className="mb-8" open={d.summary.gaps.length > 0}>
+            <summary className="small"><b>중점 기관 수집 대응</b> — {d.summary.gaps.length ? <span className="text-danger">수집처 없음: {d.summary.gaps.join(', ')}</span> : '7개 기관 모두 수집처 있음'}{d.summary.manualOnly.length ? ` · 수동 확인만: ${d.summary.manualOnly.join(', ')}` : ''}</summary>
+            <div className="table-wrap"><table className="tbl compact" data-testid="diag-coverage"><thead><tr><th>기관</th><th>대응</th><th className="hide-sm">수집처</th></tr></thead>
+              <tbody>{d.coverage.map((c) => <tr key={c.key}><td>{c.label}</td><td><Badge cls={COV_CLS[c.state]}>{c.state}</Badge></td>
+                <td className="hide-sm small">{c.sources.length ? c.sources.map((x) => <span key={x.id} className="mr-8"><Link to={`/sources/${x.id}`}>{x.name}</Link>{!x.active ? ' (사용 안 함)' : x.auto ? '' : ' (수동)'}</span>) : <span className="muted">없음 — 공개 범위에서 수집처 추가 검토(로그인·접근 제한 우회 금지)</span>}</td></tr>)}</tbody></table></div>
+          </details>
+          {!rows.length ? <Empty>{lvl ? `누락 가능성 '${lvl}' 수집처가 없습니다.` : '등록된 수집처가 없습니다.'}</Empty> :
+          <div className="table-wrap"><table className="tbl compact" data-testid="diag-table"><thead><tr><th>수집처</th><th className="hide-sm">마지막 성공·주기</th><th>요청·읽은 자료</th><th className="hide-sm">최근 자료</th><th className="hide-sm">오류(30일)</th><th>누락 가능성</th><th className="hide-sm">중복률</th><th className="hide-sm">관련성</th><th className="hide-sm">원문 링크</th><th className="hide-sm">접근 제한</th></tr></thead>
+            <tbody>{rows.map((r) => <tr key={r.id} data-testid="diag-row">
+              <td><Link to={`/sources/${r.id}`}><b>{r.name}</b></Link>{r.official && <Badge cls="blue">공식기관</Badge>}{!r.active && <Badge cls="gray">사용 안 함</Badge>}
+                <div className="small muted">{[r.org, r.target, r.method].filter(Boolean).join(' · ')}</div>
+                {r.focus.length > 0 && <div className="small muted">중점: {r.focus.map((k) => FOCUS_LABEL[k]).join(', ')}</div>}</td>
+              <td className="hide-sm small nowrap">{r.lastSuccessAt ? fmtDateTime(r.lastSuccessAt) : '성공 기록 없음'}<div className="muted">{r.auto ? `${r.intervalHours}시간 주기` : '수동'}</div></td>
+              <td className="small"><Badge cls={r.request.ok === true ? 'green' : r.request.ok === false ? 'red' : 'gray'}>요청 {r.request.label}</Badge> <Badge cls={READ_CLS[r.read.code]}>{r.read.code === 'ok' ? '읽음' : r.read.code === 'empty' ? '0건' : r.read.code === 'suspect' ? '읽기 이상' : '판정 전'}</Badge>
+                <div className="muted" style={{ maxWidth: 260 }}>{r.read.label}</div></td>
+              <td className="hide-sm small" style={{ maxWidth: 240 }}>{r.recent.length ? r.recent.map((x) => <div key={x.id} className="ellipsis"><Link to={`/inbox/${x.id}`}>{fmtDate(x.date)} {x.title}</Link></div>) : <span className="muted">없음</span>}</td>
+              <td className="hide-sm small">{r.errors.count30 ? <span title={r.errors.last}><Badge cls="orange">{r.errors.count30}회</Badge></span> : <span className="muted">없음</span>}</td>
+              <td className="small" style={{ maxWidth: 280 }}><Badge cls={LV_CLS[r.missing.level]}>{r.missing.level}</Badge>
+                <ul className="plain muted mt-4">{r.missing.reasons.slice(0, 3).map((x, i) => <li key={i}>· {x.text}</li>)}</ul></td>
+              <td className="hide-sm small">{r.dupRate.pct == null ? <span className="muted">기록 전</span> : `${r.dupRate.pct}%`}{r.dupRate.estimated && <div className="muted">추정</div>}</td>
+              <td className="hide-sm small">{r.relevance.pct == null ? <span className="muted">—</span> : `${r.relevance.pct}%`}</td>
+              <td className="hide-sm small nowrap">{linkSummary(r.links)}{r.links.bad > 0 && <div className="text-danger">형식 오류 {r.links.bad}</div>}
+                {store.canEdit && r.links.recent > 0 && <div className="mt-4"><button className="btn xs" disabled={!!busy} onClick={() => linkCheck(r)} title="최근 자료 5건의 원문 주소를 robots.txt 확인 후 한 번씩 조회">{busy === r.id ? <Spinner /> : '링크 점검'}</button></div>}</td>
+              <td className="hide-sm small" style={{ maxWidth: 200 }}>{r.restricted || <span className="muted">없음</span>}</td>
+            </tr>)}</tbody></table></div>}
+          <p className="small muted mt-8">누락 가능성은 규칙 판정입니다: 성공 기록 없음·연속 실패·읽기 이상·구조 변경 의심·접근 제한 = 높음, 수집 공백·이월·링크 형식 오류 = 중간. 읽은 건수는 5.5 배포 후 실행부터 기록됩니다. 최근 수집 기록 {d.logWindow}건 기준 · 기준일 {d.asOf}{d.cached ? ' · 10분 내 집계 재사용' : ''}.</p>
+        </>}
+      </div>
+    </div>
+  );
+}
 
 // 4.5-E 수집처별 정보 품질: 유용성·관련성·수집 성공률·장기 미수집 경고(저장값 집계, AI 호출 없음)
 function SourceQuality() {
@@ -850,6 +935,7 @@ export function SourcesMonitor() {
         {st && <div className="card-b small muted" style={{ paddingBottom: 0 }}>{st.schedule} · 마지막 실행 {st.meta?.lastRunAt ? fmtDateTime(st.meta.lastRunAt) : '없음'} · 다음 정기 실행 {st.meta?.nextCronAt ? fmtDateTime(st.meta.nextCronAt) : '-'}{st.meta?.pending?.length ? ` · 다음 실행에서 이어서 처리할 수집처 ${st.meta.pending.length}곳` : ''}</div>}
         <div className="card-b tight"><SourceStatusTable st={st} onChanged={reload} /></div>
       </div>
+      <CollectDiagnosis />
       <SourceQuality />
       <div className="card mb-16">
         <div className="card-h"><h2>API 인증값 연결 상태</h2><span className="small muted">값은 서버에만 저장되며 화면에는 설정 여부만 표시합니다</span></div>

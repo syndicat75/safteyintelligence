@@ -11,6 +11,7 @@ import { classify, guessCategory } from './keywords.js';
 import { parseConfig } from './net.js';
 import { aiStatus } from '../ai.js';
 import { reflectInbox } from './reflect.js';
+import { relationIndex, attachmentAdds, importantChange } from '../../shared/collectDiag.js';
 
 export const LAW_METHOD = '공식 Open API(국가법령정보센터)';
 export const adapterFor = (method) => (method === LAW_METHOD ? lawAdapter : ADAPTERS[method]);
@@ -62,6 +63,7 @@ async function statusMap() {
   return statusCache.map;
 }
 async function statusChanged() { statusCache = null; await bumpState('collectRev').catch(() => {}); }
+export const invalidateCollectStatus = statusChanged; // 5.5-E 링크 점검·읽기 진단 기록 후 화면 갱신
 export async function collectStatusAll() {
   const m = await statusMap();
   return allRecords({ type: 'source' }).map((r) => {
@@ -90,6 +92,25 @@ function indexes() {
   const infoUrls = new Set(allRecords({ type: 'info' }).map((r) => normUrl(r.data.url)).filter(Boolean));
   return { byHash, byUrl, byExt, infoUrls };
 }
+// 5.5-E 연결 테스트용 읽기 진단: 수집처에서 읽은 항목이 이미 저장됐는지(저장 없이 판정)
+export function storedCheck(src, items = [], st = {}) {
+  const idx = indexes();
+  const lastOkDay = st.lastSuccessAt ? new Date(new Date(st.lastSuccessAt).getTime() + 9 * 3600000).toISOString().slice(0, 10) : '';
+  const from = backfillStart(src); // 최초 수집 기간보다 오래된 게시물은 원래 수집 대상이 아니다
+  let invalid = 0; let stored = 0; const fresh = []; const missed = [];
+  for (const it of items.slice(0, 500)) {
+    if (!it.title) { invalid++; continue; }
+    const externalId = String(it.externalId || it.url || it.title).slice(0, 500);
+    const byUrl = it.url && !it.sharedUrl;
+    const hit = idx.byHash.get(sha1(`${src.id}|${externalId}`)) || idx.byExt.get(`${src.id}|${externalId}`) || (byUrl ? idx.byUrl.get(normUrl(it.url)) || (idx.infoUrls.has(normUrl(it.url)) ? true : null) : null);
+    if (hit) { stored++; continue; }
+    const posted = String(it.postedAt || '').slice(0, 10);
+    // 마지막 성공 수집일보다 먼저 게시됐는데 저장되지 않은 항목 = 누락 의심(다음 수집에서 저장됨)
+    if (lastOkDay && posted && posted < lastOkDay && posted >= from) missed.push({ title: String(it.title).slice(0, 120), postedAt: posted });
+    else if (!posted || posted >= from) fresh.push({ title: String(it.title).slice(0, 120), postedAt: posted });
+  }
+  return { fetched: Math.min(items.length, 500), invalid, stored, fresh: fresh.length, missed: missed.length, missedSamples: missed.slice(0, 5), freshSamples: fresh.slice(0, 3) };
+}
 const attText = (atts = []) => atts.filter((a) => a?.url).map((a) => `${a.name || '첨부'} | ${a.url}`).join('\n');
 // version(게시판 수정일시·페이지 지문 등)을 주는 수집기만 해시에 포함한다(기존 자료의 해시는 그대로 유지)
 const contentHashOf = (it) => md5(`${it.title}|${(it.body || '').replace(/\s+/g, ' ').trim()}|${(it.attachments || []).map((a) => a.url).sort().join(',')}${it.version ? `|v:${it.version}` : ''}`);
@@ -109,9 +130,11 @@ export async function saveItems(src, items, { onNew, onChanged } = {}) {
   const cfg = parseConfig(src);
   const aiOn = aiStatus().enabled && settings.aiAutoEnabled !== false && settings.limits3?.autoAnalyze !== false;
   const today = kstToday();
-  let added = 0; let changed = 0; let skipped = 0;
+  let added = 0; let changed = 0; let skipped = 0; let invalid = 0; let dup = 0; let excluded = 0; let related = 0;
+  // 5.5-E 정정·후속·다른 수집처 중복 후보 판정용(최근 45일 수집 자료 제목, 수집 실행당 1회 계산)
+  const rel = relationIndex(allRecords({ type: 'inbox' }).filter((r) => !r.deletedAt && !r.demo), { today, days: 45 });
   for (const it of items.slice(0, 500)) {
-    if (!it.title) { skipped++; continue; }
+    if (!it.title) { skipped++; invalid++; continue; }
     const externalId = String(it.externalId || it.url || it.title).slice(0, 500);
     const hash = sha1(`${src.id}|${externalId}`);
     const contentHash = contentHashOf(it);
@@ -119,7 +142,10 @@ export async function saveItems(src, items, { onNew, onChanged } = {}) {
     const byUrl = it.url && !it.sharedUrl;
     const prev = idx.byHash.get(hash) || idx.byExt.get(`${src.id}|${externalId}`) || (byUrl ? idx.byUrl.get(normUrl(it.url)) : null);
     if (!prev) {
-      if (byUrl && idx.infoUrls.has(normUrl(it.url))) { skipped++; continue; } // 이미 정식 등록된 원문
+      if (byUrl && idx.infoUrls.has(normUrl(it.url))) { skipped++; excluded++; continue; } // 이미 정식 등록된 원문
+      const found = rel.match(it.title, { sourceId: src.id, official: rel.isOfficial(src) });
+      // 공식 원문 우선: 공식 기관 자료가 나중에 들어오면 먼저 수집된 비공식 자료를 '중복 후보'로 돌리고 새 공식 자료를 기준으로 둔다
+      const relation = found && !(found.kind === 'duplicate' && found.preferThis) ? found : null;
       const c = classify({ title: it.title, body: it.body }, settings, src.data.keywords || []);
       const category = it.category || guessCategory(it, cfg.category);
       const rec = await createRecord('inbox', {
@@ -127,20 +153,25 @@ export async function saveItems(src, items, { onNew, onChanged } = {}) {
         publishedAt: it.postedAt || '', modifiedAt: it.modifiedAt || '', collectedAt: today, promulgatedAt: it.promulgatedAt || '', effectiveAt: it.effectiveAt || '', occurredAt: it.occurredAt || '',
         summary: (it.body || '').slice(0, 800), attachments: attText(it.attachments),
         industries: c.industries, workAreas: c.workAreas, priority: c.priority, tags: c.matchedKeywords.slice(0, 8), matchedKeywords: c.matchedKeywords,
-        relevance: c.relevance, status: '검토 대기', aiStatus: aiOn && c.relevance !== '낮음' && !it.extra?.imageOnly && !it.extra?.titleOnly ? '대기' : '미대상', important: c.important, changed: false,
-      }, { extra: { hash, sig: contentHash, contentHash, externalId, score: c.score, firstSeenAt: now(), changeCount: 0, ...(it.extra || {}) } });
+        relevance: c.relevance, status: '검토 대기', aiStatus: aiOn && c.relevance !== '낮음' && !it.extra?.imageOnly && !it.extra?.titleOnly ? '대기' : '미대상', important: c.important || relation?.kind === 'correction', changed: false,
+      }, { extra: { hash, sig: contentHash, contentHash, externalId, score: c.score, firstSeenAt: now(), changeCount: 0, ...(it.extra || {}), ...(relation ? { relKind: relation.kind, relTo: relation.id || null } : {}) } });
       await saveBody(rec.id, it.body);
       idx.byHash.set(hash, rec); if (byUrl) idx.byUrl.set(normUrl(it.url), rec);
+      rel.add(rec);
+      // 정정 보도: 선행 자료에 '정정 보도 있음'을 남긴다(선행 자료 내용은 바꾸지 않음)
+      if (relation?.kind === 'correction' && relation.id) { const o = getRecord(relation.id); if (o && !o.deletedAt) updateRecord(o.id, {}, { action: 'correction-linked', extra: { correctedBy: rec.id } }); }
+      if (found && found !== relation) { const o = getRecord(found.id); if (o && !o.deletedAt && o.data.relKind !== 'correction') { /* 정정 보도 표시는 유지 */ updateRecord(o.id, {}, { action: 'duplicate-official', extra: { relKind: 'duplicate', relTo: rec.id } }); related++; } }
+      if (relation) related++;
       added++;
       // 수집 즉시 정보 유형을 분류해 모니터링 메뉴에 초안으로 반영(실패해도 수집 결과는 유지)
       try { await reflectInbox(rec); } catch (e) { console.error('reflect', rec.id, e.message); }
       if (onNew) await onNew(rec, c);
       continue;
     }
-    if (prev.deletedAt) { skipped++; continue; }
+    if (prev.deletedAt) { skipped++; excluded++; continue; }
     const prevHash = prev.data.contentHash;
-    if (!prevHash) { updateRecord(prev.id, {}, { extra: { contentHash, externalId } }); skipped++; continue; } // 이전 버전 자료: 기준값만 기록
-    if (prevHash === contentHash) { skipped++; continue; }
+    if (!prevHash) { updateRecord(prev.id, {}, { extra: { contentHash, externalId } }); skipped++; dup++; continue; } // 이전 버전 자료: 기준값만 기록
+    if (prevHash === contentHash) { skipped++; dup++; continue; }
     // 원문 또는 첨부 변경 → 신규 등록하지 않고 변경 이력 생성(updateRecord가 변경 내역을 이력에 남김)
     const patch = { title: it.title.slice(0, 300), summary: (it.body || '').slice(0, 800), attachments: attText(it.attachments), changed: true };
     if (it.modifiedAt) patch.modifiedAt = it.modifiedAt;
@@ -149,13 +180,16 @@ export async function saveItems(src, items, { onNew, onChanged } = {}) {
     if (prev.data.aiStatus === '완료' && aiOn) patch.aiStatus = '대기';
     // 5-E 변경 부분만 보기: 요약(최대 800자) 기준 추가·삭제 문장 최대 6줄씩만 저장(자료 크기 최소화)
     const lastDiff = lineDiff(prev.data.summary, patch.summary);
-    const upd = updateRecord(prev.id, patch, { action: 'source-changed', extra: { sig: contentHash, contentHash, changeCount: (prev.data.changeCount || 0) + 1, lastChangedAt: now(), lastDiff } });
+    // 5.5-E 신규 첨부·중요 변경(날짜·기한·조문·벌칙 등) 표시 — 변경 판단 근거만 짧게 저장
+    const attAdded = attachmentAdds(prev.data.attachments, patch.attachments);
+    const imp = importantChange(lastDiff, attAdded);
+    const upd = updateRecord(prev.id, patch, { action: 'source-changed', extra: { sig: contentHash, contentHash, changeCount: (prev.data.changeCount || 0) + 1, lastChangedAt: now(), lastDiff, lastAttAdded: attAdded.slice(0, 5), changeImportant: imp.important, changeNote: imp.note } });
     await saveBody(prev.id, it.body);
     changed++;
     try { await reflectInbox(upd, { sourceChanged: true }); } catch (e) { console.error('reflect', upd.id, e.message); }
     if (onChanged) await onChanged(upd);
   }
-  return { added, changed, skipped };
+  return { added, changed, skipped, invalid, dup, excluded, related, fetched: Math.min(items.length, 500) };
 }
 
 // ───────── 잠금 ─────────
@@ -222,23 +256,29 @@ async function runSource(src, { timeLeft, recollect = false, notify }) {
     try {
       const r = await adapter(src, ctx);
       const saved = await saveItems(src, r.items || [], {
-        onNew: async (rec, c) => { if (c.important) await notify('collect', '자동 수집: 중요 정보', rec.data.title, `/inbox/${rec.id}`, `inb:${rec.id}`); },
-        onChanged: async (rec) => { await notify('collect', '자동 수집: 기존 자료 변경 감지', rec.data.title, `/inbox/${rec.id}`, `chg:${rec.id}:${rec.data.contentHash}`); },
+        onNew: async (rec, c) => {
+          if (rec.data.relKind === 'correction') await notify('collect', '자동 수집: 정정 보도', rec.data.title, `/inbox/${rec.id}`, `inb:${rec.id}`);
+          else if (c.important) await notify('collect', '자동 수집: 중요 정보', rec.data.title, `/inbox/${rec.id}`, `inb:${rec.id}`);
+        },
+        onChanged: async (rec) => { await notify('collect', rec.data.changeImportant ? '자동 수집: 기존 자료 중요 변경 감지' : '자동 수집: 기존 자료 변경 감지', `${rec.data.title}${rec.data.changeNote ? ` — ${rec.data.changeNote}` : ''}`, `/inbox/${rec.id}`, `chg:${rec.id}:${rec.data.contentHash}`); },
       });
       if (r.done !== false) { const stored = allRecords({ type: 'inbox' }).filter((x) => x.data.sourceId === src.id).length; if (stored > 0) promoteVerified(src, saved.added, stored, at); }
       await commit();
+      // 5.5-E 요청 성공과 별개로 '실제로 읽은 자료'를 기록(읽은 건수·제목 없는 항목·중복·제외·연속 0건 횟수)
+      const read = { lastFetched: saved.fetched, lastInvalid: saved.invalid, lastDup: saved.dup, lastExcluded: saved.excluded, lastRelated: saved.related, zeroStreak: saved.fetched > 0 ? 0 : (Number(st.zeroStreak) || 0) + 1, ...(saved.fetched > 0 ? { lastReadAt: at } : {}) };
+      const readLog = { fetched_count: saved.fetched, dup_count: saved.dup, invalid_count: saved.invalid };
       if (r.partialError) { // 일부 대상 확인 실패: 처리된 자료는 저장하고, 수집처는 실패로 기록(성공·변경 없음으로 숨기지 않음)
         const pm = String(r.partialError).slice(0, 500);
-        await ref.set({ runs: (st.runs || 0) + 1, lastAttemptAt: at, lastOk: false, lastMessage: pm, failCount: (st.failCount || 0) + 1, needsSetup: false, lastNew: saved.added, lastChanged: saved.changed }, { merge: true });
-        await logCollect(src.id, { at, ok: false, message: pm, new_count: saved.added, changed_count: saved.changed });
+        await ref.set({ runs: (st.runs || 0) + 1, lastAttemptAt: at, lastOk: false, lastMessage: pm, failCount: (st.failCount || 0) + 1, needsSetup: false, lastNew: saved.added, lastChanged: saved.changed, ...read }, { merge: true });
+        await logCollect(src.id, { at, ok: false, message: pm, new_count: saved.added, changed_count: saved.changed, ...readLog });
         await notify('collect-fail', '자동 정보 수집 일부 실패', `${src.data.name}: ${pm}`, `/sources/${src.id}`, `cfail:${src.id}:${kstToday()}`);
         return { id: src.id, name: src.data.name, ...saved, error: pm };
       }
       const struct = structureCheck(st, r);
       const msg = `${r.note || ''}${r.done === false ? ' · 남은 작업은 다음 실행에서 이어서 처리' : ''}${struct.alert ? ` · ⚠ ${struct.alert}` : ''}`.trim();
-      await ref.set({ runs: (st.runs || 0) + 1, okRuns: (st.okRuns || 0) + 1, lastAttemptAt: at, lastOk: true, lastMessage: msg.slice(0, 500), ...(r.done === false ? {} : { lastSuccessAt: at }), cursor: r.done === false ? (r.cursor || { resume: true }) : null, failCount: 0, needsSetup: false, lastNew: saved.added, lastChanged: saved.changed, lastSkipped: saved.skipped, ...struct.fields }, { merge: true });
+      await ref.set({ runs: (st.runs || 0) + 1, okRuns: (st.okRuns || 0) + 1, lastAttemptAt: at, lastOk: true, lastMessage: msg.slice(0, 500), ...(r.done === false ? {} : { lastSuccessAt: at }), cursor: r.done === false ? (r.cursor || { resume: true }) : null, failCount: 0, needsSetup: false, lastNew: saved.added, lastChanged: saved.changed, lastSkipped: saved.skipped, ...read, ...struct.fields }, { merge: true });
       if (struct.alert) await notify('collect-fail', '수집처 구조 변경 의심', `${src.data.name}: ${struct.alert}`, `/sources/${src.id}`, `cstruct:${src.id}:${kstToday()}`);
-      await logCollect(src.id, { at, ok: true, message: msg.slice(0, 500), new_count: saved.added, changed_count: saved.changed, skip_count: saved.skipped, partial: r.done === false, recollect, since });
+      await logCollect(src.id, { at, ok: true, message: msg.slice(0, 500), new_count: saved.added, changed_count: saved.changed, skip_count: saved.skipped, ...readLog, partial: r.done === false, recollect, since });
       return { id: src.id, name: src.data.name, ...saved, partial: r.done === false, note: r.note };
     } catch (e) {
       lastErr = e;

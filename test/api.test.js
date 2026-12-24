@@ -189,8 +189,11 @@ function sgHandle(req, res) {
 }
 // 5.5-C 시나리오 10: 장애를 켜고 끌 수 있는 모의 수집처(장애 중 503 → 복구 후 RSS)
 const flaky55 = { fail: true, xml: '', hits: 0 };
+const feed55e = { a: '', b: '' }; // 5.5-E 수집 진단 모의 피드
 const feedServer = http.createServer((req, res) => {
   if (req.url === '/flaky55.xml') { flaky55.hits++; if (flaky55.fail) { res.writeHead(503, { 'Content-Type': 'text/plain' }); return res.end('service unavailable (모의 장애)'); } res.writeHead(200, { 'Content-Type': 'application/rss+xml; charset=utf-8' }); return res.end(flaky55.xml); }
+  if (req.url === '/feed55e-a.xml' || req.url === '/feed55e-b.xml') { res.writeHead(200, { 'Content-Type': 'application/rss+xml; charset=utf-8' }); return res.end(feed55e[req.url.includes('-a.') ? 'a' : 'b']); }
+  if (req.url.startsWith('/lk/')) { const code = { ok: 200, gone: 404, deny: 403 }[req.url.slice(4).split('?')[0]] || 500; res.writeHead(code, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end('<html><head><title>원문</title></head><body>원문 확인용</body></html>'); }
   if (req.url.startsWith('/sg/')) return sgHandle(req, res);
   if (req.url.startsWith('/drf/')) return drfMock(req, res);
   if (req.url.startsWith('/gem/')) { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => gemMock(req, res, b)); return; }
@@ -4431,3 +4434,95 @@ test('5.5-B 파일 차단 안내: 실행 파일은 실행 파일 형식, 숨은 
   assert.equal(p[3].rejected, '허용되지 않는 파일 형식');
   assert.ok(!p[4].rejected);
 });
+
+// ───────── 5.5-E 정보 수집 진단: 요청 성공과 실제 읽은 자료 구분·정정/후속/중복 후보·중요 변경·원문 링크 점검·읽기 진단 ─────────
+test('5.5-E 수집 진단: 읽은 건수·중복률·연속 0건·정정/후속/중복·공식 원문 우선·중요 변경·링크 점검·읽기 진단·중점 기관·권한', { timeout: 180000 }, async () => {
+  const today = kToday(); const old = kAdd(-5);
+  const U = (k, n) => `http://127.0.0.1:${FEED_PORT}/lk/${k}?n=${n}`;
+  const T1 = '[시험55E] 레미콘 공장 컨베이어 끼임 사망사고 발생 경위 발표';
+  const TX = '[시험55E] 아스콘 플랜트 버너 화재 위험 점검 결과 발표';
+  const A = [{ t: T1, l: U('ok', 1), d: '컨베이어 정비 중 끼임 사고 경위', at: `${today} 09:00:00` }, { t: '[시험55E] 석산 발파 작업 안전 지침 개정 안내', l: U('gone', 2), d: '발파 작업 지침', at: `${today} 09:10:00` },
+    { t: '[시험55E] 레미콘 믹서트럭 후진 사고 예방 점검 안내', l: U('deny', 3), d: '후진 경보', at: `${today} 09:20:00` }, { t: TX, l: U('ok', 4), d: '버너 화재 점검', at: `${today} 09:30:00` }];
+  const mkSrc = async (name, feed) => { const r = await call('POST', '/api/records', { type: 'source', data: { name, method: 'RSS/Atom 자동', feedUrl: `http://127.0.0.1:${FEED_PORT}/${feed}`, active: true, backfill: '1년', collectConfig: '{"category":"정책·보도자료"}' } }); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body.record; };
+  const sA = await mkSrc('[시험55E] 고용노동부 보도자료 피드', 'feed55e-a.xml');
+  const sB = await mkSrc('[시험55E] 지역 뉴스 피드', 'feed55e-b.xml');
+  const inboxOf = async (sid) => (await call('GET', '/api/bootstrap')).body.records.filter((r) => r.type === 'inbox' && Number(r.data.sourceId) === sid);
+  const status = async (sid) => (await call('GET', '/api/collect/status')).body.statuses.find((x) => x.id === sid);
+  // 비공식 수집처가 먼저 수집한 자료
+  feed55e.b = rss([{ t: TX, l: 'https://news.example.org/55e/x', d: '버너 화재 점검 보도', at: `${today} 08:00:00` }]);
+  let r = await call('POST', `/api/sources/${sB.id}/collect`, {}); assert.equal(r.body.added, 1, JSON.stringify(r.body));
+  // 1) 공식 수집처 수집: 읽은 건수·신규·연속 0건 기록, 같은 제목 공식 자료가 기준이 되고 먼저 들어온 비공식 자료가 중복 후보로
+  feed55e.a = rss(A);
+  r = await call('POST', `/api/sources/${sA.id}/collect`, {}); assert.equal(r.body.added, 4, JSON.stringify(r.body));
+  let st = await status(sA.id);
+  assert.equal(st.lastFetched, 4); assert.equal(st.lastNew, 4); assert.equal(st.lastDup, 0); assert.equal(st.lastInvalid, 0); assert.equal(st.zeroStreak, 0); assert.ok(st.lastReadAt);
+  let ia = await inboxOf(sA.id); let ib = await inboxOf(sB.id);
+  const a1 = ia.find((x) => x.data.title === T1); const ax = ia.find((x) => x.data.title === TX); const bx = ib.find((x) => x.data.title === TX);
+  assert.ok(!ax.data.relKind, '공식 자료는 기준'); assert.equal(bx.data.relKind, 'duplicate'); assert.equal(bx.data.relTo, ax.id);
+  // 2) 같은 자료 재수집: 읽은 건수는 그대로, 전부 중복 → 중복률 집계
+  r = await call('POST', `/api/sources/${sA.id}/collect`, {}); assert.equal(r.body.added, 0);
+  st = await status(sA.id); assert.equal(st.lastFetched, 4); assert.equal(st.lastDup, 4);
+  const logs = (await call('GET', `/api/collect/logs?sourceId=${sA.id}`)).body.logs;
+  assert.equal(logs[0].fetched_count, 4); assert.equal(logs[0].dup_count, 4);
+  // 3) 다른 수집처의 중복·정정·후속 보도, 관련 없는 자료
+  feed55e.b = rss([{ t: TX, l: 'https://news.example.org/55e/x', d: '버너 화재 점검 보도', at: `${today} 08:00:00` },
+    { t: T1, l: 'https://news.example.org/55e/1', d: '같은 사고 보도', at: `${today} 10:00:00` },
+    { t: `[정정] ${T1.replace('[시험55E] ', '')}`, l: 'https://news.example.org/55e/2', d: '사고 발생 시각 정정', at: `${today} 11:00:00` },
+    { t: `${T1} 후속 조사`, l: 'https://news.example.org/55e/3', d: '후속 조사 진행', at: `${today} 12:00:00` },
+    { t: '[시험55E] 겨울철 결빙 구간 보행 주의 안내', l: 'https://news.example.org/55e/4', d: '결빙 주의', at: `${today} 13:00:00` }]);
+  r = await call('POST', `/api/sources/${sB.id}/collect`, {}); assert.equal(r.body.added, 4, JSON.stringify(r.body));
+  ib = await inboxOf(sB.id); ia = await inboxOf(sA.id);
+  const byT = (t) => ib.find((x) => x.data.title === t);
+  assert.equal(byT(T1).data.relKind, 'duplicate'); assert.equal(byT(T1).data.relTo, a1.id);
+  const corr = ib.find((x) => x.data.title.startsWith('[정정]'));
+  assert.equal(corr.data.relKind, 'correction'); assert.equal(corr.data.relTo, a1.id); assert.equal(corr.data.important, true);
+  assert.equal(ia.find((x) => x.id === a1.id).data.correctedBy, corr.id, '원래 자료에 정정 보도 연결');
+  assert.equal(byT(`${T1} 후속 조사`).data.relKind, 'followup');
+  assert.ok(!byT('[시험55E] 겨울철 결빙 구간 보행 주의 안내').data.relKind, '관련 없는 자료는 표시 안 함');
+  assert.ok((await call('GET', '/api/notifications')).body.notifications.some((n) => n.title === '자동 수집: 정정 보도'), '정정 보도 알림');
+  assert.ok((await call('GET', `/api/records/${a1.id}/history`)).body.history.some((h) => h.action === 'correction-linked'));
+  // 4) 원문 변경: 날짜·시행 문구가 바뀌면 '중요 변경'
+  feed55e.a = rss(A.map((x, i) => (i === 0 ? { ...x, d: `${x.d}. 개정 기준은 2027-01-01부터 시행` } : x)));
+  r = await call('POST', `/api/sources/${sA.id}/collect`, {}); assert.equal(r.body.changed, 1, JSON.stringify(r.body));
+  const a1c = (await inboxOf(sA.id)).find((x) => x.id === a1.id);
+  assert.equal(a1c.data.changeImportant, true); assert.match(a1c.data.changeNote, /날짜|시행/);
+  // 5) 원문 링크 점검(robots.txt 확인 후 1회씩 조회): 정상·없음·접근 제한 구분, 조회 전용·사업장 계정 불가
+  const { R } = await kSites();
+  const siteTok = await kSiteUser('s55e-site@example.com', [R.id]);
+  assert.equal((await call('POST', '/api/users', { email: 's55e-viewer@example.com', name: '[시험55E] 조회', password: 'view55e123', role: 'viewer' })).status, 200);
+  const viewTok = await signIn('s55e-viewer@example.com', 'view55e123');
+  assert.equal((await call('POST', `/api/sources/${sA.id}/linkcheck`, {}, { as: viewTok })).status, 403);
+  assert.equal((await call('POST', `/api/sources/${sA.id}/linkcheck`, {}, { as: siteTok })).status, 403);
+  r = await call('POST', `/api/sources/${sA.id}/linkcheck`, {}); assert.equal(r.body.ok, true, JSON.stringify(r.body));
+  const v = Object.fromEntries(r.body.linkCheck.results.map((x) => [x.id, x.verdict]));
+  assert.equal(v[a1.id], '정상'); assert.equal(v[ia.find((x) => x.data.url === U('gone', 2)).id], '없음'); assert.equal(v[ia.find((x) => x.data.url === U('deny', 3)).id], '접근 제한');
+  // 6) 진단 화면 자료: 요청 성공과 읽은 자료 구분, 누락 가능성, 중복률, 접근 제한, 중점 기관, 정정·후속·중복 집계
+  assert.equal((await call('GET', '/api/collect/diagnosis', null, { as: siteTok })).status, 403, '사업장 계정 차단');
+  assert.equal((await call('GET', '/api/collect/diagnosis', null, { as: viewTok })).status, 200, '조회 전용은 보기만');
+  let d = (await call('GET', '/api/collect/diagnosis?fresh=1')).body;
+  let ra = d.rows.find((x) => x.id === sA.id);
+  assert.equal(ra.request.ok, true); assert.equal(ra.read.code, 'ok'); assert.equal(ra.read.fetched, 4);
+  assert.equal(ra.official, true); assert.ok(ra.focus.includes('moel') && ra.focus.includes('policy'), JSON.stringify(ra.focus));
+  assert.equal(typeof ra.dupRate.pct, 'number'); assert.ok(ra.dupRate.pct > 0 && ra.dupRate.pct < 100, JSON.stringify(ra.dupRate));
+  assert.match(ra.restricted, /접근 제한/); assert.equal(ra.missing.level, '높음'); assert.equal(ra.links.check.results.length, 4);
+  assert.equal(d.coverage.length, 7); assert.equal(d.coverage.find((c) => c.key === 'moel').state, '자동 수집 중');
+  const rel = Object.fromEntries(d.relations.map((x) => [x.key, x.count]));
+  assert.ok(rel.correction >= 1 && rel.followup >= 1 && rel.duplicate >= 2, JSON.stringify(rel));
+  assert.ok(d.summary.restricted >= 1 && Array.isArray(d.summary.gaps));
+  assert.ok(d.rows.every((x) => ['높음', '중간', '낮음', '확인 불가'].includes(x.missing.level) && x.missing.reasons.length >= 1));
+  // 7) 연결 테스트 읽기 진단: 이미 저장·새 자료·누락 의심(마지막 성공일보다 먼저 게시됐는데 저장 안 됨) — 저장하지 않음
+  feed55e.a = rss([...A, { t: '[시험55E] 오늘 새로 올라온 안내', l: U('ok', 5), d: '신규', at: `${today} 15:00:00` }, { t: '[시험55E] 5일 전 게시됐지만 저장 안 된 안내', l: U('ok', 6), d: '누락 의심', at: `${old} 10:00:00` }]);
+  const n0 = (await inboxOf(sA.id)).length;
+  r = await call('POST', `/api/sources/${sA.id}/test`, {}); assert.equal(r.body.ok, true, JSON.stringify(r.body));
+  assert.deepEqual([r.body.readCheck.fetched, r.body.readCheck.stored, r.body.readCheck.fresh, r.body.readCheck.missed], [6, 4, 1, 1], JSON.stringify(r.body.readCheck));
+  assert.equal(r.body.readCheck.missedSamples[0].title, '[시험55E] 5일 전 게시됐지만 저장 안 된 안내');
+  assert.equal((await inboxOf(sA.id)).length, n0, '연결 테스트는 저장하지 않음');
+  assert.equal((await status(sA.id)).readCheck.missed, 1);
+  // 8) 요청은 성공했지만 3회 연속 읽은 자료 0건 → 읽기 이상·누락 가능성 높음
+  feed55e.a = rss([]);
+  for (let i = 0; i < 3; i++) { r = await call('POST', `/api/sources/${sA.id}/collect`, {}); assert.equal(r.body.ok, true, JSON.stringify(r.body)); }
+  st = await status(sA.id); assert.equal(st.lastOk, true); assert.equal(st.lastFetched, 0); assert.equal(st.zeroStreak, 3);
+  d = (await call('GET', '/api/collect/diagnosis?fresh=1')).body; ra = d.rows.find((x) => x.id === sA.id);
+  assert.equal(ra.request.ok, true, '요청 자체는 성공'); assert.equal(ra.read.code, 'suspect', JSON.stringify(ra.read)); assert.equal(ra.missing.level, '높음');
+});
+

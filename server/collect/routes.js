@@ -2,7 +2,7 @@ import {flow} from '../../shared/flow36.js';
 // 자동 정보 모니터링 API: 수집 실행·상태, AI 분석 대기열, 자동 정보 수집함 일괄 처리·후속 업무 생성
 import { fdb } from '../firebase.js';
 import { monthLeft } from '../aiQuota.js';
-import { now, getSettings, setSettings, allRecords, getRecord, createRecord, updateRecord, link, commit , saveSnapshot } from '../store.js';
+import { now, getSettings, setSettings, allRecords, getRecord, createRecord, updateRecord, link, commit , saveSnapshot, stateField } from '../store.js';
 import { plan, limitOf, reuseKey, holdReason, queueBoard, slotPlanOf, slotAllowance, SLOT_ORDER } from './plan.js';
 import { aiRates } from '../../shared/aiRates.js';
 import { sourceQuality } from '../../shared/sourceQuality.js';
@@ -13,7 +13,10 @@ import { env } from '../env.js';
 import { aiStatus, recordAiUsage } from '../ai.js';
 import { safeFetch, extractMeta } from '../netguard.js';
 import { nextAnalysisAt } from './schedule.js';
-import { runCollection, collectStatusAll, collectMeta, requestRecollect, getBody, saveItems, isAutoMethod, adapterFor, CRON_DESC } from './runner.js';
+import { runCollection, collectStatusAll, collectMeta, requestRecollect, getBody, saveItems, isAutoMethod, adapterFor, CRON_DESC, storedCheck, invalidateCollectStatus } from './runner.js';
+import { diagnoseSource, focusCoverage, diagSummary, REL_LABEL } from '../../shared/collectDiag.js';
+import { linkProblem } from '../../shared/evidence.js';
+import { checkRobots, politeFetch } from './net.js';
 import { aiLease, aiRelease, processAiQueue, requestAiStop, analyzeInbox, aiUsage, DEFAULT_AI_LIMIT, analyzeLawChange, lawAiPatch, lawSuggestions, PROMPT_VER } from './analyze.js';
 import { backfillLawHistory } from './laws.js';
 import { defaultKeywords, DEFAULT_KEYWORD_GROUPS } from './keywords.js';
@@ -33,11 +36,36 @@ async function testSource(src) {
   const started = Date.now();
   try {
     const r = await adapter(src, { since: '', cursor: null, timeLeft: () => 120000 - (Date.now() - started), isNew: () => false });
-    return { ok: true, count: (r.items || []).length, note: r.note, done: r.done !== false, ms: Date.now() - started, samples: (r.items || []).slice(0, 5).map((i) => ({ title: i.title, postedAt: i.postedAt, url: i.url, attachments: (i.attachments || []).length })), rawSample: r.rawSample || null, emptyBody: r.emptyBody || null };
+    // 5.5-E 읽기 진단: 읽은 항목 중 이미 저장된 것·새 자료·누락 의심(저장하지 않고 판정만, 결과는 수집 상태에 요약 기록)
+    const ref = fdb().doc(`collect_status/${src.id}`);
+    const st = (await ref.get()).data() || {};
+    const readCheck = { at: now(), ...storedCheck(src, r.items || [], st) };
+    await ref.set({ readCheck: { at: readCheck.at, fetched: readCheck.fetched, stored: readCheck.stored, fresh: readCheck.fresh, missed: readCheck.missed, invalid: readCheck.invalid } }, { merge: true }).catch(() => {});
+    diagCache = null; await invalidateCollectStatus();
+    return { ok: true, readCheck, count: (r.items || []).length, note: r.note, done: r.done !== false, ms: Date.now() - started, samples: (r.items || []).slice(0, 5).map((i) => ({ title: i.title, postedAt: i.postedAt, url: i.url, attachments: (i.attachments || []).length })), rawSample: r.rawSample || null, emptyBody: r.emptyBody || null };
   } catch (e) {
     return { ok: false, error: e.name === 'TimeoutError' || e.name === 'AbortError' ? '응답 시간 초과' : `${e.message}${e.cause ? ` (${e.cause.code || e.cause.message})` : ''}`, needsSetup: !!e.needsSetup, ms: Date.now() - started };
   }
 }
+
+// 5.5-E 원문 링크 점검: 수집처의 최근 자료 원문 주소를 robots.txt 확인 후 한 번씩 조회(같은 호스트 간격 유지, 로그인·접근 제한 우회 없음)
+const privateAllowed = (u) => { try { return (process.env.ALLOW_PRIVATE_FETCH_HOSTS || '').split(',').includes(new URL(u).host); } catch { return false; } };
+export async function checkLink(url) {
+  const prob = linkProblem(url);
+  if (prob && !privateAllowed(url)) return { verdict: '링크 오류', detail: prob };
+  try {
+    const rb = await checkRobots(url);
+    if (!rb.allowed) return { verdict: 'robots 금지', detail: '로봇 배제 규칙(robots.txt)으로 확인하지 않음' };
+    const r = await politeFetch(url, { timeoutMs: 15000, maxBytes: 2 * 1024 * 1024 });
+    const s = r.status;
+    const verdict = s >= 200 && s < 400 ? '정상' : s === 404 || s === 410 ? '없음' : [401, 403, 429].includes(s) ? '접근 제한' : '오류';
+    return { status: s, verdict, detail: verdict === '정상' ? '' : `HTTP ${s}` };
+  } catch (e) {
+    if (/응답 크기가 너무 큽니다/.test(e.message)) return { verdict: '정상', detail: '응답이 커서 앞부분만 확인' };
+    return { verdict: '오류', detail: e.name === 'AbortError' || e.name === 'TimeoutError' ? '응답 시간 초과' : String(e.message).slice(0, 120) };
+  }
+}
+let diagCache = null; // { rev, at, body } — 수집 실행·링크 점검·읽기 진단 때 무효화
 
 // 연결 상태(값은 절대 노출하지 않고 설정 여부만)
 export function collectEnv() {
@@ -219,6 +247,50 @@ export function registerCollectRoutes(app, { wrap, requireEditor, requireAdmin }
   app.get('/api/sources/quality', wrap(async (req, res) => {
     const statuses = await collectStatusAll().catch(() => []);
     res.json({ rows: sourceQuality(allRecords({ type: 'source' }), allRecords({ type: 'inbox' }), { today: kstToday(), statuses }) });
+  }));
+  // 5.5-E 정보 수집 진단: 수집 요청 성공과 실제 읽은 자료를 구분하고 누락 가능성·중복률·관련성·원문 링크·접근 제한·중점 기관 대응을 보여 준다.
+  // 저장된 수집 상태·기록·수집함 자료만 집계(외부 호출·AI 호출 없음). 사업장 계정 차단(SITE_ALLOW 밖)
+  app.get('/api/collect/diagnosis', wrap(async (req, res) => {
+    const rev = stateField('collectRev') || 0;
+    if (diagCache && diagCache.rev === rev && Date.now() - diagCache.at < 600000 && !req.query.fresh) return res.json({ ...diagCache.body, cached: true });
+    const today = kstToday();
+    const [statuses, logSnap] = await Promise.all([collectStatusAll().catch(() => []), fdb().collection('collect_logs').orderBy('at', 'desc').limit(800).get()]);
+    const stMap = new Map(statuses.map((s) => [Number(s.id), s]));
+    const logsBy = new Map();
+    for (const d of logSnap.docs) { const l = d.data(); const k = Number(l.source_id); const a = logsBy.get(k) || []; if (a.length < 30) a.push(l); logsBy.set(k, a); }
+    const sources = allRecords({ type: 'source' });
+    const inbox = allRecords({ type: 'inbox' });
+    const itemsBy = new Map();
+    const rel = { correction: 0, followup: 0, duplicate: 0 };
+    for (const r of inbox) {
+      if (r.deletedAt || r.demo) continue;
+      if (r.data.relKind && rel[r.data.relKind] !== undefined) rel[r.data.relKind]++;
+      const k = Number(r.data.sourceId); if (!k) continue;
+      const a = itemsBy.get(k) || []; a.push(r); itemsBy.set(k, a);
+    }
+    for (const a of itemsBy.values()) a.sort((x, y) => String(y.data.collectedAt || y.createdAt || '').localeCompare(String(x.data.collectedAt || x.createdAt || '')) || y.id - x.id);
+    const quality = new Map(sourceQuality(sources, inbox, { today, statuses }).map((q) => [q.id, q]));
+    const ORDER = { 높음: 0, 중간: 1, 낮음: 2, '확인 불가': 3 };
+    const rows = sources.filter((s) => !s.demo && !s.deletedAt)
+      .map((s) => diagnoseSource(s, stMap.get(s.id) || {}, { logs: logsBy.get(s.id) || [], items: itemsBy.get(s.id) || [], quality: quality.get(s.id), today }))
+      .sort((a, b) => ORDER[a.missing.level] - ORDER[b.missing.level] || Number(b.official) - Number(a.official) || a.id - b.id);
+    const coverage = focusCoverage(sources, stMap);
+    const body = { asOf: today, rows, coverage, summary: diagSummary(rows, coverage), relations: Object.entries(rel).map(([k, n]) => ({ key: k, label: REL_LABEL[k], count: n })), logWindow: logSnap.size };
+    diagCache = { rev, at: Date.now(), body };
+    res.json(body);
+  }));
+  app.post('/api/sources/:id/linkcheck', requireEditor, wrap(async (req, res) => {
+    const src = getRecord(req.params.id);
+    if (!src || src.type !== 'source') return res.status(404).json({ ok: false, error: '수집처가 없습니다.' });
+    const items = allRecords({ type: 'inbox' }).filter((r) => r.data.sourceId === src.id && !r.deletedAt && r.data.url)
+      .sort((a, b) => String(b.data.collectedAt || b.createdAt || '').localeCompare(String(a.data.collectedAt || a.createdAt || '')) || b.id - a.id).slice(0, 5);
+    if (!items.length) return res.json({ ok: false, error: '원문 주소가 있는 수집 자료가 없어 점검할 링크가 없습니다.' });
+    const results = [];
+    for (const it of items) results.push({ id: it.id, title: String(it.data.title || '').slice(0, 80), ...(await checkLink(it.data.url)) });
+    const linkCheck = { at: now(), results };
+    await fdb().doc(`collect_status/${src.id}`).set({ linkCheck }, { merge: true });
+    diagCache = null; await invalidateCollectStatus();
+    res.json({ ok: true, linkCheck });
   }));
   app.post('/api/collect/run', requireEditor, wrap(async (req, res) => {
     await ensureCollectSetup().catch(() => {});

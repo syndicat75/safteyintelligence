@@ -143,12 +143,29 @@ export function TrackPanel({ rec }) {
       {store.canEdit && <select className="input sm" aria-label="모니터링 상태" disabled={busy} value={rec.data.track || ''} onChange={(e) => setTrack(e.target.value)}>
         <option value="">상태 지정…</option>{TRACK_STATUS.map((x) => <option key={x}>{x}</option>)}</select>}
     </div>
+    <RelationNote rec={rec} />
     {rec.data.changeCount > 0 && <div className="mt-8 small" data-testid="track-diff"><b>원문 변경 {rec.data.changeCount}회</b>{rec.data.lastChangedAt && ` · 마지막 ${fmtDateTime(rec.data.lastChangedAt)}`}
+      {rec.data.changeImportant && <span className="ml-4"><Badge cls="red">중요 변경</Badge></span>}{rec.data.changeNote && <div className="mt-4">{rec.data.changeNote}</div>}
+      {rec.data.lastAttAdded?.length > 0 && <div className="mt-4">신규 첨부: {rec.data.lastAttAdded.join(', ')}</div>}
       {diff && (diff.added?.length || diff.removed?.length) ? <ul className="plain mt-4">{(diff.added || []).map((x, i) => <li key={`a${i}`} style={{ color: 'var(--ok, #157347)' }}>+ {x}</li>)}{(diff.removed || []).map((x, i) => <li key={`r${i}`} className="muted" style={{ textDecoration: 'line-through' }}>− {x}</li>)}</ul>
         : <div className="muted">요약 문장 차이는 기록되지 않았습니다(첨부·수정일 등 다른 부분 변경이거나 5단계 이전 변경). 전체 내역은 변경이력 탭에서 확인하세요.</div>}</div>}
     <div className="mt-8 small"><b>같은 주제 정보 흐름</b> <span className="muted">(제목 공통어 기준, 날짜순)</span>
       {thread.length ? <ul className="plain mt-4">{thread.map((x) => <li key={x.rec.id}>{x.date} <a href={entityPath(x.rec)} onClick={(e) => { e.preventDefault(); navigate(entityPath(x.rec)); }}>{x.rec.code} {titleOf(x.rec)}</a>{x.after && <Badge cls="orange">후속</Badge>} <span className="muted">공통어 {x.common.join(', ')}</span></li>)}</ul>
         : <div className="muted">같은 주제로 보이는 다른 수집 정보가 없습니다.</div>}</div>
+  </div>;
+}
+
+// 5.5-E 수집 시 정정·후속·다른 수집처 중복 후보(제목 규칙 판정 — 후보일 뿐 원래 자료는 바꾸지 않음)
+const REL_TEXT = { correction: ['red', '정정 보도', '이전 보도를 바로잡는 자료로 보입니다. 원래 자료'], followup: ['blue', '후속 보도', '같은 사안의 후속 자료로 보입니다. 선행 자료'], duplicate: ['orange', '중복 후보', '다른 수집처의 같은 내용 자료로 보입니다. 먼저 수집된 자료'] };
+export function RelationNote({ rec }) {
+  const store = useStore(); const d = rec.data;
+  const go = (id) => (e) => { e.preventDefault(); const r = store.get(id); navigate(r ? entityPath(r) : `/inbox/${id}`); };
+  const rel = d.relKind && REL_TEXT[d.relKind];
+  const fixed = d.correctedBy ? store.get(d.correctedBy) : null;
+  if (!rel && !d.correctedBy) return null;
+  return <div className="mt-8 small" data-testid="relation-note">
+    {rel && <div><Badge cls={rel[0]}>{rel[1]}</Badge> {rel[2]}{d.relTo ? <>: <a href={`/inbox/${d.relTo}`} onClick={go(d.relTo)}>{store.get(d.relTo) ? `${store.get(d.relTo).code} ${titleOf(store.get(d.relTo))}` : `#${d.relTo}`}</a></> : ' — 대상 자료를 찾지 못했습니다(원문 확인).'} <span className="muted">(제목 비교 규칙 판정)</span></div>}
+    {d.correctedBy && <div className="mt-4"><Badge cls="red">정정 보도 있음</Badge> 이 자료를 바로잡는 정정 자료가 수집됐습니다: <a href={`/inbox/${d.correctedBy}`} onClick={go(d.correctedBy)}>{fixed ? `${fixed.code} ${titleOf(fixed)}` : `#${d.correctedBy}`}</a></div>}
   </div>;
 }
 
