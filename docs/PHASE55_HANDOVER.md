@@ -12,7 +12,8 @@
 | 운영 반영 | 없음 — main 병합·운영 배포·운영 규칙 배포는 5.5 최종 후 사용자 승인 필요 |
 
 ## 2. 진행 상태
-- 마지막 완료 작업: 4차 55-O 일반회원(`shared/personal.js`, `server/members.js`, `client/src/pages/Member.jsx`, 전체 288/288, `ui-member` 34/34). 다음은 5차 55-P·Q·R.
+- 마지막 완료 작업: 5차 55-P(전체 291/291, 성능 보고 `PHASE55_PERFORMANCE_REPORT.md`). 다음은 55-Q 보안·55-R 백업.
+- 그 전 작업: 4차 55-O 일반회원(`shared/personal.js`, `server/members.js`, `client/src/pages/Member.jsx`, 전체 288/288, `ui-member` 34/34). 다음은 5차 55-P·Q·R.
 - 그 전 작업: 4차 55-N 사용성(`client/src/ux.js`, `components/ScreenHelp.jsx`, `test/ui-usability55.mjs`, 화면 점검 11종 통과). 다음은 55-O.
 - 그 전 작업: 4차 55-M 업무 자료함(`shared/bundle.js`·`server/bundle.js`·`client/src/pages/TaskBundle.jsx`, 화면 시험 `test/ui-bundle55.mjs`, 전체 시험 284/284). 다음은 55-N.
 - 그 전 작업: 3차 55-L 문서 검토·교정(`shared/docReview.js`·`server/docReview.js`·`client/src/pages/DocReview.jsx`, 화면 시험 `test/ui-docreview55.mjs`, 전체 시험 280/280, 화면 점검 9종 통과). 다음은 4차 55-M.

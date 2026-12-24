@@ -5388,3 +5388,10 @@ test('5.5-O 회원 피드: 맞춤정보의 검색·업종 조건 적용, 다른 
   assert.equal(kw.status, 200); assert.ok(Array.isArray(kw.body.items));
   assert.equal((await call('GET', '/api/me/keyword-suggest', null, { as: null })).status, 401);
 });
+
+test('5.5-P 첫 화면 자료: 크면 gzip 으로 보내고 내용은 같다', async () => {
+  const res = await call('GET', '/api/bootstrap', null, { raw: true });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('content-encoding'), 'gzip', '시험 자료가 100KB 이상');
+  const j = await res.json(); assert.ok(j.records.length > 0 && j.user);
+});

@@ -1,3 +1,4 @@
+import zlib from 'node:zlib';
 import {inspect as inspectBackup,safeExport,digest,diffPreview,BACKUP_SCOPE} from './backup36.js';
 import {scheduled} from './schedule.js';
 // Safety Intelligence API (Express) — Vercel 서버리스 함수와 로컬 개발 서버에서 공통으로 사용
@@ -241,11 +242,18 @@ registerMemberAdmin(app, { wrap });
 
 // ───────── 초기 데이터 로딩 / 동기화 ─────────
 const usersForClient = () => cachedUsers().map(publicUser).map((u) => ({ id: u.id, name: u.name, username: u.username, role: u.role, active: u.active }));
+// 5.5-P 큰 응답은 gzip 으로 보낸다(서버 함수 응답 크기 한도 여유와 전송량 절감). 브라우저가 자동으로 푼다
+function sendLarge(req, res, obj) {
+  const json = JSON.stringify(obj);
+  if (json.length < 100_000 || !/\bgzip\b/.test(String(req.headers['accept-encoding'] || ''))) return res.type('application/json').send(json);
+  res.set({ 'Content-Type': 'application/json; charset=utf-8', 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' });
+  return res.end(zlib.gzipSync(json));
+}
 app.get('/api/bootstrap', wrap(async (req, res) => {
   runNotifier().catch((e) => console.error('notifier', e)); // 10분 간격 제한 내에서 알림 점검
   const s = getSettings();
   const [collect, saved, reports] = await Promise.all([collectStatusAll(), savedSearches(req.user.uid), reportList()]);
-  res.json({
+  sendLarge(req, res, {
     user: req.user,
     users: usersForClient(),
     settings: { ...s, taxonomy: s.taxonomy || DEFAULT_TAXONOMY },
