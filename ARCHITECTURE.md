@@ -113,6 +113,7 @@ server/                 서버 코드
   creative.js           3-F 웹툰·포스터·카드뉴스·TBM·홈페이지 · 55-J 사내 게시물·전자책·교육영상 스토리보드(8종). API: POST /api/creatives/:id/sequel, GET /api/creative/series, out?format=thumb|txt|srt. 스키마 숨김 필드 series·episode·prevId·pptId
   execreport.js         3-G 경영진 업무보고 · 55-K 보고 16종·항목 28, 이전 보고 비교(applyCompare)·원본 연결(list.links)·개정 이력(content GET의 history)
   assistant.js          3-H AI 업무비서
+  docReview.js          5.5-L 문서 검토·교정(결과는 Storage docreview/{id}.json, 수정본은 새 첨부파일). 규칙은 shared/docReview.js
   base.js / xlsx.js / seed.js / dev.js   기준정보·엑셀·예시자료·로컬 실행
   cmaps/ fonts/         pdf.js 한글 CMap, Noto Sans KR 글꼴(OFL) — vercel.json includeFiles 로 배포에 포함
 shared/                 서버·화면 공통 로직 (schema.js = 자료 유형·선택값·MENU, status.js = 상태 배지 등)

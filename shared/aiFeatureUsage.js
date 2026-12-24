@@ -1,7 +1,7 @@
 // 5-S 기능별 AI 사용량·급증 경고(기록된 일별 호출 수에서만 계산, 비용 금액을 추정하지 않음)
 export const FEATURE_LABEL = {
   auto: '정기 자동 분석', manual: '수동 분석', select: '선택 분석', assistant: '업무비서 AI 답변', cert: '인정심사 분석', certdoc: '심사 문서 분석',
-  docimpact: '사내 문서 영향', docdraft: '문서 개정 초안', ppt: '교육 PPT', slide: '슬라이드 수정', creative: '홍보 콘텐츠', report3: '경영 보고서', ra: '위험성평가 행 초안', srt: '자막 교정',
+  docimpact: '사내 문서 영향', docdraft: '문서 개정 초안', ppt: '교육 PPT', slide: '슬라이드 수정', creative: '홍보 콘텐츠', report3: '경영 보고서', ra: '위험성평가 행 초안', srt: '자막 교정', docreview: '문서 검토·교정',
   impact: '당사 영향 분석', law: '법령 분석', member: '회원 AI',
 };
 // 일별 기록 안의 집계용 필드(기능이 아님)

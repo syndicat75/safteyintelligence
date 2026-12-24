@@ -131,6 +131,11 @@ function gemMock(req, res, body) {
     ] };
     return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
   }
+  if (sys.includes('업무문서 교정 보조자')) { // 5.5-L 문서 검토: 원문에 없는 항목은 서버가 버리고 숫자를 바꾼 수정은 자동 반영 안 함
+    gemCalls.push('docreview'); gemBodies.push(body);
+    const out = { items: [{ category: '문맥과 표현', severity: '보통', original: '실시 한다', replacement: '실시한다', issue: '띄어쓰기', reason: '붙여 씀' }, { category: '상호 모순되는 내용', severity: '높음', original: '연 1회', replacement: '연 2회', issue: '점검 횟수가 다름' }, { original: '원문에 없는 문장', replacement: 'x', issue: '없음' }] };
+    return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
+  }
   if (sys.includes('자막 교정 도우미')) { // 5.5-I SRT 교정: 숫자를 바꾼 교정은 서버가 거절, 줄 나눔을 지운 두 줄 자막은 서버가 다시 두 줄로
     gemCalls.push('srt'); gemBodies.push(body);
     const text = j.contents?.[0]?.parts?.[0]?.text || '';
@@ -5241,4 +5246,74 @@ test('5.5-K 경영진 보고: 일일·특별·추진현황 보고, 이전 보고
   c2.summary = '[시험K55] 보완한 요약'; assert.equal((await call('PUT', `/api/execreports/${nv.body.record.id}/content`, { content: c2 })).status, 200);
   const h = (await call('GET', `/api/execreports/${nv.body.record.id}/content`)).body.history;
   assert.deepEqual(h.map((x) => x.version), [2, 1]); assert.equal(h[0].reason, '의견 보완'); assert.ok(h[0].changes.includes('요약'));
+});
+
+test('5.5-L AI 문서 검토: 첨부 → 검토 → 고른 항목만 수정본(원본 유지) → 검토표, AI 초안 구분, 민감·권한', { timeout: 120000 }, async () => {
+  const mk = async (data) => (await call('POST', '/api/records', { type: 'docreview', force: true, data })).body.record;
+  const R = await mk({ title: '[시험L] 실시계획서 검토', docKind: '실시계획서' });
+  assert.equal(R.data.status, '검토 전'); assert.match(R.code, /DRV/);
+  const text = '목적: 안전 확보\n위험성 평가는 연 1회 실시 한다.\n몇일 안에 결과를 공유한다.';
+  const up = async (rec, name, body) => {
+    const p = (await call('POST', '/api/files/prepare', { recordId: rec.id, files: [{ name, size: Buffer.byteLength(body) }] })).body.files[0];
+    assert.equal((await storageUpload(p.path, body, token)).status, 200);
+    await call('POST', '/api/files/commit', { recordId: rec.id, files: [{ id: p.id, path: p.path, name }] });
+    return p.id;
+  };
+  const fid = await up(R, '계획서.txt', text);
+  let v = (await call('GET', `/api/docreviews/${R.id}`)).body; assert.equal(v.result, null);
+  assert.equal((await call('POST', `/api/docreviews/${R.id}/apply`, { ids: [1] })).status, 409);
+  assert.equal((await call('POST', `/api/docreviews/${R.id}/analyze`, { fileId: 999999 })).status, 400);
+  const n0 = gemCalls.length;
+  v = (await call('POST', `/api/docreviews/${R.id}/analyze`, { fileId: fid })).body;
+  assert.equal(gemCalls.length, n0, '규칙 검사는 AI를 부르지 않음');
+  assert.equal(v.result.ai, null);
+  assert.ok(v.result.items.some((i) => i.category === '필수항목 누락 가능성'));
+  assert.ok(v.result.coverage.some((c) => c.name === '상호 모순되는 내용' && c.how.includes('검사 못 함')));
+  const P = PORT + 97; const B = `http://127.0.0.1:${P}`;
+  const p = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(P), GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` }, stdio: ['ignore', 'ignore', 'inherit'] });
+  try {
+    for (let i = 0; i < 300; i++) { try { await fetch(`${B}/api/config`); break; } catch { await new Promise((res) => setTimeout(res, 100)); } }
+    const ai = async (method, url, b) => { const res = await fetch(B + url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: b ? JSON.stringify(b) : undefined }); return { status: res.status, body: await res.json().catch(() => ({})) }; };
+    const r = await ai('POST', `/api/docreviews/${R.id}/analyze`, { fileId: fid, useAi: true });
+    assert.equal(r.status, 200, JSON.stringify(r.body)); v = r.body;
+    assert.equal(v.result.ai.added, 2, JSON.stringify(v.result.ai)); assert.equal(v.result.ai.dropped, 1);
+    assert.ok(!v.result.items.find((i) => i.category === '상호 모순되는 내용').fix);
+    // 민감 문서는 AI가 연결돼 있어도 보내지 않음
+    const S0 = await mk({ title: '[시험L] 민감(AI 연결)', security: '민감(AI 전송 안 함)' });
+    const s0 = await up(S0, '민감0.txt', text);
+    const n = gemCalls.length;
+    const d = await ai('POST', `/api/docreviews/${S0.id}/analyze`, { fileId: s0, useAi: true });
+    assert.equal(d.status, 403, JSON.stringify(d.body)); assert.equal(gemCalls.length, n);
+  } finally { p.kill(); }
+  const rec = (await call('GET', '/api/bootstrap')).body.records.find((r) => r.id === R.id);
+  assert.equal(rec.data.status, '검토 결과 확인 중'); assert.equal(rec.data.found, v.result.items.length);
+  // 고른 항목만: '몇일'과 AI 띄어쓰기. 용어(위험성 평가)는 고르지 않음
+  const pick = v.result.items.filter((i) => i.fix && (i.fix.find === '몇일' || i.fix.find === '실시 한다')).map((i) => i.id);
+  assert.equal(pick.length, 2);
+  const a = await call('POST', `/api/docreviews/${R.id}/apply`, { ids: pick });
+  assert.equal(a.status, 200, JSON.stringify(a.body)); assert.equal(a.body.name, '계획서_수정본_v1.txt'); assert.equal(a.body.applied.length, 2);
+  const body = async (id) => (await call('GET', `/api/files/${id}/text`)).body;
+  await call('POST', `/api/files/${a.body.fileId}/extract`, {});
+  const after = (await body(a.body.fileId)).units.map((u) => u.text).join('\n');
+  assert.match(after, /위험성 평가는 연 1회 실시한다\./); assert.match(after, /며칠 안에/);
+  const before = (await body(fid)).units.map((u) => u.text).join('\n');
+  assert.match(before, /실시 한다/); assert.match(before, /몇일/);
+  assert.equal(a.body.result.versions.length, 1);
+  const x = await call('GET', `/api/docreviews/${R.id}/report`, null, { raw: true });
+  assert.equal(x.status, 200); assert.match(x.headers.get('content-type'), /spreadsheetml/);
+  // 다시 검토해도 수정본 이력 유지
+  v = (await call('POST', `/api/docreviews/${R.id}/analyze`, { fileId: fid })).body; assert.equal(v.result.versions.length, 1);
+  // 민감 문서도 규칙 검사는 가능
+  const S = await mk({ title: '[시험L] 민감 문서', security: '민감(AI 전송 안 함)' });
+  const sid = await up(S, '민감.txt', text);
+  assert.equal((await call('POST', `/api/docreviews/${S.id}/analyze`, { fileId: sid })).status, 200);
+  assert.equal((await call('POST', `/api/docreviews/${S.id}/analyze`, { fileId: fid })).status, 400, '다른 검토 건의 파일은 쓸 수 없음');
+  // 사업장 계정: 목록·검토·수정·검토표 모두 차단
+  const site = (await call('POST', '/api/records', { type: 'site', force: true, data: { name: '[시험L] 사업장' } })).body.record;
+  assert.equal((await call('POST', '/api/users', { email: 'site.l@example.com', name: '[시험L] 현장', password: 'sitel1234', role: 'site', siteIds: [site.id] })).status, 200);
+  const st = await signIn('site.l@example.com', 'sitel1234');
+  for (const [m, u, b] of [['GET', `/api/docreviews/${R.id}`], ['POST', `/api/docreviews/${R.id}/analyze`, { fileId: fid }], ['POST', `/api/docreviews/${R.id}/apply`, { ids: pick }], ['GET', `/api/docreviews/${R.id}/report`], ['GET', `/api/files/${fid}/url`]]) {
+    const r = await call(m, u, b, { as: st }); assert.ok([403, 404].includes(r.status), `${m} ${u} ${r.status}`);
+  }
+  assert.ok(!(await call('GET', '/api/bootstrap', null, { as: st })).body.records.some((r) => r.type === 'docreview'));
 });

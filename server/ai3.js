@@ -15,7 +15,7 @@ export const DEFAULT_LIMITS3 = { aiDaily: 30, docDaily: 20, pptDaily: 10, imageD
 export const limits3 = () => ({ ...DEFAULT_LIMITS3, ...(getSettings().limits3 || {}) });
 
 // 기능 종류 → 일일 한도 키
-export const KIND_LIMIT = { cert: 'aiDaily', certdoc: 'docDaily', docimpact: 'docDaily', docdraft: 'aiDaily', ppt: 'pptDaily', slide: 'pptDaily', creative: 'aiDaily', report3: 'aiDaily', assistant: 'aiDaily', ra: 'aiDaily', srt: 'aiDaily', topics: 'aiDaily', member: 'memberDaily' }; // member: 4단계 일반회원 AI(사내 기능 한도와 분리)
+export const KIND_LIMIT = { cert: 'aiDaily', certdoc: 'docDaily', docimpact: 'docDaily', docdraft: 'aiDaily', ppt: 'pptDaily', slide: 'pptDaily', creative: 'aiDaily', report3: 'aiDaily', assistant: 'aiDaily', ra: 'aiDaily', srt: 'aiDaily', docreview: 'docDaily', topics: 'aiDaily', member: 'memberDaily' }; // member: 4단계 일반회원 AI(사내 기능 한도와 분리)
 
 function err(status, msg) { const e = new Error(msg); e.status = status; e.expose = true; return e; }
 export const inputHash = (kind, input) => crypto.createHash('sha256').update(`${kind}\n${input}`).digest('hex');
@@ -67,7 +67,7 @@ export async function aiJson({ kind, system, input, schema = '', useCache = true
   const gate = await aiGate(kind);
   if (!gate.ok) { if (gate.used !== undefined || /대기/.test(gate.reason)) await recordLimitHit(kind, gate.reason); throw Object.assign(err(429, gate.reason), { availableAt: gate.availableAt || null }); }
   // 대용량 작업 사전 확인(관리자 설정): 상한을 넘는 문서 입력은 사용자가 확인해야 앞부분만 잘라 보낸다
-  if (cut && lim.confirmLarge && !confirmedLarge && /^(certdoc|docimpact|docdraft)$/.test(kind)) throw Object.assign(err(409, `입력 자료가 ${fullChars.toLocaleString()}자로 1회 최대 입력(${Number(lim.maxInputChars).toLocaleString()}자)을 넘습니다. 앞부분만 잘라 보내도 되는지 확인 후 다시 실행하세요.`), { needConfirmLarge: true, chars: fullChars, max: lim.maxInputChars });
+  if (cut && lim.confirmLarge && !confirmedLarge && /^(certdoc|docimpact|docdraft|docreview)$/.test(kind)) throw Object.assign(err(409, `입력 자료가 ${fullChars.toLocaleString()}자로 1회 최대 입력(${Number(lim.maxInputChars).toLocaleString()}자)을 넘습니다. 앞부분만 잘라 보내도 되는지 확인 후 다시 실행하세요.`), { needConfirmLarge: true, chars: fullChars, max: lim.maxInputChars });
   let r;
   try { r = await runGeminiJson(system, prompt, { allow: allowFor(getSettings()) }); } catch (e) { if (!e.notSent) await recordAiUsage({ ok: false, kind, quota: !!e.quota }); throw e; }
   await recordAiUsage({ ok: true, kind, model: r.model, tokens: r.tokens });

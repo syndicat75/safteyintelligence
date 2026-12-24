@@ -27,6 +27,7 @@ import SearchPage from './pages/Search.jsx';
 import SettingsPage from './pages/Settings.jsx';
 import NotificationsPage, { kindOf, openNotification } from './pages/Notifications.jsx';
 import MemberPage from './pages/Member.jsx';
+import { DocReviewsPage } from './pages/DocReview.jsx';
 import { MembersAdminPage, PubAdminPage, MemberPreviewPage } from './pages/MemberAdmin.jsx';
 import AuthPage from './pages/Auth.jsx';
 import { InstallButton } from './components/InstallApp.jsx';
@@ -117,7 +118,7 @@ const LIST_ROUTES = {
   '/checklists': L.ChecklistsPage, '/reports': ReportsPage, '/library': L.LibraryPage, '/sources': L.SourcesPage, '/settings': SettingsPage,
   '/search': SearchPage, '/notifications': NotificationsPage, '/ra': L.RaPage, '/certs': CE.CertsPage, '/certs/hub': CE.CertHubPage, '/certs/improve': CE.CertImprovePage, '/certs/schedule': CE.CertSchedulePage, '/certs/history': CE.CertHistoryPage,
   '/criteria': CE.CriteriaPage, '/criteria/changes': CE.CriteriaChangesPage, '/mocks': CE.MocksPage, '/certdocs': CE.CertDocsPage,
-  '/obligations': ObligationsPage, '/automations': AutomationsPage, '/docs/hub': DI.DocHubPage, '/docs/run': DI.DocRunPage, '/docimpacts': DI.DocImpactsPage, '/docdrafts': DI.DocDraftsPage, '/docs/stricter': DI.StricterPage, '/docs/extract': DI.ExtractPage, '/ai': L.AiListPage,
+  '/obligations': ObligationsPage, '/automations': AutomationsPage, '/docs/hub': DI.DocHubPage, '/docs/run': DI.DocRunPage, '/docimpacts': DI.DocImpactsPage, '/docdrafts': DI.DocDraftsPage, '/docreviews': DocReviewsPage, '/docs/stricter': DI.StricterPage, '/docs/extract': DI.ExtractPage, '/ai': L.AiListPage,
   '/creative/new': CR.CreativeNewPage, '/creatives': CR.CreativeListPage, '/creative/images': CR.CreativeImagesPage,
   '/execreport/new': EX.ExecNewPage, '/execreports': EX.ExecListPage, '/execreport/items': EX.ExecItemsPage, '/execreport/print': EX.ExecPrintPage,
   '/assistant': AS.AssistantPage, '/assistant/favorites': AS.AssistantFavoritesPage,

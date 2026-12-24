@@ -21,6 +21,7 @@ import { CertPanel, CriteriaPanel, MockPanel, CertDocPanel } from '../pages/Cert
 import { RegdocPanel, DocImpactPanel, DocDraftPanel, LawDocLink } from '../pages/DocImpact.jsx';
 import { GxSendPanel } from '../pages/Guardians.jsx';
 import { PptPanel } from '../pages/Ppt.jsx';
+import { DocReviewPanel } from '../pages/DocReview.jsx';
 import { CreativePanel } from '../pages/Creative.jsx';
 import { ExecPanel } from '../pages/ExecReport.jsx';
 import { KIND_OF_CONTENT_TYPE } from '@shared/creative.js';
@@ -413,6 +414,7 @@ export default function RecordDetail({ id }) {
       {rec.type === 'docimpact' && <DocImpactPanel rec={rec} />}
       {rec.type === 'docdraft' && <DocDraftPanel rec={rec} />}
       {rec.type === 'law_change' && <LawDocLink rec={rec} />}
+      {rec.type === 'docreview' && <DocReviewPanel key={rec.id} rec={rec} />}
       {rec.type === 'ppt' && <PptPanel key={rec.id} rec={rec} />}
       {rec.type === 'execreport' && <ExecPanel key={`${rec.id}-${rec.data.status}`} rec={rec} />}
       {rec.type === 'creative' && <CreativePanel key={rec.id} rec={rec} />}

@@ -142,10 +142,12 @@ async function runSearch(user, body) {
 }
 
 // AI로 보낼 수 있는 자료인가(기본: 공개 자료만)
-function sendable(rec, view, cfg) {
+// '민감(AI 전송 안 함)' 등급은 어떤 설정에서도 AI로 보내지 않는다(저장값이 '민감'으로 시작하는지 확인).
+const isSensitive = (d) => String(d?.security || '').startsWith('민감');
+export function sendable(rec, view, cfg) {
   if (rec.type === 'report') return cfg.sendInternal;
-  if (rec.type === 'regdoc' && rec.data.security === '민감') return false;
-  if (rec.type === 'docimpact' || rec.type === 'docdraft') { const doc = getRecord(rec.data.regdocId); if (doc?.data.security === '민감') return false; }
+  if (rec.type === 'regdoc' && isSensitive(rec.data)) return false;
+  if (rec.type === 'docimpact' || rec.type === 'docdraft') { const doc = getRecord(rec.data.regdocId); if (isSensitive(doc?.data)) return false; }
   if (AI_TYPES_PUBLIC.has(rec.type) && view.sources.some((s) => PUBLIC_SOURCES.has(s))) return true;
   return !!cfg.sendInternal;
 }

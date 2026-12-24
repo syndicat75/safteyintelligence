@@ -111,6 +111,8 @@ export const OPT = {
   docJudgement: ['일치(조치 불필요 후보)', '수정 필요 후보', '누락 후보', '사내 강화기준(유지)', '판단 불가'],
   docDecision: ['', '반영', '반영 안 함', '추가 확인'],
   docDraftKinds: ['신구조문 대비표', '개정 사유서', '개정안', '검토요청서', '사업장 안내문', '요약본', '교육 반영사항'],
+  docReviewKinds: ['위험성평가서', '위험성평가 개요', '안전보건관리규정', '안전보건교육 PPT', '점검 체크리스트', '업무보고서', '실시계획서', '근로자 참여기록표', '인정심사 준비서류', '안전보건 홍보물', '교육영상 자막', '기타'],
+  docReviewStatus: ['검토 전', '검토 결과 확인 중', '수정본 생성', '검토 완료'],
   docDraftStatus: ['초안(검토 전)', '검토 중', '승인', '반려', '폐기'],
   eduLevels: ['기초', '일반', '심화'], // 5.5-I 교육자료 난이도(교육 대상에 따라 자동, 바꿀 수 있음)
   pptTargets: ['근로자 정기교육', '관리감독자 정기교육', '채용 시 교육', '작업내용 변경 시 교육', '특별교육(유해·위험작업)', 'TBM(작업 전 안전점검회의)', '협력업체 근로자 교육', '외국인 근로자 교육', '장비 운전원 교육', '사무직 근로자 교육', '경영진·관리자 보고형 교육', '안전보건 담당자 직무교육'],
@@ -882,6 +884,22 @@ export const ENTITIES = {
       F('memo', '메모', 'textarea', { group: '승인', wide: true, help: '승인해도 현행 원본 문서는 자동으로 바뀌지 않습니다. 개정본 파일을 사내 문서에 새 버전으로 등록하세요.' }),
     ],
   },
+  docreview: {
+    label: 'AI 문서 검토', prefix: 'DRV', titleKey: 'title', path: 'docreviews',
+    fields: [
+      F('title', '검토명', 'text', { required: true, wide: true, group: '기본정보' }),
+      F('docKind', '문서 종류', 'select', { options: 'docReviewKinds', group: '기본정보', list: true, filter: true, default: '기타', help: '종류에 따라 필수항목 점검 목록이 달라집니다.' }),
+      F('site', '사업장', 'site', { group: '기본정보', list: true, filter: true }),
+      F('docDate', '문서 기준일', 'date', { group: '기본정보', list: true, help: '법령 변경 자료와 비교할 때 사용합니다. 비우면 비교하지 않고 안내만 합니다.' }),
+      F('security', '보안 등급', 'select', { options: 'docSecurity', group: '기본정보', default: '사내 한정', help: '"민감" 문서는 AI로 보내지 않습니다(규칙 검사만).' }),
+      F('status', '상태', 'select', { options: 'docReviewStatus', group: '기본정보', list: true, filter: true, default: '검토 전' }),
+      F('fileName', '검토한 파일', 'text', { group: '결과' }),
+      F('found', '발견 건수', 'number', { group: '결과', list: true }),
+      F('reviewedAt', '검토 일시', 'text', { group: '결과' }),
+      F('revisedFile', '최근 수정본', 'text', { group: '결과' }),
+      F('memo', '메모', 'textarea', { group: '결과', wide: true }),
+    ],
+  },
   ppt: {
     label: '교육 PPT', prefix: 'PPT', titleKey: 'title', path: 'ppts', noCreate: '/ppt/new',
     fields: [
@@ -1247,6 +1265,7 @@ export const MENU = [
     { label: '개정 초안·승인', path: '/docdrafts' },
     { label: '사내 강화기준', path: '/docs/stricter' },
     { label: '텍스트 추출 현황', path: '/docs/extract' },
+    { label: 'AI 문서 검토·교정', path: '/docreviews' },
     { label: '위험성평가 전체', path: '/ra' },
     ...OPT.raSections.map((x) => ({ label: `위험성평가 — ${x}`, path: `/ra?section=${enc(x)}` })),
     { label: '인정·재인정 종합현황', path: '/certs/hub' },

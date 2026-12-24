@@ -41,6 +41,7 @@ import { registerPptRoutes, registerPptPublic } from './ppt.js';
 import { registerEduRoutes } from './eduTools.js';
 import { registerCreativeRoutes, registerCreativePublic } from './creative.js';
 import { registerExecReportRoutes } from './execreport.js';
+import { registerDocReviewRoutes } from './docReview.js';
 import { registerIncidentFillRoutes } from './incidentFill.js';
 import { registerAssistantRoutes } from './assistant.js';
 import { registerMemoryRoutes } from './memory.js';
@@ -689,6 +690,7 @@ registerPptRoutes(app, { wrap, requireEditor, requireAdmin });
 registerEduRoutes(app, { wrap, requireEditor }); // 5.5-I 강사용 대본·내레이션·자막 초안·SRT 교정·문장 다듬기
 registerCreativeRoutes(app, { wrap, requireEditor, requireAdmin });
 registerExecReportRoutes(app, { wrap, requireEditor, requireAdmin });
+registerDocReviewRoutes(app, { wrap, requireEditor });
 registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin });
 registerAutomationRoutes(app, { wrap, requireAdmin });
 app.get('/api/collect/logs', wrap(async (req, res) => {
