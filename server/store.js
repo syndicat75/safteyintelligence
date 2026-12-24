@@ -35,6 +35,7 @@ export const DEFAULT_SETTINGS = {
   limits3: {},
   costConfig: { currency: 'USD', fsReadPer100k: '', fsWritePer100k: '', fsReadDailyWarn: '', fsWriteDailyWarn: '', aiInPer1M: '', aiOutPer1M: '', aiDailyCallWarn: '', monthlyBudget: '', storagePerGB: '' },
   memberService: null, // 4단계 일반회원 서비스 설정(가입 허용·비회원 공개·회원 AI 한도). null이면 server/members.js 기본값
+  raDefaults: null, // 5.5-H 사내 위험성평가 기본 기준 {method, freqMax, sevMax, bands, note} — 새 평가표에서 '사내 기본 기준 불러오기'로 사용
   aiAllowedModels: ['flash', 'flash-lite'], // 자동 분석 허용 모델 계열(무료 등급). Pro 등 유료 위주 모델은 사용하지 않음
 };
 

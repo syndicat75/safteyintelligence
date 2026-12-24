@@ -86,6 +86,7 @@ export const OPT = {
   inboxStatus: ['검토 대기', '검토 완료', '정식 등록', '제외'],
   oblStatus: ['적용 여부 검토 필요', '자료 확인 필요', '적용 대상', '해당 없음', '이행 예정', '진행 중', '이행 확인 요청', '이행 확인 완료', '재검토 필요'], // 5-F
   raMethods: ['빈도·강도법', '3단계 판단법', '체크리스트법', '사용자 정의'], // 5-H
+  raKinds: ['정기 위험성평가', '수시 위험성평가', '비정형작업', '유지보수작업', '설비 변경작업', '외주공사', '도급 및 협력업체 작업', '사고 발생 후 재검토', '폭염 및 한랭작업', '화학물질 취급작업'], // 5.5-H (shared/raSheet.js RA_KINDS와 같음)
   oblOrigin: ['담당자 등록', '법령 변경에서 초안'],
   oblCycle: ['1회', '수시', '매월', '분기', '반기', '매년', '기타'],
   trackStatus: ['신규', '확인 중', '대응 필요', '대응 중', '후속 확인', '종결', '관련 없음'], // 5-E 모니터링 추적
@@ -497,12 +498,17 @@ export const ENTITIES = {
       F('url', '참고 URL', 'url', { group: '내용' }),
       F('memo', '메모', 'textarea', { group: '내용', wide: true }),
       // 5-H 위험성평가 작업표(선택): 방법·척도·사내 등급 기준·참여 기록·평가 행
+      F('raKind', '평가 작업 유형', 'select', { options: 'raKinds', group: '평가표', filter: true }), // 5.5-H
       F('raMethod', '평가 방법', 'select', { options: 'raMethods', group: '평가표' }),
       F('freqMax', '빈도 척도 최대', 'number', { group: '평가표', min: 2, max: 10 }),
       F('sevMax', '강도 척도 최대', 'number', { group: '평가표', min: 2, max: 10 }),
       F('bands', '사내 위험성 등급 기준', 'text', { group: '평가표', wide: true, help: '예: 1-4:허용 가능, 5-9:개선 필요, 10-20:즉시 개선 — 사내 기준이 없으면 비워 두세요(등급 표시 안 함)' }),
       F('participants', '근로자 참여 기록', 'textarea', { group: '평가표', wide: true, help: '실제 참여한 근로자·일시·방법(시스템이 작성하지 않음)' }),
       F('evalDate', '평가일', 'date', { group: '평가표' }),
+      // 5.5-H 평가결과 공유·관련 법령/기술지침·증빙 확인 기록(실제 한 것만 담당자가 작성 — 시스템·AI가 채우지 않음)
+      F('shareMethod', '평가결과 공유 방법', 'textarea', { group: '평가표', wide: true, help: '실제 공유한 방법·일시·대상(예: TBM, 게시, 교육) — 담당자 작성' }),
+      F('refs', '관련 법령·기술지침 확인', 'textarea', { group: '평가표', wide: true, help: '실제 확인한 법령·지침 이름(조문은 원문 확인 후 기재). 관련 자료를 연결해도 됩니다.' }),
+      F('evidence', '증빙자료 확인', 'textarea', { group: '평가표', wide: true, help: '조치 완료를 확인한 증빙(사진·점검표 등)과 보관 위치 — 담당자 작성' }),
       F('sheetRows', '평가표 행', 'rows', { group: '평가표', wide: true, hidden: true, cols: RA_COLS }),
     ],
   },
@@ -1139,6 +1145,8 @@ function cleanRow(r = {}, cols = []) {
     else if (t === 'bool') o[k] = v === true || v === 'true' || v === 1 || v === '1' || v === 'Y' || v === '예';
     else if (t === 'date') o[k] = /^\d{4}-\d{2}-\d{2}$/.test(String(v || '').slice(0, 10)) ? String(v).slice(0, 10) : '';
     else if (t === 'list') o[k] = Array.isArray(v) ? v.map((x) => (typeof x === 'number' ? x : String(x))).slice(0, 50) : [];
+    else if (t === 'opt') { const x = v == null ? '' : String(v).trim(); if (x) o[k] = x.slice(0, 4000); } // 5.5-H 빈 값은 저장하지 않는 선택 열
+    else if (t === 'flag') { if (v === true || v === 'true' || v === 1 || v === '1') o[k] = true; } // 5.5-H 참일 때만 저장
     else o[k] = v == null ? '' : String(v).slice(0, 4000);
   }
   if (!o.id && cols.some(([k]) => k === 'id')) o.id = Math.random().toString(36).slice(2, 10);

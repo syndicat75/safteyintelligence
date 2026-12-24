@@ -52,6 +52,7 @@ const SITE_ALLOW = [
   ['POST', /^\/api\/files\/(prepare|commit)$/],
   ['GET', /^\/api\/tasks\/\d+\/progress$/],
   ['GET', /^\/api\/tasks\/\d+\/followup$/], // 5.5-G 업무 후속정보·관련 문서 후보(볼 수 있는 자료만)
+  ['GET', /^\/api\/ra\/\d+\/export$/], // 5.5-H 자기 사업장 위험성평가표 Excel/PPTX 내려받기(canSee 확인)
   ['POST', /^\/api\/tasks\/\d+\/flow$/],
   ['GET', /^\/api\/sites\/\d+\/tasks$/],
   // AI 업무비서: 검색·답변은 canSee 범위 자료만, 즐겨찾기는 본인 것만

@@ -1,7 +1,7 @@
 // 5-I 인정심사 대응: 사업장별 준비 항목을 나란히 비교(건수·누락만). 종합 점수·합격 가능성·순위는 만들지 않는다.
 // 공식 배점은 등록된 심사기준에 있을 때만 모의심사 화면에서 쓰이며, 여기서는 '미충족·미평가·증빙 부족' 건수만 센다.
 import { CERT_CLOSED, mockSummary, applicableCriteria } from './cert.js';
-import { reviewSheet } from './raSheet.js';
+import { reviewRa } from './raReview.js'; // 5.5-H 위험성평가 품질검토 12종(규칙 기반)
 import { OBL_CLOSED } from './obligation.js';
 
 const DOC_DONE = ['등록 완료', '검토 완료', '해당 없음'];
@@ -9,7 +9,7 @@ const NEEDS_FIX = (it) => ['미충족', '일부 충족'].includes(it.met) || ['�
 const days = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
 const sameSite = (r, site) => String(r.data.site || '') === String(site);
 
-// lists: { cert, mock, certdoc, criteria, ra, obligation } (각 레코드 배열), today: 'YYYY-MM-DD'
+// lists: { cert, mock, certdoc, criteria, ra, obligation } (각 레코드 배열), raCtx(r): 평가표별 연결 자료 맥락(선택 — 없으면 연결 자료 0건으로 봄), today: 'YYYY-MM-DD'
 export function siteReadiness(sites, lists, today) {
   const L = (k) => (lists[k] || []).filter((r) => !r.deletedAt);
   return sites.map((s) => {
@@ -21,7 +21,7 @@ export function siteReadiness(sites, lists, today) {
     const m = mocks[0] || null; const ms = m ? mockSummary(m.data.items || [], { today }) : null;
     const docs = L('certdoc').filter((d) => sameSite(d, s.id));
     const ras = L('ra').filter((r) => sameSite(r, s.id) && (r.data.sheetRows || []).length);
-    const raIssues = ras.reduce((n, r) => n + reviewSheet({ ...r.data, method: r.data.raMethod }, r.data.sheetRows).total, 0);
+    const raIssues = ras.reduce((n, r) => n + reviewRa({ ...r.data, method: r.data.raMethod }, r.data.sheetRows, lists.raCtx ? lists.raCtx(r) : {}).total, 0);
     const raNoPart = ras.filter((r) => !String(r.data.participants || '').trim()).length;
     const obls = L('obligation').filter((o) => sameSite(o, s.id));
     const oblLate = obls.filter((o) => { const d = String(o.data.legalDue || o.data.dueAt || '').slice(0, 10); return d && d < today && !OBL_CLOSED.includes(o.data.status); }).length;

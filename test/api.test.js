@@ -121,6 +121,16 @@ function gemMock(req, res, body) {
     const out = { lines: ['법령·제도 변경사항 대응 현황을 정리했습니다.', '재해사례가 987건 증가했습니다.', '후속조치 이행 상황을 점검했습니다.'] };
     return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
   }
+  if (sys.includes('위험성평가 작업표 초안을 돕는')) { // 5.5-H AI 행 초안: 점수·담당자·날짜·참여 값과 근거 없는 조문 구절은 서버가 버려야 함
+    gemCalls.push('ra'); gemBodies.push(body);
+    const out = { rows: [
+      { process: '[시험H] 배합', work: '믹서 내부 청소', step: '점검구 개방', place: '믹서실', equip: '트윈샤프트 믹서', agent: '믹서 블레이드', hazard: '회전 중인 블레이드에 손 끼임', cause: '전원을 차단하지 않고 점검구를 열어 손을 넣다가 회전 블레이드에 손이 닿음', accType: '끼임', current: '현장 확인 필요', basis: '청소 빈도와 점검구 개방 중 노출 시간을 확인', measures: '점검구 인터록 작동 확인, 산업안전보건기준에 관한 규칙 제92조에 따른 운전 정지, 주전원 차단·잠금장치(LOTO) 부착', verify: '잠금장치 부착 사진과 인터록 작동 시험 기록', workerAsk: '청소 전 전원은 누가 차단하고 열쇠는 누가 보관하나요?', freq: 3, sev: 4, risk: 12, owner: '홍길동', dueAt: '2027-01-31', doneAt: '2027-01-15', participants: '근로자 3명 참여', aiDraft: false },
+      { process: '[시험H] 배합', step: '고착물 제거', hazard: '떨어지는 고착 콘크리트에 맞음', measures: '안전교육 실시, 보호구 착용' },
+      { process: '[시험H] 배합', step: '복구', measures: '시운전 전 인원 확인' },
+      { hazard: '작업이 없는 위험요인' },
+    ] };
+    return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
+  }
   if (sys.includes('홍보물(')) { // 홍보물 문장 초안: 근거에 없는 조문 문장은 서버가 제외
     gemCalls.push('creative'); gemBodies.push(body);
     const out = { headline: '청소 전 반드시 정지', sub: '산업안전보건법 제77조 위반', bullets: ['청소·정비 전 운전 정지', '제88조에 따라 처벌', '잠금장치 부착'] };
@@ -4826,4 +4836,110 @@ test('5.5 설정 저장 일관성: 하위 항목을 바꾸면 저장소도 같�
     const after = (await fsSettings());
     assert.deepEqual(after.limits3, before.limits3);
   } finally { await call('PUT', '/api/settings', { limits3: prev }); }
+});
+
+test('5.5-H 위험성평가: 작업 유형·상세 항목 저장, 사내 기본 기준, AI 행 초안(점수·담당·날짜·근거 없는 조문 제외), Excel 수식·PPTX, 권한', { timeout: 180000 }, async () => {
+  const mkSite = async (name) => (await call('POST', '/api/records', { type: 'site', force: true, data: { name, industry: '레미콘' } })).body.record;
+  const sA = await mkSite('[시험H] 레미콘 A'); const sB = await mkSite('[시험H] 레미콘 B');
+  const bands = '1-4:허용 가능, 5-9:개선 필요, 10-20:즉시 개선';
+  // 1) 상세 항목·작업 유형·공유·법령·증빙: 빈 상세 항목은 저장하지 않음, AI 초안 표시는 참일 때만
+  let r = await call('POST', '/api/records', { type: 'ra', data: { title: '[시험H] 믹서 청소 평가', site: sA.id, raKind: '유지보수작업', raMethod: '빈도·강도법', freqMax: 5, sevMax: 4, bands,
+    shareMethod: '[가상] TBM 공유', refs: '', evidence: '',
+    sheetRows: [
+      { process: '[시험H] 배합', work: '믹서 내부 청소', step: '점검구 개방', place: '', equip: '트윈샤프트 믹서', hazard: '[시험H-기존] 블레이드 끼임', cause: '전원 미차단', current: '인터록', freq: 3, sev: 4, measures: '점검구 인터록 설치', owner: '[가상] 담당', dueAt: '2027-01-31', freqAfter: 1, sevAfter: 4, aiDraft: true },
+      { process: '[시험H] 배합', hazard: '추락', freq: 2, sev: 2, measures: '', aiDraft: false },
+    ] } });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const ra = r.body.record; const [row1, row2] = ra.data.sheetRows;
+  assert.equal(ra.data.raKind, '유지보수작업'); assert.equal(ra.data.shareMethod, '[가상] TBM 공유');
+  assert.equal(row1.work, '믹서 내부 청소'); assert.equal(row1.step, '점검구 개방'); assert.ok(!('place' in row1), '빈 상세 항목은 저장 안 함');
+  assert.equal(row1.aiDraft, true); assert.ok(!('aiDraft' in row2), 'AI 초안 표시는 참일 때만'); assert.ok(!('work' in row2));
+  assert.equal(row1.risk, 12); assert.equal(row1.riskAfter, 4);
+  assert.equal((await call('POST', '/api/records', { type: 'ra', data: { title: '[시험H] 잘못된 유형', raKind: '없는 유형' } })).status, 400, '정해진 작업 유형만');
+  // 2) 사내 기본 기준(관리자만, 정리 후 저장)
+  const prevDefs = (await call('GET', '/api/bootstrap')).body.settings.raDefaults ?? null;
+  try {
+    r = await call('PUT', '/api/settings', { raDefaults: { method: '빈도·강도법', freqMax: 5, sevMax: '4', bands: `${bands}, 잘못된 구간`, note: '[가상] 사내 기준', evil: '<script>' } });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    const defs = (await call('GET', '/api/bootstrap')).body.settings.raDefaults;
+    assert.deepEqual(defs, { method: '빈도·강도법', freqMax: 5, sevMax: 4, bands, note: '[가상] 사내 기준' });
+    r = await call('PUT', '/api/settings', { raDefaults: { method: '없는 방법', freqMax: 99 } });
+    assert.equal(r.status, 200); assert.equal((await call('GET', '/api/bootstrap')).body.settings.raDefaults, null, '의미 없는 기준은 비움');
+    const ru = await call('POST', '/api/users', { email: 'h55user@example.com', name: '[시험H] 담당', password: 'h55user123', role: 'user' }); assert.equal(ru.status, 200, JSON.stringify(ru.body));
+    const ut = await signIn('h55user@example.com', 'h55user123');
+    assert.equal((await call('PUT', '/api/settings', { raDefaults: { method: '3단계 판단법' } }, { as: ut })).status, 403, '일반 담당자는 사내 기준 변경 불가');
+  } finally { await call('PUT', '/api/settings', { raDefaults: prevDefs }); }
+  // 3) AI 미연동 서버: 행 초안은 분석된 것처럼 보이지 않고 429 안내
+  r = await call('POST', `/api/ra/${ra.id}/ai-rows`, { work: '믹서 내부 청소' });
+  assert.equal(r.status, 429); assert.match(r.body.error, /AI 미연동/);
+  assert.equal((await call('POST', `/api/ra/${ra.id}/ai-rows`, {})).status, 400, '작업명·단계 없으면 거절');
+  // 4) Excel: 수식(위험성=빈도×강도, 등급=사내 기준)·검토 12종·기록 시트
+  const ExcelJS = (await import('exceljs')).default;
+  let res = await call('GET', `/api/ra/${ra.id}/export?format=xlsx`, null, { raw: true });
+  assert.equal(res.status, 200); assert.match(res.headers.get('content-type'), /spreadsheetml/);
+  assert.match(decodeURIComponent(res.headers.get('content-disposition')), new RegExp(`${ra.code}_위험성평가표\\.xlsx`));
+  const wb = new ExcelJS.Workbook(); await wb.xlsx.load(Buffer.from(await res.arrayBuffer()));
+  assert.deepEqual(wb.worksheets.map((w) => w.name), ['위험성평가표', '품질검토', '평가 기록']);
+  const ws = wb.getWorksheet('위험성평가표'); const head = ws.getRow(5).values.slice(1);
+  for (const h of ['공정', '작업명', '세부작업 단계', '작업장소', '사용설비', '기인물', '유해위험요인', '사고 발생 과정(원인)', '예상 재해형태', '현재 안전조치', '위험성 판단근거', '추가 감소대책', '조치 담당자', '조치 예정일', '조치 후 확인사항', '근로자 의견 확인사항']) assert.ok(head.includes(h), `열 ${h}`);
+  const col = (label) => head.indexOf(label) + 1;
+  const riskCell = ws.getRow(6).getCell(col('위험성')).value; const lvCell = ws.getRow(6).getCell(col('등급')).value;
+  assert.match(riskCell.formula, /ISNUMBER/); assert.equal(riskCell.result, 12);
+  assert.match(lvCell.formula, /즉시 개선/); assert.equal(lvCell.result, '즉시 개선');
+  assert.equal(ws.getRow(6).getCell(col('구분')).value, 'AI 초안(확인 전)'); assert.equal(ws.getRow(7).getCell(col('구분')).value, '');
+  assert.equal(ws.getRow(6).getCell(col('빈도')).dataValidation.formulae[1], 5, '빈도 입력 범위 = 사내 척도');
+  const rv = wb.getWorksheet('품질검토'); assert.equal(rv.getRow(13).getCell(2).value, '증빙자료 확인사항'); assert.equal(rv.getRow(2).getCell(2).value, '누락된 작업단계');
+  const rec = wb.getWorksheet('평가 기록'); const recText = rec.getSheetValues().flat().join('|');
+  assert.ok(recText.includes('[가상] TBM 공유')); assert.ok(recText.includes('(기록 없음 — 담당자 작성)'), '참여·증빙은 시스템이 작성하지 않음');
+  // 5) PPTX: 16:9·4:3, Noto Sans KR, 표지·평가표·검토·기록
+  const JSZip = (await import('jszip')).default;
+  for (const [ratio, cx] of [['16:9', '12192000'], ['4:3', '9144000']]) {
+    res = await call('GET', `/api/ra/${ra.id}/export?format=pptx&ratio=${encodeURIComponent(ratio)}`, null, { raw: true });
+    assert.equal(res.status, 200, ratio); assert.match(res.headers.get('content-type'), /presentationml/);
+    const zip = await JSZip.loadAsync(Buffer.from(await res.arrayBuffer()));
+    const slides = Object.keys(zip.files).filter((f) => /^ppt\/slides\/slide\d+\.xml$/.test(f));
+    assert.equal(slides.length, 4, `${ratio} 장 수`);
+    assert.match(await zip.file('ppt/presentation.xml').async('string'), new RegExp(`sldSz cx="${cx}"`));
+    const s2 = await zip.file('ppt/slides/slide2.xml').async('string');
+    assert.ok(s2.includes('Noto Sans KR') && s2.includes('[시험H-기존]') && s2.includes('[AI 초안]'), ratio);
+    assert.ok((await zip.file('ppt/slides/slide3.xml').async('string')).includes('근로자 참여기록'));
+  }
+  // 6) 권한: 조회 전용은 내려받기만, 다른 사업장 계정은 404, 자기 사업장 200, 일반회원 401·403
+  const rv2 = await call('POST', '/api/users', { email: 'h55viewer@example.com', name: '[시험H] 조회', password: 'h55view123', role: 'viewer' }); assert.equal(rv2.status, 200);
+  const vt = await signIn('h55viewer@example.com', 'h55view123');
+  assert.equal((await call('GET', `/api/ra/${ra.id}/export?format=xlsx`, null, { as: vt, raw: true })).status, 200);
+  assert.equal((await call('POST', `/api/ra/${ra.id}/ai-rows`, { work: 'x' }, { as: vt })).status, 403);
+  const siteA = await kSiteUser('h55sitea@example.com', [sA.id]); const siteB = await kSiteUser('h55siteb@example.com', [sB.id]);
+  assert.equal((await call('GET', `/api/ra/${ra.id}/export?format=xlsx`, null, { as: siteA, raw: true })).status, 200, '자기 사업장 평가표');
+  assert.equal((await call('GET', `/api/ra/${ra.id}/export?format=pptx`, null, { as: siteB, raw: true })).status, 404, '다른 사업장 평가표는 없는 것처럼');
+  assert.equal((await call('POST', `/api/ra/${ra.id}/ai-rows`, { work: 'x' }, { as: siteA })).status, 403, '사업장 계정은 AI 행 초안 불가');
+  const mem = (await signUpMember('s55h_mem', 's55hpass1')).token; await call('GET', '/api/auth/state', null, { as: mem });
+  for (const [m, u] of [['GET', `/api/ra/${ra.id}/export?format=xlsx`], ['POST', `/api/ra/${ra.id}/ai-rows`]]) assert.ok([401, 403].includes((await call(m, u, m === 'GET' ? null : { work: 'x' }, { as: mem })).status), `일반회원 ${m} ${u}`);
+  assert.equal((await call('GET', `/api/ra/${ra.id}/export`, null, { as: null })).status, 401);
+  const notRa = (await call('POST', '/api/records', { type: 'doc', data: { title: '[시험H] 문서' } })).body.record;
+  assert.equal((await call('GET', `/api/ra/${notRa.id}/export`, null, { raw: true })).status, 404, '위험성평가가 아닌 자료');
+  // 7) AI 연동 서버(모의): 입력한 작업 정보만 전송(기존 평가표·연락처 제외), 점수·담당·날짜·참여 값 버림, 근거 없는 조문 구절 제외, 같은 입력은 재사용
+  await fetch(`http://${FS}/v1/projects/${PROJECT}/databases/(default)/documents/meta/ai_usage`, { method: 'DELETE', headers: { Authorization: 'Bearer owner' } }); // 에뮬레이터 사용량만 초기화
+  const PH = PORT + 75; const BH = `http://127.0.0.1:${PH}`;
+  const ph = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(PH), GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` }, stdio: ['ignore', 'ignore', 'inherit'] });
+  try {
+    for (let i = 0; i < 300; i++) { try { await fetch(`${BH}/api/config`); break; } catch { await new Promise((ok) => setTimeout(ok, 100)); } }
+    const ch = async (u, b, as = token) => { const x = await fetch(BH + u, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${as}` }, body: JSON.stringify(b) }); return { status: x.status, body: await x.json().catch(() => ({})) }; };
+    const calls = () => gemCalls.filter((g) => g === 'ra').length; const n0 = calls();
+    const input = { kind: '유지보수작업', process: '[시험H] 배합', work: '믹서 내부 청소', steps: '운전 정지\n점검구 개방\n고착물 제거', place: '믹서실', equip: '트윈샤프트 믹서', conditions: '월 1회 작업, 담당 연락처 010-1234-5678', max: 6 };
+    r = await ch(`/api/ra/${ra.id}/ai-rows`, input);
+    assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(calls(), n0 + 1);
+    const sent = gemBodies[gemBodies.length - 1];
+    assert.ok(sent.includes('믹서 내부 청소') && sent.includes('고착물 제거'));
+    assert.ok(!sent.includes('[시험H-기존]'), '기존 평가표 내용은 보내지 않음'); assert.ok(!sent.includes('1234-5678'), '연락처는 가려서 보냄');
+    assert.equal(r.body.rows.length, 2, '위험요인·작업 없는 행 제외'); assert.equal(r.body.dropped, 2); assert.equal(r.body.generic, 1); assert.ok(r.body.removed >= 1);
+    const a = r.body.rows[0];
+    assert.equal(a.aiDraft, true); assert.equal(a.hazard, '회전 중인 블레이드에 손 끼임'); assert.equal(a.accType, '끼임');
+    for (const k of ['freq', 'sev', 'risk', 'owner', 'dueAt', 'doneAt', 'participants', 'freqAfter', 'sevAfter']) assert.ok(!(k in a), `AI 값 ${k} 받지 않음`);
+    assert.ok(!/제\s*92\s*조/.test(a.measures), '근거 없는 조문 구절 제외'); assert.ok(a.measures.includes('잠금장치'));
+    assert.match(r.body.note, /AI 초안/);
+    const again = await ch(`/api/ra/${ra.id}/ai-rows`, input);
+    assert.equal(again.status, 200); assert.equal(again.body.cached, true); assert.equal(calls(), n0 + 1, '같은 입력은 다시 호출하지 않음');
+    assert.equal((await call('GET', '/api/bootstrap')).body.records.find((x) => x.id === ra.id).data.sheetRows.length, 2, 'AI 초안은 저장하지 않음');
+  } finally { ph.kill(); }
 });

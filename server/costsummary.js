@@ -5,7 +5,7 @@ import { limits3, KIND_LIMIT } from './ai3.js';
 import { kstToday, kstDateOf } from '../shared/schema.js';
 import { costAlerts, budgetStep, monthlyUse } from '../shared/costAlert.js';
 
-const KIND_LABEL = { auto: '자동 분석(수집자료)', manual: '수동 분석', impact: '당사 영향 분석', cert: '인정심사', certdoc: '준비서류 점검', docimpact: '사내문서 법령 대조', docdraft: '개정 초안', ppt: '교육 PPT', slide: 'PPT 개별 슬라이드', creative: '홍보물', report3: '업무보고', assistant: 'AI 업무비서', topics: '교육 주제', law: '법령 분석' };
+const KIND_LABEL = { auto: '자동 분석(수집자료)', manual: '수동 분석', impact: '당사 영향 분석', cert: '인정심사', certdoc: '준비서류 점검', docimpact: '사내문서 법령 대조', docdraft: '개정 초안', ppt: '교육 PPT', slide: 'PPT 개별 슬라이드', creative: '홍보물', report3: '업무보고', assistant: 'AI 업무비서', ra: '위험성평가 행 초안', topics: '교육 주제', law: '법령 분석' };
 const NON_KIND = new Set(['calls', 'fail', 'reused', 'tokensIn', 'tokensOut', 'models', 'limitHits', 'impact']);
 const LIMIT_KEYS = { aiDaily: '일일 AI 분석', docDaily: '일일 문서 분석', pptDaily: '일일 PPT 생성', imageDaily: '일일 이미지 생성' };
 

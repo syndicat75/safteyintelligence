@@ -24,7 +24,7 @@ import { registerCollectRoutes, dailyJob, analysisJob } from './collect/routes.j
 import { aiUsage } from './collect/analyze.js';
 import { featureUsage, spikeAlerts } from '../shared/aiFeatureUsage.js';
 import { oblGuard, draftsFromLawChange, OBL_DONE } from '../shared/obligation.js';
-import { normalizeRows } from '../shared/raSheet.js';
+import { normalizeRows, RA_KINDS, cleanRaDefaults } from '../shared/raSheet.js';
 import { analysisHours } from './collect/schedule.js';
 import { aiStatus, runAi, AI_TASKS } from './ai.js';
 import { safeFetch, extractMeta } from './netguard.js';
@@ -44,6 +44,7 @@ import { registerIncidentFillRoutes } from './incidentFill.js';
 import { registerAssistantRoutes } from './assistant.js';
 import { registerMemoryRoutes } from './memory.js';
 import { registerFollowupRoutes, findTaskDuplicates, autoLinkTask } from './followup.js';
+import { registerRaRoutes } from './raSheet.js'; // 5.5-H 위험성평가 AI 행 초안·Excel/PPTX
 import { registerAutomationRoutes, runDailyAutomations } from './automation.js';
 import { fileText } from './doctext.js';
 import { usageCtx, flushUsage, usageReport, pendingUsage } from './usage.js';
@@ -324,6 +325,7 @@ app.post('/api/records', requireEditor, wrap(async (req, res) => {
   }
   if (type === 'task' && !force) { const td = findTaskDuplicates(data || {}); if (td.length) return res.status(409).json({ error: '같은 업무가 이미 처리 중입니다.', duplicates: td }); } // 5.5-G
   if (type === 'ra' && Array.isArray(data?.sheetRows)) data.sheetRows = normalizeRows(data.sheetRows, data); // 5-H
+  if (type === 'ra' && data?.raKind && !RA_KINDS.includes(data.raKind)) return res.status(400).json({ error: '정해진 평가 작업 유형(10종) 중에서 고르세요.' }); // 5.5-H
   if (type === 'obligation') { const g = oblGuard(null, { status: '적용 여부 검토 필요', ...(data || {}) }); if (g) return res.status(400).json({ error: g }); } // 5-F
   const rec = await createRecord(type, preSave(type, data || {}), { userId: req.user.uid });
   for (const id of links) if (getRecord(id)) link(rec.id, id);
@@ -396,6 +398,7 @@ app.patch('/api/records/:id', requireEditor, wrap(async (req, res) => {
   // 사업장 이행 절차 중인 업무의 상태·최종 확인은 절차 API(/api/tasks/:id/flow)로만 바꾼다
   if (before?.type === 'task' && before.data.flow) { delete body.flow; delete body.finalBy; delete body.finalAt; }
   if (before?.type === 'ra' && Array.isArray(body.sheetRows)) body.sheetRows = normalizeRows(body.sheetRows, { ...before.data, ...body }); // 5-H 계산값은 입력한 빈도·강도로만
+  if (before?.type === 'ra' && body.raKind && !RA_KINDS.includes(body.raKind)) return res.status(400).json({ error: '정해진 평가 작업 유형(10종) 중에서 고르세요.' }); // 5.5-H
   if (before?.type === 'obligation') { const g = oblGuard(before.data, { ...before.data, ...body }); if (g) return res.status(400).json({ error: g }); } // 5-F
   const rec = updateRecord(req.params.id, body, { userId: req.user.uid });
   if (rec.type === 'task') { propagateParent(before, rec, req.user.uid); autoLinkTask(getRecord(rec.id), req.user); }
@@ -675,6 +678,7 @@ registerReviewRoutes(app, { wrap, requireEditor, requireAdmin });
 registerIncidentFillRoutes(app, { wrap, requireAdmin });
 registerTaskRoutes(app, { wrap, requireEditor, requireAdmin });
 registerFollowupRoutes(app, { wrap, requireEditor }); // 5.5-G 업무 후속관리(이월·후속정보·관련 문서·템플릿) — 로그인 확인 뒤
+registerRaRoutes(app, { wrap, requireEditor }); // 5.5-H 위험성평가 AI 행 초안(저장 안 함)·편집 가능한 Excel/PPTX — 로그인 확인 뒤
 registerRecRoutes(app, { wrap, requireEditor });
 registerDiagRoutes(app, { wrap, requireAdmin });
 registerCertRoutes(app, { wrap, requireEditor, requireAdmin });
@@ -751,6 +755,7 @@ app.put('/api/settings', requireAdmin, wrap(async (req, res) => {
     for (const k of ['morning', 'midday', 'afternoon', 'urgent']) o[k] = Math.max(0, Math.min(15, Math.floor(Number(src[k]) || 0)));
     patch.aiSlotPlan = Object.values(o).some(Boolean) ? o : null;
   }
+  if ('raDefaults' in patch) patch.raDefaults = cleanRaDefaults(patch.raDefaults); // 5.5-H 사내 위험성평가 기본 기준(방법·척도·등급 기준)
   if ('aiInterest' in patch) patch.aiInterest = Array.isArray(patch.aiInterest) ? [...new Set(patch.aiInterest.map((x) => String(x).trim().slice(0, 20)).filter(Boolean))].slice(0, 10) : null;
   if ('limits3' in patch) { // 기능별 AI 한도: 알려진 키만
     const src = patch.limits3 || {}; const o = {};
