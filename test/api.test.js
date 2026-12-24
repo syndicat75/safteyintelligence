@@ -2150,7 +2150,7 @@ test('3-G 경영진 업무보고: 종류 11·항목 20(관리자 편집)·통계
   for (const t of Object.keys(ex.CHART_TYPES)) assert.match(ex.chartSvg(fs0.tasks_assigned, t), /^<svg/);
 
   const cfg = (await call('GET', '/api/execreport/config')).body;
-  assert.equal(Object.keys(cfg.kinds).length, 12); assert.equal(cfg.items.length, 21); assert.equal(cfg.stats.length, 16); // 5-N 법규 이행 보고 1종·항목 1종(기본 꺼짐)·통계 2종 추가
+  assert.equal(Object.keys(cfg.kinds).length, 16); assert.equal(cfg.items.length, 28); assert.equal(cfg.stats.length, 16); // 5-N 법규 이행 보고·통계 2종, 5.5-K 보고 4종·항목 7종 추가
   assert.equal(cfg.items.find((i) => i.key === 'obligations').enabled, false, '새 항목은 기존 월간 보고 구성에 자동 포함하지 않음'); assert.equal(Object.keys(cfg.charts).length, 7);
   assert.deepEqual(Object.keys(cfg.formats), ['a4', 'ppt1', 'ppt3', 'ppt5', 'detail']);
   // 관리자 항목 편집(이름·사용·순서), 잘못된 키 거부, 일반 설정 API 우회 불가
@@ -2174,7 +2174,7 @@ test('3-G 경영진 업무보고: 종류 11·항목 20(관리자 편집)·통계
   r = await call('POST', '/api/execreports', { kind: '월간 업무보고', from, to: today, title: '[시험] 이번 달 경영진 보고' });
   assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(gemCalls.length, n0); // 집계는 AI 없이
   const E = r.body.record; let c = r.body.content;
-  assert.equal(E.data.status, '작성 중'); assert.equal(c.items.length, 21); assert.equal(c.items.find((i) => i.key === 'obligations').enabled, false); assert.equal(c.items[0].key, 'issues');
+  assert.equal(E.data.status, '작성 중'); assert.equal(c.items.length, 28); assert.equal(c.items.find((i) => i.key === 'obligations').enabled, false); assert.equal(c.items[0].key, 'issues');
   assert.equal(c.items.find((i) => i.key === 'collect').enabled, false); assert.equal(c.items.find((i) => i.key === 'overview').label, '이달의 총괄');
   assert.equal(Object.keys(c.stats).length, 16); // 5-N 통계 2종 추가
   assert.ok(c.stats.law_applicable.value >= 1);
@@ -5195,4 +5195,50 @@ test('5.5-J 홍보물: 포스터 방향·디자인 유형·안전여백·구호�
     assert.equal((await call(m, u, b, { as: siteT })).status, 403, `사업장 ${u}`);
     assert.equal((await call(m, u, b, { as: null })).status, 401, `로그인 없음 ${u}`);
   }
+});
+
+test('5.5-K 경영진 보고: 일일·특별·추진현황 보고, 이전 보고 비교·강조, 원본 연결·근거자료, 외부 동향 중심, 개정 이력', async () => {
+  const day = (n) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date(Date.now() + n * 86400000));
+  const today = day(0); const from = day(-6);
+  const mk = async (data, type) => { const r = await call('POST', '/api/records', { type, force: true, data }); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body.record; };
+  const make = async (kind, f, t, extra = {}) => { const r = await call('POST', '/api/execreports', { kind, from: f, to: t, ...extra }); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body; };
+  // 이전 기간 보고(자료 등록 전 상태) → 이번 기간 보고
+  const older = await make('중대재해 특별보고', day(-40), day(-30), { title: '[시험K55] 이전 특별보고' });
+  assert.equal(older.content.compare, null, '이전 보고 없음');
+  const inc = await mk({ title: '[시험K55] 컨베이어 끼임 사망 사고', occurredAt: today, accidentType: '끼임', industries: ['레미콘'], damage: '사망 1명' }, 'incident');
+  const cur = await make('중대재해 특별보고', from, today, { title: '[시험K55] 이번 특별보고' });
+  const c = cur.content; const item = (k) => c.items.find((i) => i.key === k);
+  assert.deepEqual(c.items.map((i) => i.key), ['serious', 'changes', 'incidents_industry', 'risk_factors', 'exec_check', 'proposals', 'opinion', 'sources']);
+  const sr = item('serious').list; const at = sr.rows.findIndex((r) => r.includes(inc.code));
+  assert.ok(at >= 0); assert.deepEqual(sr.links[at], ['incident', inc.id]); assert.ok(sr.marks.includes(at), '이전 보고에 없던 행 강조');
+  assert.ok(item('risk_factors').list.rows.some((r) => r[0] === '레미콘' && /끼임/.test(r[2])));
+  assert.ok(item('exec_check').list.rows.some((r) => r[0] === '중대재해' && r.includes(inc.code)));
+  assert.ok(item('sources').list.rows.some((r) => r.includes(inc.code)), '근거자료 목록');
+  assert.equal(c.compare.id, older.record.id); assert.ok(c.compare.added >= 1);
+  assert.ok(item('changes').list.rows.some((r) => r[0] === '신규' && r[1].includes(inc.code)));
+  // 출력: 텍스트 신규 표시, PPTX·PDF·Excel
+  const out = (id, fmt, mode) => call('GET', `/api/execreports/${id}/out?format=${fmt}&mode=${mode}`, null, { raw: true });
+  const txt = await (await out(cur.record.id, 'txt', 'detail')).text(); assert.match(txt, /\[신규\]/); assert.match(txt, /근거자료 및 출처/);
+  for (const [fmt, mode] of [['pptx', 'detail'], ['pdf', 'detail'], ['xlsx', 'detail'], ['docx', 'detail'], ['pdf', 'a4']]) assert.equal((await out(cur.record.id, fmt, mode)).status, 200, `${fmt} ${mode}`);
+  // 일일 보고·추진현황(계획 대비)·1페이지 요약
+  const task = await mk({ title: '[시험K55] 계획 업무', dueAt: today, status: '완료', doneAt: today, workKind: '기타' }, 'task');
+  const daily = await make('일일 업무보고', today, today); assert.ok(daily.content.items.some((i) => i.key === 'exec_check'));
+  const prog = await make('업무 추진현황 보고', from, today);
+  const pl = prog.content.items.find((i) => i.key === 'progress').list; assert.equal(pl.rows.at(-1)[0], '합계'); assert.ok(Number(pl.rows.at(-1)[1]) >= 1 && Number(pl.rows.at(-1)[2]) >= 1, `${task.code} ${JSON.stringify(pl.rows)}`);
+  const one = await make('경영진 1페이지 요약', from, today);
+  const a4 = await out(one.record.id, 'pdf', 'a4'); assert.equal(a4.status, 200, '1쪽 요약');
+  // 외부 동향 중심: 사내 항목 제외, 핵심 지표 3종, 다시 집계해도 유지
+  const ext = await make('월간 업무보고', from, today, { scope: 'external' });
+  assert.equal(ext.content.scope, 'external');
+  assert.ok(!ext.content.items.some((i) => ['tasks', 'overdue', 'sites', 'ra', 'progress', 'exec_check'].includes(i.key)));
+  const re = await call('POST', `/api/execreports/${ext.record.id}/regenerate`); assert.equal(re.body.content.scope, 'external');
+  assert.ok(!(await (await out(ext.record.id, 'txt', 'detail')).text()).includes('사업장 후속조치 이행률'));
+  // 확정 → 새 판(사유) → 개정 이력
+  assert.equal((await call('POST', `/api/execreports/${cur.record.id}/finalize`, { confirmMissing: true })).status, 200);
+  const nv = await call('POST', `/api/execreports/${cur.record.id}/new-version`, { reason: '의견 보완' }); assert.equal(nv.status, 200);
+  assert.equal(nv.body.record.data.revisionReason, '의견 보완');
+  const c2 = (await call('GET', `/api/execreports/${nv.body.record.id}/content`)).body.content;
+  c2.summary = '[시험K55] 보완한 요약'; assert.equal((await call('PUT', `/api/execreports/${nv.body.record.id}/content`, { content: c2 })).status, 200);
+  const h = (await call('GET', `/api/execreports/${nv.body.record.id}/content`)).body.history;
+  assert.deepEqual(h.map((x) => x.version), [2, 1]); assert.equal(h[0].reason, '의견 보완'); assert.ok(h[0].changes.includes('요약'));
 });

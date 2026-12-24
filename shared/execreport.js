@@ -52,11 +52,17 @@ export const STAT = Object.fromEntries(STATS.map((s) => [s.key, s]));
 export const MONTHLY_ITEMS = [
   { key: 'overview', label: '업무 총괄 요약', stats: ['info_new', 'law_changes', 'incidents', 'tasks_done', 'tasks_overdue', 'site_rate'], chart: 'kpi' },
   { key: 'issues', label: '주요 안전보건 이슈', stats: [], list: 'issues' },
+  { key: 'changes', label: '이전 보고 대비 주요 변경', stats: [], list: 'changes' }, // 5.5-K
+  { key: 'exec_check', label: '경영진 확인 필요사항', stats: [], list: 'exec_check' },
   { key: 'info', label: '신규 수집 정보 현황', stats: ['info_new'] },
+  { key: 'policy', label: '산업안전보건 정책 동향', stats: [], list: 'policy' },
   { key: 'law', label: '법령·제도 변경사항', stats: ['law_changes'], list: 'law' },
   { key: 'law_response', label: '당사 적용 법령 대응 현황', stats: ['law_applicable'], list: 'law_response' },
   { key: 'incidents', label: '재해사례 동향', stats: ['incidents'], list: 'incidents' },
+  { key: 'serious', label: '중대재해 현황', stats: [], list: 'serious', defaultOff: true },
   { key: 'incidents_industry', label: '업종별 재해사례', stats: ['incidents_industry'] },
+  { key: 'risk_factors', label: '업종별 주요 위험요인(등록 재해사례 기준)', stats: [], list: 'risk_factors' },
+  { key: 'progress', label: '주요 업무 추진실적(계획 대비)', stats: ['tasks_done'], list: 'progress' },
   { key: 'tasks', label: '후속조치 배정·완료', stats: ['tasks_assigned', 'tasks_done'] },
   { key: 'overdue', label: '기한 초과·지연 업무', stats: ['tasks_overdue'], list: 'overdue' },
   { key: 'sites', label: '사업장별 이행 현황', stats: ['site_rate'], list: 'sites' },
@@ -71,7 +77,11 @@ export const MONTHLY_ITEMS = [
   { key: 'proposals', label: '개선 제안사항', stats: [], staff: true },
   { key: 'next', label: '다음 기간 주요 일정', stats: [], list: 'next' },
   { key: 'opinion', label: '종합 검토 의견', stats: [], staff: true },
+  { key: 'sources', label: '근거자료 및 출처', stats: [], list: 'sources' },
 ];
+// 5.5-K 사내 자료 없이 외부 안전보건 동향 중심으로 만들 때의 항목·지표
+export const EXTERNAL_ITEMS = ['issues', 'changes', 'policy', 'law', 'incidents', 'serious', 'incidents_industry', 'risk_factors', 'proposals', 'opinion', 'sources'];
+export const EXTERNAL_KPIS = ['info_new', 'law_changes', 'incidents'];
 export const ITEM = Object.fromEntries(MONTHLY_ITEMS.map((i) => [i.key, i]));
 
 // ───────── 보고서 종류 11종 ─────────
@@ -89,8 +99,12 @@ export const REPORT_KINDS = {
   '교육·홍보 실적 보고': { period: 'quarter', items: ['ppt', 'creative', 'contents', 'opinion'] },
   '법규 이행 현황 보고': { period: 'quarter', items: ['obligations', 'law_response', 'next', 'opinion'] }, // 5-N
   '수시 보고(특정 주제)': { period: 'month', items: ['issues', 'proposals', 'opinion'] },
+  '일일 업무보고': { period: 'day', items: ['issues', 'exec_check', 'law', 'incidents', 'tasks', 'overdue', 'next', 'opinion'] }, // 5.5-K
+  '중대재해 특별보고': { period: 'month', items: ['serious', 'changes', 'incidents_industry', 'risk_factors', 'exec_check', 'proposals', 'opinion', 'sources'] },
+  '업무 추진현황 보고': { period: 'month', items: ['overview', 'progress', 'tasks', 'overdue', 'held', 'sites', 'next', 'opinion'] },
+  '경영진 1페이지 요약': { period: 'month', items: ['overview', 'exec_check', 'issues', 'opinion'], mode: 'a4' },
 };
-export const PERIOD_LABEL = { week: '주', month: '월', quarter: '분기', half: '반기', year: '연' };
+export const PERIOD_LABEL = { day: '일', week: '주', month: '월', quarter: '분기', half: '반기', year: '연' };
 
 // ───────── 날짜·기간 ─────────
 const D = (s) => new Date(`${s}T00:00:00Z`);
@@ -102,6 +116,7 @@ export const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || '')) && !Num
 export function defaultPeriod(kind, today = kstToday()) {
   const p = REPORT_KINDS[kind]?.period || 'month';
   const [y, m] = today.split('-').map(Number);
+  if (p === 'day') { const y1 = addDays(today, -1); return { from: y1, to: y1 }; }
   if (p === 'week') { const dow = (D(today).getUTCDay() + 6) % 7; const mon = addDays(today, -dow - 7); return { from: mon, to: addDays(mon, 6) }; }
   if (p === 'month') { const pm = m === 1 ? 12 : m - 1; const py = m === 1 ? y - 1 : y; return { from: `${py}-${String(pm).padStart(2, '0')}-01`, to: endOfMonth(py, pm) }; }
   if (p === 'quarter') { let q = Math.floor((m - 1) / 3) - 1; let qy = y; if (q < 0) { q = 3; qy -= 1; } const sm = q * 3 + 1; return { from: `${qy}-${String(sm).padStart(2, '0')}-01`, to: endOfMonth(qy, sm + 2) }; }
@@ -303,6 +318,7 @@ export function sanitizeContent(c, base) {
   out.title = clip(c?.title ?? base.title, 120) || base.title;
   out.summary = clip(c?.summary ?? base.summary, 3000);
   out.requests = clip(c?.requests ?? base.requests, 2000);
+  out.scope = base.scope === 'external' ? 'external' : undefined;
   out.items = base.items.map((it) => {
     const inc = (c?.items || []).find((x) => x.key === it.key) || {};
     const chart = CHART_TYPES[inc.chart] ? inc.chart : it.chart;
@@ -326,28 +342,71 @@ export function itemNotes(it, stats) {
   return lines.filter(Boolean).join('\n');
 }
 
+// ───────── 5.5-K 이전 보고 비교·중복 제거 ─────────
+const CODE_RE = /^[A-Z]{2,5}-\d/;
+// 행 식별값: 관리번호가 있으면 그것, 없으면 앞 세 칸
+export const rowKey = (row) => String(row.find((x) => CODE_RE.test(String(x))) || row.slice(0, 3).join('|'));
+const normTitle = (s) => String(s ?? '').replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase();
+// entries: [{ row, link }] — 같은 제목(과 날짜)의 행은 첫 것만 남기고 합친 수를 돌려준다
+export function dedupeEntries(entries, keyOf) {
+  const seen = new Set(); const out = []; let merged = 0;
+  for (const e of entries) { const k = keyOf(e.row).split('|').map(normTitle).join('|'); if (k.replace(/\|/g, '') && seen.has(k)) { merged++; continue; } seen.add(k); out.push(e); }
+  return { entries: out, merged };
+}
+const COMPARE_LISTS = ['issues', 'law', 'law_response', 'incidents', 'serious', 'overdue', 'exec_check', 'policy'];
+const GONE_LISTS = ['law_response', 'overdue', 'exec_check']; // 빠지면 '해소·제외'로 볼 수 있는 현황형 목록
+// 이전 보고 내용과 비교해 '변경 표'를 채우고 새 행에 표시(marks)를 단다. prev 가 없으면 안내만 남긴다.
+export function applyCompare(rep, prev) {
+  const item = rep.items.find((i) => i.key === 'changes');
+  for (const it of rep.items) if (it.list) delete it.list.marks;
+  if (!prev) { rep.compare = null; if (item?.list) item.list = { cols: item.list.cols, rows: [], links: [], note: '', empty: '비교할 이전 보고서가 없습니다(같은 종류의 이전 기간 보고 없음).' }; return rep; }
+  const rows = []; let added = 0; let gone = 0;
+  for (const [k, s] of Object.entries(rep.stats)) {
+    const p = prev.stats?.[k];
+    if (!p || p.value === s.value) continue;
+    rows.push(['지표', s.label, p.value === null ? '데이터 없음' : `${p.value}${p.unit}`, s.value === null ? '데이터 없음' : `${s.value}${s.unit}`]);
+  }
+  for (const it of rep.items) {
+    if (!it.list || !COMPARE_LISTS.includes(it.key)) continue;
+    const old = prev.items?.find((x) => x.key === it.key)?.list;
+    if (!old) continue;
+    const before = new Set(old.rows.map(rowKey)); const now = new Set(it.list.rows.map(rowKey));
+    const marks = [];
+    it.list.rows.forEach((r, i) => { if (!before.has(rowKey(r))) { marks.push(i); added++; rows.push(['신규', `${it.label}: ${r.slice(0, 3).join(' · ')}`, '-', '신규']); } });
+    if (marks.length) it.list.marks = marks;
+    if (GONE_LISTS.includes(it.key)) for (const r of old.rows) if (!now.has(rowKey(r))) { gone++; rows.push(['해소·제외', `${it.label}: ${r.slice(0, 3).join(' · ')}`, '있음', '없음']); }
+  }
+  rep.compare = { id: prev.id ?? null, code: prev.code || '', title: prev.title, range: prev.range, added, gone };
+  if (item?.list) item.list = { cols: ['구분', '내용', '이전 보고', '이번 보고'], rows: rows.slice(0, 40), links: [], note: `비교 대상: ${prev.code ? `${prev.code} ` : ''}${prev.title}(${rangeText(prev.range)})${rows.length > 40 ? ` · 외 ${rows.length - 40}건` : ''}`, empty: '이전 보고와 달라진 지표·항목이 없습니다.' };
+  return rep;
+}
+
 // ───────── 문서 구성(블록) ─────────
 // 블록: h1 · meta · h2 · p · kpis · chart · table · note
 export const KPI_KEYS = ['info_new', 'law_changes', 'incidents', 'tasks_done', 'tasks_overdue', 'site_rate'];
+export const kpiKeys = (rep) => (rep.scope === 'external' ? EXTERNAL_KPIS : KPI_KEYS);
+const tableBlock = (list, limit) => ({ t: 'table', cols: list.cols, rows: limit ? list.rows.slice(0, limit) : list.rows, ...(list.marks?.length ? { marks: list.marks.filter((i) => !limit || i < limit) } : {}) });
 export function reportBlocks(rep, mode = 'detail') {
   const st = rep.stats || {}; const b = [];
   const meta = [`보고 기간: ${rangeText(rep.range)}`, `보고서 종류: ${rep.kind} · 상태: ${rep.status}${rep.finalizedAt ? ` (확정 ${rep.finalizedAt.slice(0, 16).replace('T', ' ')} UTC, ${rep.finalizedBy || ''})` : ''}`, `집계 시각: ${String(rep.generatedAt || '').slice(0, 16).replace('T', ' ')} UTC · 등록된 자료 기준(DEMO 자료 제외)`];
   b.push({ t: 'h1', text: rep.title }, { t: 'meta', lines: meta });
-  const kpis = KPI_KEYS.map((k) => st[k]).filter(Boolean).map((s) => ({ label: s.label, value: valueText(s), sub: growthText(s) }));
+  const kpis = kpiKeys(rep).map((k) => st[k]).filter(Boolean).map((s) => ({ label: s.label, value: valueText(s), sub: growthText(s) }));
   const items = rep.items.filter((i) => i.enabled);
   if (mode === 'a4') {
     b.push({ t: 'h2', text: '핵심 지표' }, { t: 'kpis', items: kpis });
     b.push({ t: 'h2', text: '요약' }, { t: 'p', text: rep.summary || NEEDS_INPUT, origin: rep.summary ? 'staff' : 'none' });
-    const charts = [['incidents', 'line'], ['tasks_done', 'stacked']].filter(([k]) => st[k]);
+    const check = rep.items.find((i) => i.key === 'exec_check' && i.enabled);
+    if (check?.list?.rows?.length) b.push({ t: 'h2', text: '경영진 확인 필요' }, tableBlock(check.list, 4));
+    const charts = [['incidents', 'line'], ['tasks_done', 'stacked']].filter(([k]) => st[k] && kpiKeys(rep).includes(k));
     if (charts.length) b.push({ t: 'charts', list: charts.map(([k, ty]) => ({ stat: k, chart: ty })) });
     const issues = rep.items.find((i) => i.key === 'issues');
-    if (issues?.list?.rows?.length) b.push({ t: 'h2', text: '주요 이슈' }, { t: 'table', cols: issues.list.cols, rows: issues.list.rows.slice(0, 5) });
-    if (rep.requests) b.push({ t: 'h2', text: '요청·결정 필요 사항' }, { t: 'p', text: rep.requests, origin: 'staff' });
+    if (issues?.list?.rows?.length) b.push({ t: 'h2', text: '주요 이슈' }, tableBlock(issues.list, check?.list?.rows?.length ? 3 : 5));
+    if (rep.requests) b.push({ t: 'h2', text: '의사결정 요청사항' }, { t: 'p', text: rep.requests, origin: 'staff' });
     b.push({ t: 'note', text: '집계 기준: 등록된 자료만 집계(데이터 없음 ≠ 0건, 이전 0건이면 증감률 산출 안 함). 세부 범위·출처는 상세 보고서 참고.' });
     return b;
   }
   b.push({ t: 'h2', text: '요약' }, { t: 'kpis', items: kpis }, { t: 'p', text: rep.summary || NEEDS_INPUT, origin: rep.summary ? 'staff' : 'none' });
-  if (rep.requests) b.push({ t: 'p', text: `요청·결정 필요 사항: ${rep.requests}`, origin: 'staff' });
+  if (rep.requests) b.push({ t: 'h2', text: '의사결정 요청사항' }, { t: 'p', text: rep.requests, origin: 'staff' });
   items.forEach((it, n) => {
     b.push({ t: 'h2', text: `${n + 1}. ${it.label}` });
     for (const k of it.stats || []) {
@@ -356,7 +415,7 @@ export function reportBlocks(rep, mode = 'detail') {
       if (s.value !== null && s.value !== undefined && (it.chart !== 'kpi' || (it.stats || []).length === 1)) b.push({ t: 'chart', stat: k, chart: it.chart === 'kpi' && (it.stats || []).length > 1 ? 'table' : it.chart, small: true });
       b.push({ t: 'note', text: scopeText(s) });
     }
-    if (it.list) { if (it.list.rows.length) b.push({ t: 'table', cols: it.list.cols, rows: it.list.rows }); else b.push({ t: 'p', text: it.list.empty || '해당 기간 자료 없음', origin: 'auto' }); if (it.list.note) b.push({ t: 'note', text: it.list.note }); }
+    if (it.list) { if (it.list.rows.length) b.push(tableBlock(it.list)); else b.push({ t: 'p', text: it.list.empty || '해당 기간 자료 없음', origin: 'auto' }); if (it.list.note) b.push({ t: 'note', text: it.list.note }); }
     if (it.text) b.push({ t: 'p', text: it.text, origin: 'staff' });
     else if (it.staff) b.push({ t: 'p', text: NEEDS_INPUT, origin: 'none' });
   });
@@ -365,7 +424,7 @@ export function reportBlocks(rep, mode = 'detail') {
 
 // ───────── 요약 슬라이드 구성(PPT 1·3·5장) ─────────
 export function summarySlides(rep, pages = 3) {
-  const st = rep.stats || {}; const kp = KPI_KEYS.map((k) => st[k]).filter(Boolean);
+  const st = rep.stats || {}; const kp = kpiKeys(rep).map((k) => st[k]).filter(Boolean);
   const kpis = kp.map((s) => ({ label: s.label, value: valueText(s), sub: growthText(s) }));
   const sumLines = (rep.summary || '').split('\n').map((x) => x.trim()).filter(Boolean);
   const notesAll = kp.map(statSentence).join('\n');
@@ -387,10 +446,10 @@ export function summarySlides(rep, pages = 3) {
 }
 export function detailSlides(rep) {
   const st = rep.stats || {};
-  const slides = [{ title: rep.title, subtitle: rangeText(rep.range), kpis: KPI_KEYS.map((k) => st[k]).filter(Boolean).map((s) => ({ label: s.label, value: valueText(s), sub: growthText(s) })), bullets: [], notes: (rep.summary || '') }];
+  const slides = [{ title: rep.title, subtitle: rangeText(rep.range), kpis: kpiKeys(rep).map((k) => st[k]).filter(Boolean).map((s) => ({ label: s.label, value: valueText(s), sub: growthText(s) })), bullets: [], notes: (rep.summary || '') }];
   rep.items.filter((i) => i.enabled).forEach((it) => {
     const k = (it.stats || [])[0];
-    slides.push({ title: it.label, chart: k && it.chart !== 'table' && it.chart !== 'kpi' ? { stat: k, type: it.chart } : null, kpis: it.chart === 'kpi' ? (it.stats || []).map((x) => st[x]).filter(Boolean).map((s) => ({ label: s.label, value: valueText(s), sub: growthText(s) })) : null, table: it.list?.rows?.length ? { cols: it.list.cols.slice(0, 5), rows: it.list.rows.slice(0, 8).map((r) => r.slice(0, 5)) } : (k && it.chart === 'table' ? { cols: ['구분', STAT[k].unit], rows: (st[k]?.breakdown || []).slice(0, 8).map(([a, v]) => [a, v === null ? '대상 없음' : String(v)]) } : null), bullets: it.text ? it.text.split('\n').filter(Boolean).slice(0, 5) : it.staff ? [NEEDS_INPUT] : (it.list && !it.list.rows.length ? [it.list.empty || '해당 기간 자료 없음'] : []), notes: itemNotes(it, st) });
+    slides.push({ title: it.label, chart: k && it.chart !== 'table' && it.chart !== 'kpi' ? { stat: k, type: it.chart } : null, kpis: it.chart === 'kpi' ? (it.stats || []).map((x) => st[x]).filter(Boolean).map((s) => ({ label: s.label, value: valueText(s), sub: growthText(s) })) : null, table: it.list?.rows?.length ? { cols: it.list.cols.slice(0, 5), rows: it.list.rows.slice(0, 8).map((r) => r.slice(0, 5)), marks: (it.list.marks || []).filter((i) => i < 8) } : (k && it.chart === 'table' ? { cols: ['구분', STAT[k].unit], rows: (st[k]?.breakdown || []).slice(0, 8).map(([a, v]) => [a, v === null ? '대상 없음' : String(v)]) } : null), bullets: it.text ? it.text.split('\n').filter(Boolean).slice(0, 5) : it.staff ? [NEEDS_INPUT] : (it.list && !it.list.rows.length ? [it.list.empty || '해당 기간 자료 없음'] : []), notes: itemNotes(it, st) });
   });
   return slides;
 }
@@ -398,12 +457,13 @@ export function detailSlides(rep) {
 // ───────── 슬라이드 그림(화면 미리보기·PDF 공용, 1280×720) ─────────
 export const SLIDE_W = 1280; export const SLIDE_H = 720;
 const embedSvg = (svg, x, y, w, h) => svg.replace(/^<svg /, `<svg x="${x}" y="${y}" `).replace(/width="\d+(\.\d+)?" height="\d+(\.\d+)?"/, `width="${w}" height="${h}"`);
+export const MARK_FILL = '#FEF3C7'; // 이전 보고에 없던 행(변경 강조)
 function tableSvg(tb, x, y, w, h) {
   const cols = tb.cols; const cw = w / cols.length; const rows = tb.rows; const rh = Math.min(40, h / (rows.length + 1));
   const fs = Math.max(12, Math.min(16, rh * 0.42));
   let out = `<rect x="${x}" y="${y}" width="${w}" height="${rh}" fill="#1D4ED8"/>`;
   cols.forEach((c, i) => { out += `<text x="${x + i * cw + 8}" y="${y + rh * 0.66}" font-size="${fs}" font-weight="700" fill="#FFFFFF">${esc(short(c, Math.floor(cw / (fs * 0.95))))}</text>`; });
-  rows.forEach((r, ri) => { const yy = y + rh * (ri + 1); out += `<rect x="${x}" y="${yy}" width="${w}" height="${rh}" fill="${ri % 2 ? '#F1F5FB' : '#FFFFFF'}" stroke="#D5DEEA"/>`; r.forEach((c, i) => { out += `<text x="${x + i * cw + 8}" y="${yy + rh * 0.66}" font-size="${fs}" fill="${INK}">${esc(short(c, Math.floor(cw / (fs * 0.95))))}</text>`; }); });
+  rows.forEach((r, ri) => { const yy = y + rh * (ri + 1); out += `<rect x="${x}" y="${yy}" width="${w}" height="${rh}" fill="${tb.marks?.includes(ri) ? MARK_FILL : ri % 2 ? '#F1F5FB' : '#FFFFFF'}" stroke="#D5DEEA"/>`; r.forEach((c, i) => { out += `<text x="${x + i * cw + 8}" y="${yy + rh * 0.66}" font-size="${fs}" fill="${INK}">${esc(short(c, Math.floor(cw / (fs * 0.95))))}</text>`; }); });
   return out;
 }
 export function slideSvg(sl, stats, { page = 1, org = '' } = {}) {
@@ -442,7 +502,7 @@ export function reportText(rep, mode = 'detail') {
     else if (x.t === 'h2') out.push('', `■ ${x.text}`);
     else if (x.t === 'p') out.push(`${x.origin === 'staff' ? '' : ''}${x.text}`);
     else if (x.t === 'kpis') out.push(...x.items.map((k) => `- ${k.label}: ${k.value} (${k.sub})`));
-    else if (x.t === 'table') out.push(`| ${x.cols.join(' | ')} |`, ...x.rows.map((r) => `| ${r.join(' | ')} |`));
+    else if (x.t === 'table') out.push(`| ${x.cols.join(' | ')} |`, ...x.rows.map((r, i) => `| ${x.marks?.includes(i) ? '[신규] ' : ''}${r.join(' | ')} |`));
     else if (x.t === 'note') out.push(`※ ${x.text}`);
   }
   return out.join('\n');

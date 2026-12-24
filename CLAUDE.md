@@ -75,6 +75,7 @@ npm run build
 node --no-experimental-detect-module -e "import('./server/app.js').then(()=>{console.log('INIT OK');process.exit(0)}).catch(e=>{console.error(e);process.exit(1)})"
 ```
 - `npm test` = `node --test test/*.test.js` (에뮬레이터 필요). 2026-12-20 기준 103/103 통과(3.5단계 99건 + 수집·분석 분리 4건). **전체 실행 전 에뮬레이터를 새로 시작**(부분 실행 자료가 남으면 실패).
+- 2026-12-25 5.5단계 3차 55-K 후 273/273 통과(새 에뮬레이터). 경영진 보고 화면 `node test/ui-exec55.mjs <폴더>`(빌드 후, 포트 3356).
 - 2026-12-25 5.5단계 3차 55-J 후 268/268 통과(새 에뮬레이터). 홍보물 화면 `node test/ui-creative55.mjs <폴더>`(빌드 후, 포트 3355). 저장 시각(UTC)을 KST 날짜와 비교할 때는 변환한다(00~09시에도 시험이 통과해야 함).
 - 2026-12-24 5.5단계 3차 55-I 후 261/261 통과(새 에뮬레이터, 55-H 후 250, 2차 후 239, 1차 후 205). 교육 PPT·자막 화면 `node test/ui-edu55.mjs <폴더>`, 교육 PPT 렌더 점검(PPTX·PDF 겹침·잘림·그림 비율·순서) `node test/render55i.mjs <폴더>`(LibreOffice·pdftotext 필요). 5.5 화면 점검(빌드 후, 에뮬레이터 자료 초기화): 버튼 전수 `node test/ui-buttons55.mjs <폴더>`, 기능 흐름 7단계 `node test/ui-flows55.mjs`, 권한별 메뉴·화면 안 링크 `node test/ui-roles55.mjs <폴더>`, 업무 후속관리 `node test/ui-followup55.mjs <폴더>`, 위험성평가 작업표 `node test/ui-ra55.mjs <폴더>`. 사업장 계정이 쓸 새 화면은 `shared/menuAccess.js`의 허용 목록에 추가한다.
 - 업무(`task`)는 처리 중인 같은 업무(제목 공백·기호 무시, 사업장·상위 업무·기한)를 다시 만들면 409다. 시험·자동 생성 코드에서 같은 제목 업무를 여러 번 만들 때는 `force: true`를 준다.

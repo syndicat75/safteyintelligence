@@ -12,7 +12,8 @@
 | 운영 반영 | 없음 — main 병합·운영 배포·운영 규칙 배포는 5.5 최종 후 사용자 승인 필요 |
 
 ## 2. 진행 상태
-- 마지막 완료 작업: 3차 55-J 홍보물 제작 확대(8종, `shared/creative.js`·`server/creative.js`·`client/src/pages/Creative.jsx`, 화면 시험 `test/ui-creative55.mjs`). 내용은 [진행 기록](PHASE55_PROGRESS.md) 55-J 절을 보세요.
+- 마지막 완료 작업: 3차 55-K 경영진 보고(`shared/execreport.js`·`server/execreport.js`·`client/src/pages/ExecReport.jsx`, 화면 시험 `test/ui-exec55.mjs`, 전체 시험 273/273). 기존 화면 시험 7종은 55-K 뒤 미실행.
+- 그 전 작업: 3차 55-J 홍보물 제작 확대(8종, `shared/creative.js`·`server/creative.js`·`client/src/pages/Creative.jsx`, 화면 시험 `test/ui-creative55.mjs`). 내용은 [진행 기록](PHASE55_PROGRESS.md) 55-J 절을 보세요.
 - 그 전 작업: 3차 55-I 교육 PPT·교안·자막 품질(한 커밋).
   - 공통 규칙:
     - `shared/ppt.js`: 구성 요소 29종(기존 22 유지), 표준 17종 `PPT_STANDARD`, 글꼴 `PPT_FONTS`, 흐름도·비교 배치, 상자 위치 `slideBoxes`.
@@ -29,8 +30,8 @@
   - 화면: `client/src/pages/RaSheet.jsx`(위험성평가 상세 작업표 카드, AI 행 초안 창 `RaAiModal`).
   - 인정심사 준비 비교(`shared/certReadiness.js`)도 품질검토 12종으로 셈 — 배포하면 '작업표 평가(검토 의견)' 수가 늘 수 있음(자료 변경 없음, 사용자에게 알릴 것).
 - 2차까지 완료 작업: 55-F 계정별 AI 업무 기억(`shared/workMemory.js`, `server/memory.js`), 55-G 업무 후속관리(`shared/followup.js`, `server/followup.js`, `/tasks/followup`), I-20 설정 저장 결함 수정.
-- 다음 작업: 55-K 경영진 보고 → 55-L 문서 검토표.
-- 다음 수정 대상 파일(예상): `server/execreport.js`·`shared/execreport.js`(경영진 보고).
+- 다음 작업: 55-L 문서 검토·교정(지시서 5.5-L) → 4차 M/N/O.
+- 다음 수정 대상 파일(예상): 사내 문서 검토(`server/app.js`의 문서 라우트와 관련 `server/`·`shared/` 문서 모듈).
 - 날짜 비교 주의: 저장 시각은 UTC라서 KST 날짜와 비교할 때 변환이 필요합니다(I-38). 전체 시험은 KST 00~09시에도 통과해야 합니다.
 - PPTX 압축 주의(I-24): pptxgenjs의 `write({ outputType: 'nodebuffer' })`는 압축 옵션을 무시합니다. `server/ppt.js`·`server/execreport.js`도 `Buffer.from(await p.stream({ compression: true }))`로 바꾸고 기존 시험(슬라이드 XML·selftest)으로 확인하세요.
 - 렌더 점검 방법: `soffice --headless --convert-to pdf` 후 `pdftoppm -png`. 이 환경에는 Noto Sans KR이 없어 대체 글꼴로 렌더됩니다(대체 글꼴이 더 넓어 넘침 확인에는 더 엄격). 결과는 [출력물 품질 보고서](PHASE55_OUTPUT_QUALITY_REPORT.md)에 기록합니다.

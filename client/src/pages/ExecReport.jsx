@@ -1,11 +1,12 @@
-// 3-6 경영진 업무보고: 보고서 종류 11·항목 20·통계 14·그래프 7, 요약 형식(A4·PPT 1/3/5·상세), 출력(PPTX·Excel·PDF·Word·텍스트·인쇄), 확정본 고정
+// 3-6 경영진 업무보고: 보고서 종류 16·항목 28(5.5-K 이전 보고 비교·원본 바로가기·개정 이력)·통계 14·그래프 7, 요약 형식(A4·PPT 1/3/5·상세), 출력(PPTX·Excel·PDF·Word·텍스트·인쇄), 확정본 고정
 import React, { useEffect, useMemo, useState } from 'react';
 import { useStore, useRoute, navigate } from '../store.jsx';
 import { api } from '../api.js';
 import { download } from '../util.js';
 import RecordList from '../components/RecordList.jsx';
 import { PageHead, Badge, Empty } from '../components/ui.jsx';
-import { CHART_TYPES, SUMMARY_FORMATS, OUTPUT_FORMATS, FORMAT_OUTPUTS, NEEDS_INPUT, ORIGIN, valueText, growthText, scopeText, chartSvg, reportBlocks, summarySlides, detailSlides, slideSvg, rangeText } from '@shared/execreport.js';
+import { CHART_TYPES, SUMMARY_FORMATS, OUTPUT_FORMATS, FORMAT_OUTPUTS, NEEDS_INPUT, ORIGIN, valueText, growthText, scopeText, chartSvg, reportBlocks, summarySlides, detailSlides, slideSvg, rangeText, MARK_FILL } from '@shared/execreport.js';
+import { ENTITIES } from '@shared/schema.js';
 
 const CRUMB = '10. 업무 보고 · 경영진 업무보고';
 const fitSvg = (svg) => svg.replace(/^<svg([^>]*?) width="[\d.]+" height="[\d.]+"/, '<svg$1 style="width:100%;height:auto;display:block"');
@@ -23,6 +24,20 @@ export function ExecListPage() {
     <RecordList type="execreport" columns={['title', 'kind', 'status', 'periodFrom', 'version']} defaultSort="updatedAt" allowImport={false} /></div>;
 }
 
+const CODE_CELL = /^[A-Z]{2,5}-\d/;
+// 보고서 표: 이전 보고에 없던 행 강조, 관리번호(없으면 첫 칸)에서 원본 자료로 이동
+function ListTable({ cols, rows, marks = [], links = [] }) {
+  const cell = (row, ri, x, j) => {
+    const l = links[ri]; const path = l && ENTITIES[l[0]]?.path;
+    const codeAt = row.findIndex((v) => CODE_CELL.test(String(v)));
+    if (!path || j !== (codeAt >= 0 ? codeAt : Math.min(1, row.length - 1))) return x;
+    return <a href={`/${path}/${l[1]}`} title="원본 자료 열기" data-testid="exec-source-link" onClick={(e) => { e.preventDefault(); navigate(`/${path}/${l[1]}`); }}>{x}</a>;
+  };
+  return <table className="tbl compact"><thead><tr>{cols.map((x) => <th key={x}>{x}</th>)}</tr></thead><tbody>
+    {rows.map((r, k) => <tr key={k} style={marks.includes(k) ? { background: MARK_FILL, color: '#1B2B4B' } : undefined} data-new={marks.includes(k) ? '1' : undefined}>{r.map((x, j) => <td key={j}>{j === 0 && marks.includes(k) && <Badge cls="orange">신규</Badge>}{cell(r, k, x, j)}</td>)}</tr>)}
+  </tbody></table>;
+}
+
 function StatTable({ stats }) {
   return <div className="table-wrap"><table className="tbl compact"><thead><tr><th>지표</th><th>값</th><th>이전 기간 대비</th><th>집계 범위·출처</th></tr></thead><tbody>
     {Object.values(stats).map((s) => <tr key={s.key}><td>{s.label}</td><td><b style={{ color: s.value === null ? '#64748b' : undefined }}>{valueText(s)}</b></td><td className="small">{growthText(s)}</td><td className="small muted">{scopeText(s)}</td></tr>)}
@@ -32,7 +47,7 @@ function StatTable({ stats }) {
 export function ExecNewPage() {
   const store = useStore();
   const [cfg, setCfg] = useState(null);
-  const [f, setF] = useState({ kind: '월간 업무보고', from: '', to: '', title: '' });
+  const [f, setF] = useState({ kind: '월간 업무보고', from: '', to: '', title: '', scope: '' });
   const [pv, setPv] = useState(null); const [busy, setBusy] = useState(false);
   useEffect(() => { if (!store.canEdit) return; api.get('/api/execreport/config').then((c) => { setCfg(c); setF((x) => ({ ...x, ...c.kinds[x.kind].defaultPeriod })); }).catch((e) => store.toast(e.message, 'error')); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const setKind = (kind) => { setF({ ...f, kind, ...cfg.kinds[kind].defaultPeriod }); setPv(null); };
@@ -43,13 +58,14 @@ export function ExecNewPage() {
     <PageHead crumb={CRUMB} title="경영진 업무보고 만들기" desc="선택한 기간의 등록 자료를 자동 집계합니다. 실적을 지어내지 않으며, 자료가 없으면 '데이터 없음'(0건과 구분)으로 표시합니다. DEMO 자료는 집계에서 뺍니다." />
     <ExecNav />
     {!cfg ? <div className="muted">불러오는 중…</div> : <div className="card card-b">
-      <div className="label">보고서 종류(11)</div>
+      <div className="label">보고서 종류({Object.keys(cfg.kinds).length})</div>
       <div className="row mb-16" style={{ gap: 6, flexWrap: 'wrap' }}>{Object.keys(cfg.kinds).map((k) => <button key={k} className={`btn sm ${f.kind === k ? 'primary' : ''}`} onClick={() => setKind(k)}>{k}</button>)}</div>
       <div className="grid2">
         <label><div className="label">보고 기간 시작</div><input className="input" type="date" value={f.from} onChange={(e) => { setF({ ...f, from: e.target.value }); setPv(null); }} /></label>
         <label><div className="label">보고 기간 끝</div><input className="input" type="date" value={f.to} onChange={(e) => { setF({ ...f, to: e.target.value }); setPv(null); }} /></label>
         <label style={{ gridColumn: '1 / -1' }}><div className="label">보고서명(비우면 자동)</div><input className="input" value={f.title} placeholder={`${f.kind} (${f.from} ~ ${f.to})`} onChange={(e) => setF({ ...f, title: e.target.value })} /></label>
       </div>
+      <label className="small mt-8" style={{ display: 'block' }}><input type="checkbox" data-testid="exec-external" checked={f.scope === 'external'} onChange={(e) => { setF({ ...f, scope: e.target.checked ? 'external' : '' }); setPv(null); }} /> 외부 안전보건 동향 중심으로 만들기(사내 업무자료가 없거나 빼고 싶을 때 — 정책·법령·재해 항목만 담습니다)</label>
       <div className="small muted mt-8">날짜는 한국 표준시 기준입니다. 포함 항목: {cfg.kinds[f.kind].items === 'monthly' ? `월간 항목 ${cfg.items.filter((i) => i.enabled).length}개(관리자 설정)` : cfg.kinds[f.kind].items.map((k) => cfg.items.find((i) => i.key === k)?.label || k).join(', ')}</div>
       <div className="row mt-16" style={{ gap: 8 }}>
         <button className="btn" disabled={busy} onClick={preview}>집계 미리보기</button>
@@ -98,7 +114,7 @@ export function DocView({ c, mode }) {
       if (b.t === 'kpis') return <div key={i} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 8 }} className="mb-8">{b.items.map((k) => <div key={k.label} className="card card-b" style={{ background: '#F1F5FB' }}><div className="small muted">{k.label}</div><div style={{ fontSize: 22, fontWeight: 700 }}>{k.value}</div><div className="small muted">{k.sub}</div></div>)}</div>;
       if (b.t === 'chart') return <div key={i} className="mb-8"><Svg svg={chartSvg(c.stats[b.stat], b.chart)} maxWidth={b.small ? 560 : 760} /></div>;
       if (b.t === 'charts') return <div key={i} className="mb-8" style={{ display: 'grid', gridTemplateColumns: `repeat(${b.list.length}, 1fr)`, gap: 8 }}>{b.list.map((x) => <Svg key={x.stat} svg={chartSvg(c.stats[x.stat], x.chart)} />)}</div>;
-      if (b.t === 'table') return <div key={i} className="table-wrap mb-8"><table className="tbl compact"><thead><tr>{b.cols.map((x) => <th key={x}>{x}</th>)}</tr></thead><tbody>{b.rows.map((r, k) => <tr key={k}>{r.map((x, j) => <td key={j}>{x}</td>)}</tr>)}</tbody></table></div>;
+      if (b.t === 'table') return <div key={i} className="table-wrap mb-8"><ListTable cols={b.cols} rows={b.rows} marks={b.marks} /></div>;
       return null;
     })}
   </div>;
@@ -125,7 +141,8 @@ export function ExecPanel({ rec }) {
   const store = useStore();
   const [c, setC] = useState(null); const [integrity, setIntegrity] = useState(null); const [cfg, setCfg] = useState(null);
   const [dirty, setDirty] = useState(false); const [busy, setBusy] = useState(false); const [mode, setMode] = useState('a4'); const [tab, setTab] = useState('edit');
-  const load = () => api.get(`/api/execreports/${rec.id}/content`).then((r) => { setC(r.content); setIntegrity(r.integrity); setDirty(false); }).catch((e) => store.toast(e.message, 'error'));
+  const [history, setHistory] = useState([]); const [reason, setReason] = useState('');
+  const load = () => api.get(`/api/execreports/${rec.id}/content`).then((r) => { setC(r.content); setIntegrity(r.integrity); setHistory(r.history || []); setDirty(false); }).catch((e) => store.toast(e.message, 'error'));
   useEffect(() => { load(); api.get('/api/execreport/config').then(setCfg).catch(() => {}); }, [rec.id, rec.data.status]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!c) return <div className="card card-b mb-16 muted">보고서를 불러오는 중…</div>;
   const final = rec.data.status === '확정'; const ro = final || !store.canEdit;
@@ -144,7 +161,7 @@ export function ExecPanel({ rec }) {
     }
     await store.sync(); store.toast('확정했습니다. 확정본은 바꿀 수 없습니다.');
   };
-  const newVersion = async (regenerate) => { const r = await act(() => api.post(`/api/execreports/${rec.id}/new-version`, { regenerate })); if (r?.record) { store.toast(`새 판(v${r.record.data.version})을 만들었습니다.`); navigate(`/execreports/${r.record.id}`); } };
+  const newVersion = async (regenerate) => { const r = await act(() => api.post(`/api/execreports/${rec.id}/new-version`, { regenerate, reason })); if (r?.record) { store.toast(`새 판(v${r.record.data.version})을 만들었습니다.`); navigate(`/execreports/${r.record.id}`); } };
   const out = async (fmt) => { if (dirty && !(await save())) return; try { const b = await api.blob('GET', `/api/execreports/${rec.id}/out?format=${fmt}&mode=${mode}`); download(b, `${rec.data.title}_${mode}.${fmt}`); await store.sync(); } catch (e) { store.toast(e.message, 'error'); } };
   const missing = [...(!c.summary ? ['요약'] : []), ...c.items.filter((i) => i.enabled && i.staff && !i.text).map((i) => i.label)];
 
@@ -160,6 +177,12 @@ export function ExecPanel({ rec }) {
         {store.canEdit && final && <button className="btn sm" disabled={busy} onClick={() => newVersion(true)}>새 판(다시 집계)</button>}
       </div>
     </div>
+    {store.canEdit && <label className="small no-print" style={{ display: 'block' }}><div className="label">개정 사유(새 판을 만들 때 기록)</div><input className="input" data-testid="exec-reason" value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} placeholder="예: 재해사례 추가 반영" /></label>}
+    {history.length > 1 && <details className="mt-8 mb-8" data-testid="exec-history"><summary className="small">개정 이력 {history.length}판</summary>
+      <div className="table-wrap"><table className="tbl compact"><thead><tr><th>판</th><th>상태</th><th>개정 사유</th><th>이전 판과 달라진 점</th><th>확정</th></tr></thead><tbody>
+        {history.map((h) => <tr key={h.id}><td><a href={`/execreports/${h.id}`} onClick={(e) => { e.preventDefault(); navigate(`/execreports/${h.id}`); }}>v{h.version} {h.code}</a></td><td>{h.status}</td><td>{h.reason || '-'}</td><td className="small">{h.changes.join(', ') || (h.version === 1 ? '최초 작성' : '달라진 점 없음')}</td><td className="small">{h.finalizedAt ? `${h.finalizedAt.slice(0, 10)} ${h.finalizedBy || ''}` : '-'}</td></tr>)}
+      </tbody></table></div></details>}
+    {c.compare && <div className="small muted">비교 대상: {c.compare.code} {c.compare.title} — 신규 {c.compare.added}건, 해소·제외 {c.compare.gone}건(노란 줄이 신규)</div>}
     {final && <div className="small mb-8">확정본(지문 {String(rec.data.contentHash || '').slice(0, 16)}…) — {rec.data.finalizedAt?.slice(0, 16).replace('T', ' ')} UTC {rec.data.finalizedBy}. 내용·집계를 바꿀 수 없습니다.</div>}
     {!final && missing.length > 0 && <div className="small" style={{ color: '#c2410c' }}>⚠ 담당자 작성 필요: {missing.join(', ')}</div>}
     <div className="row mt-8 mb-8 no-print" style={{ gap: 6, flexWrap: 'wrap' }}>
@@ -188,7 +211,7 @@ export function ExecPanel({ rec }) {
           <div className="small muted">근거 없는 숫자 문장 {c.aiSummary.dropped}건 제외 · {String(c.aiSummary.at).slice(0, 16).replace('T', ' ')} UTC</div>
           {!ro && <button className="btn xs mt-8" onClick={() => upd({ summary: [c.summary, ...c.aiSummary.lines].filter(Boolean).join('\n') })}>요약에 반영</button>}</div>}
       </div>
-      <h4 className="mt-16">통계 14종(자동 집계)</h4>
+      <h4 className="mt-16">통계 {Object.keys(c.stats).length}종(자동 집계)</h4>
       <StatTable stats={c.stats} />
       <h4 className="mt-16">보고 항목</h4>
       {c.items.map((it, n) => <div key={it.key} className="card card-b mt-8" style={{ opacity: it.enabled ? 1 : 0.55 }}>
@@ -203,7 +226,7 @@ export function ExecPanel({ rec }) {
         {it.enabled && <>
           {it.stats.map((k) => { const s = c.stats[k]; return s && <div key={k} className="small mt-8"><b>{s.label}</b>: {valueText(s)} · {growthText(s)} <span className="muted">· {ORIGIN.auto}</span></div>; })}
           {it.stats[0] && !(it.chart === 'kpi' && it.stats.length > 1) && <div className="mt-8"><Svg svg={chartSvg(c.stats[it.stats[0]], it.chart)} maxWidth={520} /></div>}
-          {it.list && (it.list.rows.length ? <div className="table-wrap mt-8"><table className="tbl compact"><thead><tr>{it.list.cols.map((x) => <th key={x}>{x}</th>)}</tr></thead><tbody>{it.list.rows.map((r, k) => <tr key={k}>{r.map((x, j) => <td key={j}>{x}</td>)}</tr>)}</tbody></table></div> : <div className="small muted mt-8">{it.list.empty}</div>)}
+          {it.list && (it.list.rows.length ? <div className="table-wrap mt-8"><ListTable cols={it.list.cols} rows={it.list.rows} marks={it.list.marks} links={it.list.links} /></div> : <div className="small muted mt-8">{it.list.empty}</div>)}
           {it.list?.note && <div className="small muted">※ {it.list.note}</div>}
           <label className="mt-8"><div className="label">{it.staff ? '담당자 작성(필수)' : '담당자 의견(선택)'}</div><textarea className="input" rows={it.staff ? 3 : 2} disabled={ro} value={it.text} placeholder={it.staff ? NEEDS_INPUT : ''} onChange={(e) => updItem(it.key, { text: e.target.value })} /></label>
           <label className="mt-8"><div className="label">발표자 메모 추가(선택)</div><input className="input" disabled={ro} value={it.notes} onChange={(e) => updItem(it.key, { notes: e.target.value })} /></label>
