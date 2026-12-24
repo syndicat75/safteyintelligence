@@ -12,7 +12,7 @@
 | 운영 반영 | 없음 — main 병합·운영 배포·운영 규칙 배포는 5.5 최종 후 사용자 승인 필요 |
 
 ## 2. 진행 상태
-- 마지막 완료 작업: 3차 55-L 문서 검토·교정(`shared/docReview.js`·`server/docReview.js`·`client/src/pages/DocReview.jsx`, 화면 시험 `test/ui-docreview55.mjs`, 전체 시험 280/280). 다음은 4차 55-M.
+- 마지막 완료 작업: 3차 55-L 문서 검토·교정(`shared/docReview.js`·`server/docReview.js`·`client/src/pages/DocReview.jsx`, 화면 시험 `test/ui-docreview55.mjs`, 전체 시험 280/280, 화면 점검 9종 통과). 다음은 4차 55-M.
 - 그 전 작업: 3차 55-K 경영진 보고(`shared/execreport.js`·`server/execreport.js`·`client/src/pages/ExecReport.jsx`, 화면 시험 `test/ui-exec55.mjs`, 전체 시험 273/273). 기존 화면 시험 7종은 55-K 뒤 미실행.
 - 그 전 작업: 3차 55-J 홍보물 제작 확대(8종, `shared/creative.js`·`server/creative.js`·`client/src/pages/Creative.jsx`, 화면 시험 `test/ui-creative55.mjs`). 내용은 [진행 기록](PHASE55_PROGRESS.md) 55-J 절을 보세요.
 - 그 전 작업: 3차 55-I 교육 PPT·교안·자막 품질(한 커밋).
