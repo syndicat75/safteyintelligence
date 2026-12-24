@@ -163,6 +163,13 @@ export async function updateUser(uid, { name, role, active, password, siteIds },
     if (!patch.active) await fauth().revokeRefreshTokens(uid);
   }
   await setClaims(uid, patch.role || cur.role, patch.active ?? cur.active !== false);
+  const diff = [
+    patch.role && patch.role !== cur.role ? `권한 ${cur.role} → ${patch.role}` : '',
+    patch.active !== undefined && patch.active !== (cur.active !== false) ? (patch.active ? '사용 재개' : '사용 중지') : '',
+    patch.siteIds && JSON.stringify(patch.siteIds) !== JSON.stringify(cur.siteIds || []) ? `담당 사업장 ${(cur.siteIds || []).length}곳 → ${patch.siteIds.length}곳` : '',
+    password ? '비밀번호 재설정' : '',
+  ].filter(Boolean).join(', ');
+  if (diff) await logUserAdmin(actor, uid, '계정 변경', diff);
   await bumpState('usersRev');
 }
 
@@ -215,3 +222,14 @@ export function ensureAuthConfig() {
   return authCfg;
 }
 export const ensureEmailSignIn = ensureAuthConfig;
+
+// 5.5-Q 사내 계정 권한 변경 이력(서버만 읽고 쓴다). 비밀번호 값은 남기지 않는다.
+const userLog = () => fdb().collection('user_admin_log');
+export async function logUserAdmin(actor, uid, action, detail = '') {
+  const u = cachedUsers().find((x) => x.uid === uid);
+  await userLog().add({ at: now(), by: actor.uid, byName: actor.name || '', uid, name: u?.name || '', action, detail: String(detail).slice(0, 300) });
+}
+export async function userAdminLog() {
+  const q = await userLog().orderBy('at', 'desc').limit(200).get();
+  return q.docs.map((d) => d.data());
+}

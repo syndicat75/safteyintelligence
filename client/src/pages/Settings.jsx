@@ -120,6 +120,21 @@ function Taxonomy() {
   );
 }
 
+// 5.5-Q 권한 변경 이력: 펼칠 때만 읽는다
+function UserLog() {
+  const [rows, setRows] = useState(null); const [err, setErr] = useState('');
+  const load = (e) => { if (e.target.open) api.get('/api/users/log').then((r) => { setRows(r.log); setErr(''); }).catch((x) => setErr(x.message)); };
+  return (
+    <details className="mt" onToggle={load}>
+      <summary>계정 권한 변경 이력</summary>
+      {err ? <p className="muted">{err}</p> : !rows ? <p className="muted">불러오는 중…</p> : !rows.length ? <p className="muted">기록이 없습니다.</p> : (
+        <div className="table-wrap"><table className="tbl"><thead><tr><th>일시</th><th>대상</th><th>조치</th><th>내용</th><th>처리자</th></tr></thead>
+          <tbody>{rows.map((l, i) => <tr key={i}><td className="nowrap">{new Date(l.at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}</td><td>{l.name}</td><td>{l.action}</td><td>{l.detail}</td><td>{l.byName}</td></tr>)}</tbody></table></div>
+      )}
+    </details>
+  );
+}
+
 function Users() {
   const store = useStore();
   const [users, setUsers] = useState([]);
@@ -179,6 +194,7 @@ function Users() {
           <SitePick value={scopeEdit.siteIds} onChange={(v) => setScopeEdit({ ...scopeEdit, siteIds: v })} />
         </Modal>
       )}
+      <UserLog />
     </div>
   );
 }

@@ -17,7 +17,7 @@ import {
   sync, withUow, commit, allocId, stateStamp, changesSince, cachedUsers, publicUser, bumpState, newEpoch,
 } from './store.js';
 import { fdb, fbucket, firebaseStatus } from './firebase.js';
-import { authenticate, requireAuth, requireEditor, requireAdmin, setupFirstAdmin, isSetupDone, createUser, updateUser, touchLogin, ensureAuthConfig, recordSignupRequest, listSignupRequests, approveSignupRequest, rejectSignupRequest } from './users.js';
+import { authenticate, requireAuth, requireEditor, requireAdmin, setupFirstAdmin, isSetupDone, createUser, updateUser, touchLogin, ensureAuthConfig, recordSignupRequest, logUserAdmin, userAdminLog, listSignupRequests, approveSignupRequest, rejectSignupRequest } from './users.js';
 import { ENTITIES, RECORD_TYPES, titleOf, DEFAULT_TAXONOMY, kstToday } from '../shared/schema.js';
 import { exportRecords, parseImport, templateFor } from './xlsx.js';
 import { collectStatusAll, collectLogs, runNotifier } from './jobs.js';
@@ -784,14 +784,19 @@ app.put('/api/settings', requireAdmin, wrap(async (req, res) => {
 app.get('/api/users', requireAdmin, (req, res) => res.json({ users: cachedUsers().map(publicUser) }));
 app.post('/api/users', requireAdmin, wrap(async (req, res) => {
   const { email, username, name, password, role = 'user', siteIds } = req.body || {};
-  await createUser({ email: String(email || username || '').trim(), name, password, role, siteIds });
+  const addr = String(email || username || '').trim();
+  await createUser({ email: addr, name, password, role, siteIds });
   await sync();
+  const made = cachedUsers().find((u) => u.email?.toLowerCase() === addr.toLowerCase() || u.email?.toLowerCase().startsWith(`${addr.toLowerCase()}@`));
+  if (made) await logUserAdmin(req.user, made.uid, '계정 추가', `권한 ${role}`);
   res.json({ users: cachedUsers().map(publicUser) });
 }));
+app.get('/api/users/log', requireAdmin, wrap(async (req, res) => res.json({ log: await userAdminLog() })));
 app.get('/api/users/requests', requireAdmin, wrap(async (req, res) => res.json({ requests: await listSignupRequests() })));
 app.post('/api/users/requests/:id/approve', requireAdmin, wrap(async (req, res) => {
   await approveSignupRequest(String(req.params.id), String(req.body?.role || 'user'));
   await sync();
+  await logUserAdmin(req.user, String(req.params.id), '가입 승인', `권한 ${String(req.body?.role || 'user')}`);
   res.json({ users: cachedUsers().map(publicUser), requests: await listSignupRequests() });
 }));
 app.delete('/api/users/requests/:id', requireAdmin, wrap(async (req, res) => {

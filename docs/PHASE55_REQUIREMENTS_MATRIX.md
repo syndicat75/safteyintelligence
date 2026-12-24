@@ -148,4 +148,5 @@
 | 55-N | UI/UX 개선(오늘 업무 홈·메뉴 검색·즐겨찾기·최근 메뉴/자료/화면·빠른 업무/AI/등록·화면별 도움말·처음 안내·자동 저장·저장 전 경고·뒤로 가기 조건/위치 유지·키보드·모바일 터치, 7개 해상도) | 1 구현 및 실제 검증 완료(일부 제한 G-13) | `client/src/ux.js`·`components/ScreenHelp.jsx`, `ui-usability55.mjs` 15/15(7개 해상도 홈·업무 캡처), 버튼 전수 392/392 |
 | 55-O | 일반회원(가입 필수는 아이디·비밀번호, 업종 간단 선택, 키워드 추천, 추천 이유, 관심 없음, 읽음 표시, 새 자료만, 읽은 자료 숨기기, 관련성 낮은 자료 후순위, AI 남은 사용량, 복구 안내, 탈퇴·개인정보 안내, 본인·공개 자료만) | 1 구현 및 실제 검증 완료 | `shared/personal.js`(filterFeed·suggestKeywords), `/api/me/feed`·`/api/me/keyword-suggest`, 시험 `phase55-member` 3·API 1, 화면 `ui-member.mjs` 34/34. 남은 제한 G-14 |
 | 55-P | AI·운영비 절감(중복 분석·요청 차단, 재사용, 한도, 자동화 실행 상한, Firestore 최적화, 규모별 성능 전후 비교, 모의/실측 구분) | 2 구현 완료(운영 수치 미검증) | `PHASE55_COST_REPORT`·`PHASE55_PERFORMANCE_REPORT`, 시험 `phase55-cost` 2·API. 남은 제한 G-15 |
-| 55-Q ~ 55-T | [계획](PHASE55_PLAN.md) 2절 | 대기 | 미구현·보완 항목은 [문제 목록](PHASE55_ISSUES.md) 3절 |
+| 55-Q | 역할별 권한 시험(비로그인~최고관리자), 자료 분리, 권한 변경 이력, 비밀값·개인정보 노출, 가입 제한 | 2 구현 완료(경로 전수+기존 개별 시험, 운영 미검증) | `PHASE55_SECURITY_REPORT`, 시험 `phase55-security`. '최고관리자'는 별도 등급이 없어 관리자로 갈음 |
+| 55-R ~ 55-T | [계획](PHASE55_PLAN.md) 2절 | 대기 | 미구현·보완 항목은 [문제 목록](PHASE55_ISSUES.md) 3절 |
