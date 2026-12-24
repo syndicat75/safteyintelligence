@@ -1,7 +1,8 @@
 // 백그라운드 작업: 알림 생성, RSS/Atom 자동 수집
 import crypto from 'node:crypto';
-import { now, getSettings, allRecords, cachedUsers, bumpState } from './store.js';
+import { now, getSettings, allRecords, cachedUsers, bumpState, getRecord } from './store.js';
 import { fdb } from './firebase.js';
+import { canSee } from './access.js';
 import { certAlertHits, CERT_CLOSED } from '../shared/cert.js';
 import { kstToday, daysBetween, titleOf, isOverdue, ENTITIES, FLOW_CLOSED } from '../shared/schema.js';
 
@@ -21,12 +22,16 @@ function makeNotifier(sentKeys) {
   };
   return { notifyAll, pending };
 }
+// 알림 링크(/<경로>/<번호>)가 가리키는 자료 — 자료가 아닌 화면 링크는 null
+const recOfLink = (link) => { const m = /^\/[a-z-]+\/(\d+)$/.exec(link || ''); return m ? getRecord(Number(m[1])) : null; };
 async function flushNotifications(pending, sentKeys) {
   if (!pending.length) return;
   const users = cachedUsers().filter((u) => u.active !== false);
   const writer = fdb().bulkWriter();
   for (const { to, ...n } of pending) {
-    const targets = Array.isArray(to) ? users.filter((u) => to.includes(u.uid)) : users;
+    // 5.5-B·Q 전체 알림(to 없음)은 사업장 계정에게는 볼 수 있는 자료의 알림만 보낸다
+    // (다른 사업장 업무·인정심사, 수집함·수집처·보고서처럼 열 수 없는 화면의 알림이 가지 않게)
+    const targets = Array.isArray(to) ? users.filter((u) => to.includes(u.uid)) : users.filter((u) => u.role !== 'site' || canSee(u, recOfLink(n.link)));
     for (const u of targets) writer.set(fdb().doc(`users/${u.uid}/notifications/${n.id}`), n);
   }
   // 400일 지난 키 정리

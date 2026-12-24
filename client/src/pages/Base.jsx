@@ -109,7 +109,7 @@ export function SitesPage() {
     <div>
       <PageHead crumb={CRUMB} title="사업장 관리" desc="사업장별 업종·인원·공정·보유설비를 등록합니다. 시스템은 사업장이나 담당자를 자동으로 만들지 않습니다. 엑셀로 여러 사업장을 한 번에 등록·수정할 수 있습니다(관리번호가 있으면 수정).">
         <button className={`btn ${showInactive ? 'on' : ''}`} onClick={() => navigate(showInactive ? '/sites' : '/sites?inactive=1')}>비활성 사업장 {showInactive ? '숨기기' : '포함'}</button>
-        <Link className="btn" to="/base/legal">법정관리 대상</Link>
+        {store.canGo('/base/legal') && <Link className="btn" to="/base/legal">법정관리 대상</Link>}
       </PageHead>
       <div className="card card-b mb-16 stat-strip">
         {OPT.siteIndustries.map((i) => <span key={i}>{i}<b>{sites.filter((s) => s.data.industry === i && isActiveSite(s)).length}</b></span>)}

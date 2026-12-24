@@ -4,6 +4,7 @@
 // - 개인정보 가림(maskPII·maskKnown), 입력량 상한(maxInputChars)
 // - 결과는 항상 '검토 전 초안'으로 돌려주며 호출자가 담당자 확정값과 분리해 저장한다.
 import crypto from 'node:crypto';
+import { availableAt } from '../shared/aiAvailable.js';
 import { fdb } from './firebase.js';
 import { getSettings, now } from './store.js';
 import { aiStatus, runGeminiJson, recordAiUsage, recordAiReuse, recordLimitHit, maskPII } from './ai.js';
@@ -27,7 +28,13 @@ export function parseJsonLoose(text) {
 }
 
 // 실행 전 상태 확인(호출 없이): 화면에서 버튼 활성화·안내에 사용
+// 5.5-C 막힌 경우 다음 사용 가능 시점(availableAt, 한국시간 기준 초기화 시각)을 함께 돌려준다
 export async function aiGate(kind) {
+  const g = await aiGateInner(kind);
+  if (!g.ok) g.availableAt = availableAt(g.reason, { blockedUntil: g.usage?.blockedUntil || null });
+  return g;
+}
+async function aiGateInner(kind) {
   const st = aiStatus();
   if (!st.enabled) return { ok: false, reason: 'AI 미연동(GEMINI_API_KEY 없음)' };
   const usage = await aiUsage();
@@ -58,7 +65,7 @@ export async function aiJson({ kind, system, input, schema = '', useCache = true
     if (c.exists) { await recordAiReuse(1); return { ...c.data().result, cached: true, cachedAt: c.data().at, inputCut: cut, hash: h }; }
   }
   const gate = await aiGate(kind);
-  if (!gate.ok) { if (gate.used !== undefined || /대기/.test(gate.reason)) await recordLimitHit(kind, gate.reason); throw err(429, gate.reason); }
+  if (!gate.ok) { if (gate.used !== undefined || /대기/.test(gate.reason)) await recordLimitHit(kind, gate.reason); throw Object.assign(err(429, gate.reason), { availableAt: gate.availableAt || null }); }
   // 대용량 작업 사전 확인(관리자 설정): 상한을 넘는 문서 입력은 사용자가 확인해야 앞부분만 잘라 보낸다
   if (cut && lim.confirmLarge && !confirmedLarge && /^(certdoc|docimpact|docdraft)$/.test(kind)) throw Object.assign(err(409, `입력 자료가 ${fullChars.toLocaleString()}자로 1회 최대 입력(${Number(lim.maxInputChars).toLocaleString()}자)을 넘습니다. 앞부분만 잘라 보내도 되는지 확인 후 다시 실행하세요.`), { needConfirmLarge: true, chars: fullChars, max: lim.maxInputChars });
   let r;

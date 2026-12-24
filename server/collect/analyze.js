@@ -13,6 +13,7 @@ import { getBody } from './runner.js';
 import { kstToday, kstDateOf } from '../../shared/schema.js';
 import { reflectInbox } from './reflect.js';
 import { aiStateCounts } from '../../shared/aiState.js';
+import { availableAt } from '../../shared/aiAvailable.js';
 
 const PRI = { 긴급: 4, 중요: 3, 일반: 2, 참고: 1 };
 export const DEFAULT_AI_LIMIT = 15;
@@ -282,8 +283,14 @@ async function stopRequested(since) {
 }
 export async function requestAiStop() { await fdb().doc('meta/ai_queue').set({ stopRequestedAt: now() }, { merge: true }); }
 
-export function processAiQueue(opts = {}) {
-  return trackedQueue(opts.trigger || opts.mode || 'all', () => processAiQueueInner(opts), opts.budgetMs);
+export async function processAiQueue(opts = {}) {
+  const r = await trackedQueue(opts.trigger || opts.mode || 'all', () => processAiQueueInner(opts), opts.budgetMs);
+  // 5.5-C 한도로 멈춘 경우 다음 사용 가능 시점(한국시간 기준 초기화 시각)을 함께 알린다
+  if (r?.stoppedBy && /한도|무료/.test(r.stoppedBy)) {
+    const at = availableAt(r.stoppedBy, { blockedUntil: /무료/.test(r.stoppedBy) ? (await aiUsage().catch(() => ({}))).blockedUntil || null : null });
+    if (at) return { ...r, availableAt: at };
+  }
+  return r;
 }
 
 async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=0,onlyIds=null,trigger,slot=null}={}) {

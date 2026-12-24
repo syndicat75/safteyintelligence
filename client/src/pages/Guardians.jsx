@@ -14,8 +14,10 @@ const IN_CLS = { '검토 대기': 'orange', '충돌 검토': 'red', '반영 완�
 
 export function GxNav() {
   const { path, search } = useRoute();
+  const store = useStore();
   const cur = decodeURIComponent(path + (search || ''));
-  return <div className="row mb-16" style={{ gap: 6, flexWrap: 'wrap' }}>{GX_MENUS.map((m) => <button key={m.key} className={`btn xs ${cur === decodeURIComponent(m.path) ? 'primary' : ''}`} onClick={() => navigate(m.path)}>{m.label}</button>)}</div>;
+  // 5.5-B 관리자 전용 화면(연동 설정·파일·기록)은 관리자에게만 표시
+  return <div className="row mb-16" style={{ gap: 6, flexWrap: 'wrap' }}>{GX_MENUS.filter((m) => !m.adminOnly || store.isAdmin).map((m) => <button key={m.key} className={`btn xs ${cur === decodeURIComponent(m.path) ? 'primary' : ''}`} onClick={() => navigate(m.path)}>{m.label}</button>)}</div>;
 }
 
 // 3.5-B: 가디언스 API는 편집 권한(담당자 이상) 전용 — 열람자·사업장 계정은 호출하지 않고 권한 안내만 표시(오류 알림 방지)
@@ -30,12 +32,13 @@ function useGx(url, deps = [], skip = false) {
 }
 
 function StateBox({ state }) {
+  const store = useStore();
   if (!state) return null;
   return (
     <div className="card card-b mb-16">
       <div className="row between"><b>연결 상태</b><Badge cls={LEVEL_CLS[state.level]}>{state.label}</Badge></div>
       <div className="small muted mt-8">상대 시스템 주소 {state.urlSet ? '설정됨' : '미설정'} · 공유 비밀키 {state.secretSet ? '설정됨' : '미설정'} (값은 서버에만 보관하며 화면에 표시하지 않습니다) · 연동 스위치 {state.enabled ? '켜짐' : '꺼짐'}</div>
-      {state.level !== 'ok' && <div className="small mt-8">연동이 확인되지 않은 동안에도 <Link to="/guardians/files">파일 내보내기·가져오기</Link>로 자료를 주고받을 수 있습니다.</div>}
+      {state.level !== 'ok' && <div className="small mt-8">연동이 확인되지 않은 동안에도 {store.isAdmin ? <Link to="/guardians/files">파일 내보내기·가져오기</Link> : '관리자의 파일 내보내기·가져오기'}로 자료를 주고받을 수 있습니다.</div>}
     </div>
   );
 }

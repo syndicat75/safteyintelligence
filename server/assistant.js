@@ -225,6 +225,7 @@ export function registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin
     let out;
     try { out = await aiJson({ kind: 'assistant', system: AI_SYSTEM, input, schema: AI_SCHEMA }); } catch (e) {
       logAnswer({ failed: true, reason: e.expose ? e.message.slice(0, 80) : '호출 실패' });
+      if (e.availableAt) return res.status(e.status || 429).json({ error: e.message, availableAt: e.availableAt }); // 5.5-C 다음 사용 가능 시점
       return bad(res, e.expose ? e.message : 'AI 호출에 실패했습니다.', e.status || 502);
     }
     const v = validateAiAnswer(out.data, sentMap);
@@ -336,6 +337,6 @@ export function registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin
       const r = await appendReportNote(rec, String(c.b.itemKey || 'issues'), `[${c.note} · ${kstToday()} — 담당자 검토 필요]\n${text}`, req.user.uid);
       linkAll(rec.id, c.refs); await commit();
       res.json({ ok: true, ...r });
-    } catch (e) { return bad(res, e.message, e.status || 500); }
+    } catch (e) { return e.availableAt ? res.status(e.status || 429).json({ error: e.message, availableAt: e.availableAt }) : bad(res, e.message, e.status || 500); }
   }));
 }

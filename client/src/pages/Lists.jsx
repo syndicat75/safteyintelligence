@@ -15,7 +15,7 @@ export function InfoPage() {
   return (
     <div>
       <PageHead crumb="02. 산업안전보건 정보 모니터링" title={t === '위험성평가' ? '위험성평가 관련 정보' : t || '전체 정보'} desc="자동 수집 자료는 정보 유형별로 자동 분류되어 '자동 반영(검토 전 초안)'으로 표시되며, 하나의 자료가 관련된 여러 메뉴에 함께 나타납니다. 담당자가 확인하면 '정식 등록'으로 바뀝니다. 수동 등록·URL 등록·엑셀 일괄 등록도 지원합니다.">
-        <Link className="btn" to="/inbox">수집 임시보관함 {inbox > 0 && <Badge cls="orange">{inbox}</Badge>}</Link>
+        {store.canGo('/inbox') && <Link className="btn" to="/inbox">수집 임시보관함 {inbox > 0 && <Badge cls="orange">{inbox}</Badge>}</Link>}
         <Link className="btn" to="/incidents">재해사례 DB</Link>
       </PageHead>
       <DraftStrip type="info" filter={(r) => !t || (r.data.infoTypes || []).includes(t)} />
@@ -143,9 +143,12 @@ function LawBackfillButton() {
 
 export function TasksPage() {
   const { query } = useRoute();
+  const store = useStore();
+  // 5.5-B 안내는 권한에 맞게: 카드 끌기 상태 변경은 편집 권한(관리자·담당자)만 가능
+  const desc = `완료 예정일이 지난 미완료 업무는 자동으로 '기한 초과'로 표시됩니다. ${store.canEdit ? '칸반 보기에서 카드를 끌어 상태를 변경할 수 있습니다.' : store.isSiteUser ? '배정된 업무는 상세 화면의 진행 단계에서 접수·조치결과를 등록합니다.' : '조회 전용 계정은 상태를 바꿀 수 없습니다.'}`;
   return (
     <div>
-      <PageHead crumb="07" title="업무 및 후속조치 관리" desc="완료 예정일이 지난 미완료 업무는 자동으로 '기한 초과'로 표시됩니다. 칸반 보기에서 카드를 끌어 상태를 변경할 수 있습니다.">
+      <PageHead crumb="07" title="업무 및 후속조치 관리" desc={desc}>
         <div className="btn-group">
           <button className={`btn sm ${!query.open && !query.overdue ? 'on' : ''}`} onClick={() => navigate('/tasks')}>전체</button>
           <button className={`btn sm ${query.open ? 'on' : ''}`} onClick={() => navigate('/tasks?open=1')}>미완료</button>
@@ -165,7 +168,7 @@ export function ContentsPage() {
     <div>
       <PageHead crumb="06. 안전보건 콘텐츠 제작" title={t || (query.status === '주제 발굴' ? '콘텐츠 제작 주제' : '전체 콘텐츠 제작 과제')} desc="수집 정보·재해사례·법령 변경사항 상세화면에서 콘텐츠 제작 과제를 바로 등록할 수 있습니다.">
         <Link className="btn" to="/contents/plan">정기교육 연간계획</Link>
-        {KIND_OF_CONTENT_TYPE[t] && <Link className="btn" to={`/creative/new?kind=${encodeURIComponent(KIND_OF_CONTENT_TYPE[t])}`}>{KIND_OF_CONTENT_TYPE[t]} 만들기</Link>}
+        {KIND_OF_CONTENT_TYPE[t] && store.canGo('/creative/new') && <Link className="btn" to={`/creative/new?kind=${encodeURIComponent(KIND_OF_CONTENT_TYPE[t])}`}>{KIND_OF_CONTENT_TYPE[t]} 만들기</Link>}
       </PageHead>
       <RecordList type="content" kanbanField="status" newDefaults={t ? { contentType: t } : query.status ? { status: query.status } : undefined} defaultSort="dueAt" columns={['title', 'contentType', 'status', 'priority', 'dueAt']} />
     </div>

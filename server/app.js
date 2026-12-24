@@ -87,7 +87,8 @@ const BAD_CHARS = /[\u0000-\u001f\u007f\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 export function fileNameProblem(name) {
   if (!name) return '파일 이름 없음';
   if (BAD_CHARS.test(name)) return '파일 이름에 허용되지 않는 제어 문자 포함';
-  if (DANGER_EXT.test(name)) return '실행 파일 형식이 포함된 이름(이중 확장자)';
+  // 5.5-B 안내 문구 구분: 마지막 확장자가 실행 파일이면 '실행 파일 형식', 이름 중간에 숨어 있으면 '이중 확장자'
+  if (DANGER_EXT.test(name)) { const last = (/\.[^.]+$/.exec(name) || [''])[0]; return DANGER_EXT.test(last) ? '실행 파일 형식(업로드 불가)' : '실행 파일 형식이 포함된 이름(이중 확장자)'; }
   if (!ALLOWED_EXT.test(name)) return '허용되지 않는 파일 형식';
   return '';
 }
@@ -920,17 +921,22 @@ async function reportListLoad() {
   }).sort((a, b) => b.ym.localeCompare(a.ym) || b.id - a.id);
 }
 const reportRef = (id) => fdb().collection('reports').doc(String(Number(id)));
+// 5.5-B: Firestore는 배열 안의 배열을 저장하지 못한다(표가 있는 보고서 초안 생성이 500). 표의 행 [[…]]을 [{c:[…]}]로 바꿔 저장하고
+// 읽을 때 되돌린다. 이전에 저장된 문서(행이 배열이 아닌 표 없는 보고서)도 그대로 읽힌다.
+const encRows = (secs) => (Array.isArray(secs) ? secs.map((x) => ({ ...x, tables: (x.tables || []).map((t) => ({ ...t, rows: (t.rows || []).map((r) => (Array.isArray(r) ? { c: r.map((v) => (v == null ? '' : Array.isArray(v) ? v.join(', ') : v)) } : r)) })) })) : []);
+const decRows = (secs) => (Array.isArray(secs) ? secs.map((x) => ({ ...x, tables: (x.tables || []).map((t) => ({ ...t, rows: (t.rows || []).map((r) => (Array.isArray(r) ? r : Array.isArray(r?.c) ? r.c : [])) })) })) : []);
+const decReport = (r) => ({ ...r, sections: decRows(r.sections), ...(r.snapshot ? { snapshot: { ...r.snapshot, sections: decRows(r.snapshot.sections) } } : {}) });
 app.get('/api/reports', wrap(async (req, res) => res.json({ reports: await reportList() })));
 app.get('/api/reports/:id', wrap(async (req, res) => {
   const s = await reportRef(req.params.id).get();
   if (!s.exists) return res.status(404).json({ error: '보고서가 없습니다.' });
-  res.json({ report: { id: Number(s.id), ...s.data() } });
+  res.json({ report: { id: Number(s.id), ...decReport(s.data()) } });
 }));
 app.post('/api/reports', requireEditor, wrap(async (req, res) => {
   const { ym, title, sections, reportedIds } = req.body || {};
   if (!/^\d{4}-\d{2}$/.test(ym || '')) return res.status(400).json({ error: '보고 연월 형식 오류' });
   const id = await allocId(); const t = now();
-  await reportRef(id).set({ ym, status: 'draft', title: title || `${ym} 월간 안전보건 업무 보고서`, sections: sections || [], reported_ids: reportedIds || {}, snapshot: null, created_at: t, updated_at: t, created_by: req.user.uid, finalized_at: null, finalized_by: null });
+  await reportRef(id).set({ ym, status: 'draft', title: title || `${ym} 월간 안전보건 업무 보고서`, sections: encRows(sections || []), reported_ids: reportedIds || {}, snapshot: null, created_at: t, updated_at: t, created_by: req.user.uid, finalized_at: null, finalized_by: null });
   await bumpState('reportsRev');
   res.json({ id });
 }));
@@ -941,7 +947,7 @@ app.put('/api/reports/:id', requireEditor, wrap(async (req, res) => {
   const r = s.data();
   if (r.status === 'final') return res.status(400).json({ error: '확정된 보고서는 수정할 수 없습니다. 새 버전을 작성하세요.' });
   const { title, sections, reportedIds } = req.body || {};
-  await ref.set({ title: title || r.title, sections: sections || r.sections, reported_ids: reportedIds || r.reported_ids || {}, updated_at: now() }, { merge: true });
+  await ref.set({ title: title || r.title, sections: sections ? encRows(sections) : r.sections, reported_ids: reportedIds || r.reported_ids || {}, updated_at: now() }, { merge: true });
   await bumpState('reportsRev');
   res.json({ ok: true });
 }));
@@ -975,7 +981,7 @@ app.get('/api/reports/:id/xlsx', wrap(async (req, res) => {
   const s = await reportRef(req.params.id).get();
   if (!s.exists) return res.status(404).json({ error: '보고서가 없습니다.' });
   const r = s.data();
-  const sections = r.status === 'final' ? r.snapshot.sections : r.sections;
+  const sections = decRows(r.status === 'final' ? r.snapshot.sections : r.sections);
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('월간보고서');
   ws.columns = [{ width: 8 }, { width: 40 }, { width: 18 }, { width: 18 }, { width: 18 }, { width: 18 }, { width: 18 }];
@@ -1011,7 +1017,7 @@ app.use('/api', (_req, res) => res.status(404).json({ error: '요청한 기능�
 app.use((err, _req, res, _next) => {
   const status = err.status || (err.code === 'LIMIT_FILE_SIZE' ? 413 : 500);
   if (status >= 500 && status !== 503) console.error(err);
-  res.status(status).json({ error: status === 413 ? '파일 크기가 허용 범위를 초과했습니다.' : status >= 500 && status !== 503 && !err.expose ? `서버 오류가 발생했습니다: ${err.message}` : err.message, ...(err.needConfirmLarge ? { needConfirmLarge: true, chars: err.chars, max: err.max } : {}) });
+  res.status(status).json({ error: status === 413 ? '파일 크기가 허용 범위를 초과했습니다.' : status >= 500 && status !== 503 && !err.expose ? `서버 오류가 발생했습니다: ${err.message}` : err.message, ...(err.needConfirmLarge ? { needConfirmLarge: true, chars: err.chars, max: err.max } : {}), ...(err.availableAt ? { availableAt: err.availableAt } : {}) });
 });
 
 export default app;

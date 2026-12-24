@@ -7,7 +7,7 @@ export const GX_SCHEMA = 'si-sg/1';
 // 관리 메뉴 11종
 export const GX_MENUS = [
   { key: 'hub', label: '연동 현황', path: '/guardians' },
-  { key: 'settings', label: '연동 설정·연결 시험', path: '/guardians/settings' },
+  { key: 'settings', label: '연동 설정·연결 시험', path: '/guardians/settings', adminOnly: true },
   { key: 'sites', label: '사업장 매핑', path: '/guardians/sites' },
   { key: 'map', label: '자료 ID 매핑', path: '/guardians/map' },
   { key: 'queue', label: '전송 승인 대기', path: '/guardians/outbox?status=' + encodeURIComponent('승인 대기') },
@@ -15,8 +15,8 @@ export const GX_MENUS = [
   { key: 'inbox', label: '수신 자료 검토', path: '/guardians/inbox' },
   { key: 'conflicts', label: '충돌 검토', path: '/guardians/inbox?status=' + encodeURIComponent('충돌 검토') },
   { key: 'errors', label: '오류·재시도', path: '/guardians/outbox?status=' + encodeURIComponent('전송 실패') },
-  { key: 'files', label: '파일 내보내기·가져오기', path: '/guardians/files' },
-  { key: 'log', label: '연동 기록·상대측 준비사항', path: '/guardians/log' },
+  { key: 'files', label: '파일 내보내기·가져오기', path: '/guardians/files', adminOnly: true },
+  { key: 'log', label: '연동 기록·상대측 준비사항', path: '/guardians/log', adminOnly: true },
 ];
 
 // 보내는 자료 12종 (세이프티 인텔리전스 → 세이프티 가디언스) — 4.5-R 교육 PPT 안내 추가

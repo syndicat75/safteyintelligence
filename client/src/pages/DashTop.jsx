@@ -62,7 +62,7 @@ export function DashTop() {
               <td className="hide-sm small">{b.action || <span className="muted">-</span>}</td>
               <td className="small nowrap">{b.due ? <>{fmtDate(b.due)} <span className="muted">D-{daysBetween(today, b.due)}</span></> : '-'}</td>
               <td className="small nowrap">{b.rec.data.reviewStatus || '미검토'}</td>
-              <td className="nowrap small">{b.rec.data.url && <a href={b.rec.data.url} target="_blank" rel="noopener noreferrer">원문</a>} <Link to={`${entityPath(b.rec)}?tab=${b.rec.type === 'info' ? 'analysis' : 'impact'}`}>분석</Link></td></tr>
+              <td className="nowrap small">{b.rec.data.url && <a href={b.rec.data.url} target="_blank" rel="noopener noreferrer">원문</a>} <Link to={b.rec.type === 'info' ? `${entityPath(b.rec)}?tab=analysis` : store.isSiteUser ? entityPath(b.rec) : `${entityPath(b.rec)}?tab=impact`}>분석</Link></td></tr>
           ))}</tbody></table></div> : <Empty icon="✅">새로 확인할 핵심 자료가 없습니다. (긴급·중요 미검토, 30일 내 시행, 영향도 높음, 동종업종 중대재해 기준)</Empty>}</div>
       </div>
 

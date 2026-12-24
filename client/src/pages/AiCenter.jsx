@@ -4,6 +4,7 @@ import { useStore, navigate } from '../store.jsx';
 import { addDays, kstToday, kstDate, fmtDateTime } from '../util.js';
 import { PageHead, Badge } from '../components/ui.jsx';
 import { AI_STATES, aiStateOf } from '@shared/aiState.js';
+import { availableLabel } from '@shared/aiAvailable.js';
 import './AiCenter.css';
 
 const labels = { law:'법령 변경', fresh:'오늘 신규', backlog:'누적 자료', impact:'당사 영향',
@@ -153,7 +154,7 @@ function SelectPanel({ data, busy, load, setNotice }) {
     if(!e.calls && !e.reuse){store.toast('분석할 자료가 없습니다(제외·보류·이미 완료).','error');return;}
     const ok=await store.confirm(`선택 ${e.selected}건 · 새 AI 호출 예상 ${e.calls}건 · 재사용 ${e.reuse}건 · 제외 ${e.skip.length}건\n오늘 남은 자동 분석 ${e.left}건${e.overLimit?' — 한도를 넘는 자료는 내일로 넘어갑니다':''}.\n${e.cost.rated?`예상 비용 ${e.cost.amount} (앱 추정)`:e.cost.note}\nGemini 무료 등급 사용량이 발생하고 검토 전 초안이 저장됩니다. 실행할까요?`,{ok:'선택 분석 실행'});
     if(!ok)return;
-    await load(async()=>{const r=await api.post('/api/ai/center/run',{ids:sel,confirm:true}); setSel([]); setEst(null); setNotice(`선택 분석: 분석 ${r.analyzed}건 · 재사용 ${r.reused||0}건 · 실패 ${r.failed||0}건 · ${r.stoppedBy||'완료'}`);});
+    await load(async()=>{const r=await api.post('/api/ai/center/run',{ids:sel,confirm:true}); setSel([]); setEst(null); setNotice(`선택 분석: 분석 ${r.analyzed}건 · 재사용 ${r.reused||0}건 · 실패 ${r.failed||0}건 · ${r.stoppedBy||'완료'}${r.availableAt?` · 다음 사용 가능 ${availableLabel(r.availableAt)}`:''}`);});
   }
   return <section className="card card-b" data-testid="ai-select-panel"><h3>선택 분석·재분석</h3>
     <p className="small muted">자료를 골라(최대 5건) 예상 호출 건수를 확인한 뒤 실행합니다. 이미 분석했고 원문이 바뀌지 않은 자료는 다시 호출하지 않습니다. 개별 자료는 수집함 상세의 [AI 분석]으로도 실행할 수 있습니다.</p>

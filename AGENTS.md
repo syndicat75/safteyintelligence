@@ -1,5 +1,7 @@
 # AGENTS.md — Codex(및 기타 AI 에이전트) 작업 지침
 
+> 2026-12-24 · 5.5단계 인계는 `feature/phase5.5-quality`에서 [인수인계](docs/PHASE55_HANDOVER.md)와 [진행 기록](docs/PHASE55_PROGRESS.md)을 먼저 읽는다. 별도 승인 전 main 병합·운영 배포·운영 규칙 배포 금지. 아래 5단계 안내는 과거 기록이다.
+
 > 2026-12-23 · 5단계 인계는 `feature/phase5-ai-platform`에서 [인수인계](docs/PHASE5_HANDOVER.md)와 [진행 기록](docs/PHASE5_PROGRESS.md)을 먼저 읽는다. 별도 승인 전 main 병합·운영 배포·운영 자동화 켜기 금지. 아래 4.5단계 안내는 과거 기록이다.
 
 > 2026-12-23 · 4.5단계 인계는 `feature/phase4.5-intelligence`에서 [인수인계](docs/PHASE45_HANDOVER.md)와 [진행 기록](docs/PHASE45_PROGRESS.md)을 먼저 읽는다. 별도 승인 전 main 병합·운영 배포 금지. 아래 4단계 안내는 과거 기록이다.
@@ -73,6 +75,7 @@ npm run build
 node --no-experimental-detect-module -e "import('./server/app.js').then(()=>{console.log('INIT OK');process.exit(0)}).catch(e=>{console.error(e);process.exit(1)})"
 ```
 - `npm test` = `node --test test/*.test.js` (에뮬레이터 필요). 2026-12-20 기준 103/103 통과(3.5단계 99건 + 수집·분석 분리 4건). **전체 실행 전 에뮬레이터를 새로 시작**(부분 실행 자료가 남으면 실패).
+- 2026-12-24 5.5단계 1차 후 205/205 통과(새 에뮬레이터). 5.5 화면 점검(빌드 후, 에뮬레이터 자료 초기화): 버튼 전수 `node test/ui-buttons55.mjs <폴더>`, 기능 흐름 7단계 `node test/ui-flows55.mjs`, 권한별 메뉴·화면 안 링크 `node test/ui-roles55.mjs <폴더>`. 사업장 계정이 쓸 새 화면은 `shared/menuAccess.js`의 허용 목록에 추가한다.
 - 2026-12-23 사고사례 보완 추가 후 189/189 통과(새 에뮬레이터, 보완 화면 `node test/ui-incidentfill.mjs` 9/9). 5단계 기준 185/185 통과(새 에뮬레이터). 화면: `node test/ui-sweep45.mjs <폴더> chromium`(79경로×7해상도), 생성 파일: `node test/render5.mjs <폴더>`, 캘린더: `node test/ui-calendar5.mjs`. 2026-12-23 4.5단계 기준 153/153 통과(새 에뮬레이터). 2026-12-23 4단계 기준 131/131 통과(4.3 시나리오 포함). 전체 실행은 에뮬레이터 환경변수를 셸에 지정하고 파일을 하나씩 실행한다: `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_STORAGE_EMULATOR_HOST=127.0.0.1:9199 GCLOUD_PROJECT=demo-safety node --test --test-concurrency=1 test/*.test.js`. 환경변수가 없으면 `ai.test.js` 5건이 자격 증명 오류로 실패하고, 파일을 동시에 실행하면 같은 에뮬레이터의 사용량 기록이 섞여 3.5-H 동시 요청 시험이 흔들린다. 화면 점검: `node test/ui-member.mjs <폴더>`, `node test/ui-company.mjs <폴더>`(빌드 후, 에뮬레이터 자료 초기화). 성능 모의시험: `node test/perf.mjs`(에뮬레이터 전용).
 - 로컬 실행: 에뮬레이터 환경변수(`test/api.test.js` 참고) 지정 후 `npm run build && npm start` → http://localhost:3000.
 - 운영 확인(로그인 없이): 화면 번들 이름이 로컬 `dist/assets` 와 같은지, `/api/health` 200, `/api/ppt/selftest`·`/api/creative/selftest` 통과. 비로그인 `/api/*` 는 없는 경로도 401 이라 401 만으로 배포 확인 불가.

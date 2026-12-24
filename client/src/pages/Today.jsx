@@ -13,11 +13,14 @@ const titleOf = (r) => r.data?.title || r.data?.name || r.code;
 const TONE = { alert: 'danger', warn: 'warn', info: '' };
 
 function RecRow({ r, onAct, busy, canEdit }) {
+  const store = useStore();
+  const recHref = `/recs?key=${encodeURIComponent(r.key)}`;
   return (
     <li className="today-row" data-testid={`today-rec-${r.key}`}>
       <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
         <PBadge p={r.p} /><LegalBadge r={r} /><Badge>{r.status}</Badge>
-        <a href={`/recs?key=${encodeURIComponent(r.key)}`} onClick={(e) => { e.preventDefault(); navigate(`/recs?key=${encodeURIComponent(r.key)}`); }}><b>{r.title}</b></a>
+        {/* 5.5-B 추천 업무 화면은 본사 전용 — 사업장 계정은 제목만 표시 */}
+        {store.canGo('/recs') ? <a href={recHref} onClick={(e) => { e.preventDefault(); navigate(recHref); }}><b>{r.title}</b></a> : <b>{r.title}</b>}
       </div>
       <div className="small muted">{r.reason}</div>
       <div className="small">

@@ -1,5 +1,6 @@
 // 서버 API 호출 래퍼: Firebase 로그인 토큰을 Authorization 헤더로 보내고, 오류 메시지를 한국어로 일관되게 전달한다.
 import { idToken } from './firebase.js';
+import { availableLabel } from '@shared/aiAvailable.js';
 
 export class ApiError extends Error {
   constructor(message, status, body) { super(message); this.status = status; this.body = body; }
@@ -25,7 +26,9 @@ async function request(method, url, body, { raw = false, retried = false } = {})
   const data = ctype.includes('json') ? await res.json().catch(() => ({})) : {};
   if (!res.ok) {
     if (res.status === 401 && !url.startsWith('/api/auth')) window.dispatchEvent(new CustomEvent('si:unauthorized'));
-    throw new ApiError(data.error || `요청 처리 중 오류가 발생했습니다. (HTTP ${res.status})`, res.status, data);
+    // 5.5-C AI 한도 도달: 다음 사용 가능 시점(한국시간)을 안내에 붙인다
+    const when = data.availableAt ? ` (다음 사용 가능: ${availableLabel(data.availableAt)})` : '';
+    throw new ApiError(`${data.error || `요청 처리 중 오류가 발생했습니다. (HTTP ${res.status})`}${when}`, res.status, data);
   }
   return data;
 }

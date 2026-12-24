@@ -5,6 +5,7 @@ import { StoreProvider, useStore, useRoute, navigate } from './store.jsx';
 import { api } from './api.js';
 import { initFirebase, onAuth, logout as fbLogout } from './firebase.js';
 import { MENU } from '@shared/schema.js';
+import { menuVisible } from '@shared/menuAccess.js';
 import { ENTITIES, fmtDateTime, ROLE_LABEL } from './util.js';
 import { Icon, ConfirmHost, Toasts, Spinner, Badge } from './components/ui.jsx';
 import { FormHost } from './components/RecordForm.jsx';
@@ -96,7 +97,8 @@ function ViewSettings({ collapsed, setCollapsed }) {
 // 4.1-J 모바일 하단 메뉴(사내)
 function BottomNav({ onMenu }) {
   const { path } = useRoute();
-  const items = [['/', '홈', 'home'], ['/info', '안전정보', 'info'], ['/search', '검색', 'search'], ['/tasks?open=1', '나의 업무', 'task']];
+  const store = useStore();
+  const items = [['/', '홈', 'home'], ['/info', '안전정보', 'info'], ['/search', '검색', 'search'], ['/tasks?open=1', '나의 업무', 'task']].filter(([to]) => menuVisible(to, store.user.role));
   return (
     <nav className="bottom-nav mobile-only" aria-label="하단 메뉴">
       {items.map(([to, l, ic]) => { const on = to === '/' ? path === '/' : path === to.split('?')[0]; return <a key={to} href={to} className={on ? 'on' : ''} aria-current={on ? 'page' : undefined} onClick={(e) => { e.preventDefault(); navigate(to); }}><Icon name={ic} size={20} /><span>{l}</span></a>; })}
@@ -142,9 +144,23 @@ function Router() {
   if (m && PATHS.has(m[1])) {
     const rec = store.get(m[2]);
     if (rec && ENTITIES[rec.type].path === m[1]) return <RecordDetail key={rec.id} id={rec.id} />;
+    if (!rec) return <MissingRecord key={p} id={Number(m[2])} />;
     return <NotFound msg="자료를 찾을 수 없습니다. 삭제되었거나(휴지통 확인) 주소가 올바르지 않습니다." />;
   }
   return <NotFound />;
+}
+// 5.5-B 화면에 아직 없는 자료 번호: 다른 사용자가 방금 만든 자료(알림·공유 링크)일 수 있어 서버와 한 번 맞춘 뒤 판단한다.
+// 확인 전에 '찾을 수 없음'을 보여 주지 않는다. 자료가 들어오면 라우터가 상세 화면으로 바꾼다.
+export function MissingRecord({ id }) {
+  const store = useStore();
+  const [checking, setChecking] = useState(true);
+  useEffect(() => {
+    let alive = true;
+    Promise.resolve(store.freshen?.(0)).catch(() => {}).finally(() => { if (alive) setChecking(false); });
+    return () => { alive = false; };
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (checking) return <div className="empty" style={{ padding: 60 }}><div className="big">⏳</div>자료를 확인하는 중입니다…</div>;
+  return <NotFound msg="자료를 찾을 수 없습니다. 삭제되었거나(휴지통 확인) 주소가 올바르지 않습니다." />;
 }
 function NotFound({ msg = '페이지를 찾을 수 없습니다.' }) {
   return <div className="empty" style={{ padding: 60 }}><div className="big">🔎</div>{msg}<div className="mt-16"><button className="btn" onClick={() => navigate('/')}>대시보드로 이동</button></div></div>;
@@ -175,7 +191,8 @@ function Sidebar({ onNavigate }) {
   const favKey = `si:navFav:${store.user.id}`; const recentKey = `si:navRecent:${store.user.id}`;
   const [fav, setFav] = useState(() => (localStorage.getItem(favKey) ? lsGet(favKey) : lsGet('si:navFav')));
   const [recent, setRecent] = useState(() => (localStorage.getItem(recentKey) ? lsGet(recentKey) : []));
-  const usable = (it) => it && (!it.adminOnly || store.isAdmin);
+  // 5.5-B 권한별 메뉴: 관리자 전용(adminOnly)과 역할별 규칙(shared/menuAccess.js)을 함께 적용 — 사이드·검색·즐겨찾기·최근 메뉴 공통
+  const usable = (it) => it && (!it.adminOnly || store.isAdmin) && menuVisible(it.path, store.user.role);
   useEffect(() => {
     const it = NAV_ITEMS.find((x) => isActive(x.path, path, search));
     if (!it || it.path === '/') return;
@@ -202,13 +219,18 @@ function Sidebar({ onNavigate }) {
         {quick('★ 즐겨찾기', fav, 'nav-fav')}
         {quick('최근 메뉴', recent.filter((p) => !fav.includes(p)).slice(0, 4), 'nav-recent')}
         {MENU.map((sec) => {
+          // 하위 메뉴가 모두 숨겨진 구역은 통째로 숨기고, 구역 첫 화면이 숨겨졌으면 처음 보이는 하위 화면으로 연결
+          const kids = sec.children ? sec.children.filter(usable) : null;
+          if (kids && !kids.length) return null;
+          if (!kids && !usable({ path: sec.path })) return null;
+          const secPath = !kids || usable({ path: sec.path }) ? sec.path : kids[0].path;
           const act = sectionActive(sec, path);
           const isOpen = open[sec.no] ?? act;
           const exact = isActive(sec.path, path, search);
           return (
             <div key={sec.no}>
-              <a href={sec.path} className={`nav-item ${act && (!sec.children || exact) ? 'active' : act ? 'active' : ''}`} title={sec.label}
-                onClick={(e) => { e.preventDefault(); if (sec.children) setOpen({ ...open, [sec.no]: true }); navigate(sec.path); onNavigate(); }}>
+              <a href={secPath} className={`nav-item ${act && (!sec.children || exact) ? 'active' : act ? 'active' : ''}`} title={sec.label}
+                onClick={(e) => { e.preventDefault(); if (sec.children) setOpen({ ...open, [sec.no]: true }); navigate(secPath); onNavigate(); }}>
                 <span className="nav-ico"><Icon name={sec.icon} size={18} /></span><span className="nav-label grow"><span className="nav-no">{sec.no}</span>{sec.label}</span>
                 {sec.no === '02' && inboxNew > 0 && <span className="badge red nav-count" title="자동 정보 수집함 — 검토 대기 중요 후보">{inboxNew}</span>}
                 {!sec.children && sec.path !== '/' && <Star p={sec.path} />}
@@ -216,7 +238,7 @@ function Sidebar({ onNavigate }) {
               </a>
               {sec.children && isOpen && (
                 <div className="nav-sub">
-                  {sec.children.filter(c=>!c.adminOnly || store.isAdmin).map((c) => <a key={c.path + c.label} href={c.path} className={`nav-item ${isActive(c.path, path, search) ? 'active' : ''}`} onClick={go(c.path)}><span className="grow">{c.label}</span><Star p={c.path} /></a>)}
+                  {kids.map((c) => <a key={c.path + c.label} href={c.path} className={`nav-item ${isActive(c.path, path, search) ? 'active' : ''}`} onClick={go(c.path)}><span className="grow">{c.label}</span><Star p={c.path} /></a>)}
                 </div>
               )}
             </div>
@@ -301,7 +323,7 @@ function UserMenu({ onLogout }) {
           <div style={{ padding: '6px 10px 8px' }}><b>{store.user.name}</b><div className="small muted">{store.user.username} · {ROLE[store.user.role]}</div></div>
           <button onClick={() => { setOpen(false); navigate('/settings?tab=account'); }}>내 계정·비밀번호</button>
           <button onClick={() => { setOpen(false); navigate('/notifications'); }}>알림센터</button>
-          <button onClick={() => { setOpen(false); navigate('/settings?tab=trash'); }}>휴지통</button>
+          {store.canGo('/settings?tab=trash') && <button onClick={() => { setOpen(false); navigate('/settings?tab=trash'); }}>휴지통</button>}
           <button onClick={onLogout}>로그아웃</button>
         </div>
       )}

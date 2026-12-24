@@ -1,5 +1,6 @@
 // 자동 정보 모니터링 화면: 자동 정보 수집함, 수집 자료 상세(AI 분석), 중요 정보 브리핑, 대시보드 위젯, 수집처 상태, 키워드·AI 설정
 import { briefDelta } from '@shared/briefDelta.js';
+import { availableLabel } from '@shared/aiAvailable.js';
 import { methodType, AutomationBadge } from '../components/sourceMeta.jsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useStore, useRoute, navigate, setQuery } from '../store.jsx';
@@ -51,7 +52,7 @@ export function useCollectActions(reload) {
     setBusy('ai');
     try {
       const r = await api.post('/api/ai/queue/run', max ? { max } : {});
-      store.toast(`AI 분석 ${r.analyzed || 0}건 완료${r.reused ? ` · 기존 결과 재사용 ${r.reused}건` : ''}${r.failed ? ` · 실패 ${r.failed}건` : ''}${r.stoppedBy ? ` — ${r.stoppedBy}` : ''}`, r.analyzed || r.reused ? 'ok' : 'error');
+      store.toast(`AI 분석 ${r.analyzed || 0}건 완료${r.reused ? ` · 기존 결과 재사용 ${r.reused}건` : ''}${r.failed ? ` · 실패 ${r.failed}건` : ''}${r.stoppedBy ? ` — ${r.stoppedBy}` : ''}${r.availableAt ? ` (다음 사용 가능 ${availableLabel(r.availableAt)})` : ''}`, r.analyzed || r.reused ? 'ok' : 'error');
       await store.sync(); reload?.();
     } catch (e) { store.toast(e.message, 'error'); }
     setBusy('');
@@ -327,7 +328,10 @@ function AiBlock({ rec, onChange }) {
     <div className="card-h"><h2>AI 분석</h2>
       <div className="row">
         {ai && <Badge cls={ai.reviewed ? 'green' : 'ai'}>{ai.reviewed ? `담당자 검토 확인 (${ai.reviewedBy || ''})` : 'AI 초안 — 검토 전'}</Badge>}
-        {store.canEdit && <button className="btn sm" disabled={busy || rec.data.imageOnly} onClick={analyze}>{busy ? <><Spinner /> 분석 중…</> : ai ? '다시 분석' : 'AI 분석'}</button>}
+        {/* 5.5-B AI 미연동이면 누르면 실패하는 버튼 대신 사유 표시 */}
+        {store.canEdit && (store.boot?.ai?.enabled
+          ? <button className="btn sm" disabled={busy || rec.data.imageOnly} onClick={analyze}>{busy ? <><Spinner /> 분석 중…</> : ai ? '다시 분석' : 'AI 분석'}</button>
+          : <span className="small muted" title="GEMINI_API_KEY가 설정되지 않아 AI 분석을 실행할 수 없습니다.">AI 미연동 — 분석 실행 불가</span>)}
       </div>
     </div>
   );
@@ -387,6 +391,14 @@ export function InboxDetail({ id }) {
   const [body, setBody] = useState(null);
   const [showHist, setShowHist] = useState(false);
   useEffect(() => { if (rec) api.get(`/api/inbox/${rec.id}/body`).then((r) => setBody(r.body || '')).catch(() => setBody('')); }, [rec?.id, rec?.data.contentHash]);
+  // 5.5-B 방금 수집된 자료(알림 링크 등)는 화면에 아직 없을 수 있어 서버와 한 번 맞춘 뒤 판단한다
+  const [checking, setChecking] = useState(!rec);
+  useEffect(() => {
+    let alive = true;
+    Promise.resolve(store.freshen?.(store.get(id) ? 5000 : 0)).catch(() => {}).finally(() => { if (alive) setChecking(false); });
+    return () => { alive = false; };
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!rec && checking) return <Empty>자료를 확인하는 중입니다…</Empty>;
   if (!rec || rec.type !== 'inbox') return <Empty>자료를 찾을 수 없습니다.</Empty>;
   const d = rec.data;
   const src = store.get(d.sourceId);
@@ -546,7 +558,7 @@ export function BriefingPage() {
     <div>
       <PageHead crumb="01. 통합 대시보드" title="중요 정보 브리핑" desc={`${label} (${fmtDate(from)}${from !== to ? ` ~ ${fmtDate(to)}` : ''}) 자동 수집된 정보 ${b.periodInbox.length}건을 바탕으로 정리했습니다. AI 판단과 추천은 검토 전 초안입니다.`}>
         <div className="btn-group">{[['day', '일간'], ['week', '주간'], ['month', '월간']].map(([k, l]) => <button key={k} className={`btn sm ${view === k ? 'on' : ''}`} onClick={() => setQuery({ view: k })}>{l}</button>)}</div>
-        <Link className="btn" to="/inbox">자동 정보 수집함</Link>
+        {store.canGo('/inbox') && <Link className="btn" to="/inbox">자동 정보 수집함</Link>}
       </PageHead>
       <BriefDeltaCard view={view} from={from} to={to} today={today} label={label} />
       <div className="grid g3">
@@ -558,7 +570,7 @@ export function BriefingPage() {
         <BSection title="인정·재인정 관련 정보" items={b.cert} render={(r) => <BItem key={r.id} r={r} sub={r.data.ai?.certImpact?.reason ? `AI(검토 전): ${r.data.ai.certImpact.reason}` : sub(r)} />} />
         <BSection title="레미콘·석산·아스콘 업종 이슈" items={b.industry} render={(r) => <BItem key={r.id} r={r} sub={`${(r.data.industries || []).join(', ')} · ${sub(r)}`} />} />
         <BSection title="회사 검토가 필요한 정보" note="검토 대기 상태의 중요 후보(기간 무관)" items={b.review} render={(r) => <BItem key={r.id} r={r} sub={sub(r)} right={<Badge v={r.data.priority} />} />} />
-        <RecBriefCard />
+        {store.canGo('/recs') && <RecBriefCard />}
         <BSection title="교육·콘텐츠 제작 주제" note="AI 제안(검토 전)" items={b.topics} render={(x, i) => <li key={`${x.r.id}-${i}`} onClick={() => navigate(`/inbox/${x.r.id}`)}><div className="wt"><div className="t">{x.t}</div><div className="small muted">근거: {x.r.data.title}</div></div></li>} />
       </div>
     </div>

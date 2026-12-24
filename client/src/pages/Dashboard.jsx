@@ -25,7 +25,8 @@ const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
 function DashGreeting({ store, d, today }) {
   const last = [...d.info, ...d.changes, ...d.incidents].reduce((m, r) => (r.createdAt > m ? r.createdAt : m), '');
   const wd = WEEK[new Date(`${today}T12:00:00+09:00`).getUTCDay()];
-  const quick = [['오늘의 브리핑', '/briefing'], ['자동 정보 수집함', '/inbox'], ['AI 업무 대응센터', '/recs'], ['나의 업무', '/tasks?open=1'], ['안전보건 캘린더', '/calendar']];
+  const quick = [['오늘의 브리핑', '/briefing'], ['자동 정보 수집함', '/inbox'], ['AI 업무 대응센터', '/recs'], ['나의 업무', '/tasks?open=1'], ['안전보건 캘린더', '/calendar']]
+    .filter(([, to]) => store.canGo(to)); // 5.5-B 이 계정이 쓸 수 없는 화면 바로가기는 표시하지 않음
   return (
     <div className="dash-hello card card-b mb-16">
       <div className="grow"><div className="small muted">{fmtDate(today)} ({wd}) · 한국 표준시</div><h2 style={{ margin: '2px 0 4px', fontSize: 18 }}>{store.user.name}님, 안녕하세요.</h2>
@@ -48,7 +49,8 @@ function AdminSummary() {
 function DashboardWidgets({ store, widgets }) {
   const mobile = typeof window !== 'undefined' && window.matchMedia('(max-width: 720px)').matches;
   const key = `si:dash:${store.user.id}:${mobile ? 'm' : 'pc'}`;
-  const avail = widgets.filter((w) => !w.hide);
+  // 5.5-B '전체 보기' 화면을 이 계정이 쓸 수 없는 위젯(예: 사업장 계정의 콘텐츠 현황)은 늘 비어 보이므로 숨김
+  const avail = widgets.filter((w) => !w.hide && (!w.more || store.canGo(w.more)));
   const [cfg, setCfg] = useState(() => { try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch { return null; } });
   const [edit, setEdit] = useState(false);
   const save = (c) => { setCfg(c); if (c) localStorage.setItem(key, JSON.stringify(c)); else localStorage.removeItem(key); saveDesk(store.user.id); };

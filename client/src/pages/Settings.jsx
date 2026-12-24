@@ -5,6 +5,7 @@ import { changePassword, uploadTo, storageUrl, linkGoogle, signInProviders } fro
 import { ENTITIES, titleOf, fmtDateTime, download, kstToday, OPT, ROLE_LABEL } from '../util.js';
 import { PageHead, Tabs, Badge, Empty, DemoBadge, Modal } from '../components/ui.jsx';
 import RecordList from '../components/RecordList.jsx';
+import { settingsTabVisible } from '@shared/menuAccess.js';
 import UsagePanel from '../components/UsagePanel.jsx';
 import { MonitorSettings, EnvStatus, useCollectStatus } from './Monitor.jsx';
 
@@ -410,18 +411,21 @@ function Account() {
 export default function SettingsPage() {
   const store = useStore();
   const { query } = useRoute();
-  const tab = query.tab || 'general';
+  const asked = query.tab || 'general';
   const tabs = [
     { key: 'general', label: '일반' }, { key: 'alerts', label: '알림·자동화' }, { key: 'monitor', label: '자동 모니터링(키워드·AI)' }, { key: 'taxonomy', label: '업종 공정·설비 분류' }, { key: 'sites', label: '사업장' },
     ...(store.isAdmin ? [{ key: 'users', label: '사용자·권한' }, { key: 'usage', label: '사용량·비용(추정)' }, { key: 'data', label: '데이터·백업' }] : []),
     { key: 'trash', label: '휴지통' }, { key: 'integrations', label: '외부 연동 상태' }, { key: 'account', label: '내 계정' },
-  ];
+  ].filter((t) => settingsTabVisible(t.key, store.user.role)); // 5.5-B 사업장 계정은 휴지통 탭 숨김(서버 403)
+  // 5.5-B 권한 밖 탭 주소를 직접 열면 빈 화면 대신 안내 후 일반 탭
+  const tab = tabs.some((t) => t.key === asked) ? asked : 'general';
   return (
     <div>
       <PageHead crumb="13" title="환경설정" />
       <div className="card">
         <Tabs tabs={tabs} value={tab} onChange={(t) => setQuery({ tab: t })} />
         <div className="card-b">
+          {asked !== tab && <div className="notice warn mb-12" role="alert">요청한 설정 화면은 관리자 전용이거나 이 계정으로 볼 수 없습니다. 일반 설정을 표시합니다.</div>}
           {tab === 'general' && <General />}
           {tab === 'alerts' && <Alerts />}
           {tab === 'monitor' && <MonitorSettings />}
@@ -430,7 +434,7 @@ export default function SettingsPage() {
           {tab === 'users' && store.isAdmin && <Users />}
           {tab === 'usage' && store.isAdmin && <UsagePanel />}
           {tab === 'data' && store.isAdmin && <DataMgmt />}
-          {tab === 'trash' && <Trash />}
+          {tab === 'trash' && settingsTabVisible('trash', store.user.role) && <Trash />}
           {tab === 'integrations' && <Integrations />}
           {tab === 'account' && <Account />}
         </div>

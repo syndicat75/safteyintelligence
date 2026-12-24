@@ -144,7 +144,7 @@ function DraftPanel({ rec }) {
         {store.canEdit && <button className="btn sm primary" onClick={confirm}>검토 완료 — 정식 등록</button>}
       </div>}
       {rec.data.sourceStale && <div className="notice danger mb-16 row" style={{ gap: 12 }}>
-        <div className="grow"><b>원문 변경 — 재확인 필요</b> — 이 자료를 등록·수정한 뒤 원문이 바뀌었습니다. 담당자가 수정한 내용은 덮어쓰지 않았습니다.{rec.data.autoFrom ? <> 변경 내용: <Link to={`/inbox/${rec.data.autoFrom}?tab=history`}>수집 자료 변경이력</Link></> : null}</div>
+        <div className="grow"><b>원문 변경 — 재확인 필요</b> — 이 자료를 등록·수정한 뒤 원문이 바뀌었습니다. 담당자가 수정한 내용은 덮어쓰지 않았습니다.{rec.data.autoFrom && store.canGo('/inbox') ? <> 변경 내용: <Link to={`/inbox/${rec.data.autoFrom}?tab=history`}>수집 자료 변경이력</Link></> : null}</div>
         {store.canEdit && <button className="btn sm" onClick={clearStale}>재확인 완료</button>}
       </div>}
     </>
@@ -189,7 +189,10 @@ function LawChangeAiBar({ rec }) {
       <b>AI 분석</b><Badge cls={rec.data.aiStatus === '완료' ? 'green' : rec.data.aiStatus === '실패' ? 'red' : 'gray'}>{rec.data.aiStatus === '완료' ? `완료(검토 전 초안)${rec.data.lawAi?.at ? ` ${fmtDate(rec.data.lawAi.at)}` : ''}` : rec.data.aiStatus || '미대상'}</Badge>
       {rec.data.aiError && rec.data.aiStatus !== '완료' && <span className="small muted">최근 오류: {rec.data.aiError}</span>}
       <div className="grow" />
-      {store.canEdit && <button className="btn sm" disabled={busy} onClick={run}>{busy ? '분석 중…' : rec.data.aiStatus === '완료' ? 'AI 분석 다시 실행' : 'AI 분석 실행'}</button>}
+      {/* 5.5-B AI 미연동이면 누르면 실패하는 버튼 대신 사유를 표시 */}
+      {store.canEdit && (store.boot?.ai?.enabled
+        ? <button className="btn sm" disabled={busy} onClick={run}>{busy ? '분석 중…' : rec.data.aiStatus === '완료' ? 'AI 분석 다시 실행' : 'AI 분석 실행'}</button>
+        : <span className="small muted" title="GEMINI_API_KEY가 설정되지 않아 AI 분석을 실행할 수 없습니다.">AI 미연동 — 분석 실행 불가</span>)}
     </div>
   );
 }
@@ -261,11 +264,20 @@ export default function RecordDetail({ id }) {
   const { query } = useRoute();
   const rec = store.get(id);
   const [modal, setModal] = useState(null);
-  const tab = query.tab || 'basic';
+  const askedTab = query.tab || 'basic';
   const setTab = (t) => setQuery({ tab: t === 'basic' ? '' : t });
+  // 5.5-B 다른 사용자(사업장 담당자 등)가 방금 바꾼 자료: 상세를 열 때 직전 동기화가 5초 넘었으면 서버와 한 번 맞춘다
+  // (30초 주기 동기화를 기다리지 않음). 화면에 아직 없는 자료는 App 라우터의 MissingRecord가 먼저 확인한다.
+  useEffect(() => { store.freshen?.(5000)?.catch?.(() => {}); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!rec) return <div className="card"><Empty icon="🔍">자료를 찾을 수 없습니다. 삭제되었거나 권한이 없을 수 있습니다. <div className="mt-8"><button className="btn" onClick={() => history.back()}>뒤로</button></div></Empty></div>;
   const ent = ENTITIES[rec.type];
+  // 5.5-B 목록 화면이 없는 숨은 종류(회사·업종·영향 분석)는 실제로 열리는 상위 화면으로 연결(없는 경로 방지)
+  const impTarget = rec.type === 'impact' && rec.data.targetId ? store.get(rec.data.targetId) : null;
+  const listPath = rec.type === 'company' ? '/base/company'
+    : rec.type === 'industry' ? (rec.data.industry ? `/industry/${encodeURIComponent(rec.data.industry)}` : '/base')
+      : rec.type === 'impact' ? (impTarget ? `/${ENTITIES[impTarget.type].path}/${impTarget.id}` : '/recs')
+        : `/${ent.path}`;
   const fields = ent.fields.filter((f) => !f.hidden && (!f.showIf || Object.entries(f.showIf).every(([k, v]) => rec.data[k] === v)));
   const basicFields = fields.filter((f) => f.tab !== 'analysis');
   const analysisFields = fields.filter((f) => f.tab === 'analysis');
@@ -280,7 +292,8 @@ export default function RecordDetail({ id }) {
     { key: 'basic', label: rec.type === 'checklist' ? '점검 항목' : '기본정보' },
     ...(rec.type === 'checklist' ? [{ key: 'info', label: '기본정보' }] : []),
     ...(hasAnalysis ? [{ key: 'analysis', label: rec.type === 'law_change' ? '개정 비교·분석' : '분석내용' }] : []),
-    ...(['info', 'law_change', 'incident'].includes(rec.type) ? [{ key: 'impact', label: '당사 영향 분석' }] : []),
+    // 5.5-B 당사 영향 분석은 본사 내부 자료(사업장 계정 API 403) — 사업장 계정에는 탭을 두지 않는다
+    ...(['info', 'law_change', 'incident'].includes(rec.type) && !store.isSiteUser ? [{ key: 'impact', label: '당사 영향 분석' }] : []),
     ...(rec.type === 'law_change' ? [{ key: 'apply', label: '당사 적용 검토' }] : []),
     ...(rec.type === 'incident' ? [{ key: 'use', label: '유사사고·활용' }] : []),
     ...(['law_change', 'law'].includes(rec.type) ? [{ key: 'versions', label: '버전 이력' }] : []),
@@ -292,13 +305,15 @@ export default function RecordDetail({ id }) {
     { key: 'history', label: '변경이력' },
     ...(aiTasks ? [{ key: 'ai', label: 'AI 분석', count: store.linked(rec.id, 'ai').length || undefined }] : []),
   ];
+  // 5.5-B 주소의 탭이 이 자료·권한에 없으면 빈 본문 대신 기본정보
+  const tab = tabs.some((t) => t.key === askedTab) ? askedTab : 'basic';
 
   async function patch(data, msg = '변경되었습니다.') {
     try { const r = await api.patch(`/api/records/${rec.id}`, { data }); store.patchRecord(r.record); store.toast(msg); } catch (e) { store.toast(e.message, 'error'); }
   }
   async function remove() {
     if (!(await store.confirm(`'${titleOf(rec)}'을(를) 삭제하시겠습니까?\n삭제된 자료는 환경설정 > 휴지통에서 복구할 수 있습니다.`, { danger: true, ok: '삭제' }))) return;
-    try { await api.del(`/api/records/${rec.id}`); store.toast('삭제되었습니다.'); await store.sync([rec.id]); navigate(`/${ent.path}`); } catch (e) { store.toast(e.message, 'error'); }
+    try { await api.del(`/api/records/${rec.id}`); store.toast('삭제되었습니다.'); await store.sync([rec.id]); navigate(listPath); } catch (e) { store.toast(e.message, 'error'); }
   }
   async function duplicate() {
     try { const r = await api.post(`/api/records/${rec.id}/duplicate`, {}); store.patchRecord(r.record); await store.sync([r.record.id, rec.id]); store.toast('복제되었습니다.'); navigate(`/${ent.path}/${r.record.id}`); } catch (e) { store.toast(e.message, 'error'); }
@@ -317,7 +332,7 @@ export default function RecordDetail({ id }) {
     <div>
       <div className="page-head">
         <div className="grow">
-          <div className="crumb"><Link to={`/${ent.path}`}>{ent.label}</Link> › {rec.code}</div>
+          <div className="crumb"><Link to={listPath}>{ent.label}</Link> › {rec.code}</div>
           <h1 className="row" style={{ gap: 8 }}><DemoBadge rec={rec} />{titleOf(rec)}</h1>
           <div className="row mt-8" style={{ gap: 6 }}>
             {rec.data.priority && <Badge v={rec.data.priority} />}
@@ -474,6 +489,13 @@ function IncidentFlowPanel({ rec }) {
       await store.sync(); setPick(new Set()); store.toast(`업무 ${chosen.length}건을 등록했습니다.`);
     } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
   };
+  // 5.5-C 시나리오 2: 수시위험성평가·특별점검표를 이 화면에서 바로 작성(목록으로 이동해 새로 만들고 다시 연결하던 이동 제거)
+  // 빈도·강도·점검 결과는 담당자가 입력한다(사고 자료로 점수를 만들지 않음).
+  const base0 = titleOf(rec).replace(/^\[DEMO\]\s*/, '');
+  const openStep = {
+    ra: () => store.openForm({ type: 'ra', links: [rec.id], defaults: { title: `[수시위험성평가] ${base0}`.slice(0, 200), section: '수시위험성평가', industries: rec.data.industries || [], reviewFlag: true } }),
+    checklist: () => store.openForm({ type: 'checklist', links: [rec.id], defaults: { title: `[특별점검] ${base0}`.slice(0, 200) } }),
+  };
   return (
     <div className="card card-b mb-16" data-testid="incident-flow">
       <h3>사고사례 대응 흐름</h3>
@@ -483,6 +505,7 @@ function IncidentFlowPanel({ rec }) {
           <tr key={s.key} data-testid={`flow-${s.key}`}><td>{s.no}</td><td>{s.label}</td><td><Badge cls={cls}>{lbl}</Badge></td>
             <td className="small">{s.note}{s.items.map((x) => <div key={x.id}><Link to={entityPath(x)}>{x.code} {titleOf(x)}</Link> <span className="muted">{x.data.status || ''}</span></div>)}
               {store.canEdit && s.go && s.state !== 'made' && <button className="btn xs ml-8" onClick={() => navigate(s.go)}>만들기</button>}
+              {store.canEdit && openStep[s.key] && s.state !== 'made' && <button className="btn xs ml-8" onClick={openStep[s.key]} data-testid={`flow-form-${s.key}`}>바로 작성</button>}
               {store.canEdit && FLOW_TASKS.some((t) => t.key === s.key) && s.state !== 'made' && <label className="check small ml-8"><input type="checkbox" checked={pick.has(s.key)} onChange={(e) => setPick((p) => { const n = new Set(p); e.target.checked ? n.add(s.key) : n.delete(s.key); return n; })} /> 업무로 등록</label>}
             </td></tr>); })}
       </tbody></table></div>
