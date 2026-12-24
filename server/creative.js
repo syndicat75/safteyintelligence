@@ -18,6 +18,8 @@ import { getRecord, createRecord, updateRecord, addHistory, link, commit, allFil
 import { canSee } from './access.js';
 import { aiJson, aiGate, AI_RULES, limits3 } from './ai3.js';
 import { sourceLines, excerptOf, artNums } from './ppt.js';
+import { factProblems } from '../shared/evidence.js';
+import { unknownLaws } from '../shared/citeCheck.js';
 
 const requireCjs = createRequire(import.meta.url);
 let LIBS = null;
@@ -78,7 +80,7 @@ const AI_SHAPE = {
 };
 function validateAiSpec(kind, ai, spec, srcText) {
   const allowed = new Set(artNums(srcText)); let dropped = 0;
-  const ok = (t) => { const s = clip(t, 600).trim(); if (!s) return false; if (artNums(s).some((n) => !allowed.has(n))) { dropped++; return false; } return true; };
+  const ok = (t) => { const s = clip(t, 600).trim(); if (!s) return false; if (artNums(s).some((n) => !allowed.has(n)) || unknownLaws(s, srcText).length || factProblems(s, srcText)) { dropped++; return false; } return true; }; // 5.5-D 법령명·수치 점검 추가
   const L = (a, n) => (Array.isArray(a) ? a : []).filter(ok).slice(0, n);
   const next = { ...spec }; const fields = [];
   if (kind === '포스터') { if (ok(ai.headline)) { next.headline = ai.headline; fields.push('headline'); } if (ok(ai.sub)) { next.sub = ai.sub; fields.push('sub'); } const b = L(ai.bullets, 5); if (b.length) { next.bullets = b; fields.push('bullets'); } }

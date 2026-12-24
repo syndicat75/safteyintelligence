@@ -15,7 +15,7 @@ export function calendar(q,today){
  }
  if((a=q.match(/(\d{4}-\d\d-\d\d)(?:\s*(?:부터|~)\s*(\d{4}-\d\d-\d\d))?/)))return {from:a[1],to:a[2]||a[1]};
  if((a=q.match(/(오늘|금일|어제|전일|그저께|그제|내일)/)))return single(plus(today,({어제:-1,전일:-1,그저께:-2,그제:-2,내일:1})[a[1]]||0));
- if((a=q.match(/(지난|이번|다음)\s*(주|분기|달)/))){
+ if((a=q.replace(/다음\s*달\s*(?:추진\s*)?계획/g,' ').match(/(지난|이번|다음)\s*(주|분기|달)/))){ // 5.5-D '다음 달 추진계획'은 기간 아님
   const n={지난:-1,이번:0,다음:1}[a[1]];
   if(a[2]==='주'){const from=plus(today,7*n-(new Date(today).getUTCDay()+6)%7);return {from,to:plus(from,6)}}
   return a[2]==='달'?period(year,month+n,1):period(year,1+3*(Math.floor((month-1)/3)+n),3);

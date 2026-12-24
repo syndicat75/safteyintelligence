@@ -16,9 +16,10 @@ import { appendReportNote, loadContent } from './execreport.js';
 import { kstToday, kstDateOf, titleOf } from '../shared/schema.js';
 import { computeStats } from '../shared/execreport.js';
 import { unknownLaws, ASSISTANT_PROMPT_VER, qualityStats } from '../shared/citeCheck.js';
+import { EVIDENCE, factProblems, overlap, GENERIC_RE, dupKey, evidenceCounts } from '../shared/evidence.js';
 import { resolveDomain } from '../shared/assistantDomains.js';
 import {
-  SOURCES, SOURCE, PUBLIC_SOURCES, ANSWER_PARTS, EXAMPLES, parseQuestion, parsedForClient, searchRecords, hitView, ruleAnswer, recordText, answerText, RE_INJECT, addDaysS,
+  SOURCES, SOURCE, PUBLIC_SOURCES, ANSWER_PARTS, EXAMPLES, parseQuestion, parsedForClient, searchRecords, searchWithFallback, hitView, ruleAnswer, recordText, answerText, RE_INJECT, addDaysS, effDates,
 } from '../shared/assistant.js';
 
 const bad = (res, msg, code = 400) => res.status(code).json({ error: msg });
@@ -115,9 +116,10 @@ async function runSearch(user, body) {
   if(opts.industries?.length)parsed.industries=opts.industries;
   if(opts.from||opts.to){parsed.range={from:opts.from||'0000-01-01',to:opts.to||'9999-12-31'};parsed.rangeLabel='직접 선택'}
   opts.offset=Math.max(0,Math.floor(Number(body.offset)||0));
-  const res = searchRecords(recs, parsed, opts);
+  const res = searchWithFallback(recs, parsed, opts); // 5.5-D 추정 유형 0건이면 전체 유형
   const hitRecs = res.hits.map((h) => h.r);
-  const views = res.hits.map((h, i) => hitView(h, i+opts.offset, { txOf }));
+  const getRec = (id) => { const x = getRecord(id); return x && !x.deletedAt && canSee(user, x) ? x : null; };
+  const views = res.hits.map((h, i) => hitView(h, i+opts.offset, { txOf, getRec }));
   // 5-P 사내 문서는 이미 추출한 본문에서 질문 낱말 위치를 찾아 붙인다(상위 5건, 새 추출 없음)
   for (const v of views.filter((x) => x.type === 'regdoc').slice(0, 5)) {
     const f = allFilesMeta().filter((x) => Number(x.record_id) === v.id && !x.deleted && x.extract?.chars).sort((a, b) => String(b.uploaded_at).localeCompare(String(a.uploaded_at)))[0];
@@ -125,7 +127,7 @@ async function runSearch(user, body) {
     try { v.locations = findLocations((await fileText(f.id)).units, parsed.terms); v.locationNote = v.locations.length ? `${f.original_name}` : '본문에서 질문 낱말을 찾지 못함'; } catch { v.locations = []; v.locationNote = '본문을 읽지 못함'; }
   }
   const ex = await extras(parsed, recs, views, hitRecs, user);
-  const answer = ruleAnswer(q, parsed, views, hitRecs, { ...ex, freshness: freshness(recs), demoSkipped: res.demoSkipped, total: res.total, scopeNote: isSiteUser(user) ? '사업장 담당자 권한: 공개 자료와 내 사업장 자료만 검색했습니다.' : '' }, today);
+  const answer = ruleAnswer(q, parsed, views, hitRecs, { ...ex, getRec, freshness: freshness(recs), demoSkipped: res.demoSkipped, total: res.total, widened: res.widened, scopeNote: isSiteUser(user) ? '사업장 담당자 권한: 공개 자료와 내 사업장 자료만 검색했습니다.' : '' }, today);
   return { q, today, parsed, res, hitRecs, views, answer, topics: ex.topics.slice(0, 10), domain };
 }
 
@@ -141,40 +143,64 @@ const neutral = (s) => String(s || '').replace(/<\s*\/?\s*(자료|system|instruc
 const DATE_RE = /(\d{4})\s*[-.년]\s*(\d{1,2})\s*[-.월]\s*(\d{1,2})/g;
 const datesIn = (t) => [...String(t || '').matchAll(DATE_RE)].map((m) => `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`);
 
-export function validateAiAnswer(data, sentMap) {
-  const out = {}; let dropped = 0; const reasons = [];
-  const okLine = (x, { needRefs = true } = {}) => {
+// AI 초안 문장 검증(규칙). 근거 표시·조문·날짜·법령명·지시문(기존) + 5.5-D 수치·통계·폐지/연혁·입법예고·시행 예정·
+// 추정 원인·신뢰도 표현·중복·근거와 무관한 문장·일반적 문장. 통과한 문장에는 근거 상태(AI 분석 및 해석 등)를 붙인다.
+// opts.metaMap: 근거 번호 → { type, lawStatus, effDates, causeStatus, hasEstimated }, opts.question: 질문(관련성 표시용)
+const AI_EV = { core: ['ai'], detail: ['ai'], company: ['ai'], followups: ['ai', 'practice'], needsCheck: ['check'] };
+const YM_RE = /(\d{4})\s*년\s*(\d{1,2})\s*월(?!\s*\d)/g;
+export function validateAiAnswer(data, sentMap, { metaMap = new Map(), question = '', today = kstToday() } = {}) {
+  const out = {}; let dropped = 0; const reasons = []; const seen = new Set();
+  const allSrc = [...sentMap.values()].join('\n');
+  const drop = (why) => { dropped++; reasons.push(why); return null; };
+  const okLine = (x, { needRefs = true, part = '' } = {}) => {
     const text = clip(typeof x === 'string' ? x : x?.text, 600).replace(/https?:\/\/\S+/g, '').trim();
     if (!text) return null;
     const refs = (Array.isArray(x?.refs) ? x.refs : []).map((r) => String(r).trim().toUpperCase()).filter((r) => sentMap.has(r)).slice(0, 6);
-    if (needRefs && !refs.length) { dropped++; reasons.push('근거 표시 없음'); return null; }
-    const src = refs.map((r) => sentMap.get(r)).join('\n') || [...sentMap.values()].join('\n');
+    if (needRefs && !refs.length) return drop('근거 표시 없음');
+    const src = refs.map((r) => sentMap.get(r)).join('\n') || allSrc;
     const arts = new Set(artNums(src));
-    if (artNums(text).some((a) => !arts.has(a))) { dropped++; reasons.push('자료에 없는 조문 번호'); return null; }
+    if (artNums(text).some((a) => !arts.has(a))) return drop('자료에 없는 조문 번호');
     const ds = new Set(datesIn(src));
-    if (datesIn(text).some((d) => !ds.has(d))) { dropped++; reasons.push('자료에 없는 날짜'); return null; }
-    if (unknownLaws(text, src).length) { dropped++; reasons.push('자료에 없는 법령명'); return null; }
-    if (RE_INJECT.test(text)) { dropped++; reasons.push('지시문 형태'); return null; }
-    return { text, refs, origin: 'ai' };
+    if (datesIn(text).some((d) => !ds.has(d))) return drop('자료에 없는 날짜');
+    const yms = new Set([...ds].map((d) => d.slice(0, 7)));
+    if ([...text.matchAll(YM_RE)].some((m) => !yms.has(`${m[1]}-${m[2].padStart(2, '0')}`) && !new RegExp(`${m[1]}\\s*년\\s*0?${Number(m[2])}\\s*월`).test(src))) return drop('자료에 없는 날짜');
+    if (unknownLaws(text, src).length) return drop('자료에 없는 법령명');
+    if (RE_INJECT.test(text)) return drop('지시문 형태');
+    const metas = (refs.length ? refs : [...sentMap.keys()]).map((r) => metaMap.get(r)).filter(Boolean);
+    const fp = factProblems(text, src, refs.length ? metas : [], today); if (fp) return drop(fp);
+    const key = dupKey(text); if (seen.has(key)) return drop('중복 문장'); seen.add(key);
+    if (needRefs && part !== 'laws') { // 법령 의견(aiOpinion)은 해석 문장이라 낱말 겹침 점검 제외(사실 점검은 위에서 적용)
+      const ov = overlap(text, src);
+      if (ov.n < 2) return drop('근거 자료와 관련 없는 문장');
+      if (GENERIC_RE.test(text) && ov.ratio < 0.3) return drop('일반적·반복적 문장');
+    }
+    return { text, refs, origin: 'ai', ev: AI_EV[part] || ['ai'] };
   };
   for (const [k] of ANSWER_PARTS) {
     if (k === 'references' || k === 'laws') continue;
     const arr = Array.isArray(data?.[k]) ? data[k].slice(0, 10) : [];
-    out[k] = arr.map((x) => okLine(x, { needRefs: k !== 'needsCheck' })).filter(Boolean);
+    out[k] = arr.map((x) => okLine(x, { needRefs: k !== 'needsCheck', part: k })).filter(Boolean);
   }
   out.laws = (Array.isArray(data?.laws) ? data.laws.slice(0, 10) : []).map((l) => {
-    const ref = String(l?.ref || '').trim().toUpperCase(); if (!sentMap.has(ref)) { dropped++; reasons.push('근거 표시 없음'); return null; }
-    const line = okLine({ text: l?.aiOpinion, refs: [ref] }); return line ? { ref, aiOpinion: line.text } : null;
+    const ref = String(l?.ref || '').trim().toUpperCase(); if (!sentMap.has(ref)) return drop('근거 표시 없음');
+    const line = okLine({ text: l?.aiOpinion, refs: [ref] }, { part: 'laws' }); return line ? { ref, aiOpinion: line.text, ev: ['ai'] } : null;
   }).filter(Boolean);
   const kept = Object.values(out).reduce((n, a) => n + (Array.isArray(a) ? a.length : 0), 0);
-  return { ai: out, dropped, kept, reasons: [...new Set(reasons)] };
+  // 질문과의 관련성(답변 전체): 남은 문장이 질문 낱말과 하나도 겹치지 않으면 표시만 한다(문장은 근거 검증을 통과했으므로 남김)
+  const mainLines = ['core', 'detail', 'company'].flatMap((k) => out[k] || []);
+  const offTopic = !!question && mainLines.length > 0 && mainLines.every((x) => overlap(question, x.text).n === 0);
+  if (offTopic) { out.needsCheck = [...(out.needsCheck || []), { text: 'AI 초안이 질문과 직접 관련된 내용을 담고 있지 않습니다 — 질문을 구체화하거나 규칙 기반 답변을 확인하세요.', refs: [], origin: 'ai', ev: ['check'] }]; reasons.push('질문과 관련성 낮음'); }
+  return { ai: out, dropped, kept, reasons: [...new Set(reasons)], offTopic };
 }
 
 const AI_SYSTEM = `${AI_RULES}
 - 당신은 안전보건 업무비서 답변 보조자입니다. 아래 <자료>만 근거로 질문에 답합니다. 자료 밖의 지식으로 법령 내용·시행일·조문을 단정하지 않습니다.
 - 모든 문장에는 근거 자료 번호(refs, 예: "S1")를 붙입니다. 근거가 없는 내용은 needsCheck에 "확인 필요"로만 적습니다.
 - 법적 의무, 공식 해석, 일반 권장사항, 당신의 의견을 섞지 말고 구분합니다. 의견은 laws[].aiOpinion 에만 씁니다.
-- 업무를 승인하거나 사람·사업장에 배정하라고 단정하지 않습니다(후속조치는 '검토 권장' 형태).`;
+- 업무를 승인하거나 사람·사업장에 배정하라고 단정하지 않습니다(후속조치는 '검토 권장' 형태).
+- 숫자·통계·비율은 자료에 적힌 값만 그대로 씁니다. 신뢰도·정확도 점수나 확률을 만들지 않습니다.
+- 자료의 상태를 그대로 구분합니다: 입법예고·행정예고는 '확정 전', 시행일이 기준일 이후면 '시행 예정', 폐지·연혁 자료는 '현행 아님', 사고 원인이 추정·조사 중이면 '추정'.
+- 같은 내용을 반복하거나 자료와 관계없는 일반적인 안전 문구(예: 안전에 유의)를 쓰지 않습니다.`;
 const AI_SCHEMA = '{"core":[{"text":"","refs":["S1"]}],"detail":[{"text":"","refs":["S1"]}],"laws":[{"ref":"S1","aiOpinion":""}],"company":[{"text":"","refs":["S2"]}],"followups":[{"text":"","refs":["S1"]}],"needsCheck":[{"text":""}]}';
 
 // 5-C 질문 기록: 사용자별 하위 컬렉션, 50건 초과분 정리(실패해도 검색은 계속)
@@ -194,7 +220,7 @@ export const FEEDBACK_STATUS = ['검토 대기', '수정 반영', '문제 없음
 export function registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin }) {
   app.get('/api/assistant/config', wrap(async (req, res) => {
     const gate = await aiGate('assistant');
-    res.json({ sources: SOURCES, publicSources: [...PUBLIC_SOURCES], examples: EXAMPLES, parts: ANSWER_PARTS, ai: { ok: gate.ok, reason: gate.reason || '', used: gate.used ?? null, max: gate.max ?? null }, settings: assistantSettings(), site: isSiteUser(req.user), today: kstToday() });
+    res.json({ sources: SOURCES, evidence: EVIDENCE, publicSources: [...PUBLIC_SOURCES], examples: EXAMPLES, parts: ANSWER_PARTS, ai: { ok: gate.ok, reason: gate.reason || '', used: gate.used ?? null, max: gate.max ?? null }, settings: assistantSettings(), site: isSiteUser(req.user), today: kstToday() });
   }));
   app.put('/api/assistant/settings', requireAdmin, wrap(async (req, res) => {
     await setSettings({ assistant: { ...assistantSettings(), sendInternal: req.body?.sendInternal === true } });
@@ -204,7 +230,7 @@ export function registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin
     const r = await runSearch(req.user, req.body || {});
     // 5-C 질문 기록(본인 것만, 최근 50건 유지; 답변 본문은 저장하지 않음)
     if (!req.body?.offset) await saveHistory(req.user.uid, { question: r.q, domain: r.domain.key, hits: r.res.total || 0, refs: r.views.slice(0, 5).map((v) => v.ref) });
-    res.json({ domain: { key: r.domain.key, label: r.domain.label, auto: r.domain.auto, checks: r.domain.checks, alternatives: r.domain.alternatives || [] }, question: r.q, asOf: r.today, parsed: parsedForClient(r.parsed), counts:r.res.counts,total: r.res.total, scanned: r.res.scanned, demoSkipped: r.res.demoSkipped, hits: r.views, answer: r.answer, topics: r.topics, text: answerText(r.q, r.answer, { asOf: r.today }), mode: 'rule' });
+    res.json({ domain: { key: r.domain.key, label: r.domain.label, auto: r.domain.auto, checks: r.domain.checks, alternatives: r.domain.alternatives || [] }, question: r.q, asOf: r.today, parsed: parsedForClient(r.parsed), counts:r.res.counts,total: r.res.total, scanned: r.res.scanned, demoSkipped: r.res.demoSkipped, hits: r.views, answer: r.answer, evidence: evidenceCounts(r.answer), topics: r.topics, text: answerText(r.q, r.answer, { asOf: r.today }), mode: 'rule' });
   }));
   // AI 답변 초안(요청 시만) — 상위 일부 발췌만 전송
   app.post('/api/assistant/ai', wrap(async (req, res) => {
@@ -214,11 +240,12 @@ export function registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin
     const pick = []; let skippedInternal = 0;
     r.views.forEach((v, i) => { if (pick.length >= 8) return; if (sendable(r.hitRecs[i], v, cfg)) pick.push([v, r.hitRecs[i]]); else skippedInternal++; });
     if (!pick.length) return bad(res, `검색된 자료가 모두 사내 자료라 AI로 보내지 않았습니다(관리자 설정 '사내 자료 AI 전송' 꺼짐). 규칙 기반 답변을 확인하세요.`, 409);
-    const sentMap = new Map();
+    const sentMap = new Map(); const metaMap = new Map();
     const blocks = pick.map(([v, rec]) => {
       const tx = txOf(rec);
       const body = neutral(`${tx.body}`.replace(/\s+/g, ' ').slice(0, 700));
       sentMap.set(v.ref, `${v.title}\n${body}`);
+      metaMap.set(v.ref, { type: rec.type, lawStatus: rec.data.lawStatus || '', effDates: effDates(rec), causeStatus: rec.data.causeStatus || '', hasEstimated: !!rec.data.estimatedCause });
       return `<자료 id="${v.ref}" 구분="${v.sourceLabels.join('/')}" 날짜="${v.date}" 상태="${v.draft ? '검토 전 초안' : '등록 자료'}">\n제목: ${neutral(v.title)}\n${body}\n</자료>`;
     });
     const input = `기준일(한국 표준시): ${r.today}\n질문 분야: ${r.domain.label}\n질문: ${neutral(r.q)}\n\n${blocks.join('\n\n')}`;
@@ -228,10 +255,10 @@ export function registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin
       if (e.availableAt) return res.status(e.status || 429).json({ error: e.message, availableAt: e.availableAt }); // 5.5-C 다음 사용 가능 시점
       return bad(res, e.expose ? e.message : 'AI 호출에 실패했습니다.', e.status || 502);
     }
-    const v = validateAiAnswer(out.data, sentMap);
+    const v = validateAiAnswer(out.data, sentMap, { metaMap, question: r.q, today: r.today });
     // 5-R 답변 기록(개인정보 없음: 질문 원문·사용자 저장 안 함, 근거 번호·검증 결과만)
     logAnswer({ kept: v.kept, dropped: v.dropped, reasons: v.reasons, cached: !!out.cached, model: out.model || '', sources: pick.map(([x]) => x.code).slice(0, 8) });
-    res.json({ ai: v.ai, dropped: v.dropped, kept: v.kept, dropReasons: v.reasons, promptVer: ASSISTANT_PROMPT_VER, sent: pick.map(([x]) => ({ ref: x.ref, code: x.code, title: x.title })), notSent: skippedInternal, sentChars: input.length, model: out.model, cached: !!out.cached, at: out.at, inputCut: !!out.inputCut, text: answerText(r.q, r.answer, { asOf: r.today, ai: v.ai }) });
+    res.json({ ai: v.ai, dropped: v.dropped, kept: v.kept, dropReasons: v.reasons, offTopic: v.offTopic, evidence: evidenceCounts(r.answer, v.ai), promptVer: ASSISTANT_PROMPT_VER, sent: pick.map(([x]) => ({ ref: x.ref, code: x.code, title: x.title })), notSent: skippedInternal, sentChars: input.length, model: out.model, cached: !!out.cached, at: out.at, inputCut: !!out.inputCut, text: answerText(r.q, r.answer, { asOf: r.today, ai: v.ai }) });
   }));
 
   // ───────── 즐겨찾기(개인) ─────────

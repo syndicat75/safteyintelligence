@@ -1,6 +1,6 @@
 # 5.5단계 인수인계
 
-갱신 2026-12-24 (1차 완료)
+갱신 2026-12-24 (2차 55-D 완료, 55-E 진행 중)
 
 ## 1. 위치
 | 항목 | 값 |
@@ -8,12 +8,13 @@
 | 현재 브랜치 | `feature/phase5.5-quality` |
 | 기준 커밋 | `e70ab8d` (= 운영 main) |
 | 최신 작업 커밋 | `git log -1 origin/feature/phase5.5-quality`로 확인 |
-| 미커밋 변경 | 없음(1차 커밋 후) |
+| 미커밋 변경 | 55-E 진행분(`server/collect/runner.js`, `shared/collectDiag.js`) — 다음 커밋에 포함 예정 |
 | 운영 반영 | 없음 — main 병합·운영 배포·운영 규칙 배포는 5.5 최종 후 사용자 승인 필요 |
 
 ## 2. 진행 상태
-- 마지막 완료 작업: 1차(55-A 추적표·기준 시험, 55-B 버튼·기능 흐름·권한별 메뉴 점검과 수정, 55-C 시나리오 10종).
-- 다음 작업: 2차 — 55-D 근거 상태 7종·법령 정보 필드·검증 질문 50개 → 55-E 수집 품질(요청 성공과 새 자료 구분) → 55-F 계정별 AI 업무 기억 → 55-G 업무 상태 11종·후속관리.
+- 마지막 완료 작업: 2차 55-D(근거 상태 7종 `shared/evidence.js`, 법령 8개 항목, AI 답변 검증 강화, 검증 질문 56문항 `test/phase55-ai.test.js`). 상세는 [AI 품질 보고서](PHASE55_AI_QUALITY_REPORT.md).
+- 진행 중: 55-E 수집 진단 — `shared/collectDiag.js`(수집처별 진단·중점 기관 7곳 대응·정정/후속/중복 판정), `server/collect/runner.js`(읽은 건수·무효·중복·제외 구분 기록). 남은 일: 진단 API(`/api/collect/diagnosis`), 원문 링크 점검, 연결 테스트의 읽기 진단, 수집처 화면 표, 수집함 정정·후속·중복 표시, 시험.
+- 다음 작업: 55-F 계정별 AI 업무 기억 → 55-G 업무 상태 11종·후속관리.
 - 다음 수정 대상 파일(예상): `shared/assistant.js`·`server/assistant.js`(근거 상태), `server/collect/*`(수집 결과 구분), 새 `server/memory.js`(업무 기억, 계정별 분리), `shared/schema.js`·`server/tasks.js`(업무 상태).
 - 1차에서 추가한 점검 도구(모두 에뮬레이터 자료를 지움):
   - `test/ui-buttons55.mjs` 버튼 전수(약 15분)

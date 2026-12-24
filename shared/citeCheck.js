@@ -57,7 +57,7 @@ export const ANSWER_CLASS = {
   needsCheck: '추가 확인 필요',
 };
 
-export const ASSISTANT_PROMPT_VER = 'asst-5.0';
+export const ASSISTANT_PROMPT_VER = 'asst-5.5'; // 5.5-D 수치·상태 구분·신뢰도 금지 규칙 추가
 
 // 품질 통계(저장된 답변 기록·평가에서 계산, 신뢰도 백분율은 만들지 않음)
 export function qualityStats(answers = [], feedback = []) {

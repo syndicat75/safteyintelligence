@@ -14,6 +14,8 @@ import { fbucket } from './firebase.js';
 import { allRecords, getRecord, createRecord, updateRecord, addHistory, link, commit, allFilesMeta, getFile, putFile, allocId, getSettings, setSettings, now } from './store.js';
 import { canSee } from './access.js';
 import { aiJson, aiGate, AI_RULES } from './ai3.js';
+import { factProblems } from '../shared/evidence.js';
+import { unknownLaws } from '../shared/citeCheck.js';
 
 // 문서 생성 라이브러리는 CommonJS 빌드를 필요할 때 불러온다(배포 환경에서 ESM 판별 차이로 서버 시작이 실패하지 않도록).
 const requireCjs = createRequire(import.meta.url);
@@ -191,7 +193,8 @@ function validateAi(slidesIn, blocks, srcText) {
   const out = [];
   for (const s of (Array.isArray(slidesIn) ? slidesIn : [])) {
     if (!blocks.includes(s?.block) || !AI_BLOCKS.includes(s.block)) continue;
-    const bullets = (s.bullets || []).map((b) => clip(b, 220)).filter((b) => { const bad = artNums(b).some((n) => !allowed.has(n)); if (bad) dropped++; return b && !bad; });
+    // 근거 자료에 없는 조문 번호(3-E) + 5.5-D 법령명·수치·통계·신뢰도 표현 문장 제외
+    const bullets = (s.bullets || []).map((b) => clip(b, 220)).filter((b) => { const bad = artNums(b).some((n) => !allowed.has(n)) || (b && (unknownLaws(b, srcText).length > 0 || !!factProblems(b, srcText))); if (bad) dropped++; return b && !bad; });
     if (!bullets.length) continue;
     out.push({ block: s.block, title: clip(s.title || BLOCK_LABEL[s.block], 80), bullets: bullets.slice(0, 7), notes: clip(s.notes, 800) });
   }

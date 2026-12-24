@@ -7,6 +7,7 @@ import { PageHead, Badge, Link, Modal } from '../components/ui.jsx';
 import { SOURCE, ANSWER_PARTS, LEGAL_KEYS, ORIGIN_LABEL } from '@shared/assistant.js';
 import { OPT, ENTITIES, titleOf } from '@shared/schema.js';
 import { ANSWER_CLASS } from '@shared/citeCheck.js';
+import { EVIDENCE, EV, LAW_INFO_KEYS } from '@shared/evidence.js';
 import { DOMAINS, DOMAIN } from '@shared/assistantDomains.js';
 
 const CRUMB = '15. 안전보건 AI 업무비서';
@@ -18,6 +19,16 @@ function Nav() {
   return <div className="row mb-16" style={{ gap: 6, flexWrap: 'wrap' }}>{[['/assistant', '질문하기'], ['/assistant/favorites', '즐겨찾기']].map(([to, l]) => <button key={to} className={`btn xs ${path === to ? 'primary' : ''}`} onClick={() => navigate(to)}>{l}</button>)}</div>;
 }
 
+// 5.5-D 근거 상태(규칙 — 신뢰도 점수 아님): 문장마다 어디서 온 내용인지 표시
+const EvBadges = ({ ev }) => (Array.isArray(ev) && ev.length ? <span className="ml-4">{ev.map((k) => <span key={k} className={`badge ${EV[k]?.cls || ''}`} style={{ marginLeft: 2 }} title={EV[k]?.help} data-ev={k}>{EV[k]?.label || k}</span>)}</span> : null);
+function EvidenceStrip({ counts }) {
+  if (!counts) return null;
+  return <div className="card mb-12" data-testid="as-evidence"><div className="card-title">근거 상태 <span className="small muted">— 답변 문장 수(신뢰도 점수가 아닙니다)</span></div>
+    <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>{EVIDENCE.map((e) => <span key={e.key} className="row" style={{ gap: 4 }} title={e.help}><span className={`badge ${e.cls}`}>{e.label}</span><b className="small">{counts[e.key] || 0}</b></span>)}</div>
+    <details className="mt-8"><summary className="small">근거 상태 설명</summary><ul className="as-list small">{EVIDENCE.map((e) => <li key={e.key}><b>{e.label}</b>: {e.help}</li>)}</ul></details>
+  </div>;
+}
+
 const Refs = ({ refs, onRef }) => (refs?.length ? <span className="ml-4">{refs.map((r) => <button key={r} type="button" className="badge outline" style={{ cursor: 'pointer', marginLeft: 2 }} onClick={() => onRef(r)} title="근거 자료로 이동">{r}</button>)}</span> : null);
 
 function Part({ k, label, ans, ai, onRef }) {
@@ -26,26 +37,33 @@ function Part({ k, label, ans, ai, onRef }) {
     <div className="card-title">{label}</div>
     {k === 'laws' ? <LawPart laws={ans.laws} ai={ai} onRef={onRef} />
       : k === 'references' ? <RefPart refs={ans.references} />
-        : <ul className="as-list">{rule.map((x, i) => <li key={i}>{x.text}<Refs refs={x.refs} onRef={onRef} /></li>)}{!rule.length && <li className="muted">해당 내용 없음</li>}</ul>}
-    {k !== 'laws' && k !== 'references' && aiArr.length > 0 && <div className="as-ai"><Badge cls="orange">{ORIGIN_LABEL.ai}</Badge> <span className="small muted">{ANSWER_CLASS[k]}</span><ul className="as-list">{aiArr.map((x, i) => <li key={i}>{x.text}<Refs refs={x.refs} onRef={onRef} /></li>)}</ul></div>}
+        : <ul className="as-list">{rule.map((x, i) => <li key={i}>{x.text}<Refs refs={x.refs} onRef={onRef} /><EvBadges ev={x.ev} /></li>)}{!rule.length && <li className="muted">해당 내용 없음</li>}</ul>}
+    {k !== 'laws' && k !== 'references' && aiArr.length > 0 && <div className="as-ai"><Badge cls="orange">{ORIGIN_LABEL.ai}</Badge> <span className="small muted">{ANSWER_CLASS[k]}</span><ul className="as-list">{aiArr.map((x, i) => <li key={i}>{x.text}<Refs refs={x.refs} onRef={onRef} /><EvBadges ev={x.ev} /></li>)}</ul></div>}
   </div>;
 }
 
 function LawPart({ laws, ai, onRef }) {
   if (!laws.length) return <div className="muted small">검색된 자료 중 법령·고시 자료가 없습니다.</div>;
-  return <div className="table-wrap"><table className="tbl compact"><thead><tr><th>자료</th>{LEGAL_KEYS.map(([k, l]) => <th key={k}>{l}</th>)}</tr></thead><tbody>
-    {laws.map((l) => {
-      const op = ai?.laws?.find((x) => x.ref === l.ref);
-      return <tr key={l.ref}><td><button type="button" className="badge outline" onClick={() => onRef(l.ref)}>{l.ref}</button> {l.code}<div className="small">{l.title}</div>{l.facts.draft && <Badge cls="orange">검토 전 초안</Badge>}{l.facts.articles && <div className="small muted">조문: {String(l.facts.articles).slice(0, 80)}</div>}</td>
-        {LEGAL_KEYS.map(([k]) => <td key={k} className="small">{k === 'aiOpinion' ? (op ? <><Badge cls="orange">AI 초안</Badge> {op.aiOpinion}</> : <span className="muted">{l.facts.aiOpinion}</span>) : l.facts[k]}</td>)}</tr>;
-    })}
-  </tbody></table></div>;
+  return <div>{laws.map((l) => {
+    const op = ai?.laws?.find((x) => x.ref === l.ref);
+    const inf = l.info || {};
+    return <div key={l.ref} className="as-law mb-12" data-testid="as-law">
+      <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}><button type="button" className="badge outline" onClick={() => onRef(l.ref)}>{l.ref}</button> <b>{l.code}</b> <span>{l.title}</span>{l.ev && <EvBadges ev={[l.ev]} />}{l.facts.draft && <Badge cls="orange">검토 전 초안</Badge>}</div>
+      <div className="table-wrap mt-4"><table className="tbl compact"><tbody>
+        {LAW_INFO_KEYS.map(([k, label]) => <tr key={k}><th style={{ width: 120 }}>{label}</th><td className="small" data-law-field={k}>{k === 'url' ? (inf.url ? <a href={inf.url} target="_blank" rel="noopener noreferrer nofollow">{inf.url.length > 70 ? `${inf.url.slice(0, 70)}…` : inf.url}</a> : <span className="muted">{inf.urlProblem ? `표시 안 함 — ${inf.urlProblem}` : '원문 링크 없음'}</span>) : inf[k]}</td></tr>)}
+      </tbody></table></div>
+      <details className="mt-4" open><summary className="small">법적 구분(현행·시행 예정·의무·해석·권장·AI 의견)</summary>
+        <div className="table-wrap"><table className="tbl compact"><tbody>{LEGAL_KEYS.map(([k, label]) => <tr key={k}><th style={{ width: 120 }}>{label}</th><td className="small">{k === 'aiOpinion' ? (op ? <><Badge cls="orange">AI 초안</Badge> {op.aiOpinion}</> : <span className="muted">{l.facts.aiOpinion}</span>) : l.facts[k] || <span className="muted">-</span>}</td></tr>)}</tbody></table></div>
+      </details>
+    </div>;
+  })}</div>;
 }
 
 function RefPart({ refs }) {
   if (!refs.length) return <div className="muted small">근거 자료 없음</div>;
-  return <ul className="as-list">{refs.map((r) => <li key={r.ref} id={`ref-${r.ref}`}><b>[{r.ref}]</b> {r.internal ? <Link to={r.internal}>{r.code} {r.title}</Link> : `${r.code} ${r.title}`} <span className="small muted">{r.typeLabel}{r.date ? ` · ${r.date}` : ''} · {r.sourceLabels.join(', ')}</span>
-    {r.url && <> · <a href={r.url} target="_blank" rel="noopener noreferrer nofollow">공식 원문 열기</a></>}</li>)}</ul>;
+  return <ul className="as-list">{refs.map((r) => <li key={r.ref} id={`ref-${r.ref}`}><b>[{r.ref}]</b> {r.internal ? <Link to={r.internal}>{r.code} {r.title}</Link> : `${r.code} ${r.title}`} <span className="small muted">{r.typeLabel}{r.date ? ` · ${r.date}` : ''} · {r.sourceLabels.join(', ')}</span>{r.ev && <EvBadges ev={[r.ev]} />}
+    {r.url && !r.urlProblem && <> · <a href={r.url} target="_blank" rel="noopener noreferrer nofollow">{r.agency ? `공식 원문 열기(${r.agency})` : '원문 링크(공개 자료)'}</a></>}
+    {r.urlProblem && <span className="small text-danger"> · 원문 링크 표시 안 함({r.urlProblem})</span>}</li>)}</ul>;
 }
 
 function ActionModal({ kind, data, onClose, onDone }) {
@@ -212,6 +230,7 @@ export function AssistantPage() {
       {res.domain?.checks?.length > 0 && <div className="card mb-12" data-testid="as-checks"><div className="card-title">{res.domain.label} — 확인할 항목(안내)</div>
         <ul className="as-list">{res.domain.checks.map((c) => <li key={c}>{c}</li>)}</ul>
         <p className="small muted">분야별 일반 확인 항목입니다. 법적 의무·기준값은 근거 자료 원문으로 확인하세요.{res.domain.auto && res.domain.alternatives?.length ? ` 관련 분야: ${res.domain.alternatives.map((k) => DOMAIN[k]?.label).filter(Boolean).join(', ')}` : ''}</p></div>}
+      <EvidenceStrip counts={ai?.evidence || res.evidence} />
       {ANSWER_PARTS.map(([k, label]) => <Part key={k} k={k} label={label} ans={res.answer} ai={ai?.ai} onRef={onRef} />)}
       <Feedback key={res.question + (ai ? ':ai' : '')} question={res.question} ai={ai} refIds={res.hits.slice(0, 10).map((h) => h.id).filter(Boolean)} />
       {res.topics?.length > 0 && <div className="card mb-12"><div className="card-title">교육 주제 후보(규칙 기반)</div><ul className="as-list">{res.topics.map((t) => <li key={t.no}>{t.topic} <span className="small muted">— {t.criterion} · {t.reason}</span> {canEdit && <button className="btn xs" onClick={() => navigate(`/ppt/new?title=${encodeURIComponent(t.topic)}&target=${encodeURIComponent(t.target || '')}&sources=${t.sourceIds.join(',')}`)}>PPT로 만들기</button>}</li>)}</ul></div>}
