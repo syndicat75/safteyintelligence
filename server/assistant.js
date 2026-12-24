@@ -18,6 +18,9 @@ import { computeStats } from '../shared/execreport.js';
 import { unknownLaws, ASSISTANT_PROMPT_VER, qualityStats } from '../shared/citeCheck.js';
 import { EVIDENCE, factProblems, overlap, GENERIC_RE, dupKey, evidenceCounts } from '../shared/evidence.js';
 import { resolveDomain } from '../shared/assistantDomains.js';
+import { FOLLOW_RE, followQuestion } from '../shared/workMemory.js';
+import { memoryContext, memoryForAi, touchMemory, continuity } from './memory.js';
+import { findTaskDuplicates } from './followup.js';
 import {
   SOURCES, SOURCE, PUBLIC_SOURCES, ANSWER_PARTS, EXAMPLES, parseQuestion, parsedForClient, searchRecords, searchWithFallback, hitView, ruleAnswer, recordText, answerText, RE_INJECT, addDaysS, effDates,
 } from '../shared/assistant.js';
@@ -102,8 +105,15 @@ async function extras(parsed, recs, views, hitRecs, user) {
 }
 
 async function runSearch(user, body) {
-  const q = clip(body.question, 500).trim();
-  if (q.length < 2) throw err(400, '질문을 입력하세요.');
+  const asked = clip(body.question, 500).trim();
+  if (asked.length < 2) throw err(400, '질문을 입력하세요.');
+  // 5.5-F 이어서 질문: 내 질문 기록의 앞 질문과, 짧거나 '그럼·그 중' 등으로 시작하는 후속 질문을 합쳐 해석
+  let follow = null;
+  if (body.followOf) {
+    const prev = await histCol(user.uid).doc(String(body.followOf).replace(/[^\w-]/g, '').slice(0, 60) || '-').get().catch(() => null);
+    if (prev?.exists) { const merged = FOLLOW_RE.test(asked) || asked.split(/\s+/).length <= 3; follow = { id: prev.id, from: String(prev.data().question || ''), asked, merged }; }
+  }
+  const q = follow?.merged ? clip(followQuestion(follow.from, asked), 500) : asked;
   const today = kstToday();
   const parsed = parseQuestion(q, today);
   const domain = resolveDomain(q, body.domain); // 5-C 분야(직접 고른 경우만 검색 범위 적용)
@@ -128,7 +138,7 @@ async function runSearch(user, body) {
   }
   const ex = await extras(parsed, recs, views, hitRecs, user);
   const answer = ruleAnswer(q, parsed, views, hitRecs, { ...ex, getRec, freshness: freshness(recs), demoSkipped: res.demoSkipped, total: res.total, widened: res.widened, scopeNote: isSiteUser(user) ? '사업장 담당자 권한: 공개 자료와 내 사업장 자료만 검색했습니다.' : '' }, today);
-  return { q, today, parsed, res, hitRecs, views, answer, topics: ex.topics.slice(0, 10), domain };
+  return { q, today, parsed, res, hitRecs, views, answer, topics: ex.topics.slice(0, 10), domain, follow };
 }
 
 // AI로 보낼 수 있는 자료인가(기본: 공개 자료만)
@@ -207,11 +217,15 @@ const AI_SCHEMA = '{"core":[{"text":"","refs":["S1"]}],"detail":[{"text":"","ref
 const histCol = (uid) => fdb().collection(`users/${uid}/assistant_history`);
 async function saveHistory(uid, h) {
   try {
-    await histCol(uid).add({ ...h, at: now() });
+    const ref = await histCol(uid).add({ ...h, at: now() });
     const old = await histCol(uid).orderBy('at', 'desc').offset(50).limit(20).get();
     if (old.size) { const b = fdb().batch(); old.docs.forEach((d) => b.delete(d.ref)); await b.commit(); }
-  } catch { /* 기록 실패는 무시 */ }
+    return ref.id;
+  } catch { return null; /* 기록 실패는 무시 */ }
 }
+const recentHistory = (uid) => histCol(uid).orderBy('at', 'desc').limit(20).get().then((s) => s.docs.map((d) => d.data())).catch(() => []);
+// 5.5-F AI에 함께 보내는 업무 기억(태그 문자 제거 — 자료 태그를 흉내 내지 못하게)
+const memoryBlock = (lines) => (lines.length ? `\n\n<사용자 업무 기억 설명="사용자가 직접 등록한 선호·업무 맥락입니다. 근거 자료가 아니므로 인용하거나 사실로 쓰지 말고 답변의 범위·형식을 정하는 데만 참고하세요.">\n${lines.map((l) => String(l).replace(/[<>]/g, ' ')).join('\n')}\n</사용자 업무 기억>` : '');
 // 5-R 답변 품질 기록(서버 전용 컬렉션, 실패해도 답변은 계속)
 const logAnswer = (d) => fdb().collection('ai_answers').add({ at: now(), promptVer: ASSISTANT_PROMPT_VER, ...d }).catch(() => {});
 export const FEEDBACK_KINDS = ['도움됨', '도움 안 됨', '오류 신고', '수정 요청'];
@@ -228,9 +242,14 @@ export function registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin
   }));
   app.post('/api/assistant/search', wrap(async (req, res) => {
     const r = await runSearch(req.user, req.body || {});
+    const first = !req.body?.offset;
+    // 5.5-F 업무 기억(질문에 맞는 것만)·업무 이어가기(지난번 결과물·검토사항·업무보고·사고사례) — 본인 기억·볼 수 있는 자료만, 기억 사용을 끄면 둘 다 쓰지 않음
+    const memory = first ? await memoryContext(req.user.uid, r.q) : null;
+    const cont = first && memory?.enabled ? await continuity(req.user, r.q, { today: r.today, history: await recentHistory(req.user.uid) }).catch(() => null) : null;
     // 5-C 질문 기록(본인 것만, 최근 50건 유지; 답변 본문은 저장하지 않음)
-    if (!req.body?.offset) await saveHistory(req.user.uid, { question: r.q, domain: r.domain.key, hits: r.res.total || 0, refs: r.views.slice(0, 5).map((v) => v.ref) });
-    res.json({ domain: { key: r.domain.key, label: r.domain.label, auto: r.domain.auto, checks: r.domain.checks, alternatives: r.domain.alternatives || [] }, question: r.q, asOf: r.today, parsed: parsedForClient(r.parsed), counts:r.res.counts,total: r.res.total, scanned: r.res.scanned, demoSkipped: r.res.demoSkipped, hits: r.views, answer: r.answer, evidence: evidenceCounts(r.answer), topics: r.topics, text: answerText(r.q, r.answer, { asOf: r.today }), mode: 'rule' });
+    const historyId = first ? await saveHistory(req.user.uid, { question: r.q, domain: r.domain.key, hits: r.res.total || 0, refs: r.views.slice(0, 5).map((v) => v.ref), ids: r.views.slice(0, 5).map((v) => v.id).filter((x) => Number.isFinite(x)), ...(r.follow ? { followOf: r.follow.id } : {}) }) : null;
+    if (memory?.used?.length) await touchMemory(req.user.uid, memory.used.map((m) => m.id));
+    res.json({ domain: { key: r.domain.key, label: r.domain.label, auto: r.domain.auto, checks: r.domain.checks, alternatives: r.domain.alternatives || [] }, question: r.q, asOf: r.today, parsed: parsedForClient(r.parsed), counts:r.res.counts,total: r.res.total, scanned: r.res.scanned, demoSkipped: r.res.demoSkipped, hits: r.views, answer: r.answer, evidence: evidenceCounts(r.answer), topics: r.topics, text: answerText(r.q, r.answer, { asOf: r.today }), mode: 'rule', memory, continuity: cont, historyId, follow: r.follow });
   }));
   // AI 답변 초안(요청 시만) — 상위 일부 발췌만 전송
   app.post('/api/assistant/ai', wrap(async (req, res) => {
@@ -248,7 +267,9 @@ export function registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin
       metaMap.set(v.ref, { type: rec.type, lawStatus: rec.data.lawStatus || '', effDates: effDates(rec), causeStatus: rec.data.causeStatus || '', hasEstimated: !!rec.data.estimatedCause });
       return `<자료 id="${v.ref}" 구분="${v.sourceLabels.join('/')}" 날짜="${v.date}" 상태="${v.draft ? '검토 전 초안' : '등록 자료'}">\n제목: ${neutral(v.title)}\n${body}\n</자료>`;
     });
-    const input = `기준일(한국 표준시): ${r.today}\n질문 분야: ${r.domain.label}\n질문: ${neutral(r.q)}\n\n${blocks.join('\n\n')}`;
+    // 5.5-F 업무 기억: 선호·관심은 보내고, 업무 내용 기억은 '사내 자료 AI 전송'이 켜진 경우만(가림 처리는 aiJson)
+    const mem = await memoryContext(req.user.uid, r.q); const mf = memoryForAi(mem, { sendInternal: cfg.sendInternal });
+    const input = `기준일(한국 표준시): ${r.today}\n질문 분야: ${r.domain.label}\n질문: ${neutral(r.q)}${memoryBlock(mf.lines)}\n\n${blocks.join('\n\n')}`;
     let out;
     try { out = await aiJson({ kind: 'assistant', system: AI_SYSTEM, input, schema: AI_SCHEMA }); } catch (e) {
       logAnswer({ failed: true, reason: e.expose ? e.message.slice(0, 80) : '호출 실패' });
@@ -258,7 +279,8 @@ export function registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin
     const v = validateAiAnswer(out.data, sentMap, { metaMap, question: r.q, today: r.today });
     // 5-R 답변 기록(개인정보 없음: 질문 원문·사용자 저장 안 함, 근거 번호·검증 결과만)
     logAnswer({ kept: v.kept, dropped: v.dropped, reasons: v.reasons, cached: !!out.cached, model: out.model || '', sources: pick.map(([x]) => x.code).slice(0, 8) });
-    res.json({ ai: v.ai, dropped: v.dropped, kept: v.kept, dropReasons: v.reasons, offTopic: v.offTopic, evidence: evidenceCounts(r.answer, v.ai), promptVer: ASSISTANT_PROMPT_VER, sent: pick.map(([x]) => ({ ref: x.ref, code: x.code, title: x.title })), notSent: skippedInternal, sentChars: input.length, model: out.model, cached: !!out.cached, at: out.at, inputCut: !!out.inputCut, text: answerText(r.q, r.answer, { asOf: r.today, ai: v.ai }) });
+    if (mf.used.length) await touchMemory(req.user.uid, mf.used.filter((m) => m.sentToAi).map((m) => m.id));
+    res.json({ memory: { enabled: mem.enabled, used: mf.used, count: mem.count }, follow: r.follow, ai: v.ai, dropped: v.dropped, kept: v.kept, dropReasons: v.reasons, offTopic: v.offTopic, evidence: evidenceCounts(r.answer, v.ai), promptVer: ASSISTANT_PROMPT_VER, sent: pick.map(([x]) => ({ ref: x.ref, code: x.code, title: x.title })), notSent: skippedInternal, sentChars: input.length, model: out.model, cached: !!out.cached, at: out.at, inputCut: !!out.inputCut, text: answerText(r.q, r.answer, { asOf: r.today, ai: v.ai }) });
   }));
 
   // ───────── 즐겨찾기(개인) ─────────
@@ -341,6 +363,7 @@ export function registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin
   app.post('/api/assistant/task-draft', requireEditor, wrap(async (req, res) => {
     const c = checkConfirm(req, res); if (!c) return;
     const title = clip(c.b.title, 120).trim(); if (!title) return bad(res, '업무명을 입력하세요.');
+    if (!c.b.force) { const td = findTaskDuplicates({ title }); if (td.length) return res.status(409).json({ error: '같은 업무가 이미 처리 중입니다.', duplicates: td }); } // 5.5-G 중복 등록 방지
     // 초안만 만든다: 담당자·사업장 배정 없음, 상태 '초안'
     const rec = await createRecord('task', { title, taskType: '현장 적용 검토', status: '미착수', flow: '초안', priority: '일반', cause: c.note, details: clip(c.b.details, 4000), memo: '업무비서에서 사용자가 확인 후 등록한 초안입니다. 담당자·사업장 배정과 기한은 담당자가 직접 정하세요(자동 배정 없음).', requestedAt: kstToday() }, { userId: req.user.uid });
     linkAll(rec.id, c.refs); await commit();

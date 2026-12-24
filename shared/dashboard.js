@@ -39,7 +39,7 @@ function taskUnits(tasks) {
   const parents = new Set(tasks.map((t) => Number(t.data.parentTask)).filter(Boolean));
   return tasks.filter((t) => !parents.has(t.id));
 }
-const taskOpen = (t) => (t.data.flow ? !FLOW_CLOSED.includes(t.data.flow) : !['완료', '보류'].includes(t.data.status));
+const taskOpen = (t) => (t.data.flow ? !FLOW_CLOSED.includes(t.data.flow) : !['완료', '보류', '해당 없음'].includes(t.data.status));
 export function impactLevelOf(imp) {
   if (!imp) return null;
   const d = imp.data;

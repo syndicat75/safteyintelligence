@@ -29,7 +29,7 @@ export function buildEvents(store, recs = []) {
   // 업무: 원본 업무의 기한을 그대로 일정으로 표시(별도 일정 등록 없음 → 중복 없음, 원본 변경 시 자동 반영)
   const tasks = store.list('task');
   const parents = new Set(tasks.map((t) => Number(t.data.parentTask)).filter(Boolean));
-  const open = (t) => (t.data.flow ? !FLOW_CLOSED.includes(t.data.flow) : !['완료', '보류'].includes(t.data.status));
+  const open = (t) => (t.data.flow ? !FLOW_CLOSED.includes(t.data.flow) : !['완료', '보류', '해당 없음'].includes(t.data.status));
   for (const r of tasks) {
     if (!open(r)) continue;
     const kind = r.data.workKind === '특별 안전점검' ? '특별점검' : r.data.workKind === '안전보건교육' ? '교육 준비' : r.data.workKind === '인정·재인정 심사 준비' ? '인정·재인정심사' : /위험성평가/.test(r.data.workKind || '') ? '수시위험성평가' : '후속조치 완료 예정';

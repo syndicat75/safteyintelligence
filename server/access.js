@@ -51,6 +51,7 @@ const SITE_ALLOW = [
   ['GET', /^\/api\/files\/\d+\/url$/],
   ['POST', /^\/api\/files\/(prepare|commit)$/],
   ['GET', /^\/api\/tasks\/\d+\/progress$/],
+  ['GET', /^\/api\/tasks\/\d+\/followup$/], // 5.5-G 업무 후속정보·관련 문서 후보(볼 수 있는 자료만)
   ['POST', /^\/api\/tasks\/\d+\/flow$/],
   ['GET', /^\/api\/sites\/\d+\/tasks$/],
   // AI 업무비서: 검색·답변은 canSee 범위 자료만, 즐겨찾기는 본인 것만
@@ -62,6 +63,9 @@ const SITE_ALLOW = [
   ['GET', /^\/api\/(me(\/[\w-]+)*|pub\/[\w/-]+)$/],
   ['POST', /^\/api\/me\/(items(\/bulk)?|searches|notifications\/read-all|assistant\/search|library\/\d+\/files\/\d+)$/],
   ['PUT', /^\/api\/me\/prefs$/],
+  ['POST', /^\/api\/me\/memory(\/reset|\/settings)?$/], // 5.5-F 본인 업무 기억(계정별 분리)
+  ['PATCH', /^\/api\/me\/memory\/[\w-]+$/],
+  ['DELETE', /^\/api\/me\/memory\/[\w-]+$/],
   ['PATCH', /^\/api\/me\/items\/[\w-]+$/],
   ['DELETE', /^\/api\/me\/items\/[\w-]+$/],
 ];

@@ -49,7 +49,7 @@ export function generateReport(store, ym, { excludeReported = true, logs = [] } 
   const doneAt = (t) => (t.data.flow ? t.data.finalAt || t.data.doneAt || updated(t) : t.data.doneAt || updated(t));
   const doneTasks = units.filter((t) => isDone(t) && inMonth(doneAt(t), ym));
   const prevDone = units.filter((t) => isDone(t) && inMonth(doneAt(t), pm));
-  const openTasks = units.filter((t) => (t.data.flow ? !FLOW_CLOSED.includes(t.data.flow) && t.data.flow !== '초안' : !['완료', '보류'].includes(t.data.status)) && created(t) <= endOfMonth);
+  const openTasks = units.filter((t) => (t.data.flow ? !FLOW_CLOSED.includes(t.data.flow) && t.data.flow !== '초안' : !['완료', '보류', '해당 없음'].includes(t.data.status)) && created(t) <= endOfMonth);
   const delayed = openTasks.filter((t) => t.data.dueAt && t.data.dueAt <= endOfMonth && t.data.dueAt < kstToday());
   const held = tasks.filter((t) => t.data.status === '보류' && inMonth(updated(t), ym));
   const doneContents = contents.filter((c) => ['제작 완료', '배포 완료'].includes(c.data.status) && inMonth(updated(c), ym));

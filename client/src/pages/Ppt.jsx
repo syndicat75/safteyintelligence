@@ -27,7 +27,9 @@ export function PptWizardPage() {
   const { query } = useRoute();
   const [cfg, setCfg] = useState(null);
   const [step, setStep] = useState(0);
-  const [f, setF] = useState(() => ({ title: query.title || '', target: OPT.pptTargets.includes(query.target) ? query.target : OPT.pptTargets[0], purpose: '', audience: '', industries: [], durationMin: '', ratio: '16:9', design: '화이트 기본', orgName: store.settings.orgName || '' }));
+  // 5.5-F 이전 결과물 기반: ?from=<이전 PPT 번호>면 그 PPT의 형식(대상·비율·디자인·수강자·시간·업종·기관명)을 불러온다(내용·근거 자료는 새로 선택)
+  const base = query.from ? store.get(query.from) : null; const prev = base?.type === 'ppt' && !base.deletedAt ? base.data : null;
+  const [f, setF] = useState(() => ({ title: query.title || '', target: OPT.pptTargets.includes(query.target) ? query.target : OPT.pptTargets.includes(prev?.target) ? prev.target : OPT.pptTargets[0], purpose: '', audience: prev?.audience || '', industries: Array.isArray(prev?.industries) ? prev.industries : [], durationMin: prev?.durationMin || '', ratio: prev?.ratio === '4:3' ? '4:3' : '16:9', design: prev?.design || '화이트 기본', orgName: prev?.orgName || store.settings.orgName || '' }));
   const [src, setSrc] = useState(() => new Set(String(query.sources || '').split(',').map(Number).filter(Boolean)));
   const [blocks, setBlocks] = useState(null);
   const [q, setQ] = useState(''); const [qt, setQt] = useState('');
@@ -54,6 +56,7 @@ export function PptWizardPage() {
     <div>
       <PageHead crumb={CRUMB} title="교육 PPT 만들기" desc="근거 자료를 고르면 그 내용으로 슬라이드를 만듭니다. 근거가 없는 구성 요소는 지어내지 않고 '(담당자 작성 필요)'로 남깁니다." />
       <PptNav />
+      {prev && <div className="notice mb-12" data-testid="ppt-from">이전 교육자료 <b>{base.code} {prev.title}</b>의 형식(대상 {prev.target || '-'} · 비율 {prev.ratio || '16:9'} · 디자인 {prev.design || '-'}{prev.audience ? ` · 수강자 ${prev.audience}` : ''}{prev.durationMin ? ` · ${prev.durationMin}분` : ''})을 불러왔습니다. 내용은 새로 고른 근거 자료로 만듭니다.</div>}
       <div className="row mb-16" style={{ gap: 4, flexWrap: 'wrap' }}>{PPT_STEPS.map((s, i) => <span key={s} className={`badge ${i === step ? 'blue' : i < step ? 'green' : 'gray'}`}>{i + 1}. {s}</span>)}</div>
       {!cfg || !blocks ? <div className="muted">불러오는 중…</div> : <div className="card card-b">
         {step === 0 && <div className="grid2">

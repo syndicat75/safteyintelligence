@@ -15,7 +15,7 @@ export function specialMatch(rec, q, today = kstToday()) {
   if (q.important === '1' && !['긴급', '중요'].includes(d.priority)) return false;
   if (q.unreviewed === '1' && !['신규 등록', '검토 예정'].includes(d.reviewStatus)) return false;
   if (q.overdue === '1' && !isOverdue(rec, today)) return false;
-  if (q.open === '1' && rec.type === 'task' && ['완료', '보류'].includes(d.status)) return false;
+  if (q.open === '1' && rec.type === 'task' && ['완료', '보류', '해당 없음'].includes(d.status)) return false;
   if (q.active === '1' && rec.type === 'content' && (DONE_CONTENT.includes(d.status) || d.status === '주제 발굴')) return false;
   if (q.upcoming === '1' && !nextEffective(rec, today)) return false;
   if (q.demo === '1' && !rec.demo) return false;

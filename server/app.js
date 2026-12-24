@@ -42,6 +42,8 @@ import { registerCreativeRoutes, registerCreativePublic } from './creative.js';
 import { registerExecReportRoutes } from './execreport.js';
 import { registerIncidentFillRoutes } from './incidentFill.js';
 import { registerAssistantRoutes } from './assistant.js';
+import { registerMemoryRoutes } from './memory.js';
+import { registerFollowupRoutes, findTaskDuplicates, autoLinkTask } from './followup.js';
 import { registerAutomationRoutes, runDailyAutomations } from './automation.js';
 import { fileText } from './doctext.js';
 import { usageCtx, flushUsage, usageReport, pendingUsage } from './usage.js';
@@ -227,6 +229,7 @@ registerCreativePublic(app, { wrap });
 // 4단계 회원 서비스: 공개 자료·아이디 확인·복구(로그인 불필요), 개인 기능(회원·사내 사용자 본인 자료)
 registerMemberPublic(app, { wrap });
 registerMemberRoutes(app, { wrap, aiJson, aiGate });
+registerMemoryRoutes(app, { wrap }); // 5.5-F 계정별 AI 업무 기억(본인 것만, /api/me 로그인 확인 아래)
 
 app.use('/api', (req, res, next) => (req.path.startsWith('/auth/') ? next() : requireAuth(req, res, next)));
 app.use('/api/records', pubWriteGuard); // 공개 콘텐츠·공개범위는 전용 화면(승인 절차)에서만 변경
@@ -300,7 +303,7 @@ export function findDuplicates(type, data, excludeId) {
 app.post('/api/records/check-duplicates', (req, res) => {
   const { type, data, excludeId } = req.body || {};
   if (!ENTITIES[type]) return res.status(400).json({ error: '유형 오류' });
-  res.json({ duplicates: findDuplicates(type, data || {}, excludeId) });
+  res.json({ duplicates: type === 'task' ? findTaskDuplicates(data || {}, { excludeId: Number(excludeId) || null }) : findDuplicates(type, data || {}, excludeId) });
 });
 
 // ───────── 레코드 CRUD ─────────
@@ -319,12 +322,14 @@ app.post('/api/records', requireEditor, wrap(async (req, res) => {
     const dups = findDuplicates(type, data || {});
     if (dups.length) return res.status(409).json({ error: '중복 가능성이 있는 자료가 있습니다.', duplicates: dups });
   }
+  if (type === 'task' && !force) { const td = findTaskDuplicates(data || {}); if (td.length) return res.status(409).json({ error: '같은 업무가 이미 처리 중입니다.', duplicates: td }); } // 5.5-G
   if (type === 'ra' && Array.isArray(data?.sheetRows)) data.sheetRows = normalizeRows(data.sheetRows, data); // 5-H
   if (type === 'obligation') { const g = oblGuard(null, { status: '적용 여부 검토 필요', ...(data || {}) }); if (g) return res.status(400).json({ error: g }); } // 5-F
   const rec = await createRecord(type, preSave(type, data || {}), { userId: req.user.uid });
   for (const id of links) if (getRecord(id)) link(rec.id, id);
+  if (type === 'task') autoLinkTask(getRecord(rec.id), req.user); // 5.5-G 적힌 관리번호·관련 사고사례 자동 연결
   await commit();
-  res.json({ record: rec });
+  res.json({ record: getRecord(rec.id) || rec });
 }));
 
 app.post('/api/records/bulk-create', requireEditor, wrap(async (req, res) => {
@@ -334,6 +339,7 @@ app.post('/api/records/bulk-create', requireEditor, wrap(async (req, res) => {
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     if (skipDuplicates && DUP_TYPES.has(type) && findDuplicates(type, row).length) { skipped.push(i + 1); continue; }
+    if (skipDuplicates && type === 'task' && findTaskDuplicates(row || {}).length) { skipped.push(i + 1); continue; } // 5.5-G
     try { created.push((await createRecord(type, preSave(type, row), { userId: req.user.uid })).id); } catch (e) { errors.push(`${i + 1}행: ${e.message}`); }
   }
   await commit();
@@ -392,7 +398,7 @@ app.patch('/api/records/:id', requireEditor, wrap(async (req, res) => {
   if (before?.type === 'ra' && Array.isArray(body.sheetRows)) body.sheetRows = normalizeRows(body.sheetRows, { ...before.data, ...body }); // 5-H 계산값은 입력한 빈도·강도로만
   if (before?.type === 'obligation') { const g = oblGuard(before.data, { ...before.data, ...body }); if (g) return res.status(400).json({ error: g }); } // 5-F
   const rec = updateRecord(req.params.id, body, { userId: req.user.uid });
-  if (rec.type === 'task') propagateParent(before, rec, req.user.uid);
+  if (rec.type === 'task') { propagateParent(before, rec, req.user.uid); autoLinkTask(getRecord(rec.id), req.user); }
   // 기준정보(공정·설비·위험요인 등) 이름 변경 시 사업장 등에서 선택한 값도 함께 바꾼다
   if (MASTER_TYPES.includes(rec.type) && oldName && rec.data.name !== oldName) propagateRename(rec.type, oldName, rec.data.name, req.user.uid);
   await commit();
@@ -668,6 +674,7 @@ registerImpactRoutes(app, { wrap, requireEditor, requireAdmin });
 registerReviewRoutes(app, { wrap, requireEditor, requireAdmin });
 registerIncidentFillRoutes(app, { wrap, requireAdmin });
 registerTaskRoutes(app, { wrap, requireEditor, requireAdmin });
+registerFollowupRoutes(app, { wrap, requireEditor }); // 5.5-G 업무 후속관리(이월·후속정보·관련 문서·템플릿) — 로그인 확인 뒤
 registerRecRoutes(app, { wrap, requireEditor });
 registerDiagRoutes(app, { wrap, requireAdmin });
 registerCertRoutes(app, { wrap, requireEditor, requireAdmin });

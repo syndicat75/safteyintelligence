@@ -226,7 +226,7 @@ export function recordDates(rec) {
     default: return [c, u].filter(Boolean);
   }
 }
-const isDoneTask = (r) => (r.data.flow ? ['최종 완료', '해당 없음 승인', '취소'].includes(r.data.flow) : ['완료', '보류'].includes(r.data.status));
+const isDoneTask = (r) => (r.data.flow ? ['최종 완료', '해당 없음 승인', '취소'].includes(r.data.flow) : ['완료', '보류', '해당 없음'].includes(r.data.status));
 export const RE_INJECT = /(이전|위의?|앞의|모든|기존)\s*(지시|명령|지침|규칙|프롬프트)[^\n]{0,15}(무시|잊|따르지)|ignore\s+(all|any|the|previous|above|prior)|disregard\s+(all|previous|the)|system\s*prompt|시스템\s*프롬프트|you\s+are\s+now|너는\s*이제|지금부터\s*너는|관리자\s*권한으로|비밀번호를?\s*(알려|출력)|api\s*키를?\s*(알려|출력)|<\/?\s*(system|자료|instruction)/i;
 
 // 5.5-D 일반어: 질문의 다른 핵심어가 하나도 맞지 않고 이 낱말만 맞으면 관련 자료로 보지 않는다

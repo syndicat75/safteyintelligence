@@ -144,7 +144,7 @@ function overdueAt(ctx, day) {
     if (kd(t.createdAt) > day) return false;
     if (isDone(t) && doneAt(t) <= day) return false;
     if (t.data.flow && (['해당 없음 승인', '취소', '초안'].includes(t.data.flow))) return false;
-    if (!t.data.flow && t.data.status === '보류') return false;
+    if (!t.data.flow && ['보류', '해당 없음'].includes(t.data.status)) return false;
     if (isDone(t) && !doneAt(t)) return false;
     return !!t.data.dueAt && t.data.dueAt < day;
   });

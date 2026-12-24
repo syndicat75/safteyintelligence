@@ -29,7 +29,7 @@ export function briefDelta(list, { view, from, to, today }) {
     metric('사고사례', 'incident', (r) => d10(r.data.occurredAt || r.data.disclosedAt || r.createdAt)),
     metric('완료 업무', 'task', (r) => d10(r.data.doneAt), (r) => r.data.status === '완료'),
   ];
-  const tasks = L('task'); const open = tasks.filter((t) => !['완료', '보류'].includes(t.data.status));
+  const tasks = L('task'); const open = tasks.filter((t) => !['완료', '보류', '해당 없음'].includes(t.data.status));
   const due = (t) => d10(t.data.dueAt || t.data.legalDue);
   const nf = addD(to, 1); const nt = view === 'month' ? addD(nf, 30) : addD(nf, 6);
   return {

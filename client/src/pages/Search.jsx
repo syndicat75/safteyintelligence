@@ -51,7 +51,7 @@ export default function SearchPage() {
       if (query.sourceOrg && r.data.sourceOrg !== query.sourceOrg) continue;
       if (query.taskStatus && !(r.type === 'task' && r.data.status === query.taskStatus)) continue;
       if (query.fav === '1' && !r.data.favorite) continue;
-      if (query.open === '1' && !(r.type === 'task' && !['완료', '보류'].includes(r.data.status))) continue;
+      if (query.open === '1' && !(r.type === 'task' && !['완료', '보류', '해당 없음'].includes(r.data.status))) continue;
       if (query.overdue === '1' && !isOverdue(r)) continue;
       if (query.demo === 'real' && r.demo) continue;
       if (query.demo === 'demo' && !r.demo) continue;

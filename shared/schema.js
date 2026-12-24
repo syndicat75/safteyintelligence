@@ -27,7 +27,8 @@ export const OPT = {
     '법령 적용 검토', '사내 기준 개정', '안전보건 서식 개정', '위험성평가 반영', '재인정심사 준비',
     '사업장 안내', '교육자료 제작', '안전보건 콘텐츠 제작', '현장 적용 검토', '추가 정보 조사', '지속 모니터링',
   ],
-  taskStatus: ['미착수', '진행 중', '검토 요청', '검토 중', '재검토', '완료', '보류'], // 5-B 검토 요청·재검토 추가(기존 값 유지)
+  // 5-B 검토 요청·재검토 추가, 5.5-G 검토 예정·보완 필요·승인 대기·해당 없음 추가(기존 값 유지 — 후속관리 화면은 미착수=신규, 검토 중=승인 대기로 묶고 '기한 초과'는 날짜로 계산)
+  taskStatus: ['미착수', '검토 예정', '진행 중', '검토 요청', '보완 필요', '검토 중', '승인 대기', '재검토', '완료', '보류', '해당 없음'],
   lawKinds: ['법률', '시행령', '시행규칙', '고시', '훈령·예규', '지침', 'KOSHA GUIDE', '행정해석', '기타'],
   changeTypes: ['제정', '일부개정', '전부개정', '타법개정', '폐지', '고시·지침 개정', '기타'],
   accidentTypes: ['떨어짐', '끼임', '부딪힘', '깔림·뒤집힘', '맞음', '무너짐', '화재', '폭발', '질식', '감전', '넘어짐', '절단·베임', '이상온도 접촉', '기타', '미확인'],
@@ -415,12 +416,14 @@ export const ENTITIES = {
       F('workKind', '업무 구분', 'select', { options: 'workKinds', group: '기본정보', filter: true }),
       F('priority', '중요도', 'select', { options: 'priority', group: '기본정보', list: true, filter: true, default: '일반' }),
       F('urgency', '긴급도', 'select', { options: 'urgency', group: '기본정보', filter: true }),
-      F('cause', '업무 발생 원인', 'text', { group: '기본정보', wide: true }),
+      F('cause', '발생 근거(업무 발생 원인)', 'text', { group: '기본정보', wide: true, help: '법령 개정, 사고사례, 점검 지적 등 — 관리번호(예: 산업재해 사례 ACC-2026-0001)를 적으면 해당 자료와 자동 연결' }),
+      F('foundAt', '최초 발굴일', 'date', { group: '기본정보', help: '비워 두면 등록일을 최초 발굴일로 봅니다' }),
       F('assignee', '업무 담당자', 'user', { group: '기본정보', list: true, filter: true }),
       F('reqDept', '요청부서', 'text', { group: '요청·담당' }),
       F('requester', '요청자', 'user', { group: '요청·담당' }),
       F('ownerDept', '담당부서', 'text', { group: '요청·담당' }),
       F('relatedLaw', '관련 법령', 'text', { group: '분류' }),
+      F('incidentRefs', '관련 사고사례', 'mref', { refType: 'incident', group: '분류', help: '선택한 사고사례는 업무와 자동 연결됩니다' }),
       F('industries', '관련 업종', 'multi', { options: 'industries', group: '분류', filter: true }),
       F('site', '관련 사업장', 'site', { group: '분류', filter: true }),
       F('processes', '관련 공정', 'mref', { refType: 'process', group: '분류' }),
@@ -442,6 +445,9 @@ export const ENTITIES = {
       F('reviewNote', '본사 검토 의견', 'textarea', { group: '본사 확인', wide: true }),
       F('finalBy', '최종 확인자', 'user', { group: '본사 확인' }),
       F('finalAt', '최종 확인일', 'date', { group: '본사 확인' }),
+      // 5.5-G 완료 후 효과 확인(담당자 입력 — 시스템이 결과를 만들지 않음)
+      F('followupAt', '후속 확인일(효과 확인)', 'date', { group: '본사 확인', help: '완료 후 조치 효과를 다시 확인할 날짜' }),
+      F('followupResult', '효과 확인 결과', 'textarea', { group: '본사 확인', wide: true }),
       F('memo', '메모', 'textarea', { group: '진행', wide: true }),
       // 5-B 업무총괄센터용 필드(선택 입력, 비워 두면 표시만 생략)
       F('estHours', '예상 소요(시간)', 'number', { group: '계획', min: 0, max: 1000 }),
@@ -1069,7 +1075,7 @@ export function isOverdue(rec, today = kstToday()) {
   const d = rec.data;
   if (!d.dueAt || d.dueAt >= today) return false;
   if (d.flow) return !FLOW_CLOSED.includes(d.flow) && d.flow !== '초안';
-  return d.status !== '완료' && d.status !== '보류';
+  return !['완료', '보류', '해당 없음'].includes(d.status); // 5.5-G 해당 없음도 종료로 본다
 }
 // 사업장 이행 상태 중 종료(기한 초과 판단 제외) 상태
 export const ROLE_LABEL = { admin: '최고관리자', user: '본사 안전보건 담당자', site: '사업장 담당자', viewer: '일반 열람자' };
@@ -1190,6 +1196,7 @@ export const MENU = [
   ] },
   { no: '04', label: '업무관리', icon: 'task', path: '/tasks', children: [
     { label: '업무 및 후속조치 관리', path: '/tasks' },
+    { label: '업무 후속관리(분류·이월·효과 확인)', path: '/tasks/followup' },
     { label: '안전보건 캘린더', path: '/calendar' },
     { label: '체크리스트', path: '/checklists' },
   ] },

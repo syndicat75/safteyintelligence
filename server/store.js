@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { FieldPath } from 'firebase-admin/firestore';
 import { fdb } from './firebase.js';
 import { countFullLoad } from './usage.js';
 import { ENTITIES, sanitize, validate } from '../shared/schema.js';
@@ -255,7 +256,10 @@ export async function allocId() {
 // ───────── settings ─────────
 export function getSettings() { return { ...DEFAULT_SETTINGS, ...(C.settings || {}) }; }
 export async function setSettings(patch) {
-  await fdb().doc('settings/app').set(patch, { merge: true });
+  // 5.5 최상위 항목 단위로 바꿔 쓴다(아래 메모리 캐시와 같은 방식). merge:true는 하위 항목까지 깊게 합쳐서,
+  // 지운 하위 값(예: limits3.aiDaily)이 저장소에는 남아 새 인스턴스가 시작될 때 되살아났다.
+  const fields = Object.keys(patch).filter((k) => patch[k] !== undefined).map((k) => new FieldPath(k));
+  if (fields.length) await fdb().doc('settings/app').set(patch, { mergeFields: fields });
   await bumpState('settingsRev');
   C.settings = { ...getSettings(), ...patch };
 }

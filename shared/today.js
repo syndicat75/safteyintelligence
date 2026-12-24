@@ -52,7 +52,7 @@ export function todayBoard({ list, recs = [], today, interest = [] }) {
     ...visRecs.filter((r) => isOpenRec(r) && r.cats.some((c) => /교육/.test(c))).map((r) => ({ kind: 'rec', rec: r })),
   ].slice(0, 10);
   out.recs = visRecs.filter(isOpenRec).map((r) => ({ kind: 'rec', rec: r })).slice(0, 15);
-  const tasks = L('task'); const open = tasks.filter((t) => !TASK_DONE.includes(t.data.status) && t.data.status !== '보류');
+  const tasks = L('task'); const open = tasks.filter((t) => !TASK_DONE.includes(t.data.status) && !['보류', '해당 없음'].includes(t.data.status));
   const due = (t) => d10(t.data.dueAt || t.data.legalDue);
   out.dueSoon = open.filter((t) => between(due(t), today, addD(today, 3))).map((t) => ({ kind: 'record', rec: t }));
   out.overdue = open.filter((t) => due(t) && due(t) < today).map((t) => ({ kind: 'record', rec: t })).sort((a, b) => due(a.rec).localeCompare(due(b.rec)));

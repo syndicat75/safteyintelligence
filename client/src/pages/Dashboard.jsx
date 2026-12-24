@@ -88,7 +88,7 @@ export default function Dashboard() {
     const certs = store.scoped('cert');
     const ra = store.scoped('ra');
     const byNew = (a, b) => b.createdAt.localeCompare(a.createdAt);
-    const openTasks = tasks.filter((t) => !['완료', '보류'].includes(t.data.status));
+    const openTasks = tasks.filter((t) => !['완료', '보류', '해당 없음'].includes(t.data.status));
     const activeCerts = certs.filter((c) => !['인정', '미인정', '보류'].includes(c.data.status));
     let rates = activeCerts.map((c) => store.get(c.data.checklistId)).filter(Boolean).map((c) => checklistRate(c.data.items)).filter((x) => x !== null);
     if (!rates.length) rates = store.scoped('checklist').filter((c) => !c.data.isTemplate && /인정/.test(c.data.ctype || '')).map((c) => checklistRate(c.data.items)).filter((x) => x !== null);

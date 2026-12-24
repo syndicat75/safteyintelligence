@@ -154,6 +154,7 @@ export function TasksPage() {
           <button className={`btn sm ${query.open ? 'on' : ''}`} onClick={() => navigate('/tasks?open=1')}>미완료</button>
           <button className={`btn sm ${query.overdue ? 'on' : ''}`} onClick={() => navigate('/tasks?overdue=1')}>기한 초과</button>
         </div>
+        <Link className="btn sm" to="/tasks/followup">후속관리</Link>
       </PageHead>
       <RecordList type="task" kanbanField="status" defaultSort="dueAt" columns={['title', 'taskType', 'priority', 'assignee', 'status', 'progress', 'dueAt']}
         cardExtra={(r) => <Progress value={taskProgress(r.data)} cls={r.data.status === '완료' ? 'green' : ''} />} />

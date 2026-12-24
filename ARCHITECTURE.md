@@ -1,5 +1,23 @@
 # ARCHITECTURE — 시스템 구조
 
+## 5.5단계 추가 구조(2026-12-24, feature/phase5.5-quality, 운영 미반영)
+- 규칙 모듈(`shared/`, AI 호출 없음):
+  - `menuAccess`(권한별 메뉴·화면 안 링크 노출 기준, 1차), `evidence`(문장별 근거 상태 7종·법령 표시 항목, 55-D), `aiAvailable`(AI 한도 막힘 시 다음 사용 가능 시각, 한국시간)
+  - `collectDiag`(수집처별 진단 12개 항목·누락 가능성·중복률·중점 기관, 55-E)
+  - `workMemory`(업무 기억 13종·저장 거절 규칙·질문별 활용 기억·이어서 질문, 55-F)
+  - `followup`(업무 상태 11종 표시·자동 분류·우선순위 점수·월간 이월·효과 확인·완료 후 정보·중복 판단·관리번호 추출·반복업무 템플릿 8종, 55-G)
+- 새 API:
+  - 55-E `GET /api/collect/diagnosis`, `POST /api/sources/:id/linkcheck`(담당자 이상)
+  - 55-F `GET·POST /api/me/memory`, `PATCH·DELETE /api/me/memory/:id`, `POST /api/me/memory/reset`, `POST /api/me/memory/settings` — 본인 기억만, 사내·일반회원 공용
+  - 55-G `GET·POST /api/tasks/carry`, `POST /api/tasks/carry/undo`(담당자 이상), `GET /api/tasks/:id/followup`(볼 수 있는 업무만 — 사업장 계정은 자기 사업장), `POST /api/tasks/templates/:key`(담당자 이상)
+  - 기존 `POST /api/records`(업무): 처리 중인 같은 업무(제목 공백·기호 무시, 사업장·상위 업무·처리기한 기준)는 409 `duplicates`, `force`로 그래도 등록. 일괄 등록은 건너뜀. AI 업무 등록 초안도 같은 기준
+- 새 저장 위치: `work_memory/{uid}`(사용 여부)·`work_memory/{uid}/items/{id}`(기억) — 서버 전용(보안 규칙 기본 거부), 탈퇴 시 삭제. 관리자 백업(`BACKUP_COLLECTIONS`)에는 아직 없음(55-R에서 검토).
+- 업무(`task`) 필드 추가: `foundAt`(최초 발굴일), `incidentRefs`(관련 사고사례), `followupAt`·`followupResult`(효과 확인). 상태 값 4종 추가(`검토 예정`·`검토 요청`·`보완 필요`·`해당 없음`) — 기존 값 유지, `해당 없음`은 종료로 취급. 이월 기록은 `extra`(`carriedTo`·`carryCount`·`carryLog`).
+- 업무 저장·수정 시 관련 자료 자동 연결: '관련 사고사례'와 발생 근거·세부 내용·메모의 관리번호(볼 수 있는 자료, 같은 시험/운영 구분)만. 제목이 비슷한 자료는 후보로만 보여 주고 연결은 담당자가 정함.
+- 자동화(`shared/automation.js`): 대상 유형에 `content`·`execreport` 추가. 반복업무 템플릿 규칙은 기존 자동화로 꺼진 상태로만 생성.
+- 설정 저장(`server/store.js setSettings`): 최상위 항목 단위로 바꿔 씀(`mergeFields`). 이전에는 저장소가 하위 항목을 깊게 합쳐, 지운 하위 값이 새 인스턴스에서 되살아날 수 있었음.
+- 화면: `/tasks/followup`(업무 후속관리), 업무 상세 '후속관리' 카드, 업무비서 '업무 기억'·이어서 질문, 회원 마이페이지 'AI 업무 기억', 수집처 '수집 진단' 카드.
+
 ## 5단계 추가 구조(2026-12-23, feature/phase5-ai-platform)
 - 규칙 모듈(`shared/`, AI 호출 없음):
   - `obligation`(법규 이행 상태 규칙·초안·요약), `incidentTrend`, `incidentFill`(재해사례 발생 시점·유형 원문 규칙, 수집 구조화와 소급 보완 공용 — `server/incidentFill.js` 미리보기·실행·되돌리기, 재해사례 새 필드 `occurredMonth`·`accidentTypeHint`), `raSheet`(작업표 계산·점검), `certReadiness`

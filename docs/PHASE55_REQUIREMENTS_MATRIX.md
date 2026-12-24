@@ -108,8 +108,8 @@
 ## 5단계 — AI 업무 플랫폼
 | 번호 | 기능 | 메뉴 | 소스 | API | 저장 | 권한 | 시험 | 상태 | 문제점 | 수정결과 | 남은 작업 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 5-B | AI 업무총괄센터(이번 달·다음 달·계절·반복) | `/today` | `shared/today.js` | `/api/records`(업무 필드) | records | 관·담 | phase5, api | 1 | 업무 상태 7종(요구 11종) | — | 55-G |
-| 5-C | 분야별 AI 비서 12분야·질문 기록 | `/assistant` | `shared/assistantDomains.js` | `/api/assistant/history`, `/api/assistant/settings` | assistant_history | 관·담 | phase5, api | 1 | 계정별 업무기억 없음 | — | 55-F |
+| 5-B | AI 업무총괄센터(이번 달·다음 달·계절·반복) | `/today` | `shared/today.js` | `/api/records`(업무 필드) | records | 관·담 | phase5, api | 1 | 업무 상태 7종(요구 11종) → 55-G에서 11종 보완 | — | 55-G |
+| 5-C | 분야별 AI 비서 12분야·질문 기록 | `/assistant` | `shared/assistantDomains.js` | `/api/assistant/history`, `/api/assistant/settings` | assistant_history | 관·담 | phase5, api | 1 | 계정별 업무기억 없음 → 55-F에서 보완 | — | 55-F |
 | 5-D | 통합 지식 연결(이유 표시) | 자료 상세 | `shared/knowledge.js` | `/api/links` | records | 관·담 | phase5, api | 1 | — | — | 55-M |
 | 5-E | 지능형 모니터링(상태·변경 부분) | 자료 상세 | `shared/infoTrack.js` | — | records | 관·담 | phase5 | 1 | — | — | — |
 | 5-F | 법규 이행관리 | `/obligations` | `shared/obligation.js` | `/api/obligations`, `/api/obligations/from-law-change` | records | 관·담 | phase5, api | 1, 8 | 사업장 없으면 확정 불가(정상) | — | — |
@@ -118,7 +118,7 @@
 | 5-I | 인정심사 사업장별 비교 | `/certs/hub` | `shared/certReadiness.js` | — | — | 관·담 | phase5 | 8 | — | — | — |
 | 5-J | 교육자료(퀴즈·유인물·정답지) | 교육 PPT | `shared/eduHandout.js` | `/api/ppts/:id/quiz` 등 | records | 관·담 | phase5, render5 | 1 | 대본·SRT 없음 | — | 55-I |
 | 5-K | 홍보 콘텐츠(웹툰 4~12컷·포스터) | 홍보물 | `shared/creative.js` | `/api/creatives/*` | records | 관·담 | phase5, render5 | 1 | 썸네일·스토리보드 없음 | — | 55-J |
-| 5-L | 사용자 지정 자동화(기본 꺼짐) | `/automations` | `server/automation.js`, `shared/automation.js` | `/api/admin/automations` | automations | 관 | phase5, api | 1, 7 | 운영 규칙 켜기는 승인 | — | 55-G 템플릿 |
+| 5-L | 사용자 지정 자동화(기본 꺼짐) | `/automations` | `server/automation.js`, `shared/automation.js` | `/api/admin/automations` | automations | 관 | phase5, api | 1, 7 | 운영 규칙 켜기는 승인. 55-G 반복업무 템플릿 8종(꺼진 상태로 생성)·대상 유형 콘텐츠·경영진 보고 추가 | — | 55-G 템플릿 |
 | 5-M | 통합 캘린더(연간·겹침·인쇄) | `/calendar` | `shared/calendarPlus.js` | — | records | 관·담 | ui-calendar5 | 1 | — | — | — |
 | 5-N | 경영진 인사이트(법규 이행 보고) | 경영진 보고 | `server/execreport.js` | — | records | 관·담 | phase5, render5 | 1 | — | — | 55-K |
 | 5-O | 개인 맞춤(제외 키워드·기관) | 회원 설정 | `server/members.js` | `/api/me/prefs`, `/api/me/prefs/reset` | users | 회 | phase5, api | 1 | — | — | 55-O |
@@ -137,4 +137,6 @@
 | 55-C | 업무 시나리오 10종 | 1 구현 및 실제 검증 완료 | 에뮬레이터 시험 10건, 처리 시간·문제·수정 기록. 수정 I-05~I-07·I-10·I-11. [시나리오](PHASE55_WORKFLOW_TEST.md) |
 | 55-D | AI 답변 근거 상태 7종·법령 8개 항목·답변 검증 | 1 구현 및 실제 검증 완료(모의 응답) | 검증 질문 56문항, 전체 시험 214/214. 실제 Gemini 응답·공식 원문 대조는 ⚪ 미실행. [AI 품질 보고서](PHASE55_AI_QUALITY_REPORT.md) |
 | 55-E | 수집 진단(요청 성공·실제 읽음 구분, 누락 가능성, 중복률, 링크·접근 제한, 중점 기관 7곳, 정정·후속·중복, 공식 원문 우선, 중요 변경) | 1 구현 및 실제 검증 완료(모의 피드) | 순수 함수 7건 + API 시험 1건. 운영 수집처 실제 응답·지방관서 RSS 제공 여부는 ⚪ 미검증. 지방관서는 기본 수집처 없음(진단 화면에 표시) |
-| 55-F ~ 55-T | [계획](PHASE55_PLAN.md) 2절 | 대기 | 미구현·보완 항목은 [문제 목록](PHASE55_ISSUES.md) 3절 |
+| 55-F | 계정별 AI 업무 기억 13종(등록·목록·수정·삭제·초기화·끄기·활용 표시)·업무 이어가기 4종·이어서 질문·이전 결과물 기반 수정 | 1 구현 및 실제 검증 완료(모의 응답) | `/assistant` 업무 기억·이어서 질문, 회원 마이페이지 'AI 업무 기억', `/api/me/memory*`. 순수 함수 6건 + API 시험 1건(계정 분리·비밀정보 거절·AI 전송 범위). 실제 Gemini 응답은 ⚪ 미실행 |
+| 55-G | 업무 후속관리(관리 항목 14종·상태 11종·자동 분류·장기 미처리 경고·기한 임박·우선순위 추천·월간 이월·효과 확인·완료 후 후속정보·중복 등록 방지·관련 문서 자동연결·반복업무 템플릿 8종) | 1 구현 및 실제 검증 완료 | `/tasks/followup`, 업무 상세 '후속관리' 카드, `/api/tasks/carry*`·`/api/tasks/:id/followup`·`/api/tasks/templates/:key`. 순수 함수 8건 + API 시험 1건. 자동화 규칙은 꺼진 상태로만 생성(켜기는 관리자 승인) |
+| 55-H ~ 55-T | [계획](PHASE55_PLAN.md) 2절 | 대기 | 미구현·보완 항목은 [문제 목록](PHASE55_ISSUES.md) 3절 |

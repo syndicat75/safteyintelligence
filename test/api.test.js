@@ -4526,3 +4526,304 @@ test('5.5-E 수집 진단: 읽은 건수·중복률·연속 0건·정정/후속/
   assert.equal(ra.request.ok, true, '요청 자체는 성공'); assert.equal(ra.read.code, 'suspect', JSON.stringify(ra.read)); assert.equal(ra.missing.level, '높음');
 });
 
+
+test('5.5-F 업무 기억: 등록·조회·수정·삭제·초기화·끄기, 계정별 분리, 비밀정보 거절, 활용된 기억, 업무 이어가기 4종, 이어서 질문, AI 전송 범위', { timeout: 240000 }, async () => {
+  const L = (as) => call('GET', '/api/me/memory', null, { as });
+  const add = (kind, text, as) => call('POST', '/api/me/memory', { kind, text }, { as });
+  await call('POST', '/api/me/memory/reset');
+  let r = await L(); assert.equal(r.status, 200); assert.equal(r.body.enabled, true); assert.deepEqual(r.body.items, []); assert.equal(r.body.kinds.length, 13);
+  // 1) 직접 등록
+  const m1 = await add('eduRatio', '4:3'); assert.equal(m1.status, 200, JSON.stringify(m1.body)); const id1 = m1.body.item.id;
+  const m2 = await add('audience', '[시험F] 신규 채용자'); assert.equal(m2.status, 200);
+  const m3 = await add('ongoing', '[시험F] 석산 발파 위험성평가 재검토 진행 중'); assert.equal(m3.status, 200);
+  assert.equal((await add('industry', '레미콘, 석산')).status, 200);
+  assert.equal((await add('nope', '종류 없음')).status, 400);
+  assert.equal((await add('duty', '   ')).status, 400);
+  assert.equal((await add('eduRatio', '4:3')).status, 409, '같은 내용 중복 저장 안 함');
+  // 비밀번호·API 키·연락처·이메일·주민등록번호는 기억하지 않음(사유 이름만 돌려주고 입력값은 돌려보내지 않음)
+  for (const [text, why, secret] of [['관리자 비밀번호는 qz7xk2fake', '비밀번호', 'qz7xk2fake'], ['Gemini 키 AIzaSyA1234567890abcdefghijklmnop', 'API 키·비밀키', 'AIzaSyA1234567890'], ['담당자 연락처 010-1234-5678', '전화번호', '1234-5678'], ['보고 메일 someone@example.com', '이메일 주소', 'someone@'], ['주민번호 900101-1234567', '주민등록번호', '900101']]) {
+    const x = await add('duty', text); assert.equal(x.status, 400, text);
+    assert.ok(x.body.rejected.includes(why), JSON.stringify(x.body)); assert.ok(!JSON.stringify(x.body).includes(secret), '입력값 미반환');
+  }
+  assert.equal((await L()).body.items.length, 4);
+  // 2) 수정·비활성·없는 기억
+  let p = await call('PATCH', `/api/me/memory/${id1}`, { text: '4:3 (강당 프로젝터)' }); assert.equal(p.status, 200); assert.equal(p.body.item.text, '4:3 (강당 프로젝터)');
+  assert.equal((await call('PATCH', `/api/me/memory/${id1}`, { text: '비밀번호 1234' })).status, 400);
+  assert.equal((await call('PATCH', '/api/me/memory/nope-id', { text: '없는 기억' })).status, 404);
+  // 3) 활용된 기억: 질문 주제에 맞는 것만 + 이유 + 사용 횟수
+  const incA = (await call('POST', '/api/records', { type: 'incident', force: true, data: { title: '[시험F] 컨베이어 교육 중 끼임 사고(가상)', industries: ['레미콘'], accidentType: '끼임', overview: '[가상] 업무 기억 시험용' } })).body.record;
+  assert.ok(incA?.id);
+  let s = await call('POST', '/api/assistant/search', { question: '컨베이어 끼임 교육자료 만들 때 참고할 사례' }); assert.equal(s.status, 200, JSON.stringify(s.body));
+  assert.deepEqual(s.body.memory.used.map((m) => m.kind).sort(), ['audience', 'eduRatio'], JSON.stringify(s.body.memory)); // 진행 중 업무·업종은 이 질문과 무관
+  assert.ok(s.body.memory.used.every((m) => m.why && m.label && m.text)); assert.equal(typeof s.body.historyId, 'string');
+  assert.equal((await L()).body.items.find((x) => x.id === id1).useCount, 1);
+  await call('PATCH', `/api/me/memory/${m2.body.item.id}`, { active: false });
+  s = await call('POST', '/api/assistant/search', { question: '컨베이어 끼임 교육자료 만들 때 참고할 사례' });
+  assert.deepEqual(s.body.memory.used.map((m) => m.kind), ['eduRatio'], '비활성 기억은 쓰지 않음');
+  await call('PATCH', `/api/me/memory/${m2.body.item.id}`, { active: true });
+  // 4) 계정별 분리: 조회자·사업장·일반회원은 서로의 기억을 보거나 바꾸지 못함, 비로그인 401
+  assert.equal((await call('POST', '/api/users', { email: 's55f-viewer@example.com', name: '[시험F] 조회자', password: 'view55f123', role: 'viewer' })).status, 200);
+  const vTok = await signIn('s55f-viewer@example.com', 'view55f123');
+  r = await L(vTok); assert.equal(r.status, 200); assert.deepEqual(r.body.items, []);
+  assert.equal((await call('PATCH', `/api/me/memory/${id1}`, { text: '남의 기억 수정 시도' }, { as: vTok })).status, 404);
+  assert.equal((await call('DELETE', `/api/me/memory/${id1}`, null, { as: vTok })).status, 200); // 자기 영역에서만 지움
+  assert.ok((await L()).body.items.some((x) => x.id === id1 && x.text === '4:3 (강당 프로젝터)'), '관리자 기억 유지');
+  assert.equal((await add('keyword', '[시험F] 조회자 관심 키워드', vTok)).status, 200);
+  assert.ok(!(await L()).body.items.some((x) => /조회자/.test(x.text)));
+  s = await call('POST', '/api/assistant/search', { question: '컨베이어 끼임 교육자료 만들 때 참고할 사례' }, { as: vTok });
+  assert.equal(s.status, 200); assert.deepEqual(s.body.memory.used, [], '다른 사용자의 기억을 쓰지 않음');
+  const S = await kSites(); const sTok = await kSiteUser('s55f-site@example.com', [S.R.id]);
+  r = await add('duty', '[시험F] 레미콘 공장 현장 담당', sTok); assert.equal(r.status, 200, JSON.stringify(r.body)); const sid = r.body.item.id;
+  assert.equal((await call('PATCH', `/api/me/memory/${sid}`, { active: false }, { as: sTok })).status, 200);
+  assert.equal((await call('PATCH', `/api/me/memory/${id1}`, { text: '남의 기억' }, { as: sTok })).status, 404);
+  assert.deepEqual((await L(sTok)).body.items.map((x) => x.id), [sid]);
+  assert.equal((await call('POST', '/api/me/memory/settings', { enabled: false }, { as: sTok })).status, 200);
+  assert.equal((await call('DELETE', `/api/me/memory/${sid}`, null, { as: sTok })).status, 200);
+  assert.equal((await call('POST', '/api/me/memory/reset', {}, { as: sTok })).status, 200);
+  const M = await signUpMember('s55f_mem', 's55fpass1'); await call('GET', '/api/auth/state', null, { as: M.token });
+  r = await L(M.token); assert.equal(r.status, 200); assert.deepEqual(r.body.items, []);
+  r = await add('industry', '[시험F] 레미콘 회원 관심', M.token); assert.equal(r.status, 200); const mid = r.body.item.id;
+  assert.equal((await call('PATCH', `/api/me/memory/${id1}`, { text: '남의 기억' }, { as: M.token })).status, 404);
+  assert.ok(!(await L()).body.items.some((x) => x.id === mid));
+  await p4Articles();
+  const ms = await call('POST', '/api/me/assistant/search', { question: '레미콘 믹서트럭 끼임 예방' }, { as: M.token });
+  assert.equal(ms.status, 200); assert.deepEqual(ms.body.memory.used.map((m) => m.id), [mid], JSON.stringify(ms.body.memory));
+  assert.equal((await L('')).status, 401); assert.equal((await add('duty', '비로그인', '')).status, 401);
+  // 5) 업무 이어가기 ① 지난번 교육자료 형식
+  const ppt = (await call('POST', '/api/records', { type: 'ppt', force: true, data: { title: '[시험F] 동절기 컨베이어 안전교육', target: '근로자 정기교육', ratio: '4:3', design: '네이비 강조', audience: '[시험F] 협력업체 운전원', durationMin: 40 } })).body.record;
+  s = await call('POST', '/api/assistant/search', { question: '지난번에 만든 교육자료 형식으로 다시 작성해줘.' }); assert.equal(s.status, 200, JSON.stringify(s.body));
+  let c = s.body.continuity; assert.equal(c.key, 'edu', JSON.stringify(c)); assert.equal(c.items[0].id, ppt.id); assert.equal(c.items[0].format.ratio, '4:3'); assert.equal(c.items[0].format.design, '네이비 강조');
+  assert.equal(c.actions[0].to, `/ppt/new?from=${ppt.id}`); assert.equal(c.items[0].to, `/ppts/${ppt.id}`);
+  assert.ok(s.body.memory.used.some((m) => m.kind === 'eduRatio'));
+  // ② 지난번 위험성평가 검토사항 중 미완료 업무(완료 여부는 기록된 상태 기준)
+  const ra = (await call('POST', '/api/records', { type: 'ra', force: true, data: { title: '[시험F] 석산 크러셔 정비 위험성평가' } })).body.record;
+  const tOpen = (await call('POST', '/api/records', { type: 'task', force: true, data: { title: '[시험F] 크러셔 방호덮개 보강', status: '진행 중', dueAt: kAdd(10) } })).body.record;
+  const tDone = (await call('POST', '/api/records', { type: 'task', force: true, data: { title: '[시험F] 크러셔 정비 절차 게시', status: '완료' } })).body.record;
+  for (const t of [tOpen, tDone]) assert.equal((await call('POST', '/api/links', { a: ra.id, b: t.id })).status, 200);
+  s = await call('POST', '/api/assistant/search', { question: '지난번 위험성평가 검토사항 중 미완료 업무를 알려줘.' });
+  c = s.body.continuity; assert.equal(c.key, 'ra', JSON.stringify(c)); assert.equal(c.items[0].id, ra.id);
+  assert.deepEqual(c.items.slice(1).map((x) => x.id), [tOpen.id]); assert.equal(c.items[1].status, '진행 중');
+  // ③ 지난달 업무보고의 다음 기간 추진계획 → 현재 상태
+  const ym = kToday().slice(0, 7); const d0 = new Date(`${ym}-01T00:00:00Z`); d0.setUTCMonth(d0.getUTCMonth() - 1); const pym = d0.toISOString().slice(0, 7);
+  const tPlan = (await call('POST', '/api/records', { type: 'task', force: true, data: { title: '[시험F] 다음 기간 추진: 컨베이어 비상정지 점검', status: '진행 중', dueAt: `${pym}-10` } })).body.record;
+  const rep = await call('POST', '/api/execreports', { kind: '월간 업무보고', from: `${pym}-01`, to: `${pym}-07`, title: '[시험F] 월간 업무보고(월초 1주)' }); assert.equal(rep.status, 200, JSON.stringify(rep.body));
+  const nextRows = rep.body.content.items.find((i) => i.key === 'next').list.rows; assert.ok(nextRows.some((x) => x[1] === tPlan.data.title), JSON.stringify(nextRows).slice(0, 400));
+  assert.equal((await call('PATCH', `/api/records/${tPlan.id}`, { data: { status: '완료' } })).status, 200); // 보고 이후 담당자가 완료 처리
+  s = await call('POST', '/api/assistant/search', { question: '지난달 업무보고의 다음 달 추진계획이 어떻게 진행됐는지 확인해줘.' });
+  c = s.body.continuity; assert.equal(c.key, 'report', JSON.stringify(c).slice(0, 300)); assert.equal(c.items[0].id, rep.body.record.id);
+  const row = c.items.find((x) => x.title === tPlan.data.title); assert.ok(row, JSON.stringify(c).slice(0, 500));
+  assert.equal(row.was, '진행 중'); assert.equal(row.now, '완료'); assert.equal(row.done, true); assert.equal(row.id, tPlan.id);
+  // ④ 지난번 검토한 사고사례의 추가 정보(검토일 이후 들어온 같은 주제 자료)
+  const inc = (await call('POST', '/api/records', { type: 'incident', force: true, data: { title: '[시험F] 석산 크러셔 협착 사망사고(가상)', industries: ['석산'], accidentType: '끼임' } })).body.record;
+  const later = (await call('POST', '/api/records', { type: 'inbox', force: true, data: { title: '[시험F] 석산 크러셔 협착 사망사고 후속 조사 결과(가상)', summary: '[가상] 후속 조사', collectedAt: kToday(), status: '검토 대기' } })).body.record;
+  const unrelated = (await call('POST', '/api/records', { type: 'inbox', force: true, data: { title: '[시험F] 사무실 전기 점검 안내(가상)', collectedAt: kToday(), status: '검토 대기' } })).body.record;
+  s = await call('POST', '/api/assistant/search', { question: '지난번에 검토한 사고사례의 추가 정보를 찾아줘.' });
+  c = s.body.continuity; assert.equal(c.key, 'incident', JSON.stringify(c).slice(0, 300)); assert.equal(c.items[0].id, inc.id);
+  assert.ok(c.items.some((x) => x.id === later.id), JSON.stringify(c.items.map((x) => x.title))); assert.ok(!c.items.some((x) => x.id === unrelated.id));
+  // 6) 이어서 질문: 짧은 후속 질문은 앞 질문과 합침, 남의 질문 기록으로는 이어지지 않음, 긴 새 질문은 합치지 않음
+  s = await call('POST', '/api/assistant/search', { question: '컨베이어 끼임 사고사례' }); const hid = s.body.historyId; assert.ok(hid);
+  let f = await call('POST', '/api/assistant/search', { question: '그럼 석산은?', followOf: hid });
+  assert.equal(f.status, 200); assert.equal(f.body.follow.merged, true); assert.equal(f.body.follow.from, '컨베이어 끼임 사고사례'); assert.match(f.body.question, /^컨베이어 끼임 사고사례 석산/);
+  f = await call('POST', '/api/assistant/search', { question: '그럼 석산은?', followOf: hid }, { as: vTok });
+  assert.equal(f.status, 200); assert.equal(f.body.follow, null); assert.equal(f.body.question, '그럼 석산은?');
+  f = await call('POST', '/api/assistant/search', { question: '레미콘 믹서트럭 정비 중 끼임 예방 대책 정리', followOf: hid });
+  assert.equal(f.body.follow.merged, false); assert.equal(f.body.question, '레미콘 믹서트럭 정비 중 끼임 예방 대책 정리');
+  const hist = (await call('GET', '/api/assistant/history')).body.history; assert.ok(hist.some((h) => h.followOf === hid));
+  // 7) 기억 사용 끄기 → 활용된 기억·업무 이어가기 모두 쓰지 않음(사용 횟수도 그대로)
+  const before = (await L()).body.items.find((x) => x.id === id1).useCount;
+  assert.equal((await call('POST', '/api/me/memory/settings', { enabled: false })).body.enabled, false);
+  s = await call('POST', '/api/assistant/search', { question: '지난번에 만든 교육자료 형식으로 다시 작성해줘.' });
+  assert.equal(s.body.memory.enabled, false); assert.deepEqual(s.body.memory.used, []); assert.equal(s.body.continuity, null);
+  assert.equal((await L()).body.items.find((x) => x.id === id1).useCount, before);
+  assert.equal((await call('POST', '/api/me/memory/settings', { enabled: true })).body.enabled, true);
+  // 8) AI 전송 범위(모의 Gemini): 선호·관심 기억만 보내고, 업무 내용 기억은 '사내 자료 AI 전송'이 켜진 경우만
+  await fetch(`http://${FS}/v1/projects/${PROJECT}/databases/(default)/documents/meta/ai_usage`, { method: 'DELETE', headers: { Authorization: 'Bearer owner' } }); // 에뮬레이터 사용량만 초기화(앞선 시험 소진 영향 제거)
+  const prevInternal = (await call('GET', '/api/assistant/config')).body.settings.sendInternal;
+  assert.equal((await call('PUT', '/api/assistant/settings', { sendInternal: false })).status, 200);
+  assert.equal((await call('PUT', '/api/admin/member-settings', { ai: { enabled: true, plusOnly: false, perDay: 5, minIntervalSec: 0 } })).status, 200);
+  const PF = PORT + 65; const BF = `http://127.0.0.1:${PF}`;
+  const pf = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(PF), GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` }, stdio: ['ignore', 'ignore', 'inherit'] });
+  try {
+    for (let i = 0; i < 300; i++) { try { await fetch(`${BF}/api/config`); break; } catch { await new Promise((res) => setTimeout(res, 100)); } }
+    const cf = async (method, url, b, as = token) => { const res = await fetch(BF + url, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${as}` }, body: b ? JSON.stringify(b) : undefined }); return { status: res.status, body: await res.json().catch(() => ({})) }; };
+    const calls = (k) => gemCalls.filter((g) => g === k).length;
+    let n0 = calls('assistant');
+    r = await cf('POST', '/api/assistant/ai', { question: '[시험F] 컨베이어 끼임 사고사례 교육 진행 상황 정리' }); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(calls('assistant'), n0 + 1);
+    let sent = gemBodies[gemBodies.length - 1];
+    assert.ok(sent.includes('사용자 업무 기억') && sent.includes('근거 자료가 아니므로'), '기억은 근거 자료가 아님을 표시');
+    assert.ok(sent.includes('[시험F] 신규 채용자') && sent.includes('강당 프로젝터'), '선호·관심 기억 전송');
+    assert.ok(!sent.includes('석산 발파 위험성평가 재검토'), '업무 내용 기억은 사내 자료 전송 꺼짐이면 보내지 않음');
+    assert.ok(r.body.memory.used.find((m) => m.kind === 'ongoing' && m.sentToAi === false)); assert.ok(r.body.memory.used.find((m) => m.kind === 'audience' && m.sentToAi === true));
+    assert.equal((await call('PUT', '/api/assistant/settings', { sendInternal: true })).status, 200);
+    n0 = calls('assistant');
+    r = await cf('POST', '/api/assistant/ai', { question: '[시험F] 컨베이어 끼임 사고사례 교육 진행 상황 다시 정리' }); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(calls('assistant'), n0 + 1);
+    sent = gemBodies[gemBodies.length - 1]; assert.ok(sent.includes('석산 발파 위험성평가 재검토'), '사내 자료 전송이 켜진 경우만 업무 내용 기억 전송');
+    // 일반회원: 관심 기억만(업무 내용은 보내지 않음)
+    assert.equal((await add('ongoing', '[시험F] 회원 진행 업무 메모', M.token)).status, 200);
+    n0 = calls('member');
+    const ma = await cf('POST', '/api/me/assistant/ai', { question: '레미콘 믹서트럭 끼임 예방 진행 방법' }, M.token);
+    assert.equal(ma.status, 200, JSON.stringify(ma.body)); assert.equal(calls('member'), n0 + 1);
+    sent = gemBodies[gemBodies.length - 1]; assert.ok(sent.includes('[시험F] 레미콘 회원 관심')); assert.ok(!sent.includes('회원 진행 업무 메모'));
+    assert.ok(ma.body.memory.used.some((m) => m.id === mid && m.sentToAi));
+  } finally {
+    pf.kill();
+    await call('PUT', '/api/assistant/settings', { sendInternal: prevInternal === true });
+    await call('PUT', '/api/admin/member-settings', { ai: { enabled: false } });
+  }
+  // 9) 전체 초기화·회원 탈퇴 시 기억 삭제
+  r = await call('POST', '/api/me/memory/reset'); assert.equal(r.status, 200); assert.equal(r.body.deleted, 4);
+  assert.deepEqual((await L()).body.items, []);
+  assert.equal((await call('POST', '/api/me/withdraw', { confirm: '탈퇴' }, { as: M.token })).status, 200);
+  const left = await fetch(`http://${FS}/v1/projects/${PROJECT}/databases/(default)/documents/work_memory/${M.uid}/items`, { headers: { Authorization: 'Bearer owner' } }).then((x) => x.json());
+  assert.ok(!left.documents?.length, '탈퇴 회원의 업무 기억 삭제');
+});
+
+test('5.5-G 업무 후속관리: 중복 등록 방지·관련 사고사례/관리번호 자동 연결·월간 이월(미리보기→실행→되돌리기)·후속정보·반복업무 템플릿·권한', { timeout: 180000 }, async () => {
+  const today = kToday(); const month = today.slice(0, 7);
+  const S = await kSites();
+  // 1) 동일 업무 중복 등록 방지(제목 공백·기호 무시, 같은 사업장, 기한 같거나 한쪽 비어 있음) — force로 그래도 등록
+  const t1 = (await call('POST', '/api/records', { type: 'task', data: { title: '[시험G] 컨베이어 방호덮개 일제 점검', site: S.R.id, status: '진행 중', dueAt: kAdd(10) } })).body.record;
+  assert.ok(t1?.id);
+  let r = await call('POST', '/api/records', { type: 'task', data: { title: '[시험G]  컨베이어 방호덮개-일제 점검', site: S.R.id, status: '미착수' } });
+  assert.equal(r.status, 409); assert.equal(r.body.duplicates[0].id, t1.id); assert.match(r.body.error, /같은 업무/);
+  assert.equal((await call('POST', '/api/records', { type: 'task', data: { title: '[시험G] 컨베이어 방호덮개 일제 점검', site: S.Q.id, status: '미착수' } })).status, 200, '다른 사업장은 허용');
+  assert.equal((await call('POST', '/api/records', { type: 'task', data: { title: '[시험G] 컨베이어 방호덮개 일제 점검', site: S.R.id, dueAt: kAdd(40) } })).status, 200, '기한이 다른 다음 회차는 허용');
+  r = await call('POST', '/api/records/check-duplicates', { type: 'task', data: { title: '[시험G] 컨베이어 방호덮개 일제 점검', site: S.R.id } });
+  assert.ok(r.body.duplicates.some((d) => d.id === t1.id));
+  r = await call('POST', '/api/records', { type: 'task', force: true, data: { title: '[시험G] 컨베이어 방호덮개 일제 점검', site: S.R.id } });
+  assert.equal(r.status, 200, 'force는 그래도 등록'); const tForced = r.body.record;
+  r = await call('POST', '/api/records/bulk-create', { type: 'task', rows: [{ title: '[시험G] 컨베이어 방호덮개 일제 점검', site: S.R.id }, { title: '[시험G] 대량 등록 새 업무', site: S.R.id }] });
+  assert.equal(r.body.created, 1); assert.deepEqual(r.body.skipped, [1], '대량 등록도 처리 중인 같은 업무는 건너뜀');
+  // 업무비서 후속조치 초안도 같은 업무가 처리 중이면 409(그래도 등록 가능)
+  const inc = (await call('POST', '/api/records', { type: 'incident', force: true, data: { title: '[시험G] 석산 크러셔 정비 중 협착 사고(가상)', occurredAt: kAdd(-60), industries: ['석산'] } })).body.record;
+  r = await call('POST', '/api/assistant/task-draft', { title: '[시험G] 크러셔 정비 LOTO 확인', details: '내용', refIds: [inc.id], confirm: true }); assert.equal(r.status, 200);
+  r = await call('POST', '/api/assistant/task-draft', { title: '[시험G] 크러셔 정비 LOTO 확인', details: '내용', refIds: [inc.id], confirm: true });
+  assert.equal(r.status, 409); assert.ok(r.body.duplicates.length);
+  assert.equal((await call('POST', '/api/assistant/task-draft', { title: '[시험G] 크러셔 정비 LOTO 확인', details: '내용', refIds: [inc.id], confirm: true, force: true })).status, 200);
+
+  // 2) 관련 문서 자동연결: '관련 사고사례' 항목과 발생 근거에 적은 관리번호(확실한 것만), 변경이력 기록
+  const inc2 = (await call('POST', '/api/records', { type: 'incident', force: true, data: { title: '[시험G] 레미콘 믹서트럭 끼임 사고(가상)', occurredAt: kAdd(-30), industries: ['레미콘'] } })).body.record;
+  const tl = (await call('POST', '/api/records', { type: 'task', data: { title: '[시험G] 믹서트럭 끼임 재발 방지 조치', status: '미착수', incidentRefs: [inc.id], cause: `사고 ${inc2.code} 후속` } })).body.record;
+  let boot = (await call('GET', '/api/bootstrap')).body;
+  const has = (a, b) => boot.links.some(([x, y]) => (x === a && y === b) || (x === b && y === a));
+  assert.ok(has(tl.id, inc.id), '관련 사고사례 자동 연결'); assert.ok(has(tl.id, inc2.id), '발생 근거의 관리번호 자동 연결');
+  const hist = (await call('GET', `/api/records/${tl.id}/history`)).body;
+  assert.ok(JSON.stringify(hist).includes('자동 연결'), '자동 연결은 변경이력에 남음');
+  // 수정으로 관리번호를 적어도 연결(중복 연결 없음)
+  const inc3 = (await call('POST', '/api/records', { type: 'incident', force: true, data: { title: '[시험G] 아스콘 버너 화상 사고(가상)', occurredAt: kAdd(-20) } })).body.record;
+  assert.equal((await call('PATCH', `/api/records/${tl.id}`, { data: { details: `참고 ${inc3.code}, ${inc2.code}` } })).status, 200);
+  boot = (await call('GET', '/api/bootstrap')).body;
+  assert.ok(has(tl.id, inc3.id));
+  assert.equal(boot.links.filter(([x, y]) => (x === tl.id && y === inc2.id) || (x === inc2.id && y === tl.id)).length, 1);
+
+  // 3) 월간 미완료 업무 이월: 미리보기 → 선택 실행 → 되돌리기, 상태는 바꾸지 않음
+  const oldA = (await call('POST', '/api/records', { type: 'task', data: { title: '[시험G] 지난달 미완료 A', status: '진행 중', dueAt: kAdd(-40) } })).body.record;
+  const oldB = (await call('POST', '/api/records', { type: 'task', data: { title: '[시험G] 지난달 미완료 B', status: '보완 필요', dueAt: kAdd(-41) } })).body.record;
+  const oldDone = (await call('POST', '/api/records', { type: 'task', data: { title: '[시험G] 지난달 완료', status: '완료', dueAt: kAdd(-42), doneAt: kAdd(-42) } })).body.record;
+  const oldNa = (await call('POST', '/api/records', { type: 'task', data: { title: '[시험G] 지난달 해당 없음', status: '해당 없음', dueAt: kAdd(-42) } })).body.record;
+  r = await call('GET', '/api/tasks/carry'); assert.equal(r.status, 200); assert.equal(r.body.month, month);
+  const cids = r.body.candidates.map((c) => c.id);
+  assert.ok(cids.includes(oldA.id) && cids.includes(oldB.id)); assert.ok(!cids.includes(oldDone.id) && !cids.includes(oldNa.id), '완료·해당 없음은 이월 대상 아님');
+  assert.equal(r.body.candidates.find((c) => c.id === oldA.id).state, '기한 초과');
+  assert.equal((await call('POST', '/api/tasks/carry', { ids: [] })).status, 400);
+  r = await call('POST', '/api/tasks/carry', { ids: [oldA.id, oldDone.id], dueMode: 'monthEnd' });
+  assert.equal(r.body.carried, 1); assert.equal(r.body.skipped, 1);
+  r = await call('POST', '/api/tasks/carry', { ids: [oldB.id] }); assert.equal(r.body.carried, 1);
+  boot = (await call('GET', '/api/bootstrap')).body;
+  const recOf = (id) => boot.records.find((x) => x.id === id);
+  const lastDay = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)), 0)).toISOString().slice(0, 10);
+  assert.equal(recOf(oldA.id).data.dueAt, lastDay, '말일로 변경'); assert.equal(recOf(oldA.id).data.status, '진행 중', '상태 유지');
+  assert.equal(recOf(oldA.id).data.carriedTo, month); assert.equal(recOf(oldA.id).data.carryLog.at(-1).prevDue, kAdd(-40));
+  assert.equal(recOf(oldB.id).data.dueAt, kAdd(-41), '기한 유지'); assert.equal(recOf(oldB.id).data.status, '보완 필요');
+  r = await call('GET', '/api/tasks/carry');
+  assert.ok(!r.body.candidates.some((c) => [oldA.id, oldB.id].includes(c.id)), '이번 달 이월한 업무는 다시 후보가 아님'); assert.ok(r.body.undoable >= 2);
+  r = await call('POST', '/api/tasks/carry/undo', { month }); assert.ok(r.body.restored >= 2);
+  boot = (await call('GET', '/api/bootstrap')).body;
+  assert.equal(recOf(oldA.id).data.dueAt, kAdd(-40), '되돌리기로 원래 기한'); assert.ok(!recOf(oldA.id).data.carriedTo); assert.equal(recOf(oldA.id).data.carryCount, 0);
+  assert.equal(recOf(oldB.id).data.status, '보완 필요');
+
+  // 4) 완료 후 효과 확인·후속정보: 완료일 이후 들어온 같은 주제 자료, 관련 문서 후보(연결은 담당자)
+  const tDone = (await call('POST', '/api/records', { type: 'task', data: { title: '[시험G] 석산 크러셔 협착 방지 방호덮개 설치', status: '완료', doneAt: kAdd(-1), relatedLaw: '산업안전보건기준에 관한 규칙' } })).body.record;
+  const laterInbox = (await call('POST', '/api/records', { type: 'inbox', force: true, data: { title: '[시험G] 석산 크러셔 협착 방지 방호덮개 관련 사고 후속(가상)', collectedAt: today, status: '검토 대기' } })).body.record;
+  const otherInbox = (await call('POST', '/api/records', { type: 'inbox', force: true, data: { title: '[시험G] 사무실 냉난방기 점검 안내(가상)', collectedAt: today, status: '검토 대기' } })).body.record;
+  const regdoc = (await call('POST', '/api/records', { type: 'regdoc', force: true, data: { title: '[시험G] 크러셔 방호덮개 설치 작업표준' } })).body.record;
+  const regdocR = (await call('POST', '/api/records', { type: 'regdoc', force: true, data: { title: '[시험G] 컨베이어 방호덮개 일제 점검 기준서' } })).body.record;
+  r = await call('GET', `/api/tasks/${tDone.id}/followup`); assert.equal(r.status, 200);
+  assert.ok(r.body.afterDone.some((x) => x.id === laterInbox.id)); assert.ok(!r.body.afterDone.some((x) => x.id === otherInbox.id));
+  assert.ok(r.body.related.some((x) => x.id === regdoc?.id), JSON.stringify(r.body.related));
+  assert.match(r.body.note, /원문으로 확인/);
+  assert.equal((await call('PATCH', `/api/records/${tDone.id}`, { data: { followupAt: kAdd(29) } })).status, 200);
+  boot = (await call('GET', '/api/bootstrap')).body; assert.equal(recOf(tDone.id).data.status, '완료');
+  assert.equal((await call('GET', '/api/tasks/999999/followup')).status, 404);
+
+  // 5) 반복업무 템플릿: 업무 등록(같은 업무 처리 중이면 409), 자동화 규칙은 꺼진 상태로만 생성
+  r = await call('POST', '/api/tasks/templates/weeklyIncident', {}); assert.equal(r.status, 200);
+  const tw = r.body.record; assert.equal(tw.data.repeat, '매주'); assert.ok(tw.data.dueAt >= today); assert.equal(tw.data.status, '미착수'); assert.match(tw.data.cause, /반복업무 템플릿/);
+  r = await call('POST', '/api/tasks/templates/weeklyIncident', {}); assert.equal(r.status, 409); assert.equal(r.body.duplicates[0].id, tw.id);
+  assert.equal((await call('POST', '/api/tasks/templates/dueAlert', {})).status, 404, '알림 전용 템플릿은 업무 등록 없음');
+  assert.equal((await call('POST', '/api/tasks/templates/nope', {})).status, 404);
+  const { REPEAT_TEMPLATES } = await import('../shared/followup.js');
+  const made = [];
+  for (const t of REPEAT_TEMPLATES) {
+    r = await call('POST', '/api/admin/automations', t.rule); assert.equal(r.status, 200, `${t.key} ${JSON.stringify(r.body)}`);
+    assert.equal(r.body.rule.enabled, false, '새 규칙은 꺼진 상태'); made.push(r.body.rule.id);
+  }
+  r = await call('POST', `/api/admin/automations/${made[4]}/dry-run`, {}); assert.equal(r.status, 200); assert.equal(r.body.dry, true);
+  r = await call('POST', `/api/admin/automations/${made[3]}/dry-run`, {}); assert.equal(r.status, 200);
+  for (const id of made) assert.equal((await call('DELETE', `/api/admin/automations/${id}`)).status, 200);
+
+  // 6) 권한: 조회 전용·사업장 담당자는 이월·템플릿 불가, 후속정보는 볼 수 있는 업무만
+  assert.equal((await call('POST', '/api/users', { email: 's55g-viewer@example.com', name: '[시험G] 조회자', password: 'view55g123', role: 'viewer' })).status, 200);
+  const vTok = await signIn('s55g-viewer@example.com', 'view55g123');
+  const sTok = await kSiteUser('s55g-site@example.com', [S.R.id]);
+  for (const as of [vTok, sTok]) {
+    assert.equal((await call('GET', '/api/tasks/carry', null, { as })).status, 403);
+    assert.equal((await call('POST', '/api/tasks/carry', { ids: [oldA.id] }, { as })).status, 403);
+    assert.equal((await call('POST', '/api/tasks/carry/undo', {}, { as })).status, 403);
+    assert.equal((await call('POST', '/api/tasks/templates/weeklyIncident', { force: true }, { as })).status, 403);
+  }
+  r = await call('GET', `/api/tasks/${t1.id}/followup`); assert.ok(r.body.related.some((x) => x.id === regdocR.id), '본사 계정에는 사내 규정 후보 표시');
+  assert.equal((await call('GET', `/api/tasks/${t1.id}/followup`, null, { as: vTok })).status, 200);
+  r = await call('GET', `/api/tasks/${t1.id}/followup`, null, { as: sTok }); assert.equal(r.status, 200, '자기 사업장 업무');
+  assert.ok(!r.body.related.some((x) => x.id === regdocR.id), '사업장 계정에는 볼 수 없는 자료(사내 규정)를 후보로 보이지 않음');
+  // 연결 수도 그 계정이 볼 수 있는 자료만 센다(볼 수 없는 자료와의 연결이 있다는 사실도 알리지 않음)
+  assert.equal((await call('POST', '/api/links', { a: t1.id, b: regdocR.id })).status, 200);
+  const nAdmin = (await call('GET', `/api/tasks/${t1.id}/followup`)).body.linkedCount;
+  const nSite = (await call('GET', `/api/tasks/${t1.id}/followup`, null, { as: sTok })).body.linkedCount;
+  assert.equal(nAdmin, nSite + 1, `본사 ${nAdmin} · 사업장 ${nSite}`);
+  assert.equal((await call('GET', `/api/tasks/${tDone.id}/followup`, null, { as: sTok })).status, 404, '사업장이 없는 본사 업무는 사업장 계정에 보이지 않음');
+  assert.equal((await call('GET', `/api/tasks/${t1.id}/followup`, null, { as: '' })).status, 401);
+  // 일반회원(아이디 가입, 사내 사용자 아님)도 사내 로그인 확인 단계에서 차단된다
+  const gMem = (await signUpMember('s55g_mem', 's55gpass1')).token; await call('GET', '/api/auth/state', null, { as: gMem });
+  for (const [m, u] of [['GET', `/api/tasks/${t1.id}/followup`], ['GET', '/api/tasks/carry'], ['POST', '/api/tasks/carry'], ['POST', '/api/tasks/templates/monthlyLaw']]) {
+    assert.ok([401, 403].includes((await call(m, u, m === 'GET' ? null : {}, { as: gMem })).status), `일반회원 ${m} ${u}`);
+  }
+  // 해당 없음 업무는 미완료로 보지 않는다(이월 후보 제외 — 진행 중으로 되돌리면 다시 후보)
+  assert.equal((await call('PATCH', `/api/records/${tForced.id}`, { data: { status: '해당 없음', dueAt: kAdd(-45) } })).status, 200);
+  assert.ok(!(await call('GET', '/api/tasks/carry')).body.candidates.some((c) => c.id === tForced.id));
+  assert.equal((await call('PATCH', `/api/records/${tForced.id}`, { data: { status: '진행 중' } })).status, 200);
+  assert.ok((await call('GET', '/api/tasks/carry')).body.candidates.some((c) => c.id === tForced.id));
+});
+
+test('5.5 설정 저장 일관성: 하위 항목을 바꾸면 저장소도 같은 값(지운 하위 키가 새 서버 인스턴스에서 되살아나지 않음)', { timeout: 30000 }, async () => {
+  // 원인(전체 시험에서 발견): 설정 저장이 저장소에는 하위 항목을 깊게 합치고 메모리에서는 통째로 바꿔, 지운 한도 값이 새 인스턴스에서 되살아남
+  const fsSettings = async () => (await (await fetch(`http://${FS}/v1/projects/${PROJECT}/databases/(default)/documents/settings/app`, { headers: { Authorization: 'Bearer owner' } })).json()).fields || {};
+  const prev = (await call('GET', '/api/bootstrap')).body.settings.limits3 || {};
+  try {
+    assert.equal((await call('PUT', '/api/settings', { limits3: { ...prev, aiDaily: 7, pptDaily: 3 } })).status, 200);
+    let stored = (await fsSettings()).limits3?.mapValue?.fields || {};
+    assert.equal(stored.aiDaily?.integerValue, '7'); assert.equal(stored.pptDaily?.integerValue, '3');
+    const { aiDaily: _a, pptDaily: _p, ...rest } = prev;
+    assert.equal((await call('PUT', '/api/settings', { limits3: { ...rest, pptDaily: 4 } })).status, 200);
+    stored = (await fsSettings()).limits3?.mapValue?.fields || {};
+    assert.ok(!('aiDaily' in stored), `저장소에 지운 키가 남음: ${JSON.stringify(stored)}`);
+    assert.equal(stored.pptDaily?.integerValue, '4');
+    const mem = (await call('GET', '/api/bootstrap')).body.settings.limits3 || {};
+    assert.equal(mem.aiDaily, undefined); assert.equal(mem.pptDaily, 4);
+    // 다른 최상위 설정은 그대로(최상위 항목 단위로만 바꿈)
+    const before = (await fsSettings());
+    assert.equal((await call('PUT', '/api/settings', { aiDailyLimit: 15 })).status, 200);
+    const after = (await fsSettings());
+    assert.deepEqual(after.limits3, before.limits3);
+  } finally { await call('PUT', '/api/settings', { limits3: prev }); }
+});

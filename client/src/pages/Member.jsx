@@ -6,6 +6,7 @@ import { api } from '../api.js';
 import { changePassword, logout as fbLogout, login } from '../firebase.js';
 import { FEED_TABS, tabOf, toIcs, expandEvent } from '@shared/personal.js';
 import { passwordProblem } from '@shared/member.js';
+import { MemoryPanel, UsedMemory } from '../components/MemoryPanel.jsx';
 import './Member.css';
 
 const MENU = [
@@ -381,6 +382,7 @@ function Assistant({ ctx }) {
       {err && <div className="notice danger mt-16" role="alert">{err}</div>}
       {res && <section className="card card-b mt-16">
         <p>{res.answer}</p><p className="small muted">{res.scope}</p>
+        <UsedMemory memory={res.memory} />
         {res.articles.map((a) => <ArticleCard key={a.pid} a={a} view="list" />)}
         {res.library.length > 0 && <ul className="m-ul">{res.library.map((x) => <li key={x.id}><a href={`#/lib/${x.id}`}>[{x.kindLabel}] {x.title}</a></li>)}</ul>}
         {res.memos.length > 0 && <p className="small">관련 내 메모: {res.memos.map((m) => m.title).join(', ')}</p>}
@@ -390,7 +392,7 @@ function Assistant({ ctx }) {
           <button className="btn" disabled={!aiState?.ok || !!busy || ctx.preview} onClick={askAi}>{busy === 'ai' ? 'AI 답변 작성 중…' : 'AI 답변 만들기'}</button>
         </div>
       </section>}
-      {ai && <section className="card card-b mt-16" aria-live="polite"><p className="small m-kind">{ai.label || '결과'}</p><p className="pre">{ai.answer}</p>{ai.sources?.length > 0 && <ul className="m-ul">{ai.sources.map((a) => <li key={a.pid}><a href={`#/item/${a.pid}`}>{a.title}</a></li>)}</ul>}</section>}
+      {ai && <section className="card card-b mt-16" aria-live="polite"><p className="small m-kind">{ai.label || '결과'}</p><p className="pre">{ai.answer}</p><UsedMemory memory={ai.memory} />{ai.sources?.length > 0 && <ul className="m-ul">{ai.sources.map((a) => <li key={a.pid}><a href={`#/item/${a.pid}`}>{a.title}</a></li>)}</ul>}</section>}
     </>
   );
 }
@@ -612,14 +614,14 @@ function Briefing({ ctx, period }) {
 
 // ───────── 마이페이지 ─────────
 function MyPage({ ctx, tab, onLogout }) {
-  const T = [['account', '계정 정보'], ['interest', '관심 분야'], ['notify', '알림 설정'], ['display', '화면 설정'], ['password', '비밀번호 변경'], ['recovery', '계정 복구'], ['withdraw', '회원 탈퇴']];
+  const T = [['account', '계정 정보'], ['interest', '관심 분야'], ['memory', 'AI 업무 기억'], ['notify', '알림 설정'], ['display', '화면 설정'], ['password', '비밀번호 변경'], ['recovery', '계정 복구'], ['withdraw', '회원 탈퇴']];
   if (!ctx.me) return <p className="small muted">불러오는 중…</p>;
   return (
     <>
       <h1 className="m-h1">마이페이지</h1>
       <div className="m-tabs" role="tablist">{T.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => go('mypage', '', { tab: k })}>{l}</button>)}</div>
       <section className="card card-b">
-        {tab === 'account' ? <Account ctx={ctx} /> : tab === 'interest' ? <Interests ctx={ctx} /> : tab === 'notify' ? <NotifySet ctx={ctx} /> : tab === 'display' ? <Display ctx={ctx} />
+        {tab === 'account' ? <Account ctx={ctx} /> : tab === 'interest' ? <Interests ctx={ctx} /> : tab === 'memory' ? <MemoryPanel notify={ctx.say} readOnly={ctx.preview} /> : tab === 'notify' ? <NotifySet ctx={ctx} /> : tab === 'display' ? <Display ctx={ctx} />
           : tab === 'password' ? <Password ctx={ctx} /> : tab === 'recovery' ? <Recovery ctx={ctx} /> : <Withdraw ctx={ctx} onLogout={onLogout} />}
       </section>
     </>

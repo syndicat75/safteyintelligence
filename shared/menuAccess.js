@@ -10,7 +10,7 @@ const SITE_OK = [
   '/', '/today', '/briefing', '/notifications', '/search',
   '/info', '/incidents', '/incidents/trends', '/industry/[^/?]+',
   '/assistant', '/assistant/favorites',
-  '/tasks', '/calendar', '/checklists', '/events',
+  '/tasks', '/tasks/followup', '/calendar', '/checklists', '/events',
   '/sites', '/processes', '/equipment', '/hazards', '/chemicals', '/base/cert',
   '/changes', '/changes/compare', '/obligations', '/laws', '/ra',
   '/certs', '/certs/hub', '/certs/improve', '/certs/schedule', '/certs/history', '/criteria', '/criteria/changes', '/mocks', '/certdocs',

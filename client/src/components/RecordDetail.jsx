@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import ImpactPanel from './ImpactPanel.jsx';
 import { LawReviewPanel, IncidentUsePanel } from './ReviewPanels.jsx';
 import TaskFlow from './TaskFlow.jsx';
+import TaskFollowPanel from './TaskFollowPanel.jsx';
 import { ENTITIES, OPT, titleOf, fmtDate, fmtDateTime, isOverdue, taskProgress, checklistRate, kstToday, dday, entityPath } from '../util.js';
 import { useStore, navigate, useRoute, setQuery } from '../store.jsx';
 import { api } from '../api.js';
@@ -428,6 +429,7 @@ export default function RecordDetail({ id }) {
         </div>
       )}
       {rec.type === 'task' && <TaskFlow rec={rec} />}
+      {rec.type === 'task' && <TaskFollowPanel rec={rec} />}
       {rec.type === 'ai' && <AiResult rec={rec} target={store.get(rec.data.targetId)} />}
 
       <div className="card">
@@ -485,8 +487,11 @@ function IncidentFlowPanel({ rec }) {
     setBusy(true);
     try {
       const base = titleOf(rec).replace(/^\[DEMO\]\s*/, '');
-      for (const t of chosen) await api.post('/api/records', { type: 'task', links: [rec.id], data: { title: `${t.title} ${base}`.slice(0, 200), taskType: t.taskType, industries: rec.data.industries || [], status: '미착수', startAt: kstToday(), priority: rec.data.priority || '일반', memo: `${t.memo}\n근거: ${rec.code} ${base}` } });
-      await store.sync(); setPick(new Set()); store.toast(`업무 ${chosen.length}건을 등록했습니다.`);
+      let made = 0; let dup = 0; // 5.5-G 같은 업무가 처리 중이면(409) 건너뛰고 나머지는 계속 등록
+      for (const t of chosen) {
+        try { await api.post('/api/records', { type: 'task', links: [rec.id], data: { title: `${t.title} ${base}`.slice(0, 200), taskType: t.taskType, industries: rec.data.industries || [], status: '미착수', startAt: kstToday(), priority: rec.data.priority || '일반', memo: `${t.memo}\n근거: ${rec.code} ${base}` } }); made++; } catch (e) { if (e.status === 409) { dup++; continue; } throw e; }
+      }
+      await store.sync(); setPick(new Set()); store.toast(`업무 ${made}건을 등록했습니다.${dup ? ` 같은 업무가 처리 중인 ${dup}건은 건너뛰었습니다.` : ''}`);
     } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
   };
   // 5.5-C 시나리오 2: 수시위험성평가·특별점검표를 이 화면에서 바로 작성(목록으로 이동해 새로 만들고 다시 연결하던 이동 제거)

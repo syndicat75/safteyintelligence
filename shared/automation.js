@@ -1,7 +1,7 @@
 // 5-L 사용자 지정 자동화: 관리자가 만든 규칙으로 내부 작업(앱 안 알림, 업무 초안 생성)만 수행.
 // 원칙: 새 규칙은 항상 비활성으로 저장, 사전 점검(실제 변경 없음) 제공, 1회 처리 한도·중복 방지 기간,
 // 외부 발송(이메일·문자·메신저)·외부 시스템 변경·AI 호출 동작은 제공하지 않는다(비용 0).
-export const AUTO_TARGETS = ['task', 'obligation', 'cert', 'inbox', 'law_change', 'ra', 'certdoc'];
+export const AUTO_TARGETS = ['task', 'obligation', 'cert', 'inbox', 'law_change', 'ra', 'certdoc', 'content', 'execreport']; // 5.5-G 반복업무 템플릿용 콘텐츠·경영진 보고 추가
 export const AUTO_OPS = { eq: '같음', in: '다음 중 하나', empty: '비어 있음', notEmpty: '값 있음', dueWithin: 'N일 이내 기한(날짜 필드)', overdue: '기한 경과(날짜 필드)' };
 export const AUTO_ACTIONS = { notify: '앱 안 알림', create_task: '업무 초안 만들기' };
 export const AUTO_TRIGGERS = { manual: '수동 실행', daily: '매일(기존 일일 작업 시간에 함께)' };

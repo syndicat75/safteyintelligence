@@ -80,7 +80,7 @@ function FocusView({ industry }) {
     const sites = store.list('site').filter((s) => (!s.data.industry || industry === '공통' || s.data.industry === industry) && (!eq || holdState(s, eq.data.name) !== '미보유(확인됨)'));
     return {
       incidents, laws: [...L('law_change'), ...L('law')], guides: L('info'), checklists: L('checklist'), contents: L('content'), ra: L('ra'),
-      tasks: L('task').filter((t) => (t.data.flow ? !FLOW_CLOSED.includes(t.data.flow) : !['완료', '보류'].includes(t.data.status))),
+      tasks: L('task').filter((t) => (t.data.flow ? !FLOW_CLOSED.includes(t.data.flow) : !['완료', '보류', '해당 없음'].includes(t.data.status))),
       hazards: [...hzNames.keys()], accTypes: [...accTypes.entries()].sort((a, b) => b[1] - a[1]),
       sites: sites.map((s) => ({ s, eq: eq ? holdState(s, eq.data.name) : null, pr: pr ? processState(s, pr.data.name) : null })),
       lawText: sel.filter((m) => m.data.laws).map((m) => [m.data.name, m.data.laws]),

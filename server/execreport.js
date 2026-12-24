@@ -59,7 +59,7 @@ function lists(ctx, r) {
   const parents = new Set(ctx.list('task').map((t) => Number(t.data.parentTask)).filter(Boolean));
   const units = ctx.list('task').filter((t) => !parents.has(t.id));
   const day = r.to < ctx.today ? addDays(r.to, 1) : ctx.today;
-  const overdue = units.filter((t) => kd(t.createdAt) <= day && !(isDoneT(t)) && !['해당 없음 승인', '취소', '초안'].includes(t.data.flow) && t.data.status !== '보류' && t.data.dueAt && t.data.dueAt < day);
+  const overdue = units.filter((t) => kd(t.createdAt) <= day && !(isDoneT(t)) && !['해당 없음 승인', '취소', '초안'].includes(t.data.flow) && !['보류', '해당 없음'].includes(t.data.status) && t.data.dueAt && t.data.dueAt < day);
   const nextR = { from: addDays(r.to, 1), to: addDays(r.to, Math.round((new Date(`${r.to}T00:00:00Z`) - new Date(`${r.from}T00:00:00Z`)) / 86400000) + 1) };
   const site = (id) => (ctx.get(id) ? T(ctx.get(id)) : '본사·공통');
   const inboxR = ctx.list('inbox').filter((x) => inR(x.data.collectedAt ? kd(x.data.collectedAt) : kd(x.createdAt), r));

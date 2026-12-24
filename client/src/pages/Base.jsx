@@ -358,7 +358,7 @@ export function SiteReview({ site }) {
   const gaps = siteGaps(site);
   const legal = site.data.legal || {};
   const undecided = OPT.legalItems.filter((i) => !legal[i] || ['미등록', '확인 필요'].includes(legal[i].status));
-  const tasks = store.list('task').filter((t) => String(t.data.site) === String(site.id) && !['완료', '보류', '최종 완료', '취소', '해당 없음 승인'].includes(t.data.status));
+  const tasks = store.list('task').filter((t) => String(t.data.site) === String(site.id) && !['완료', '보류', '해당 없음', '최종 완료', '취소', '해당 없음 승인'].includes(t.data.status));
   const impacts = store.list('impact').filter((r) => (r.data.siteIds || []).includes(site.id) && r.data.reviewStatus !== '검토 완료');
   const exp = site.data.certValidUntil;
   const today = kstToday();

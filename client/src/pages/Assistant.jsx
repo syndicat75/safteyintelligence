@@ -9,6 +9,7 @@ import { OPT, ENTITIES, titleOf } from '@shared/schema.js';
 import { ANSWER_CLASS } from '@shared/citeCheck.js';
 import { EVIDENCE, EV, LAW_INFO_KEYS } from '@shared/evidence.js';
 import { DOMAINS, DOMAIN } from '@shared/assistantDomains.js';
+import { MemoryPanel, UsedMemory, ContinuityCard } from '../components/MemoryPanel.jsx';
 
 const CRUMB = '15. 안전보건 AI 업무비서';
 const RECENT_KEY = 'si:assistantRecent';
@@ -73,11 +74,16 @@ function ActionModal({ kind, data, onClose, onDone }) {
   const [reports, setReports] = useState(null);
   useEffect(() => { if (kind === 'to-report') api.get('/api/assistant/reports').then((r) => { setReports(r.reports); if (r.reports[0]) setF((x) => ({ ...x, reportId: r.reports[0].id })); }).catch((e) => store.toast(e.message, 'error')); }, [kind]); // eslint-disable-line react-hooks/exhaustive-deps
   const T = { 'save-doc': '자료실에 저장', 'task-draft': '후속조치 초안 등록', 'to-report': '보고서 초안에 추가', 'edu-topic': '교육자료 제작 주제 등록' }[kind];
-  const submit = async () => {
+  const submit = async (force = false) => {
     setBusy(true);
-    try { const r = await api.post(`/api/assistant/${kind}`, { ...f, question: data.question, refIds: data.refIds, includesAi: data.includesAi, confirm: ok, confirmAi: okAi }); await store.sync(); onDone(r, kind); } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
+    try { const r = await api.post(`/api/assistant/${kind}`, { ...f, question: data.question, refIds: data.refIds, includesAi: data.includesAi, confirm: ok, confirmAi: okAi, ...(force ? { force: true } : {}) }); await store.sync(); onDone(r, kind); } catch (e) {
+      // 5.5-G 같은 업무가 처리 중이면 알려 주고, 사용자가 원하면 그래도 등록
+      const d = e.status === 409 && e.body?.duplicates?.[0];
+      if (d && !force) { setBusy(false); if (await store.confirm(`같은 업무가 이미 처리 중입니다: ${d.code} ${d.title}\n그래도 새로 등록할까요?`, { ok: '그래도 등록' })) return await submit(true); return; }
+      store.toast(e.message, 'error');
+    } finally { setBusy(false); }
   };
-  return <Modal title={T} onClose={onClose} footer={<><button className="btn" onClick={onClose}>취소</button><button className="btn primary" disabled={busy || !ok || (data.includesAi && !okAi) || (kind === 'to-report' && !f.reportId)} onClick={submit}>확인 후 등록</button></>}>
+  return <Modal title={T} onClose={onClose} footer={<><button className="btn" onClick={onClose}>취소</button><button className="btn primary" disabled={busy || !ok || (data.includesAi && !okAi) || (kind === 'to-report' && !f.reportId)} onClick={() => submit()}>확인 후 등록</button></>}>
     {(kind === 'task-draft' || kind === 'edu-topic' || kind === 'save-doc') && <label className="field-block"><span className="lbl">{kind === 'task-draft' ? '업무명' : kind === 'edu-topic' ? '주제명' : '자료명'}</span><input className="input" value={f.title || ''} onChange={(e) => setF({ ...f, title: e.target.value })} maxLength={120} /></label>}
     {kind === 'edu-topic' && <label className="field-block"><span className="lbl">콘텐츠 유형</span><select className="input" value={f.contentType} onChange={(e) => setF({ ...f, contentType: e.target.value })}>{['정기 안전보건교육', '특별안전보건교육', 'TBM 자료', '안전보건 포스터', '안전보건 웹툰', '카드뉴스'].map((x) => <option key={x}>{x}</option>)}</select></label>}
     {kind === 'to-report' && <>
@@ -121,7 +127,7 @@ function Feedback({ question, ai, refIds }) {
 }
 
 // 5-C 질문 기록(본인, 최근 50건, 서버 저장) — 지우기 가능
-function HistoryButton({ onPick }) {
+function HistoryButton({ onPick, onFollow }) {
   const store = useStore(); const [list, setList] = useState(null);
   const load = () => api.get('/api/assistant/history').then((r) => setList(r.history)).catch((e) => store.toast(e.message, 'error'));
   const clear = async () => { if (!(await store.confirm('내 질문 기록을 모두 지웁니다.'))) return; await api.del('/api/assistant/history'); setList([]); };
@@ -129,6 +135,7 @@ function HistoryButton({ onPick }) {
     <button className="btn sm" data-testid="as-history-open" onClick={load}>내 질문 기록</button>
     {list && <Modal title="내 질문 기록(최근 50건)" onClose={() => setList(null)} footer={<><button className="btn" disabled={!list.length} onClick={clear}>모두 지우기</button><button className="btn primary" onClick={() => setList(null)}>닫기</button></>}>
       {list.length ? <ul className="plain" data-testid="as-history">{list.map((h) => <li key={h.id} className="mb-4"><button className="btn xs ghost" onClick={() => { setList(null); onPick(h.question); }}>{h.question}</button>
+        {onFollow && <button className="btn xs" data-testid="as-history-follow" title="이 질문에 이어서 묻기(짧은 후속 질문은 이 질문과 합쳐 검색)" onClick={() => { setList(null); onFollow(h); }}>이어서</button>}
         <span className="small muted"> {DOMAIN[h.domain]?.label || '일반'} · 검색 {h.hits}건 · {fmtDateTime(h.at)}</span></li>)}</ul>
         : <p className="muted">기록이 없습니다.</p>}
       <p className="small muted">질문과 검색 건수만 저장하고 답변 본문은 저장하지 않습니다. 본인만 볼 수 있습니다.</p>
@@ -144,14 +151,15 @@ export function AssistantPage() {
   const [res, setRes] = useState(null); const [ai, setAi] = useState(null);
   const [busy, setBusy] = useState(''); const [modal, setModal] = useState(null);
   const [rec, setRec] = useState(recent);
+  const [follow, setFollow] = useState(null); const [memOpen, setMemOpen] = useState(false); // 5.5-F 이어서 질문·업무 기억
   useEffect(() => { api.get('/api/assistant/config').then(setCfg).catch((e) => store.toast(e.message, 'error')); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (query.q) ask(query.q); }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  const body = (question) => ({ question, domain: flt.domain, sources: flt.sources, industries: flt.industries, from: flt.from, to: flt.to, includeDemo: flt.includeDemo });
+  const body = (question, followOf) => ({ question, domain: flt.domain, sources: flt.sources, industries: flt.industries, from: flt.from, to: flt.to, includeDemo: flt.includeDemo, ...(followOf ? { followOf } : {}) });
   const ask = async (question = q) => {
     if (!String(question).trim()) return;
     setBusy('search'); setAi(null);
     try {
-      const r = await api.post('/api/assistant/search', body(question)); setRes({...r, request:body(question)}); setQ(question);
+      const fo = follow?.id; const r = await api.post('/api/assistant/search', body(question, fo)); setRes({...r, request:body(question, fo)}); setQ(question); setFollow(null);
       const list = [question, ...recent().filter((x) => x !== question)].slice(0, 10); localStorage.setItem(RECENT_KEY, JSON.stringify(list)); setRec(list);
     } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(''); }
   };
@@ -160,6 +168,8 @@ export function AssistantPage() {
     if (!(await store.confirm(`검색된 자료 중 상위 최대 8건의 발췌(자료당 700자 이내)만 AI로 보냅니다. ${internal ? '관리자 설정에 따라 사내 자료도 포함될 수 있습니다(민감 문서 제외).' : '공개 자료(법령·고시·해석·판례·재해사례·기술지침)만 보내고 사내 자료는 보내지 않습니다.'} 개인정보는 가린 뒤 보냅니다. AI 답변은 검토 전 초안이며, 근거 표시가 없거나 자료에 없는 조문·날짜가 들어간 문장은 버립니다. 진행할까요?`))) return;
     setBusy('ai');
     try { setAi(await api.post('/api/assistant/ai', body(res.question))); } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(''); }
+  };
+  const startFollow = (h) => { setFollow({ id: h.id, question: h.question }); setQ(''); setTimeout(() => document.querySelector('[data-testid="as-question"]')?.focus(), 0);
   };
   const onRef = (ref) => { const el = document.getElementById(`ref-${ref}`); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.style.background = '#fef9c3'; setTimeout(() => { el.style.background = ''; }, 1500); } };
   const text = ai?.text || res?.text || '';
@@ -181,12 +191,14 @@ export function AssistantPage() {
     <PageHead crumb={CRUMB} title="안전보건 AI 업무비서" desc="시스템에 등록된 자료만 검색해 답합니다. 공식 법령 해석이 아니며, 자료가 없거나 최신성을 확인할 수 없으면 그렇게 표시합니다. 업무 승인·배정은 하지 않습니다." />
     <Nav />
     <div className="card mb-12">
-      <textarea className="input" rows={2} value={q} placeholder="예: 레미콘 공장 컨베이어 관련 사고사례를 찾아줘." onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); } }} maxLength={500} aria-label="질문" />
+      {follow && <div className="row mb-4" data-testid="as-follow" style={{ gap: 6, alignItems: 'center' }}><Badge cls="blue">이어서 질문</Badge><span className="small">앞 질문: {follow.question}</span><button className="btn xs ghost" onClick={() => setFollow(null)}>취소</button><span className="small muted">— '그럼 석산은?'처럼 짧게 물으면 앞 질문과 합쳐 검색합니다.</span></div>}
+      <textarea className="input" data-testid="as-question" rows={2} value={q} placeholder="예: 레미콘 공장 컨베이어 관련 사고사례를 찾아줘." onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); ask(); } }} maxLength={500} aria-label="질문" />
       <div className="row mt-8" style={{ gap: 6, flexWrap: 'wrap' }}>
         <button className="btn primary" disabled={!!busy || !q.trim()} onClick={() => ask()}>{busy === 'search' ? '검색 중…' : '질문하기'}</button>
         <label className="small">분야 <select className="input sm" data-testid="as-domain" value={flt.domain} onChange={(e) => setFlt({ ...flt, domain: e.target.value })} title="직접 고르면 그 분야 자료로 검색 범위를 좁힙니다">
           <option value="auto">자동 분류</option>{DOMAINS.map((d) => <option key={d.key} value={d.key}>{d.label}</option>)}</select></label>
-        <HistoryButton onPick={(x) => { setQ(x); ask(x); }} />
+        <HistoryButton onPick={(x) => { setQ(x); ask(x); }} onFollow={startFollow} />
+        <button className="btn sm" data-testid="as-memory-open" onClick={() => setMemOpen(true)} title="반복 설명을 줄이기 위해 내가 등록한 업무 기억(본인만)">업무 기억</button>
         <details><summary className="small">검색 조건(대상·업종·기간)</summary>
           <div className="mt-8"><div className="small muted mb-4">검색 대상 14종 — 선택하지 않으면 질문에서 자동 판단</div>
             <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>{(cfg?.sources || []).map((s) => <label key={s.key} className="chip"><input type="checkbox" checked={flt.sources.includes(s.key)} onChange={() => setFlt({ ...flt, sources: toggle(flt.sources, s.key) })} /> {s.label}</label>)}</div>
@@ -214,6 +226,7 @@ export function AssistantPage() {
           <span className="small muted">해석: {[res.parsed.currentReview ? "기한 제한 없음" : res.parsed.rangeLabel && `${res.parsed.rangeLabel}${res.parsed.range ? `(${res.parsed.range.from}~${res.parsed.range.to})` : ''}`, res.parsed.industries.join('·'), res.parsed.terms.length && `검색어 ${res.parsed.terms.join(', ')}`].filter(Boolean).join(' / ') || '조건 없음'}</span>
         </div>
         <div className="row mt-8" style={{ gap: 6, flexWrap: 'wrap' }}>
+          {res.historyId && <button className="btn sm" data-testid="as-follow-start" onClick={() => startFollow({ id: res.historyId, question: res.question })}>이어서 질문</button>}
           <button className="btn sm" onClick={copy}>답변 복사</button>
           <button className="btn sm" onClick={fav}>즐겨찾기</button>
           {canEdit && <><button className="btn sm" onClick={() => open('save-doc')}>자료실 저장</button>
@@ -230,6 +243,9 @@ export function AssistantPage() {
       {res.domain?.checks?.length > 0 && <div className="card mb-12" data-testid="as-checks"><div className="card-title">{res.domain.label} — 확인할 항목(안내)</div>
         <ul className="as-list">{res.domain.checks.map((c) => <li key={c}>{c}</li>)}</ul>
         <p className="small muted">분야별 일반 확인 항목입니다. 법적 의무·기준값은 근거 자료 원문으로 확인하세요.{res.domain.auto && res.domain.alternatives?.length ? ` 관련 분야: ${res.domain.alternatives.map((k) => DOMAIN[k]?.label).filter(Boolean).join(', ')}` : ''}</p></div>}
+      {res.follow?.merged && <p className="small muted mb-8" data-testid="as-follow-merged">이어서 질문: 앞 질문 '{res.follow.from}'과 합쳐 '{res.question}'로 검색했습니다.</p>}
+      <ContinuityCard data={res.continuity} onGo={navigate} />
+      <UsedMemory memory={ai?.memory || res.memory} />
       <EvidenceStrip counts={ai?.evidence || res.evidence} />
       {ANSWER_PARTS.map(([k, label]) => <Part key={k} k={k} label={label} ans={res.answer} ai={ai?.ai} onRef={onRef} />)}
       <Feedback key={res.question + (ai ? ':ai' : '')} question={res.question} ai={ai} refIds={res.hits.slice(0, 10).map((h) => h.id).filter(Boolean)} />
@@ -247,6 +263,9 @@ export function AssistantPage() {
       </div>
     </>}
     {modal && <ActionModal kind={modal.kind} data={modal.data} onClose={() => setModal(null)} onDone={done} />}
+    {memOpen && <Modal title="내 AI 업무 기억" size="lg" onClose={() => setMemOpen(false)} footer={<button className="btn primary" onClick={() => setMemOpen(false)}>닫기</button>}>
+      <MemoryPanel notify={(m) => store.toast(m)} confirm={(m) => store.confirm(m)} />
+    </Modal>}
   </div>;
 }
 
