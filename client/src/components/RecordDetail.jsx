@@ -22,6 +22,7 @@ import { RegdocPanel, DocImpactPanel, DocDraftPanel, LawDocLink } from '../pages
 import { GxSendPanel } from '../pages/Guardians.jsx';
 import { PptPanel } from '../pages/Ppt.jsx';
 import { DocReviewPanel } from '../pages/DocReview.jsx';
+import { listUrl, rememberDoc } from '../ux.js';
 import { TaskBundle } from '../pages/TaskBundle.jsx';
 import { CreativePanel } from '../pages/Creative.jsx';
 import { ExecPanel } from '../pages/ExecReport.jsx';
@@ -272,6 +273,7 @@ export default function RecordDetail({ id }) {
   // 5.5-B 다른 사용자(사업장 담당자 등)가 방금 바꾼 자료: 상세를 열 때 직전 동기화가 5초 넘었으면 서버와 한 번 맞춘다
   // (30초 주기 동기화를 기다리지 않음). 화면에 아직 없는 자료는 App 라우터의 MissingRecord가 먼저 확인한다.
   useEffect(() => { store.freshen?.(5000)?.catch?.(() => {}); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (rec) rememberDoc(store.user.id, rec.id); }, [rec?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!rec) return <div className="card"><Empty icon="🔍">자료를 찾을 수 없습니다. 삭제되었거나 권한이 없을 수 있습니다. <div className="mt-8"><button className="btn" onClick={() => history.back()}>뒤로</button></div></Empty></div>;
   const ent = ENTITIES[rec.type];
@@ -336,7 +338,7 @@ export default function RecordDetail({ id }) {
     <div>
       <div className="page-head">
         <div className="grow">
-          <div className="crumb"><Link to={listPath}>{ent.label}</Link> › {rec.code}</div>
+          <div className="crumb"><Link to={listUrl(listPath)}>{ent.label}</Link> › {rec.code}</div>
           <h1 className="row" style={{ gap: 8 }}><DemoBadge rec={rec} />{titleOf(rec)}</h1>
           <div className="row mt-8" style={{ gap: 6 }}>
             {rec.data.priority && <Badge v={rec.data.priority} />}

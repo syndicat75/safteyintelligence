@@ -531,3 +531,9 @@ details.card > summary { cursor: pointer; list-style: none; }
 @keyframes sk { 0% { background-position: 200% 0; } 100% { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) { .sk { animation: none; } }
 @media (max-width: 720px) { .sk-row { grid-template-columns: 1fr; } }
+
+/* 5.5-N 키보드 초점 표시 · 모바일 터치 크기 */
+:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+@media (pointer: coarse) { .btn.sm { min-height: 34px; } .btn.xs { min-height: 30px; min-width: 30px; } .nav-star, .nav-caret { padding: 6px 8px; } input[type="checkbox"] { width: 18px; height: 18px; } }
+/* 5.5-N 좁은 휴대폰에서 상단바가 화면을 넘지 않게 */
+@media (max-width: 400px) { .topbar { gap: 4px; padding: 0 6px; } .topbar .icon-btn { width: 32px; min-width: 32px; } .topbar .search { min-width: 0; flex: 1 1 40px; } }

@@ -1,6 +1,7 @@
 // 3-5 홍보물 제작: 포스터·카드뉴스·웹툰(10단계)·TBM 자료·홈페이지 게시글
 // 5.5-J: 사내 게시물·전자책·교육영상 스토리보드, 제작 목적·업종·강조색·회사 로고, 포스터 방향·유형·안전여백, 웹툰 시리즈·후속편·썸네일
 // 미리보기는 서버 출력과 같은 SVG(shared/creative.js)를 화면 글꼴로 표시한다.
+import { useUnsaved } from '../ux.js';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useStore, useRoute, navigate } from '../store.jsx';
 import { api } from '../api.js';
@@ -168,6 +169,7 @@ export function CreativePanel({ rec }) {
   const [prompt, setPrompt] = useState('');
   const [outputs, setOutputs] = useState([]);
   const [dirty, setDirty] = useState(false);
+  useUnsaved(dirty);
   const [busy, setBusy] = useState(false);
   const [urls, setUrls] = useState({});
   const [page, setPage] = useState(0);

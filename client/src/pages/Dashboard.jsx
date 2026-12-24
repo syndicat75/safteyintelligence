@@ -1,8 +1,9 @@
 import { saveDesk } from '../deskSync.js';
+import { recentDocs, onKey } from '../ux.js';
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
 import { useStore, navigate } from '../store.jsx';
-import { fmtDateTime, nextEffective, effectiveDatesOf, titleOf, fmtDate, kstToday, kstDate, weekStart, isOverdue, checklistRate, dday, daysBetween, entityPath, prevYm, OPT } from '../util.js';
+import { fmtDateTime, nextEffective, effectiveDatesOf, titleOf, fmtDate, kstToday, kstDate, weekStart, isOverdue, checklistRate, dday, daysBetween, entityPath, prevYm, OPT, ENTITIES } from '../util.js';
 import { Badge, DemoBadge, Empty, PageHead, Progress } from '../components/ui.jsx';
 import { GroupedBars, StackBar } from '../components/Charts.jsx';
 import { MonitorDashboard } from './Monitor.jsx';
@@ -18,11 +19,20 @@ function Widget({ title, more, children, className = '' }) {
 }
 function WList({ items, render, empty = '해당 자료가 없습니다.' }) {
   if (!items.length) return <div className="empty" style={{ padding: 20 }}>{empty}</div>;
-  return <ul className="wlist">{items.map((r) => <li key={r.id} onClick={() => navigate(entityPath(r))}>{render(r)}</li>)}</ul>;
+  return <ul className="wlist">{items.map((r) => <li key={r.id} tabIndex={0} onKeyDown={onKey(() => navigate(entityPath(r)))} onClick={() => navigate(entityPath(r))}>{render(r)}</li>)}</ul>;
 }
 // 4.1-E 상단 인사·바로가기 (AI 호출 없음, 저장된 자료로만 표시)
 const WEEK = ['일', '월', '화', '수', '목', '금', '토'];
+function RecentDocs({ store }) {
+  const rows = recentDocs(store.user.id).map((id) => store.get(id)).filter((r) => r && ENTITIES[r.type] && !ENTITIES[r.type].hiddenType).slice(0, 6);
+  if (!rows.length) return null;
+  return (
+    <div className="card mb-16" data-testid="recent-docs"><div className="card-h"><h2>최근 본 자료</h2><span className="small muted">이 브라우저 기준</span></div>
+      <div className="card-b row" style={{ gap: 6, flexWrap: 'wrap' }}>{rows.map((r) => <button key={r.id} className="btn sm" style={{ maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' }} onClick={() => navigate(entityPath(r))}>{ENTITIES[r.type].label} · {titleOf(r)}</button>)}</div></div>
+  );
+}
 function DashGreeting({ store, d, today }) {
+  const [ask, setAsk] = useState('');
   const last = [...d.info, ...d.changes, ...d.incidents].reduce((m, r) => (r.createdAt > m ? r.createdAt : m), '');
   const wd = WEEK[new Date(`${today}T12:00:00+09:00`).getUTCDay()];
   const quick = [['오늘의 브리핑', '/briefing'], ['자동 정보 수집함', '/inbox'], ['AI 업무 대응센터', '/recs'], ['나의 업무', '/tasks?open=1'], ['안전보건 캘린더', '/calendar']]
@@ -32,6 +42,12 @@ function DashGreeting({ store, d, today }) {
       <div className="grow"><div className="small muted">{fmtDate(today)} ({wd}) · 한국 표준시</div><h2 style={{ margin: '2px 0 4px', fontSize: 18 }}>{store.user.name}님, 안녕하세요.</h2>
         <div className="small muted">마지막 정보 등록: {last ? fmtDateTime(last) : '아직 등록된 정보가 없습니다'}</div></div>
       <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>{quick.map(([l, to]) => <button key={to} className="btn sm" onClick={() => navigate(to)}>{l}</button>)}</div>
+      {/* 5.5-N 빠른 업무 생성·AI 질문 */}
+      <div className="row dash-quick" style={{ gap: 6, flexWrap: 'wrap', width: '100%' }} data-testid="dash-quick">
+        {store.canEdit && <button className="btn sm primary" onClick={() => store.openForm({ type: 'task' })}>+ 업무 만들기</button>}
+        {store.canGo('/assistant') && <form className="row nowrap grow" onSubmit={(e) => { e.preventDefault(); if (ask.trim()) navigate(`/assistant?q=${encodeURIComponent(ask.trim())}`); }}>
+          <input className="input sm grow" value={ask} onChange={(e) => setAsk(e.target.value)} placeholder="AI 업무비서에게 묻기" aria-label="AI 질문" /><button className="btn sm">질문</button></form>}
+      </div>
     </div>
   );
 }
@@ -166,6 +182,7 @@ export default function Dashboard() {
       {!store.hasReal && store.records.some((r) => r.demo) && <div className="notice demo mb-16"><div>현재 화면은 <b>예시(DEMO) 데이터</b>로 구성되어 있습니다. 실제 정보를 등록하면 예시 데이터는 집계에서 자동으로 제외되며, 환경설정에서 일괄 삭제할 수 있습니다.</div></div>}
 
       <DashGreeting store={store} d={d} today={today} />
+      <RecentDocs store={store} />
       <DashboardWidgets store={store} widgets={[
         { key: 'top', title: '오늘의 확인사항·AI 추천업무', size: 3, el: <DashTop /> , bare: true },
         { key: 'monitor', title: '자동 수집·분석 현황', size: 3, el: <MonitorDashboard />, bare: true, hide: store.isSiteUser },

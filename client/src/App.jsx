@@ -1,4 +1,6 @@
 import { ScreenBoundary, ScrollTop } from './components/Resilience.jsx';
+import { HelpButton, FirstGuide } from './components/ScreenHelp.jsx';
+import { onKey } from './ux.js';
 import { loadDesk, saveDesk } from './deskSync.js';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { StoreProvider, useStore, useRoute, navigate } from './store.jsx';
@@ -204,7 +206,7 @@ function Sidebar({ onNavigate }) {
   const toggleFav = (p) => setFav((f) => { const n = f.includes(p) ? f.filter((x) => x !== p) : [...f, p].slice(-10); localStorage.setItem(favKey, JSON.stringify(n)); saveDesk(store.user.id); return n; });
   // 4.5-N 계정에 저장된 화면설정을 로그인 때 한 번 내려받는다(다른 PC·모바일과 같은 즐겨찾기·위젯 구성)
   useEffect(() => { loadDesk(store.user.id); const on = () => setFav(lsGet(favKey)); window.addEventListener('si:desk', on); return () => window.removeEventListener('si:desk', on); }, [favKey]); // eslint-disable-line react-hooks/exhaustive-deps
-  const Star = ({ p }) => <span className={`nav-star ${fav.includes(p) ? 'on' : ''}`} role="button" aria-label={fav.includes(p) ? '즐겨찾기 해제' : '즐겨찾기 추가'} title={fav.includes(p) ? '즐겨찾기 해제' : '즐겨찾기 추가'} onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleFav(p); }}>{fav.includes(p) ? '★' : '☆'}</span>;
+  const Star = ({ p }) => <span className={`nav-star ${fav.includes(p) ? 'on' : ''}`} role="button" tabIndex={0} onKeyDown={onKey(() => toggleFav(p))} aria-pressed={fav.includes(p)} aria-label={fav.includes(p) ? '즐겨찾기 해제' : '즐겨찾기 추가'} title={fav.includes(p) ? '즐겨찾기 해제' : '즐겨찾기 추가'} onClick={(e) => { e.preventDefault(); e.stopPropagation(); toggleFav(p); }}>{fav.includes(p) ? '★' : '☆'}</span>;
   const quick = (title, paths, testid) => { const items = paths.map((p) => NAV_ITEMS.find((x) => x.path === p)).filter(usable); return items.length ? <div className="nav-quick" data-testid={testid}><div className="nav-quick-h">{title}</div>{items.map((it) => <a key={it.path} href={it.path} className={`nav-item ${isActive(it.path, path, search) ? 'active' : ''}`} title={`${it.sec} › ${it.label}`} onClick={go(it.path)}><span className="nav-label grow">{it.label}</span></a>)}</div> : null; };
   const go = (to) => (e) => { e.preventDefault(); navigate(to); onNavigate(); };
   const [mq, setMq] = useState('');
@@ -237,7 +239,7 @@ function Sidebar({ onNavigate }) {
                 <span className="nav-ico"><Icon name={sec.icon} size={18} /></span><span className="nav-label grow"><span className="nav-no">{sec.no}</span>{sec.label}</span>
                 {sec.no === '02' && inboxNew > 0 && <span className="badge red nav-count" title="자동 정보 수집함 — 검토 대기 중요 후보">{inboxNew}</span>}
                 {!sec.children && sec.path !== '/' && <Star p={sec.path} />}
-                {sec.children && <span className={`nav-caret ${isOpen ? 'open' : ''}`} role="button" aria-label={isOpen ? '하위 메뉴 접기' : '하위 메뉴 펼치기'} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen({ ...open, [sec.no]: !isOpen }); }}>▶</span>}
+                {sec.children && <span className={`nav-caret ${isOpen ? 'open' : ''}`} role="button" tabIndex={0} aria-expanded={isOpen} onKeyDown={onKey(() => setOpen({ ...open, [sec.no]: !isOpen }))} aria-label={isOpen ? '하위 메뉴 접기' : '하위 메뉴 펼치기'} onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen({ ...open, [sec.no]: !isOpen }); }}>▶</span>}
               </a>
               {sec.children && isOpen && (
                 <div className="nav-sub">
@@ -351,6 +353,7 @@ function Topbar({ onMenu, onCollapse, onLogout, collapsed, setCollapsed }) {
       <InstallButton />
       <NotifBell />
       <button className="icon-btn hide-sm" onClick={toggleTheme} aria-label={dark ? '라이트 모드' : '다크 모드'} title={dark ? '라이트 모드' : '다크 모드'}><Icon name={dark ? 'sun' : 'moon'} size={18} /></button>
+      <HelpButton />
       <ViewSettings collapsed={collapsed} setCollapsed={setCollapsed} />
       <UserMenu onLogout={onLogout} />
     </header>
@@ -372,7 +375,7 @@ function Shell({ onLogout }) {
       {mobileOpen && <div className="scrim" onClick={() => setMobileOpen(false)} />}
       <div className="main">
         <Topbar onMenu={() => setMobileOpen(true)} onCollapse={() => setCollapsed(!collapsed)} onLogout={onLogout} collapsed={collapsed} setCollapsed={setCollapsed} />
-        <main className="content"><ScreenBoundary resetKey={routeKey}><Router /></ScreenBoundary></main>
+        <main className="content"><FirstGuide /><ScreenBoundary resetKey={routeKey}><Router /></ScreenBoundary></main>
         <ScrollTop />
       </div>
       <BottomNav onMenu={() => setMobileOpen(true)} />

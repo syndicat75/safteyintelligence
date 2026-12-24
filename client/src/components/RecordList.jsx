@@ -1,3 +1,4 @@
+import { rememberList } from '../ux.js';
 import React, { useMemo, useState, useEffect } from 'react';
 import { nextEffective, ENTITIES, OPT, titleOf, fmtDate, isOverdue, taskProgress, checklistRate, kstToday, weekStart, kstDate, recordText, matchQuery, download, dday, daysBetween } from '../util.js';
 import { useStore, navigate, setQuery, useRoute } from '../store.jsx';
@@ -160,8 +161,9 @@ function BulkModal({ type, ids, onClose }) {
  */
 export default function RecordList({ type, preFilter, columns, extraTools, newDefaults, kanbanField, kanbanOptions, cardExtra, defaultSort = 'updatedAt', defaultDir = 'desc', mapRecord, colLabels = {}, allowImport = true, hideFilters = [], emptyText }) {
   const store = useStore();
-  const { query } = useRoute();
+  const { query, path: listPath, search: listSearch } = useRoute();
   const ent = ENTITIES[type];
+  useEffect(() => { rememberList(listPath, listSearch); }, [listPath, listSearch]); // 5.5-N 상세에서 목록으로 돌아올 때 검색조건 유지
   const viewKey = `si:view:${type}`;
   const [view, setView] = useState(() => localStorage.getItem(viewKey) || (window.innerWidth < 720 ? 'card' : 'table'));
   const [sort, setSort] = useState({ key: defaultSort, dir: defaultDir });

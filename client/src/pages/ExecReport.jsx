@@ -1,4 +1,5 @@
 // 3-6 경영진 업무보고: 보고서 종류 16·항목 28(5.5-K 이전 보고 비교·원본 바로가기·개정 이력)·통계 14·그래프 7, 요약 형식(A4·PPT 1/3/5·상세), 출력(PPTX·Excel·PDF·Word·텍스트·인쇄), 확정본 고정
+import { useUnsaved } from '../ux.js';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useStore, useRoute, navigate } from '../store.jsx';
 import { api } from '../api.js';
@@ -141,6 +142,7 @@ export function ExecPanel({ rec }) {
   const store = useStore();
   const [c, setC] = useState(null); const [integrity, setIntegrity] = useState(null); const [cfg, setCfg] = useState(null);
   const [dirty, setDirty] = useState(false); const [busy, setBusy] = useState(false); const [mode, setMode] = useState('a4'); const [tab, setTab] = useState('edit');
+  useUnsaved(dirty);
   const [history, setHistory] = useState([]); const [reason, setReason] = useState('');
   const load = () => api.get(`/api/execreports/${rec.id}/content`).then((r) => { setC(r.content); setIntegrity(r.integrity); setHistory(r.history || []); setDirty(false); }).catch((e) => store.toast(e.message, 'error'));
   useEffect(() => { load(); api.get('/api/execreport/config').then(setCfg).catch(() => {}); }, [rec.id, rec.data.status]); // eslint-disable-line react-hooks/exhaustive-deps

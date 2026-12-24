@@ -1,5 +1,6 @@
 // 3-4 교육 PPT 자동 제작 화면: 만들기(1~4단계) · 편집(5단계) · 출력·자료실 등록(6단계) · 주제 추천
 // 5.5-I: 표준 구성 17종·난이도·글꼴, 흐름도·비교·핵심 메시지·아이콘 미리보기, 문장 하나 다듬기(AI), 그림 바로 올리기, 강사용 대본·내레이션·자막 초안
+import { useUnsaved } from '../ux.js';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useStore, useRoute, navigate } from '../store.jsx';
 import { api } from '../api.js';
@@ -169,6 +170,7 @@ export function PptPanel({ rec }) {
   const [slides, setSlides] = useState([]);
   const [cur, setCur] = useState(0);
   const [dirty, setDirty] = useState(false);
+  useUnsaved(dirty);
   const [busy, setBusy] = useState(false);
   const [meta, setMeta] = useState({ ratio: rec.data.ratio || '16:9', design: rec.data.design || '화이트 기본', logoFileId: rec.data.logoFileId || '', characterFileId: rec.data.characterFileId || '', fontFace: rec.data.fontFace || PPT_FONT, level: EDU_LEVELS[rec.data.level] ? rec.data.level : levelOf(rec.data.target) });
   const [cfg, setCfg] = useState(null); // AI 사용 가능 여부(문장 다듬기)

@@ -1,5 +1,6 @@
 // 3-1 위험성평가 인정·재인정 심사관리 화면
 // 원칙: 공식 기준에 등록된 배점만 사용 · AI 결과는 '검토 전 초안' · 모의심사는 내부 참고용(인정 보장 아님)
+import { useUnsaved } from '../ux.js';
 import React, { useMemo, useState } from 'react';
 import { useStore, useRoute, navigate } from '../store.jsx';
 import { api, postLarge } from '../api.js';
@@ -364,6 +365,7 @@ export function CriteriaPanel({ rec }) {
   const store = useStore();
   const [rows, setRows] = useState(() => (rec.data.items || []).map((x) => ({ ...x })));
   const [dirty, setDirty] = useState(false);
+  useUnsaved(dirty);
   const [imp, setImp] = useState(null);
   const [busy, setBusy] = useState(false);
   const files = store.filesOf(rec.id);
