@@ -187,6 +187,32 @@ export function similarTo(a, articles = [], n = 6) {
     .filter((y) => y.c >= 2).sort((p, q) => q.c - p.c || String(q.x.date).localeCompare(String(p.x.date))).slice(0, n).map((y) => ({ ...y.x, common: y.c }));
 }
 
+// 5.5-O 공개 피드 거르기(분류·검색어·업종·기간·중요도) — 공개 피드와 맞춤 피드가 같은 조건을 쓴다
+export function filterFeed(items = [], query = {}) {
+  const q = String(query.q || '').trim().toLowerCase(); const tab = String(query.tab || '전체');
+  let out = items;
+  if (tab === '중요정보') out = out.filter((a) => a.priority === '긴급' || a.priority === '중요');
+  else if (!['전체', '맞춤정보', '스크랩'].includes(tab)) out = out.filter((a) => tabOf(a) === tab);
+  if (q) { const words = q.split(/\s+/).filter(Boolean); out = out.filter((a) => words.every((w) => `${a.title} ${a.agency} ${a.category} ${(a.tags || []).join(' ')} ${a.summary}`.toLowerCase().includes(w))); }
+  if (query.industry) out = out.filter((a) => (a.industries || []).includes(String(query.industry)));
+  if (query.from) out = out.filter((a) => a.date >= String(query.from));
+  if (query.to) out = out.filter((a) => a.date <= String(query.to));
+  if (query.priority) out = out.filter((a) => a.priority === String(query.priority));
+  return out;
+}
+// 새 자료: 최근 1일(브리핑의 '신규'와 같은 기준)
+export const isNewItem = (a, today) => String(a.collectedAt || a.date || '') >= addDays(today, -1);
+
+// 5.5-O 추천 키워드: 고른 업종의 공개 자료에 붙은 태그 중 자주 나온 것(2건 이상). 정해 둔 목록이 아니라 수집 자료에서 센다
+export function suggestKeywords(articles = [], { industries = [], keywords = [] } = {}, n = 12) {
+  const have = new Set([...keywords, ...industries].map(norm)); const count = new Map();
+  for (const a of articles) {
+    if (industries.length && !industries.some((i) => (a.industries || []).includes(i))) continue;
+    for (const t of new Set((a.tags || []).map((x) => String(x).trim()))) if (t.length >= 2 && !have.has(norm(t)) && !STOP.has(t)) count.set(t, (count.get(t) || 0) + 1);
+  }
+  return [...count.entries()].filter(([, c]) => c >= 2).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, n).map(([word, c]) => ({ word, count: c }));
+}
+
 // 5-O 개인 제외 설정: 제외 키워드(제목·태그·요약)와 제외 기관. 개인 화면(피드·브리핑·알림)에서만 빼며 원본 자료는 그대로.
 export function excludeFilter(prefs = {}) {
   const kws = (prefs.excludeKeywords || []).map(norm).filter((k) => k.length >= 2);

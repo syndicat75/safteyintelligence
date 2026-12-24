@@ -59,5 +59,5 @@ export function memberAiCheck(cfg = {}, m = {}, { totalToday = 0, day, month, no
   if (usedMonth >= c.perMonth) return { ok: false, reason: `이번 달 AI 사용 한도(${c.perMonth}회)에 도달했습니다.`, usedDay, usedMonth };
   if (totalToday >= c.totalDay) return { ok: false, reason: '오늘 일반회원 전체 AI 사용 한도에 도달했습니다. 자동 수집 분석을 위해 남은 사용량을 보호합니다.', usedDay, usedMonth };
   if (u.lastAt && nowMs - Date.parse(u.lastAt) < c.minIntervalSec * 1000) return { ok: false, reason: `요청이 너무 잦습니다. ${c.minIntervalSec}초 후 다시 시도하세요.`, usedDay, usedMonth };
-  return { ok: true, usedDay, usedMonth };
+  return { ok: true, usedDay, usedMonth, leftDay: c.perDay - usedDay, leftMonth: c.perMonth - usedMonth };
 }

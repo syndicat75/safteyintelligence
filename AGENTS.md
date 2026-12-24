@@ -75,6 +75,7 @@ npm run build
 node --no-experimental-detect-module -e "import('./server/app.js').then(()=>{console.log('INIT OK');process.exit(0)}).catch(e=>{console.error(e);process.exit(1)})"
 ```
 - `npm test` = `node --test test/*.test.js` (에뮬레이터 필요). 2026-12-20 기준 103/103 통과(3.5단계 99건 + 수집·분석 분리 4건). **전체 실행 전 에뮬레이터를 새로 시작**(부분 실행 자료가 남으면 실패).
+- 2026-12-25 5.5단계 4차 55-O 후 288/288 통과(새 에뮬레이터). 회원 화면 `node test/ui-member.mjs <폴더>` 34/34.
 - 5.5단계 4차 55-N 사용성 화면 `node test/ui-usability55.mjs <폴더>`(빌드 후, 포트 3359).
 - 2026-12-25 5.5단계 4차 55-M 후 284/284 통과(새 에뮬레이터). 업무 자료함 화면 `node test/ui-bundle55.mjs <폴더>`(빌드 후, 포트 3358).
 - 2026-12-25 5.5단계 3차 55-L 후 280/280 통과(새 에뮬레이터). 문서 검토 화면 `node test/ui-docreview55.mjs <폴더>`(빌드 후, 포트 3357).

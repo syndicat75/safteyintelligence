@@ -5361,3 +5361,26 @@ test('5.5-M 업무 자료함: 연결·하위 업무 자료와 파일, ZIP(자료
   assert.equal((await call('POST', `/api/tasks/${ca.id}/bundle/zip`, { fileIds: [fReg] }, { as: st })).status, 403);
   assert.equal((await call('POST', `/api/tasks/${ca.id}/bundle/zip`, { fileIds: [fA] }, { as: st, raw: true })).status, 200);
 });
+
+test('5.5-O 회원 피드: 맞춤정보의 검색·업종 조건 적용, 다른 분류는 전체, 읽음 표시·숨기기·새 자료, 추천 키워드', { timeout: 60000 }, async () => {
+  await p4Articles();
+  const M = await signUpMember('o55_member', 'pass1234o');
+  const get = async (q) => (await call('GET', `/api/me/feed${q}`, null, { as: M.token })).body;
+  assert.equal((await call('PUT', '/api/me/prefs', { prefs: { industries: ['석산'], keywords: [] } }, { as: M.token })).status, 200);
+  const mine = await get('');
+  assert.ok(mine.items.length >= 1 && mine.counts);
+  const none = await get('?q=없는검색어zz'); assert.equal(none.total, 0, '맞춤정보에서도 검색어 적용');
+  assert.equal((await get('?industry=없는업종')).total, 0);
+  const all = await get('?tab=%EC%A0%84%EC%B2%B4&size=100');
+  const pub = (await call('GET', '/api/pub/feed?size=100', null, { as: M.token })).body;
+  assert.equal(all.total, pub.total, '전체 분류는 추천으로 줄이지 않음');
+  const pid = all.items[0].pid;
+  assert.equal(all.items[0].read, false);
+  assert.equal((await call('GET', `/api/pub/item/${pid}`, null, { as: M.token })).status, 200);
+  assert.equal((await get('?tab=%EC%A0%84%EC%B2%B4&size=100')).items.find((x) => x.pid === pid).read, true);
+  assert.ok(!(await get('?tab=%EC%A0%84%EC%B2%B4&size=100&unread=1')).items.some((x) => x.pid === pid));
+  assert.ok((await get('?tab=%EC%A0%84%EC%B2%B4&newOnly=1')).items.every((x) => x.isNew));
+  const kw = await call('GET', '/api/me/keyword-suggest?industries=%EC%84%9D%EC%82%B0', null, { as: M.token });
+  assert.equal(kw.status, 200); assert.ok(Array.isArray(kw.body.items));
+  assert.equal((await call('GET', '/api/me/keyword-suggest', null, { as: null })).status, 401);
+});

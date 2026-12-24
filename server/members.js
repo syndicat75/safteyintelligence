@@ -13,7 +13,7 @@ import { allRecords, getRecord, getSettings, setSettings, createRecord, updateRe
 import { memberId, memberEmail, passwordProblem, memberAiCheck, MEMBER_AI_DEFAULTS, MEMBER_LEVELS, VISIBILITY } from '../shared/member.js';
 import { filterAnswerText } from '../shared/evidence.js';
 import { unknownLaws } from '../shared/citeCheck.js';
-import { recommend, briefing, excludeFilter, notifyTargets, dueForNotify, inQuiet, scrapWordsOf, tabOf, similarTo, INDUSTRY_OPTIONS, FIELD_OPTIONS } from '../shared/personal.js';
+import { recommend, briefing, excludeFilter, notifyTargets, dueForNotify, inQuiet, scrapWordsOf, tabOf, similarTo, filterFeed, isNewItem, suggestKeywords, INDUSTRY_OPTIONS, FIELD_OPTIONS } from '../shared/personal.js';
 import { kstToday } from '../shared/schema.js';
 import { publicFeed, pidOf } from './member.js';
 import { deleteMemory, memoryContext, memoryForAi, touchMemory } from './memory.js';
@@ -372,16 +372,9 @@ export function registerMemberPublic(app, { wrap }) {
   }));
   app.get('/api/pub/feed', wrap(async (req, res) => {
     if (!me(req) && !memberSettings().guestFeed) return res.json({ items: [], total: 0, guest: true, note: '로그인하면 공개 안전보건 정보를 볼 수 있습니다.' });
-    const q = String(req.query.q || '').trim().toLowerCase(); const tab = String(req.query.tab || '전체');
-    let items = feedOf(req);
-    const counts = {}; for (const a of items) { const t = tabOf(a); counts[t] = (counts[t] || 0) + 1; }
-    if (tab === '중요정보') items = items.filter((a) => a.priority === '긴급' || a.priority === '중요');
-    else if (!['전체', '맞춤정보', '스크랩'].includes(tab)) items = items.filter((a) => tabOf(a) === tab);
-    if (q) { const words = q.split(/\s+/).filter(Boolean); items = items.filter((a) => words.every((w) => `${a.title} ${a.agency} ${a.category} ${a.tags.join(' ')} ${a.summary}`.toLowerCase().includes(w))); }
-    if (req.query.industry) items = items.filter((a) => a.industries.includes(String(req.query.industry)));
-    if (req.query.from) items = items.filter((a) => a.date >= String(req.query.from));
-    if (req.query.to) items = items.filter((a) => a.date <= String(req.query.to));
-    if (req.query.priority) items = items.filter((a) => a.priority === String(req.query.priority));
+    const all = feedOf(req);
+    const counts = {}; for (const x of all) { const t = tabOf(x); counts[t] = (counts[t] || 0) + 1; }
+    const items = filterFeed(all, req.query);
     const page = Math.max(1, Number(req.query.page) || 1); const size = Math.min(100, Math.max(5, Number(req.query.size) || 30));
     res.json({ total: items.length, page, size, counts, guest: !me(req), items: items.slice((page - 1) * size, page * size) });
   }));
@@ -536,17 +529,29 @@ export function registerMemberRoutes(app, { wrap, aiJson, aiGate }) {
     const scrapTitles = scraps.map((s) => fm.get(s.pid)).filter(Boolean);
     const hidden = new Set(prefs.hidden || []);
     const keep = excludeFilter(prefs); const excludedCount = feed.filter((a) => !keep(a)).length;
-    let { personalized, items } = recommend(feed.filter((a) => !hidden.has(a.pid) && keep(a)), prefs, { today: kstToday(), scrapWords: scrapWordsOf(scrapTitles) });
     const tab = String(req.query.tab || '맞춤정보');
+    // 5.5-O 숨김·제외·추천은 '맞춤정보'에만 적용하고, 다른 분류는 전체 자료를 보여 준다. 검색·업종·기간 조건은 모든 분류에 적용
+    const mine = tab === '맞춤정보';
+    let { personalized, items } = mine ? recommend(feed.filter((a) => !hidden.has(a.pid) && keep(a)), prefs, { today: kstToday(), scrapWords: scrapWordsOf(scrapTitles) }) : { personalized: false, items: feed.map((a) => ({ ...a, reasons: [] })) };
     const scrapped = new Set(scraps.map((s) => s.pid).filter(Boolean));
     if (tab === '스크랩') items = feed.filter((a) => scrapped.has(a.pid)).map((a) => ({ ...a, reasons: [] }));
-    if (req.query.unread === '1') { const seen = new Set((await listItems(p.uid, 'view', 50)).map((v) => v.pid)); items = items.filter((a) => !seen.has(a.pid)); }
+    items = filterFeed(items, { ...req.query, tab });
+    // 5.5-O 읽음 표시·읽은 자료 숨기기·새 자료만
+    const views = await listItems(p.uid, 'view', LIMITS.view).catch(() => []);
+    const seen = new Set(views.map((v) => v.pid));
+    if (req.query.unread === '1') items = items.filter((a) => !seen.has(a.pid));
+    if (req.query.newOnly === '1') items = items.filter((a) => isNewItem(a, kstToday()));
+    const counts = {}; for (const a of feed) { const t = tabOf(a); counts[t] = (counts[t] || 0) + 1; }
     const size = Math.min(100, Number(req.query.size) || 30); const page = Math.max(1, Number(req.query.page) || 1);
     // 4.5-F 자주 보는 분야(최근 열람 50건 기준)
-    const views = await listItems(p.uid, 'view', 50).catch(() => []);
     const tabCount = {}; for (const v of views) { const a = fm.get(v.pid); if (a) { const t = tabOf(a); tabCount[t] = (tabCount[t] || 0) + 1; } }
     const topTabs = Object.entries(tabCount).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([tab, n]) => ({ tab, n }));
-    res.json({ topTabs, hiddenCount: hidden.size, excludedCount, personalized, total: items.length, page, items: items.slice((page - 1) * size, page * size).map((a) => ({ ...a, scrapped: scrapped.has(a.pid) })), note: personalized ? '' : prefs.personalize === false ? '개인화 추천을 끈 상태입니다. 최신순으로 표시합니다.' : '관심 업종·분야·키워드를 설정하면 맞춤 정보를 추천합니다. 지금은 최신순 전체 공개자료입니다.' });
+    res.json({ topTabs, counts, hiddenCount: hidden.size, excludedCount, personalized, total: items.length, page, items: items.slice((page - 1) * size, page * size).map((a) => ({ ...a, scrapped: scrapped.has(a.pid), read: seen.has(a.pid), isNew: isNewItem(a, kstToday()) })), note: personalized || !mine ? '' : prefs.personalize === false ? '개인화 추천을 끈 상태입니다. 최신순으로 표시합니다.' : '관심 업종·분야·키워드를 설정하면 맞춤 정보를 추천합니다. 지금은 최신순 전체 공개자료입니다.' });
+  }));
+  app.get(P('/keyword-suggest'), wrap(async (req, res) => {
+    const per = (await perRef(me(req).uid).get()).data() || {};
+    const industries = String(req.query.industries || '').split(',').map((x) => x.trim()).filter(Boolean).slice(0, 20);
+    res.json({ items: suggestKeywords(feedOf(req), { industries: industries.length ? industries : per.prefs?.industries || [], keywords: per.prefs?.keywords || [] }) });
   }));
   app.get(P('/briefing'), wrap(async (req, res) => {
     const p = me(req); const per = (await perRef(p.uid).get()).data() || {};

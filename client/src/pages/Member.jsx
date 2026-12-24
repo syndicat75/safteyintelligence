@@ -136,12 +136,13 @@ const PRI = { 긴급: 'm-pri-urgent', 중요: 'm-pri-high' };
 function ArticleCard({ a, view = 'news', onScrap, onHide }) {
   const meta = <span className="small muted">{a.agency} · {a.date}{a.effectiveAt ? ` · 시행 ${a.effectiveAt}` : ''}</span>;
   if (view === 'list') return (
-    <li className="m-li"><a href={`#/item/${a.pid}`}><span className={`m-tab ${PRI[a.priority] || ''}`}>{tabOf(a)}</span> <strong>{a.title}</strong></a> {meta}</li>
+    <li className="m-li"><a href={`#/item/${a.pid}`}><span className={`m-tab ${PRI[a.priority] || ''}`}>{tabOf(a)}</span> <strong>{a.title}</strong></a> {meta}{a.read && <span className="m-tag">읽음</span>}</li>
   );
   return (
     <article className={`m-card ${view === 'card' ? 'm-card-grid' : ''}`}>
       <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
         <span className={`m-tab ${PRI[a.priority] || ''}`}>{tabOf(a)}</span>
+        {a.isNew && !a.read && <span className="m-tag m-upd">새 자료</span>}{a.read && <span className="m-tag" data-testid="m-read">읽음</span>}
         {a.priority !== '일반' && <span className="m-tag">{a.priority}</span>}
         {a.updated && <span className="m-tag m-upd">변경됨</span>}
         {a.industries.slice(0, 3).map((x) => <span key={x} className="m-tag">{x}</span>)}
@@ -162,6 +163,19 @@ async function scrap(a, ctx, after) {
   try { const r = await api.post('/api/me/items', { kind: 'scrap', pid: a.pid }); ctx.say(r.existed ? '이미 스크랩한 자료입니다.' : '스크랩했습니다. 나의 자료실에서 볼 수 있습니다.'); after?.(); } catch (e) { ctx.say(e.message); }
 }
 
+// 5.5-O 가입 직후 업종만 눌러 바로 맞춤 정보 받기(선택 사항)
+function QuickIndustry({ ctx, onSaved }) {
+  const [sel, setSel] = useState([]); const [busy, setBusy] = useState(false);
+  const save = async () => { setBusy(true); try { await api.put('/api/me/prefs', { prefs: { ...ctx.me.prefs, industries: sel } }); await ctx.reloadMe(); onSaved?.(); ctx.say('관심 업종을 저장했습니다.'); } catch (e) { ctx.say(e.message); } finally { setBusy(false); } };
+  return (
+    <section className="card card-b mb-16" data-testid="m-quick-industry">
+      <h2 className="m-h2">관심 업종을 고르면 맞춤 정보를 보여 드립니다(선택)</h2>
+      <Chips label="관심 업종" options={ctx.me.options.industries} value={sel} onChange={setSel} />
+      <div className="row mt-8" style={{ gap: 8, flexWrap: 'wrap' }}><button className="btn primary" disabled={!sel.length || busy || ctx.preview} onClick={save}>{busy ? '저장 중…' : '저장'}</button><a href="#/mypage?tab=interest">키워드·분야도 설정하기 →</a></div>
+    </section>
+  );
+}
+
 // ───────── 홈 ─────────
 function Home({ ctx }) {
   const feed = useLoad(() => api.get('/api/me/feed?size=6'), []);
@@ -172,7 +186,7 @@ function Home({ ctx }) {
   return (
     <>
       <h1 className="m-h1">안녕하세요{ctx.me?.account?.id ? `, ${ctx.me.account.id} 님` : ''}</h1>
-      {noPrefs && <div className="notice info mb-16">관심 업종·분야·키워드를 설정하면 맞춤 정보와 알림을 받을 수 있습니다. <a href="#/mypage?tab=interest">관심사 설정하기 →</a></div>}
+      {noPrefs && <QuickIndustry ctx={ctx} onSaved={feed.reload} />}
       <section className="m-kpis" aria-label="오늘의 요약">
         {[['신규 자료(최근 1일)', br.data?.newCount, '#/feed'], ['주요 정보', counts.top, '#/feed?tab=중요정보'], ['신규 법령·고시', counts.law, '#/laws'], ['시행 예정 법령', counts.upcoming, '#/briefing'], ['내 일정(7일)', counts.events, '#/mylib?tab=calendar']].map(([l, n, h]) => (
           <a key={l} href={h} className="m-kpi"><span className="small muted">{l}</span><b>{br.loading ? '…' : br.error ? '확인 불가' : n ?? 0}</b></a>
@@ -201,15 +215,14 @@ function Home({ ctx }) {
 function Feed({ ctx, q, title }) {
   const [tab, setTab] = useState(q.tab || '전체');
   const [text, setText] = useState(q.q || '');
-  const [f, setF] = useState({ industry: '', priority: '', from: '', to: '', unread: false });
+  const [f, setF] = useState({ industry: '', priority: '', from: '', to: '', unread: false, newOnly: false });
   const [view, setView] = useState(() => ctx.me?.ui?.feedView || localStorage.getItem('si:m-feedview') || 'news');
   const [page, setPage] = useState(1);
   const [applied, setApplied] = useState(q.q || '');
-  const personal = tab === '맞춤정보' || tab === '스크랩' || f.unread;
   const s = useLoad(() => {
-    const p = new URLSearchParams({ tab, page, size: 30, ...(applied ? { q: applied } : {}), ...(f.industry ? { industry: f.industry } : {}), ...(f.priority ? { priority: f.priority } : {}), ...(f.from ? { from: f.from } : {}), ...(f.to ? { to: f.to } : {}), ...(f.unread ? { unread: '1' } : {}) });
-    return api.get(`${personal ? '/api/me/feed' : '/api/pub/feed'}?${p}`);
-  }, [tab, page, applied, f.industry, f.priority, f.from, f.to, f.unread]);
+    const p = new URLSearchParams({ tab, page, size: 30, ...(applied ? { q: applied } : {}), ...(f.industry ? { industry: f.industry } : {}), ...(f.priority ? { priority: f.priority } : {}), ...(f.from ? { from: f.from } : {}), ...(f.to ? { to: f.to } : {}), ...(f.unread ? { unread: '1' } : {}), ...(f.newOnly ? { newOnly: '1' } : {}) });
+    return api.get(`/api/me/feed?${p}`); // 읽음·새 자료 표시를 위해 모든 분류를 내 피드로 조회
+  }, [tab, page, applied, f.industry, f.priority, f.from, f.to, f.unread, f.newOnly]);
   // 검색어 입력 지연(0.35초) 후 조회 — 키 입력마다 서버를 호출하지 않는다
   useEffect(() => { const t = setTimeout(() => { setApplied(text.trim()); setPage(1); }, 350); return () => clearTimeout(t); }, [text]);
   const setV = (x) => { setView(x); localStorage.setItem('si:m-feedview', x); };
@@ -224,7 +237,8 @@ function Feed({ ctx, q, title }) {
         <select className="input" aria-label="업종" value={f.industry} onChange={(e) => setF({ ...f, industry: e.target.value })}><option value="">전체 업종</option>{(ctx.me?.options?.industries || []).map((x) => <option key={x}>{x}</option>)}</select>
         <select className="input" aria-label="중요도" value={f.priority} onChange={(e) => setF({ ...f, priority: e.target.value })}><option value="">전체 중요도</option>{['긴급', '중요', '일반', '참고'].map((x) => <option key={x}>{x}</option>)}</select>
         <label className="small">기간 <input type="date" className="input" value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} /> ~ <input type="date" className="input" value={f.to} onChange={(e) => setF({ ...f, to: e.target.value })} /></label>
-        <label className="check small"><input type="checkbox" checked={f.unread} onChange={(e) => setF({ ...f, unread: e.target.checked })} /> 읽지 않은 자료만</label>
+        <label className="check small"><input type="checkbox" checked={f.unread} onChange={(e) => setF({ ...f, unread: e.target.checked })} /> 읽은 자료 숨기기</label>
+        <label className="check small"><input type="checkbox" data-testid="m-new-only" checked={f.newOnly} onChange={(e) => { setF({ ...f, newOnly: e.target.checked }); setPage(1); }} /> 새 자료만(최근 1일)</label>
         <div className="btn-group" role="group" aria-label="보기 방식">{[['news', '뉴스'], ['card', '카드'], ['list', '목록'], ['table', '표']].map(([k, l]) => <button key={k} className={`btn ${view === k ? 'primary' : ''}`} aria-pressed={view === k} onClick={() => setV(k)}>{l}</button>)}</div>
       </div>
       {s.data?.note && <p className="small muted">{s.data.note}</p>}
@@ -388,7 +402,7 @@ function Assistant({ ctx }) {
         {res.memos.length > 0 && <p className="small">관련 내 메모: {res.memos.map((m) => m.title).join(', ')}</p>}
         <div className="m-ai-box">
           <b>AI 답변 만들기</b>
-          {aiState?.ok ? <p className="small muted">찾은 공개 자료 제목·요약만 AI에 보내 답변 초안을 만듭니다. 오늘 {aiState.usedDay}회 사용.</p> : <p className="small muted">{aiState?.reason || 'AI 답변 기능 상태를 확인하는 중입니다.'}</p>}
+          {aiState?.ok ? <p className="small muted">찾은 공개 자료 제목·요약만 AI에 보내 답변 초안을 만듭니다. 오늘 {aiState.leftDay}회, 이번 달 {aiState.leftMonth}회 남았습니다.</p> : <p className="small muted">{aiState?.reason || 'AI 답변 기능 상태를 확인하는 중입니다.'}</p>}
           <button className="btn" disabled={!aiState?.ok || !!busy || ctx.preview} onClick={askAi}>{busy === 'ai' ? 'AI 답변 작성 중…' : 'AI 답변 만들기'}</button>
         </div>
       </section>}
@@ -629,12 +643,21 @@ function MyPage({ ctx, tab, onLogout }) {
 }
 function Account({ ctx }) {
   const { account = {}, counts = {} } = ctx.me;
-  return (<dl className="m-dl">
+  const meta = useLoad(() => api.get('/api/pub/meta'), []);
+  return (<><dl className="m-dl">
     <dt>아이디</dt><dd>{account.id}</dd><dt>회원 등급</dt><dd>{account.levelLabel || account.role || '-'}</dd>
     <dt>가입일</dt><dd>{fmt(account.createdAt) || '-'}</dd><dt>최근 로그인</dt><dd>{fmt(account.lastLogin) || '-'}</dd>
     <dt>저장한 자료</dt><dd>스크랩 {counts.scrap} · 메모 {counts.memo} · 일정 {counts.event} · 알림 {counts.notif}</dd>
-    <dt>AI 사용</dt><dd>{ctx.me.ai ? (ctx.me.ai.ok ? `사용 가능 (오늘 ${ctx.me.ai.usedDay}회)` : ctx.me.ai.reason) : '-'}</dd>
-  </dl>);
+    <dt>AI 사용</dt><dd>{ctx.me.ai ? (ctx.me.ai.ok ? `사용 가능 (오늘 ${ctx.me.ai.leftDay}회, 이번 달 ${ctx.me.ai.leftMonth}회 남음)` : ctx.me.ai.reason) : '-'}</dd>
+  </dl>
+  <h2 className="m-h2 mt-16">개인정보 안내</h2>
+  <ul className="m-ul small" data-testid="m-privacy">
+    <li>가입에 필요한 것은 아이디와 비밀번호뿐입니다. 복구 이메일은 선택입니다.</li>
+    <li>관심사·스크랩·메모·일정·열람 기록은 본인 화면에서만 씁니다. 탈퇴하면 바로 삭제됩니다(<a href="#/mypage?tab=withdraw">회원 탈퇴</a>).</li>
+    <li>비밀번호를 잊을 때를 대비해 <a href="#/mypage?tab=recovery">복구코드</a>를 발급해 두세요.</li>
+  </ul>
+  {meta.data?.policies && Object.entries(meta.data.policies).filter(([, v]) => v.text).map(([k, v]) => <details key={k} className="mt-8"><summary>{v.label} <span className="small muted">{v.ver}{v.draft ? ' · 확정 전 초안' : ''}</span></summary><p className="pre small">{v.text}</p></details>)}
+  </>);
 }
 function Chips({ options, value, onChange, label }) {
   return <div role="group" aria-label={label} className="m-chips">{options.map((o) => { const on = value.includes(o); return <button key={o} type="button" aria-pressed={on} className={on ? 'on' : ''} onClick={() => onChange(on ? value.filter((x) => x !== o) : [...value, o])}>{o}</button>; })}</div>;
@@ -645,6 +668,13 @@ function ListInput({ value, onChange, placeholder }) {
   return (<><div className="row" style={{ gap: 6 }}><input className="input grow" placeholder={placeholder} value={t} onChange={(e) => setT(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }} /><button type="button" className="btn" onClick={add}>추가</button></div>
     <div className="row mt-8" style={{ gap: 6, flexWrap: 'wrap' }}>{value.map((v) => <span key={v} className="m-chip">{v}<button type="button" aria-label={`${v} 삭제`} onClick={() => onChange(value.filter((x) => x !== v))}>×</button></span>)}</div></>);
 }
+function KeywordSuggest({ industries, keywords, onAdd }) {
+  const s = useLoad(() => api.get(`/api/me/keyword-suggest?industries=${encodeURIComponent(industries.join(','))}`), [industries.join(',')]);
+  const items = (s.data?.items || []).filter((x) => !keywords.includes(x.word));
+  if (!items.length) return null;
+  return (<div className="mt-8" data-testid="m-kw-suggest"><span className="small muted">추천 키워드(수집된 공개 자료에 자주 붙은 말)</span>
+    <div className="m-chips">{items.map((x) => <button key={x.word} type="button" onClick={() => onAdd(x.word)}>+ {x.word} <span className="small muted">{x.count}</span></button>)}</div></div>);
+}
 function Interests({ ctx }) {
   const [p, setP] = useState(ctx.me.prefs); const [busy, setBusy] = useState(false);
   const save = async () => { setBusy(true); try { await api.put('/api/me/prefs', { prefs: p }); await ctx.reloadMe(); ctx.say('관심 분야를 저장했습니다.'); } catch (e) { ctx.say(e.message); } finally { setBusy(false); } };
@@ -652,6 +682,7 @@ function Interests({ ctx }) {
     <h2 className="m-h2">관심 업종 (복수 선택)</h2><Chips label="관심 업종" options={ctx.me.options.industries} value={p.industries} onChange={(v) => setP({ ...p, industries: v })} />
     <h2 className="m-h2 mt-16">관심 분야</h2><Chips label="관심 분야" options={ctx.me.options.fields} value={p.fields} onChange={(v) => setP({ ...p, fields: v })} />
     <h2 className="m-h2 mt-16">관심 키워드</h2><ListInput value={p.keywords} onChange={(v) => setP({ ...p, keywords: v })} placeholder="예: 믹서트럭, 컨베이어, 끼임" />
+    <KeywordSuggest industries={p.industries} keywords={p.keywords} onAdd={(w) => setP({ ...p, keywords: [...p.keywords, w] })} />
     <h2 className="m-h2 mt-16">관심 법령</h2><ListInput value={p.laws} onChange={(v) => setP({ ...p, laws: v })} placeholder="예: 산업안전보건기준에 관한 규칙" />
     <h2 className="m-h2 mt-16">보지 않을 키워드</h2><div data-testid="m-exclude-kw"><ListInput value={p.excludeKeywords || []} onChange={(v) => setP({ ...p, excludeKeywords: v })} placeholder="예: 건설현장, 조선 (최대 30개)" /></div>
     <h2 className="m-h2 mt-16">보지 않을 기관</h2><div data-testid="m-exclude-ag"><ListInput value={p.excludeAgencies || []} onChange={(v) => setP({ ...p, excludeAgencies: v })} placeholder="자료에 표시된 기관명 그대로 (최대 20개)" /></div>

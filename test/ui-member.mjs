@@ -50,6 +50,11 @@ try {
   await page.waitForSelector('.m-app', { timeout: 15000 });
   ok('가입 즉시 회원 화면(자동 로그인)', true);
   await page.waitForTimeout(800); await shot(page, '02-member-home');
+  // 5.5-O 업종만 눌러 바로 저장
+  const quick = page.locator('[data-testid="m-quick-industry"]');
+  ok('가입 직후 업종 간단 선택', await quick.isVisible());
+  await quick.getByRole('button', { name: '아스콘', exact: true }).click(); await quick.getByRole('button', { name: '저장' }).click(); await page.waitForTimeout(1200);
+  ok('업종 저장 후 선택 상자 사라짐', !(await quick.count()));
   // 2) 관심사 설정
   await page.goto(`${BASE}/#/mypage?tab=interest`); await page.waitForTimeout(700);
   await page.getByRole('button', { name: '레미콘', exact: true }).click(); await page.getByRole('button', { name: '석산', exact: true }).click();
@@ -68,6 +73,20 @@ try {
   ok('상세 화면 원문 링크', await page.getByText(/원문 보기/).first().isVisible());
   await page.fill('#m-memo', '현장 정비 시 기동장치 잠금 확인'); await page.getByRole('button', { name: '메모 저장' }).click(); await page.waitForTimeout(600);
   await shot(page, '06-item-detail');
+  // 5.5-O 읽음 표시·새 자료만·검색 조건
+  await page.goto(`${BASE}/#/feed?tab=전체`); await page.waitForTimeout(1200);
+  ok('읽은 자료에 읽음 표시', (await page.locator('[data-testid="m-read"]').count()) >= 1);
+  const total = await page.locator('.m-card').count();
+  await page.getByText('읽은 자료 숨기기').click(); await page.waitForTimeout(900);
+  ok('읽은 자료 숨기기', (await page.locator('.m-card').count()) === total - 1, `${total} → ${await page.locator('.m-card').count()}`);
+  await page.getByText('읽은 자료 숨기기').click(); await page.getByTestId('m-new-only').check(); await page.waitForTimeout(900);
+  ok('새 자료만', (await page.locator('.m-card').count()) >= 1);
+  await page.getByTestId('m-new-only').uncheck(); await page.goto(`${BASE}/#/feed?tab=맞춤정보`); await page.waitForTimeout(900);
+  await page.getByRole('searchbox', { name: '검색어' }).fill('없는검색어zz'); await page.waitForTimeout(1200);
+  ok('맞춤정보에서도 검색어 적용', !(await page.locator('.m-card').count()));
+  await page.goto(`${BASE}/#/mypage?tab=account`); await page.waitForTimeout(900);
+  ok('개인정보 안내', await page.getByTestId('m-privacy').isVisible());
+  await shot(page, '06b-account');
   await page.goto(`${BASE}/#/mylib?tab=scrap`); await page.waitForTimeout(900);
   ok('스크랩 목록', (await page.locator('.m-scrap').count()) >= 1);
   await shot(page, '07-mylib-scrap');
