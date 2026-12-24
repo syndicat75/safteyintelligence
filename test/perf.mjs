@@ -11,7 +11,24 @@ if (!getApps().length) initializeApp({ projectId: PROJECT });
 const db = getFirestore();
 const IDP = `http://${AUTH}/identitytoolkit.googleapis.com/v1/accounts`;
 const MEMBER_DOMAIN = 'id.safety-intelligence.invalid';
-const SCALES = [{ members: 10, items: 1000 }, { members: 100, items: 5000 }, { members: 1000, items: 10000 }];
+// PERF_SCALES="100x10000,10000x100000" 로 규모 지정(회원x자료). 5.5-P: 첫 화면 시간(브라우저)도 잰다(빌드 필요)
+const SCALES = process.env.PERF_SCALES ? process.env.PERF_SCALES.split(',').map((x) => { const [members, items] = x.split('x').map(Number); return { members, items }; })
+  : [{ members: 10, items: 1000 }, { members: 100, items: 5000 }, { members: 1000, items: 10000 }];
+const { createRequire } = await import('node:module');
+const { chromium } = createRequire(import.meta.url)('playwright');
+async function firstScreen() {
+  const browser = await chromium.launch(); const ms = []; let bytes = 0;
+  try {
+    for (let i = 0; i < 3; i++) {
+      const page = await browser.newPage(); let got = 0;
+      page.on('response', async (r) => { if (r.url().startsWith(BASE)) got += (await r.body().catch(() => Buffer.alloc(0))).length; });
+      await page.goto(BASE); await page.fill('#account-id', 'admin@example.com'); await page.fill('#account-password', 'admin1234');
+      const t0 = performance.now(); await page.getByRole('button', { name: '로그인', exact: true }).last().click();
+      await page.locator('.page-head h1').first().waitFor({ timeout: 120000 }); ms.push(performance.now() - t0); bytes = got; await page.close();
+    }
+  } finally { await browser.close(); }
+  return { name: '관리자 첫 화면(로그인→대시보드, 브라우저)', first: Math.round(ms[0]), median: Math.round(med(ms.slice(1))), bytes, status: 200 };
+}
 const REPEAT = 7;
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
 const dayBefore = (n) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date(Date.now() - n * 86400000));
@@ -96,6 +113,7 @@ for (const sc of SCALES) {
     rows.push(await measure('관리자 회원 요약(대시보드)', () => call('GET', '/api/admin/members/summary', null, at)));
     rows.push(await measure('관리자 첫 화면 자료(/api/bootstrap)', () => call('GET', '/api/bootstrap', null, at)));
     rows.push(await measure('AI 사용량 조회(관리자)', () => call('GET', '/api/admin/usage', null, at)));
+    rows.push(await firstScreen());
     out.push({ sc, rows });
   } finally { proc.kill(); await sleep(500); }
 }

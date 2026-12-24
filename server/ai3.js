@@ -68,6 +68,14 @@ export async function aiJson({ kind, system, input, schema = '', useCache = true
   if (!gate.ok) { if (gate.used !== undefined || /대기/.test(gate.reason)) await recordLimitHit(kind, gate.reason); throw Object.assign(err(429, gate.reason), { availableAt: gate.availableAt || null }); }
   // 대용량 작업 사전 확인(관리자 설정): 상한을 넘는 문서 입력은 사용자가 확인해야 앞부분만 잘라 보낸다
   if (cut && lim.confirmLarge && !confirmedLarge && /^(certdoc|docimpact|docdraft|docreview)$/.test(kind)) throw Object.assign(err(409, `입력 자료가 ${fullChars.toLocaleString()}자로 1회 최대 입력(${Number(lim.maxInputChars).toLocaleString()}자)을 넘습니다. 앞부분만 잘라 보내도 되는지 확인 후 다시 실행하세요.`), { needConfirmLarge: true, chars: fullChars, max: lim.maxInputChars });
+  // 5.5-P 같은 입력의 요청이 처리 중이면 그 결과를 함께 쓴다(동시에 눌러도 AI 는 1번만 호출)
+  if (inFlight.has(h)) { const shared = await inFlight.get(h); await recordAiReuse(1); return { ...shared, cached: true, cachedAt: shared.at, inputCut: cut, hash: h }; }
+  const run = callOnce({ kind, system, prompt, ref });
+  inFlight.set(h, run);
+  try { return { ...(await run), cached: false, inputCut: cut, hash: h }; } finally { inFlight.delete(h); }
+}
+const inFlight = new Map(); // 서버 인스턴스 안에서만 유효(다른 인스턴스의 동시 요청은 저장된 결과가 생긴 뒤부터 재사용)
+async function callOnce({ kind, system, prompt, ref }) {
   let r;
   try { r = await runGeminiJson(system, prompt, { allow: allowFor(getSettings()) }); } catch (e) { if (!e.notSent) await recordAiUsage({ ok: false, kind, quota: !!e.quota }); throw e; }
   await recordAiUsage({ ok: true, kind, model: r.model, tokens: r.tokens });
@@ -75,7 +83,7 @@ export async function aiJson({ kind, system, input, schema = '', useCache = true
   if (!parsed) throw err(502, 'AI 응답을 해석하지 못했습니다. 다시 시도하세요.');
   const result = { data: parsed, model: r.model, at: now(), truncated: !!r.truncated };
   await ref.set({ kind, at: now(), result }).catch(() => {});
-  return { ...result, cached: false, inputCut: cut, hash: h };
+  return result;
 }
 
 export const AI_RULES = `반드시 지킬 원칙:

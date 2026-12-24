@@ -6,7 +6,7 @@ export const AUTO_OPS = { eq: '같음', in: '다음 중 하나', empty: '비어 
 export const AUTO_ACTIONS = { notify: '앱 안 알림', create_task: '업무 초안 만들기' };
 export const AUTO_TRIGGERS = { manual: '수동 실행', daily: '매일(기존 일일 작업 시간에 함께)' };
 export const AUTO_TO = { owner: '자료 담당자', admins: '관리자 전체' };
-export const AUTO_LIMIT = { maxPerRun: 50, rules: 30, conds: 6, history: 50 };
+export const AUTO_LIMIT = { maxPerRun: 50, maxRunsPerDay: 24, defaultRunsPerDay: 5, rules: 30, conds: 6, history: 50 };
 const s = (v, n) => String(v ?? '').trim().slice(0, n);
 const d10 = (v) => String(v || '').slice(0, 10);
 const addDays = (d, n) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
@@ -34,7 +34,8 @@ export function cleanRule(b = {}, fieldsOf = () => []) {
   const action = { kind, title: s(b.action.title, 80) || name, body: s(b.action.body, 300), to: AUTO_TO[b.action.to] ? b.action.to : 'owner' };
   const maxPerRun = Math.min(AUTO_LIMIT.maxPerRun, Math.max(1, Number(b.maxPerRun) || 10));
   const cooldownDays = Math.min(365, Math.max(1, Number(b.cooldownDays) || 7));
-  return { rule: { name, trigger, target: { type, where }, action, maxPerRun, cooldownDays } };
+  const maxRunsPerDay = Math.min(AUTO_LIMIT.maxRunsPerDay, Math.max(1, Number(b.maxRunsPerDay) || AUTO_LIMIT.defaultRunsPerDay));
+  return { rule: { name, trigger, target: { type, where }, action, maxPerRun, cooldownDays, maxRunsPerDay } };
 }
 
 function test(rec, c, today) {

@@ -59,7 +59,7 @@ function RuleEditor({ rule, options: o, onClose, onSaved }) {
   const fields = o.targets.find((t) => t.type === r.target.type)?.fields || [];
   const setW = (i, k, v) => setR({ ...r, target: { ...r.target, where: r.target.where.map((c, j) => (j === i ? { ...c, [k]: v } : c)) } });
   const save = async () => {
-    try { if (rule.id) await api.patch(`/api/admin/automations/${rule.id}`, { name: r.name, trigger: r.trigger, target: r.target, action: r.action, maxPerRun: r.maxPerRun, cooldownDays: r.cooldownDays }); else await api.post('/api/admin/automations', r); store.toast(rule.id ? '저장했습니다(내용 변경으로 꺼짐).' : '꺼진 상태로 저장했습니다. 사전 점검 후 켜세요.'); onSaved(); }
+    try { if (rule.id) await api.patch(`/api/admin/automations/${rule.id}`, { name: r.name, trigger: r.trigger, target: r.target, action: r.action, maxPerRun: r.maxPerRun, cooldownDays: r.cooldownDays, maxRunsPerDay: r.maxRunsPerDay }); else await api.post('/api/admin/automations', r); store.toast(rule.id ? '저장했습니다(내용 변경으로 꺼짐).' : '꺼진 상태로 저장했습니다. 사전 점검 후 켜세요.'); onSaved(); }
     catch (e) { store.toast(e.message, 'error'); }
   };
   return <Modal title={rule.id ? '규칙 수정' : '새 자동화 규칙'} onClose={onClose} footer={<><button className="btn" onClick={onClose}>취소</button><button className="btn primary" data-testid="auto-save" onClick={save}>저장(꺼진 상태)</button></>}>
@@ -81,6 +81,7 @@ function RuleEditor({ rule, options: o, onClose, onSaved }) {
       {r.action.kind === 'notify' && <label><div className="label">받는 사람</div><select className="input" value={r.action.to} onChange={(e) => setR({ ...r, action: { ...r.action, to: e.target.value } })}>{Object.entries(o.to).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>}
       <label><div className="label">1회 처리 한도(최대 {o.limit.maxPerRun})</div><input className="input" type="number" min={1} max={o.limit.maxPerRun} value={r.maxPerRun} onChange={(e) => setR({ ...r, maxPerRun: Number(e.target.value) })} /></label>
       <label><div className="label">중복 방지 기간(일)</div><input className="input" type="number" min={1} max={365} value={r.cooldownDays} onChange={(e) => setR({ ...r, cooldownDays: Number(e.target.value) })} /></label>
+      <label><div className="label">하루 실행횟수 상한(최대 {o.limit.maxRunsPerDay})</div><input className="input" type="number" min={1} max={o.limit.maxRunsPerDay} value={r.maxRunsPerDay || o.limit.defaultRunsPerDay} onChange={(e) => setR({ ...r, maxRunsPerDay: e.target.value })} /></label>
     </div>
     <label className="mt-8" style={{ display: 'block' }}><div className="label">설명(선택)</div><textarea className="input" rows={2} value={r.action.body} onChange={(e) => setR({ ...r, action: { ...r.action, body: e.target.value } })} /></label>
   </Modal>;

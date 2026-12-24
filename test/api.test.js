@@ -3959,6 +3959,10 @@ test('5-L 자동화: 비활성 생성·사전 점검(변경 없음)·확인 후 
   const c2 = (await call('POST', '/api/admin/automations', { ...base, name: '[시험5L] 업무 초안', trigger: 'manual', action: { kind: 'create_task', title: '후속 확인' }, maxPerRun: 1 })).body.rule;
   const r2 = await call('POST', `/api/admin/automations/${c2.id}/run`, { confirm: true });
   assert.equal(r2.body.done, 1); assert.ok(r2.body.overLimit >= 1, '한도 초과분은 다음으로');
+  // 5.5-P 하루 실행횟수 상한
+  assert.equal((await call('PATCH', `/api/admin/automations/${c2.id}`, { maxRunsPerDay: 1 })).body.rule.maxRunsPerDay, 1);
+  assert.equal((await call('POST', `/api/admin/automations/${c2.id}/run`, { confirm: true })).status, 429);
+  assert.equal((await call('POST', `/api/admin/automations/${c2.id}/dry-run`, {})).body.runsToday, 1);
   const drafts = (await call('GET', '/api/bootstrap')).body.records.filter((r) => r.type === 'task' && /\[자동화 초안\] 후속 확인/.test(r.data.title));
   assert.equal(drafts.length, 1); assert.equal(drafts[0].data.status, '미착수');
   assert.equal((await call('DELETE', `/api/admin/automations/${c2.id}`)).status, 200);

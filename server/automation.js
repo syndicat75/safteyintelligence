@@ -20,7 +20,15 @@ export async function runRule(rule, { dry = false, by = 'system', today = kstTod
   const state = snap.exists ? snap.data() : { keys: {}, history: [] };
   const matches = matchRecords(rule, allRecords({ type: rule.target.type }), today);
   const p = planRun(rule, matches, state.keys || {}, today);
-  if (dry) return { dry: true, ...p };
+  // 5.5-P 규칙별 하루(한국시간) 실행횟수 상한. 동시에 실행해도 넘지 않도록 트랜잭션으로 먼저 차감한다
+  const maxRuns = rule.maxRunsPerDay || AUTO_LIMIT.defaultRunsPerDay;
+  if (dry) return { dry: true, ...p, runsToday: state.day === today ? state.runs || 0 : 0, maxRunsPerDay: maxRuns };
+  const runs = await fdb().runTransaction(async (tx) => {
+    const s = (await tx.get(ref)).data() || {}; const n = s.day === today ? Number(s.runs || 0) : 0;
+    if (n >= maxRuns) return 0;
+    tx.set(ref, { day: today, runs: n + 1 }, { merge: true }); return n + 1;
+  });
+  if (!runs) throw Object.assign(new Error(`이 규칙은 오늘 실행횟수 상한(${maxRuns}회)에 도달했습니다. 내일 다시 실행할 수 있습니다.`), { status: 429, expose: true });
   const done = []; const errors = [];
   const admins = cachedUsers().filter((u) => u.role === 'admin' && u.active !== false).map((u) => u.uid);
   for (const it of p.plan) {
@@ -39,7 +47,7 @@ export async function runRule(rule, { dry = false, by = 'system', today = kstTod
   }
   if (rule.action.kind === 'create_task' && done.length) await commit();
   const entry = { at: now(), by, matched: p.matched, done: done.length, dedup: p.dedup, overLimit: p.overLimit, errors: errors.slice(0, 10) };
-  await ref.set({ keys: pruneKeys(state.keys, today), history: [entry, ...(state.history || [])].slice(0, AUTO_LIMIT.history) });
+  await ref.set({ day: today, runs, keys: pruneKeys(state.keys, today), history: [entry, ...(state.history || [])].slice(0, AUTO_LIMIT.history) });
   await col().doc(rule.id).set({ lastRunAt: entry.at, lastResult: { done: entry.done, matched: entry.matched, errors: errors.length } }, { merge: true });
   return { dry: false, ...p, done: done.length, errors };
 }
@@ -72,7 +80,7 @@ export function registerAutomationRoutes(app, { wrap, requireAdmin }) {
   app.patch('/api/admin/automations/:id', requireAdmin, wrap(async (req, res) => {
     const cur = await loadRule(req.params.id); if (!cur) return bad(res, '규칙을 찾을 수 없습니다.', 404);
     const patch = { updatedAt: now(), updatedBy: req.user.uid };
-    if (req.body && ('name' in req.body || 'target' in req.body || 'action' in req.body || 'trigger' in req.body || 'maxPerRun' in req.body || 'cooldownDays' in req.body)) {
+    if (req.body && ('name' in req.body || 'target' in req.body || 'action' in req.body || 'trigger' in req.body || 'maxPerRun' in req.body || 'cooldownDays' in req.body || 'maxRunsPerDay' in req.body)) {
       const c = cleanRule({ ...cur, ...req.body }, fieldsOf); if (c.error) return bad(res, c.error); Object.assign(patch, c.rule);
       patch.enabled = false; // 내용을 바꾸면 다시 확인하도록 비활성
     }
