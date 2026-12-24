@@ -20,6 +20,7 @@ export const OPT = {
   contentTypes: [
     '정기 안전보건교육', '채용 시 안전보건교육', '작업내용 변경 시 교육', '특별안전보건교육',
     '안전보건 웹툰', '안전보건 포스터', 'TBM 자료', '카드뉴스', '전자책', '홈페이지 게시용 콘텐츠',
+    '사고사례 만화', '사내 게시물', '교육영상 스토리보드', // 5.5-J
   ],
   contentStatus: ['주제 발굴', '제작 예정', '자료 수집 중', '기획 중', '제작 중', '검토 중', '수정 중', '제작 완료', '배포 완료', '보류'],
   contentNeedStatus: ['해당 없음', '제작 필요', '제작 과제 등록', '제작 완료'],
@@ -116,7 +117,7 @@ export const OPT = {
   pptStatus: ['초안(검토 전)', '검토 중', '검토 완료', '자료실 등록', '폐기'],
   pptRatios: ['16:9', '4:3'],
   pptDesigns: ['화이트 기본', '네이비 강조', '블루 라인'],
-  creativeKinds: ['포스터', '카드뉴스', '웹툰', 'TBM 자료', '홈페이지 게시글'],
+  creativeKinds: ['포스터', '카드뉴스', '웹툰', 'TBM 자료', '홈페이지 게시글', '사내 게시물', '전자책', '교육영상 스토리보드'],
   creativeStatus: ['초안(검토 전)', '검토 중', '검토 완료', '자료실 등록', '폐기'],
   execKinds: ['월간 업무보고', '주간 업무보고', '분기 업무보고', '반기 업무보고', '연간 업무보고', '법령 개정 대응 보고', '재해사례 동향 보고', '위험성평가·인정심사 현황 보고', '사업장 이행 현황 보고', '교육·홍보 실적 보고', '수시 보고(특정 주제)'],
   execStatus: ['작성 중', '검토 중', '검토 완료', '확정'], // 4.5-K '검토 중' 추가(기존 값 유지). 개정은 새 판(version·prevId)으로 표시
@@ -925,6 +926,11 @@ export const ENTITIES = {
       F('aiUsed', 'AI 문장 초안 포함', 'bool', { group: '제작 정보' }),
       F('lastRender', '최근 출력 검증', 'text', { group: '제작 정보' }),
       F('specSavedAt', '내용 저장일시', 'text', { hidden: true }),
+      // 5.5-J 웹툰 시리즈·후속편, 스토리보드 원본 PPT(내용은 화면 편집기에서만 고친다)
+      F('series', '웹툰 시리즈', 'text', { hidden: true }),
+      F('episode', '회차', 'number', { hidden: true }),
+      F('prevId', '이전 편', 'ref', { refType: 'creative', hidden: true }),
+      F('pptId', '원본 교육 PPT', 'ref', { refType: 'ppt', hidden: true }),
       F('docId', '자료실 등록 자료', 'ref', { refType: 'doc', group: '제작 정보' }),
       F('memo', '메모', 'textarea', { group: '제작 정보', wide: true, help: '외부 홈페이지·SNS 게시는 자동으로 하지 않습니다. 담당자가 확인 후 직접 게시하세요.' }),
     ],

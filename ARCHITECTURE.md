@@ -110,7 +110,7 @@ server/                 서버 코드
   docimpact.js          3-C 사내 문서·규정 영향 분석
   guardians.js          3-D 세이프티 가디언스 연동(HMAC, 기본 꺼짐)
   ppt.js                3-E 교육 PPT
-  creative.js           3-F 웹툰·포스터·카드뉴스·TBM·홈페이지
+  creative.js           3-F 웹툰·포스터·카드뉴스·TBM·홈페이지 · 55-J 사내 게시물·전자책·교육영상 스토리보드(8종). API: POST /api/creatives/:id/sequel, GET /api/creative/series, out?format=thumb|txt|srt. 스키마 숨김 필드 series·episode·prevId·pptId
   execreport.js         3-G 경영진 업무보고
   assistant.js          3-H AI 업무비서
   base.js / xlsx.js / seed.js / dev.js   기준정보·엑셀·예시자료·로컬 실행

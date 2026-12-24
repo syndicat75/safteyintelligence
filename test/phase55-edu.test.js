@@ -68,7 +68,9 @@ test('5.5-I 규칙 생성: 17종 모두 근거 문장만·목차=실제 제목·
   assert.ok(by('discuss').bullets.every((b) => b.endsWith('?') || b.endsWith('까요?')));
   assert.ok(by('practice').bullets.some((b) => b.startsWith('직접 해 보기:')));
   // 근거에 없는 숫자·조문을 만들지 않음(입력에 있는 '2인 1조'의 2만 허용)
-  const txt = JSON.stringify(slides.map((s) => [s.title, s.bullets, s.bullets2]));
+  // 표지의 작성일(오늘, 한국 날짜)은 근거 수치가 아니라 만든 날짜이므로 제외
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+  const txt = JSON.stringify(slides.map((s) => [s.title, s.bullets, s.bullets2])).split(today).join('');
   assert.ok(!/제\s*\d+\s*조/.test(txt), '조문 번호 없음');
   const digits = new Set((txt.match(/\d+/g) || []).filter((d) => !srcText.includes(d)));
   for (const d of digits) assert.ok(/^\d$/.test(d) || txt.includes(`Q${d}.`) || txt.includes(`${d}. `), `근거에 없는 숫자 ${d}`); // 목차·문항 번호만

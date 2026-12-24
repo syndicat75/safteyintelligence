@@ -2006,7 +2006,7 @@ test('3-F 홍보물: 포스터(12종·8디자인·8크기·QR·실해상도 A3 3
   const { createRequire } = await import('node:module');
   const inc = (await call('POST', '/api/records', { type: 'incident', force: true, data: { title: '[시험] 홍보물용 컨베이어 끼임', accidentType: '끼임', occurredAt: '2026-12-02', overview: '컨베이어 하부 청소 중 끼임', directCause: '운전 중 청소', prevention: '청소·정비 전 운전 정지\n잠금장치 및 표지 부착', industries: ['레미콘'] } })).body.record;
   const cfg = (await call('GET', '/api/creative/config')).body;
-  assert.equal(cfg.kinds.length, 5); assert.equal(cfg.posterTypes.length, 12); assert.equal(cfg.designs.length, 8); assert.equal(cfg.sizes.length, 8); assert.ok(cfg.sizes.some((z) => z.key === '모바일 세로' && z.px[0] === 1080 && z.px[1] === 1920)); assert.equal(cfg.webtoonSteps.length, 10);
+  assert.equal(cfg.kinds.length, 8); assert.equal(cfg.posterTypes.length, 12); // 5.5-J: 기존 5종 + 사내 게시물·전자책·교육영상 스토리보드 assert.equal(cfg.designs.length, 8); assert.equal(cfg.sizes.length, 8); assert.ok(cfg.sizes.some((z) => z.key === '모바일 세로' && z.px[0] === 1080 && z.px[1] === 1920)); assert.equal(cfg.webtoonSteps.length, 10);
   assert.deepEqual(cfg.sizes.find((x) => x.key === 'A3').px, [3508, 4961]);
   assert.equal(cfg.imageGen.available, false); assert.equal(cfg.imageGen.enabled, false);
   const st = await (await fetch(`${BASE}/api/creative/selftest`)).json(); assert.equal(st.png, true); assert.equal(st.jpg, true); assert.equal(st.pdf, true);
@@ -5090,4 +5090,109 @@ test('5.5-I 교육 PPT: 표준 17종·난이도·글꼴·핵심 메시지·흐�
     assert.equal((await ci(`/api/ppts/${ppt.id}/slides/${sRules.id}/sentence`, { style: '쉽게', field: 'bullets', index: 0, text: '저장 안 된 다른 문장' })).status, 409, '저장된 문장과 다르면 거절');
     assert.deepEqual((await call('GET', `/api/ppts/${ppt.id}/slides`)).body.slides.find((s) => s.id === sRules.id).bullets, sRules.bullets, '다듬기 결과는 저장하지 않음');
   } finally { pi.kill(); }
+});
+
+test('5.5-J 홍보물: 포스터 방향·디자인 유형·안전여백·구호·강조 수칙, 웹툰 줄거리·인물 표정/행동·시리즈·후속편·썸네일·컷별 그림 설명, 사내 게시물·전자책·교육영상 스토리보드(PPT 연결·SRT), 로고·색 대비, 권한', { timeout: 240000 }, async () => {
+  const { createRequire } = await import('node:module');
+  const { unzipSync } = await import('fflate');
+  const { PDFDocument } = createRequire(import.meta.url)('pdf-lib');
+  const pdfInfo = async (buf) => { const d = await PDFDocument.load(buf); return { pages: d.getPageCount(), size: Object.values(d.getPage(0).getSize()).map((v) => Math.round(v)) }; };
+  const bin = async (u, t = token) => { const res = await fetch(BASE + u, { headers: { Authorization: `Bearer ${t}` } }); return { status: res.status, type: res.headers.get('content-type'), buf: Buffer.from(await res.arrayBuffer()), check: res.headers.get('x-render-check') }; };
+  const inc = (await call('POST', '/api/records', { type: 'incident', force: true, data: { title: '[시험J] 컨베이어 테일 풀리 끼임', accidentType: '끼임', occurredAt: '2026-11-20', overview: '운전 중인 컨베이어 테일 풀리 주변 낙광을 삽으로 치우던 중 장갑이 말려 들어감', directCause: '운전 중 청소\n방호덮개 개방', prevention: '청소·정비 전 운전 정지\n잠금장치(LOTO) 및 표지 부착\n방호덮개 닫힘 확인', industries: ['레미콘'] } })).body.record;
+  const cfg = (await call('GET', '/api/creative/config')).body;
+  assert.equal(cfg.kinds.length, 8); assert.deepEqual(Object.keys(cfg.posterStyles), ['기본형', '경고형', '교육형', '캠페인형', '이미지 중심형']);
+  assert.deepEqual(cfg.orients, ['세로', '가로']); assert.equal(cfg.safeMm, 10); assert.deepEqual(cfg.purposes, ['교육', '경고·주의', '캠페인', '게시·안내']); assert.equal(cfg.imageGen.available, false);
+  // 1) 포스터 A3 가로·경고형: 실제 픽셀·PDF 쪽 크기(420×297mm), 안전여백 침범 없음
+  let r = await call('POST', '/api/creatives', { kind: '포스터', title: '[시험J] 멈추고 잠그자', size: 'A3', orient: '가로', style: '경고형', purpose: '경고·주의', accent: '#c8102e', sourceIds: [inc.id], industries: ['레미콘', '없는업종'] });
+  assert.equal(r.status, 200, JSON.stringify(r.body)); const P = r.body.record; let spec = r.body.spec;
+  assert.equal(spec.orient, '가로'); assert.equal(spec.style, '경고형'); assert.equal(spec.purpose, '경고·주의'); assert.equal(spec.accent, '#C8102E'); assert.deepEqual(P.data.industries, ['레미콘']);
+  r = await call('PUT', `/api/creatives/${P.id}/spec`, { spec: { ...spec, slogan: '멈추고, 잠그고, 확인하고', emphasis: spec.bullets[0], imagePos: '이상한값', style: '없는유형' } });
+  spec = r.body.spec; assert.equal(spec.slogan, '멈추고, 잠그고, 확인하고'); assert.equal(spec.emphasis, '청소·정비 전 운전 정지'); assert.equal(spec.imagePos, '자동'); assert.equal(spec.style, '기본형');
+  r = await call('PUT', `/api/creatives/${P.id}/spec`, { spec: { ...spec, style: '경고형' } }); spec = r.body.spec;
+  assert.ok(!r.body.issues.some((x) => ['안전여백 침범', '본문 넘침', '제목 넘침', '구호 넘침'].includes(x.kind)), JSON.stringify(r.body.issues));
+  let o = await bin(`/api/creatives/${P.id}/out?format=png`); assert.equal(o.status, 200);
+  assert.equal(o.buf.readUInt32BE(16), 4961); assert.equal(o.buf.readUInt32BE(20), 3508);
+  let chk = JSON.parse(decodeURIComponent(o.check)); assert.equal(chk.dpi, 300); assert.equal(chk.allMatch, true);
+  o = await bin(`/api/creatives/${P.id}/out?format=pdf`); assert.deepEqual((await pdfInfo(o.buf)).size, [1191, 842]);
+  // 5가지 디자인 유형 × 세로·가로 모두 출력 가능(캠페인형·이미지 중심형 포함)
+  for (const style of ['기본형', '교육형', '캠페인형', '이미지 중심형']) for (const orient of ['세로', '가로']) {
+    r = await call('PUT', `/api/creatives/${P.id}/spec`, { spec: { ...spec, style, orient, size: 'A4' } }); assert.equal(r.status, 200);
+    assert.ok(!r.body.issues.some((x) => x.kind === '안전여백 침범'), `${style} ${orient} ${JSON.stringify(r.body.issues)}`);
+    o = await bin(`/api/creatives/${P.id}/out?format=png`); assert.equal(o.status, 200, `${style} ${orient}`);
+    assert.deepEqual([o.buf.readUInt32BE(16), o.buf.readUInt32BE(20)], orient === '가로' ? [3508, 2480] : [2480, 3508]);
+  }
+  // 색 대비 낮은 강조색·로고 미선택 경고(꾸미지 않고 알려 줌)
+  r = await call('PUT', `/api/creatives/${P.id}/spec`, { spec: { ...spec, style: '기본형', design: '네이비 기본', accent: '#F5F7FA', useLogo: true, logo: null } });
+  assert.ok(r.body.issues.some((x) => x.kind === '색 대비 낮음')); assert.ok(r.body.issues.some((x) => x.kind === '로고 없음'));
+  // 2) 웹툰: 줄거리·원인·대책·수칙, 인물 외형·컷별 표정/행동, 시리즈, 컷별 그림 설명, 썸네일, 후속편
+  r = await call('POST', '/api/creatives', { kind: '웹툰', title: '[시험J] 멈추지 않은 3초', storyType: '사고사례 만화', series: '[시험J] 안전이 시리즈', cutCount: 8, sourceIds: [inc.id] });
+  assert.equal(r.status, 200, JSON.stringify(r.body)); const W = r.body.record; spec = r.body.spec;
+  assert.equal(spec.storyType, '사고사례 만화'); assert.equal(spec.series, '[시험J] 안전이 시리즈'); assert.equal(spec.episode, 1); assert.equal(spec.cuts.length, 8);
+  assert.ok(spec.synopsis.includes('[시험J] 컨베이어 테일 풀리 끼임')); assert.deepEqual(spec.cause, ['운전 중 청소', '방호덮개 개방']); assert.ok(spec.prevention.includes('잠금장치(LOTO) 및 표지 부착'));
+  assert.equal(W.data.series, '[시험J] 안전이 시리즈'); assert.equal(W.data.episode, 1);
+  const chars = [{ name: '작업자 A', role: '현장 작업자(가상 인물)', look: '파란 작업복, 노란 안전모' }, { name: '관리감독자 B', role: '관리감독자(가상 인물)', look: '흰 안전모, 형광 조끼' }];
+  const cuts = spec.cuts.map((c, i) => (i === 0 ? { ...c, cast: [{ who: '작업자 A', expr: '서두름', action: '삽을 풀리 쪽으로 넣음' }, { who: '없는 인물', expr: '놀람' }] } : c));
+  r = await call('PUT', `/api/creatives/${W.id}/spec`, { spec: { ...spec, characters: chars, setting: '레미콘 공장 골재 컨베이어', cuts } });
+  assert.equal(r.status, 200); spec = r.body.spec; assert.equal(spec.cuts[0].cast.length, 2); assert.ok(r.body.issues.some((x) => x.kind === '등장인물 확인' && x.detail.includes('없는 인물')));
+  assert.equal(r.body.cutPrompts.length, 8); assert.ok(r.body.cutPrompts[0].includes('삽을 풀리 쪽으로 넣음')); assert.ok(r.body.cutPrompts[0].includes('파란 작업복, 노란 안전모')); assert.ok(r.body.cutPrompts[0].includes('레미콘 공장 골재 컨베이어'));
+  assert.equal((await call('GET', `/api/creatives/${W.id}/spec`)).body.cutPrompts.length, 8);
+  assert.ok((await call('GET', `/api/creatives/${W.id}/spec`)).body.outputs.includes('thumb'));
+  o = await bin(`/api/creatives/${W.id}/out?format=thumb`); assert.equal(o.status, 200); assert.equal(o.type, 'image/png');
+  assert.deepEqual([o.buf.readUInt32BE(16), o.buf.readUInt32BE(20)], [1280, 720]);
+  o = await bin(`/api/creatives/${W.id}/out?format=png`); assert.equal(o.status, 200);
+  assert.equal((await bin(`/api/creatives/${P.id}/out?format=thumb`)).status, 400); // 썸네일은 웹툰만
+  // 후속편: 시리즈·등장인물 외형 유지, 회차+1, '지난 이야기' 컷, 이전 편 연결, 이전 편은 그대로
+  const before = (await call('GET', `/api/creatives/${W.id}/spec`)).body.spec;
+  r = await call('POST', `/api/creatives/${W.id}/sequel`, {}); assert.equal(r.status, 200, JSON.stringify(r.body));
+  const W2 = r.body.record; const s2 = r.body.spec;
+  assert.equal(s2.series, '[시험J] 안전이 시리즈'); assert.equal(s2.episode, 2); assert.equal(W2.data.episode, 2); assert.equal(W2.data.prevId, W.id);
+  assert.deepEqual(s2.characters.map((c) => c.look), ['파란 작업복, 노란 안전모', '흰 안전모, 형광 조끼']);
+  assert.ok(s2.cuts[0].scene.startsWith('지난 이야기')); assert.equal(s2.storyType, '사고사례 만화'); assert.ok(W2.data.title.includes('제2화'));
+  assert.deepEqual((await call('GET', `/api/creatives/${W.id}/spec`)).body.spec, before);
+  r = await call('GET', '/api/creative/series'); const ser = r.body.items.find((x) => x.series === '[시험J] 안전이 시리즈');
+  assert.equal(ser.count, 2); assert.equal(ser.latest.id, W2.id); assert.equal(ser.latest.episode, 2);
+  // 새로 만들기 화면의 '시리즈 이어 만들기'(seriesFrom)도 같은 규칙
+  r = await call('POST', '/api/creatives', { kind: '웹툰', title: '[시험J] 제3화', seriesFrom: W2.id, sourceIds: [inc.id] }); assert.equal(r.status, 200);
+  assert.equal(r.body.spec.episode, 3); assert.equal(r.body.record.data.prevId, W2.id);
+  assert.equal((await call('POST', `/api/creatives/${P.id}/sequel`, {})).status, 404); // 포스터는 후속편 없음
+  // 3) 사내 게시물: A4 세로 PNG·PDF
+  r = await call('POST', '/api/creatives', { kind: '사내 게시물', title: '[시험J] 12월 끼임 사고 예방 알림', purpose: '게시·안내', sourceIds: [inc.id] }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  const N = r.body.record; assert.ok(r.body.spec.sections.some((x) => x.heading === '지켜 주세요' && x.paragraphs.includes('청소·정비 전 운전 정지')));
+  assert.deepEqual((await call('GET', `/api/creatives/${N.id}/spec`)).body.outputs, ['pdf', 'png']);
+  o = await bin(`/api/creatives/${N.id}/out?format=png`); assert.deepEqual([o.buf.readUInt32BE(16), o.buf.readUInt32BE(20)], [2480, 3508]);
+  o = await bin(`/api/creatives/${N.id}/out?format=pdf`); let pi = await pdfInfo(o.buf); assert.deepEqual(pi.size, [595, 842]); assert.equal(pi.pages, 1);
+  // 4) 전자책: A5 표지·차례·장·출처, 긴 본문은 다음 쪽으로(잘림 없음)
+  r = await call('POST', '/api/creatives', { kind: '전자책', title: '[시험J] 끼임 사고 예방 전자책', ebookSize: 'A5', sourceIds: [inc.id] }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  const E = r.body.record; let es = r.body.spec; assert.equal(es.size, 'A5'); assert.ok(es.chapters.length >= 3);
+  es = (await call('PUT', `/api/creatives/${E.id}/spec`, { spec: { ...es, chapters: [...es.chapters, { title: '긴 장', paragraphs: Array(15).fill('운전 중인 컨베이어 테일 풀리 주변의 낙광을 치울 때는 반드시 운전을 멈추고 잠금장치를 건 뒤 작업 중 표지를 붙입니다. 방호덮개를 연 채로 다시 운전하지 않습니다.') }] } })).body;
+  assert.ok(!es.issues.some((x) => x.kind === '본문 넘침'), JSON.stringify(es.issues));
+  o = await bin(`/api/creatives/${E.id}/out?format=pdf`); pi = await pdfInfo(o.buf); assert.deepEqual(pi.size, [420, 595]); assert.ok(pi.pages >= es.spec.chapters.length + 3, `쪽 수 ${pi.pages}`);
+  o = await bin(`/api/creatives/${E.id}/out?format=zip`); const ez = unzipSync(new Uint8Array(o.buf)); assert.equal(Object.keys(ez).filter((n) => n.endsWith('.png')).length, pi.pages);
+  // 5) 교육영상 스토리보드: 교육 PPT 연결(안건 제외 슬라이드 = 장면), 대본 TXT·자막 SRT(BOM·CRLF), A4 가로 PDF
+  const ppt = (await call('POST', '/api/ppts', { title: '[시험J] 끼임 예방 교육', target: '근로자 정기교육', sourceIds: [inc.id], blocks: ['cover', 'agenda', 'incident', 'cause', 'rules', 'closing'], durationMin: 20 })).body.record;
+  const slides = (await call('GET', `/api/ppts/${ppt.id}/slides`)).body.slides; assert.ok(slides.length >= 5);
+  r = await call('POST', '/api/creatives', { kind: '교육영상 스토리보드', title: '[시험J] 끼임 예방 영상', pptId: ppt.id, ratio: '16:9' }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  const S = r.body.record; let ss = r.body.spec; assert.equal(S.data.pptId, ppt.id); assert.ok(S.data.sourceIds.includes(String(ppt.id)));
+  assert.equal(ss.scenes.length, slides.filter((x) => x.block !== 'agenda').length);
+  assert.ok(ss.scenes.length >= 4); assert.ok(ss.scenes.every((x) => x.seconds >= 3 && x.seconds <= 60)); assert.ok(ss.scenes[0].visual.startsWith('슬라이드 1'));
+  o = await bin(`/api/creatives/${S.id}/out?format=pdf`); pi = await pdfInfo(o.buf); assert.deepEqual(pi.size, [842, 595]); assert.equal(pi.pages, Math.ceil(ss.scenes.length / 3));
+  o = await bin(`/api/creatives/${S.id}/out?format=srt`); assert.equal(o.status, 200); const srt = o.buf.toString('utf8');
+  assert.equal(srt.charCodeAt(0), 0xfeff); assert.ok(srt.includes('\r\n')); assert.match(srt, /^\ufeff1\r\n00:00:00,000 --> 00:00:\d\d,\d{3}\r\n/);
+  o = await bin(`/api/creatives/${S.id}/out?format=txt`); const txt = o.buf.toString('utf8'); assert.ok(txt.includes('■ 장면 1 (00:00~')); assert.ok(txt.includes('\r\n'));
+  r = await call('PUT', `/api/creatives/${S.id}/spec`, { spec: { ...ss, scenes: [{ visual: '도입', narration: '오늘은 끼임 사고를 알아봅니다. 반드시 멈추고 잠급니다.', caption: '', seconds: 8 }, { visual: '마무리', narration: '', caption: '', seconds: 500 }] } });
+  assert.equal(r.body.spec.scenes[1].seconds, 120);
+  o = await bin(`/api/creatives/${S.id}/out?format=srt`); const srt2 = o.buf.toString('utf8');
+  assert.equal((srt2.match(/ --> /g) || []).length, 2); // 문장 2개 → 자막 2개, 글 없는 장면은 자막 없음
+  assert.ok(srt2.includes('00:00:00,000 --> 00:00:03,950') && srt2.includes('00:00:04,000 --> 00:00:07,900'), srt2);
+  assert.equal((await call('POST', '/api/creatives', { kind: '교육영상 스토리보드', title: 'x', pptId: 999999 })).status, 404);
+  // 6) 권한: 조회 전용·사업장 403, 로그인 없음 401
+  const site = (await call('POST', '/api/records', { type: 'site', force: true, data: { name: '[시험J] 사업장', industry: '레미콘' } })).body.record;
+  assert.equal((await call('POST', '/api/users', { email: 'j55viewer@example.com', name: '[시험J] 조회', password: 'j55view123', role: 'viewer' })).status, 200);
+  const vt = await signIn('j55viewer@example.com', 'j55view123'); const siteT = await kSiteUser('j55site@example.com', [site.id]);
+  for (const [m, u] of [['GET', '/api/creative/series'], ['POST', `/api/creatives/${W.id}/sequel`], ['GET', `/api/creatives/${W.id}/out?format=thumb`], ['GET', `/api/creatives/${S.id}/out?format=srt`], ['POST', '/api/creatives']]) {
+    const b = m === 'POST' ? { kind: '웹툰', title: 'x' } : null;
+    assert.equal((await call(m, u, b, { as: vt })).status, 403, `조회 전용 ${u}`);
+    assert.equal((await call(m, u, b, { as: siteT })).status, 403, `사업장 ${u}`);
+    assert.equal((await call(m, u, b, { as: null })).status, 401, `로그인 없음 ${u}`);
+  }
 });

@@ -2,6 +2,8 @@
 // 원칙: 기록된 값과 날짜만으로 계산한다(AI 판단 없음). 완료·조치결과는 담당자가 확인하며 이 모듈은 어떤 업무도 완료로 바꾸지 않는다.
 // 저장 값은 기존 값을 그대로 쓰고(미착수·검토 중 등 하위 호환), 화면에는 지시서의 업무 상태 11종으로 묶어 보여 준다.
 const d10 = (v) => String(v || '').slice(0, 10);
+// 저장 시각(UTC ISO)은 한국 날짜로 바꿔 비교한다(00~09시에 하루 어긋남 방지). 날짜만 있는 값은 그대로
+const kDay = (v) => (String(v || '').length > 10 && !Number.isNaN(Date.parse(v)) ? new Date(Date.parse(v) + 9 * 3600e3).toISOString().slice(0, 10) : d10(v));
 export const addDays = (ymd, n) => { const d = new Date(`${d10(ymd)}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 export const daysBetween = (a, b) => Math.round((Date.parse(`${d10(b)}T00:00:00Z`) - Date.parse(`${d10(a)}T00:00:00Z`)) / 86400000);
 export const monthEnd = (ym) => { const d = new Date(`${ym}-01T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + 1); d.setUTCDate(0); return d.toISOString().slice(0, 10); };
@@ -34,8 +36,8 @@ export function followState(t, today) {
   return due && due < today ? '기한 초과' : s;
 }
 export const isOpenTask = (t) => !!t && !t.deletedAt && !['완료', '해당 없음', '보류'].includes(baseState(t));
-export const foundOf = (t) => d10(t?.data?.foundAt || t?.createdAt);
-const touchOf = (t) => d10(t?.updatedAt || t?.createdAt);
+export const foundOf = (t) => d10(t?.data?.foundAt) || kDay(t?.createdAt);
+const touchOf = (t) => kDay(t?.updatedAt || t?.createdAt);
 
 // ───────── 미처리 업무 자동 분류·장기 미처리 경고·기한 임박 ─────────
 export const STALE_DAYS = 30; export const SOON_DAYS = 7;
@@ -107,7 +109,7 @@ export function effectChecks(tasks, today, { within = 14 } = {}) {
   const done = tasks.filter((t) => !t.deletedAt && baseState(t) === '완료');
   const due = done.filter((t) => t.data.followupAt && !String(t.data.followupResult || '').trim() && d10(t.data.followupAt) <= addDays(today, within))
     .sort((a, b) => d10(a.data.followupAt).localeCompare(d10(b.data.followupAt)));
-  const unset = done.filter((t) => !t.data.followupAt && (doneDateOf(t) || d10(t.updatedAt)) >= addDays(today, -60));
+  const unset = done.filter((t) => !t.data.followupAt && (doneDateOf(t) || kDay(t.updatedAt)) >= addDays(today, -60));
   return { due, unset };
 }
 // 제목 비교(2글자 묶음 겹침 비율) — 같은 사고·같은 업무인지는 원문으로 확인해야 함
@@ -116,11 +118,11 @@ export const titleSim = (a, b) => { const A = bg(a); const B = bg(b); if (!A.siz
 const titleOfRec = (r) => r?.data?.title || r?.data?.name || r?.data?.lawName || '';
 // 완료된 업무의 후속정보: 완료일 이후 들어온 같은 주제 자료(연결·제목 비교·같은 법령)
 export function afterDoneInfo(task, pool, { linkedIds = new Set(), min = 0.35, limit = 10 } = {}) {
-  const done = doneDateOf(task) || d10(task.updatedAt); const law = String(task.data?.relatedLaw || '').trim();
-  return pool.filter((r) => r && r.id !== task.id && !r.deletedAt && d10(r.createdAt) > done)
+  const done = doneDateOf(task) || kDay(task.updatedAt); const law = String(task.data?.relatedLaw || '').trim();
+  return pool.filter((r) => r && r.id !== task.id && !r.deletedAt && kDay(r.createdAt) > done)
     .map((r) => ({ r, s: linkedIds.has(r.id) ? 1 : titleSim(task.data?.title, titleOfRec(r)), law: !!law && !!r.data?.lawName && law.includes(r.data.lawName) }))
     .filter((x) => x.s >= min || x.law).sort((a, b) => b.s - a.s || b.r.id - a.r.id).slice(0, limit)
-    .map((x) => ({ id: x.r.id, type: x.r.type, code: x.r.code || '', title: titleOfRec(x.r), at: d10(x.r.createdAt), why: linkedIds.has(x.r.id) ? '연결된 자료' : x.law ? '같은 관련 법령' : '제목 유사' }));
+    .map((x) => ({ id: x.r.id, type: x.r.type, code: x.r.code || '', title: titleOfRec(x.r), at: kDay(x.r.createdAt), why: linkedIds.has(x.r.id) ? '연결된 자료' : x.law ? '같은 관련 법령' : '제목 유사' }));
 }
 
 // ───────── 동일 업무 중복 등록 방지 ─────────
