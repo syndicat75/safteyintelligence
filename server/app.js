@@ -38,6 +38,7 @@ import { registerCertRoutes, normalizeMock } from './certs.js';
 import { registerDocImpactRoutes } from './docimpact.js';
 import { registerGuardiansRoutes, registerGuardiansPublic } from './guardians.js';
 import { registerPptRoutes, registerPptPublic } from './ppt.js';
+import { registerEduRoutes } from './eduTools.js';
 import { registerCreativeRoutes, registerCreativePublic } from './creative.js';
 import { registerExecReportRoutes } from './execreport.js';
 import { registerIncidentFillRoutes } from './incidentFill.js';
@@ -685,6 +686,7 @@ registerCertRoutes(app, { wrap, requireEditor, requireAdmin });
 registerDocImpactRoutes(app, { wrap, requireEditor, requireAdmin });
 registerGuardiansRoutes(app, { wrap, requireEditor, requireAdmin });
 registerPptRoutes(app, { wrap, requireEditor, requireAdmin });
+registerEduRoutes(app, { wrap, requireEditor }); // 5.5-I 강사용 대본·내레이션·자막 초안·SRT 교정·문장 다듬기
 registerCreativeRoutes(app, { wrap, requireEditor, requireAdmin });
 registerExecReportRoutes(app, { wrap, requireEditor, requireAdmin });
 registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin });

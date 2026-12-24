@@ -19,6 +19,7 @@ import CalendarPage from './pages/Calendar.jsx';
 import ReportsPage from './pages/Reports.jsx';
 import * as GX from './pages/Guardians.jsx';
 import * as PP from './pages/Ppt.jsx';
+import SrtPage from './pages/Srt.jsx';
 import * as CR from './pages/Creative.jsx';
 import * as EX from './pages/ExecReport.jsx';
 import * as AS from './pages/Assistant.jsx';
@@ -120,7 +121,7 @@ const LIST_ROUTES = {
   '/creative/new': CR.CreativeNewPage, '/creatives': CR.CreativeListPage, '/creative/images': CR.CreativeImagesPage,
   '/execreport/new': EX.ExecNewPage, '/execreports': EX.ExecListPage, '/execreport/items': EX.ExecItemsPage, '/execreport/print': EX.ExecPrintPage,
   '/assistant': AS.AssistantPage, '/assistant/favorites': AS.AssistantFavoritesPage,
-  '/ppt/new': PP.PptWizardPage, '/ppts': PP.PptListPage, '/ppt/topics': PP.PptTopicsPage,
+  '/ppt/new': PP.PptWizardPage, '/ppts': PP.PptListPage, '/ppt/topics': PP.PptTopicsPage, '/ppt/srt': SrtPage,
   '/guardians': GX.GxHubPage, '/guardians/settings': GX.GxSettingsPage, '/guardians/sites': GX.GxSitesPage, '/guardians/map': GX.GxMapPage, '/guardians/outbox': GX.GxOutboxPage, '/guardians/inbox': GX.GxInboxPage, '/guardians/files': GX.GxFilesPage, '/guardians/log': GX.GxLogPage,
   '/base': B.BaseHome, '/base/company': B.CompanyPage, '/base/legal': B.LegalPage, '/base/cert': B.CertStatusPage, '/sites': B.SitesPage,
   '/processes': () => <B.MasterPage type="process" />, '/equipment': () => <B.MasterPage type="equipment" />, '/hazards': () => <B.MasterPage type="hazard" />,

@@ -131,6 +131,18 @@ function gemMock(req, res, body) {
     ] };
     return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
   }
+  if (sys.includes('자막 교정 도우미')) { // 5.5-I SRT 교정: 숫자를 바꾼 교정은 서버가 거절, 줄 나눔을 지운 두 줄 자막은 서버가 다시 두 줄로
+    gemCalls.push('srt'); gemBodies.push(body);
+    const text = j.contents?.[0]?.parts?.[0]?.text || '';
+    const items = [...text.matchAll(/^\[(\d+)\] (.*)$/gm)].map(([, i, t]) => ({ i: Number(i), text: t.replace('되요', '돼요').replace('몇일', '며칠').replace('3분', '5분').replace(' | ', ' ') }));
+    return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ items }) }] } }] }));
+  }
+  if (sys.includes('문장 하나를 다듬는')) { // 5.5-I 문장 하나 다듬기: 원래 문장에 없는 숫자가 들어간 결과는 서버가 거절
+    gemCalls.push('sentence'); gemBodies.push(body);
+    const text = j.contents?.[0]?.parts?.[0]?.text || '';
+    const out = text.includes('잠금장치') ? { text: '잠금장치 3개를 걸고 표지를 붙입니다' } : { text: '청소나 정비를 하기 전에는 꼭 기계를 멈춥니다' };
+    return res.end(JSON.stringify({ modelVersion: 'gemini-2.5-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify(out) }] } }] }));
+  }
   if (sys.includes('홍보물(')) { // 홍보물 문장 초안: 근거에 없는 조문 문장은 서버가 제외
     gemCalls.push('creative'); gemBodies.push(body);
     const out = { headline: '청소 전 반드시 정지', sub: '산업안전보건법 제77조 위반', bullets: ['청소·정비 전 운전 정지', '제88조에 따라 처벌', '잠금장치 부착'] };
@@ -1901,7 +1913,8 @@ test('3-E 교육 PPT: 근거 없는 내용 작성 필요 표시·슬라이드 �
   const cfg = (await call('GET', '/api/ppt/config')).body;
   const selft = await (await fetch(`${BASE}/api/ppt/selftest`)).json(); // 로그인 없이 생성 가능 여부만(저장 자료 미사용)
   assert.equal(selft.pptx, true); assert.equal(selft.pdf, true); assert.ok(!JSON.stringify(selft).includes('[시험]'));
-  assert.equal(cfg.blocks.length, 22); assert.equal(cfg.targets.length, 12); assert.ok(cfg.defaults.length > 0);
+  assert.equal(cfg.blocks.length, 29); assert.equal(cfg.targets.length, 12); assert.ok(cfg.defaults.length > 0); // 5.5-I: 기존 22종 + 표준 17종을 위한 새 구성 요소 7종
+  for (const k of ['cover', 'purpose', 'agenda', 'overview', 'law', 'lawChange', 'incident', 'cause', 'hazard', 'rules', 'procedure', 'ppe', 'checkpoint', 'emergency', 'company', 'ra', 'checklist', 'quiz', 'summary', 'qna', 'refs', 'closing']) assert.ok(cfg.blocks.some((b) => b.key === k), `기존 구성 요소 ${k} 유지`);
   assert.match(cfg.legal, /법정/);
   // 관리자: 대상별 기본 구성 저장(잘못된 키 제거)
   let r = await call('PUT', '/api/ppt/blocks', { defaults: cfg.defaults, byTarget: { 'TBM(작업 전 안전점검회의)': ['cover', 'hazard', 'rules', 'xx'] } });
@@ -4942,4 +4955,139 @@ test('5.5-H 위험성평가: 작업 유형·상세 항목 저장, 사내 기본 
     assert.equal(again.status, 200); assert.equal(again.body.cached, true); assert.equal(calls(), n0 + 1, '같은 입력은 다시 호출하지 않음');
     assert.equal((await call('GET', '/api/bootstrap')).body.records.find((x) => x.id === ra.id).data.sheetRows.length, 2, 'AI 초안은 저장하지 않음');
   } finally { ph.kill(); }
+});
+
+test('5.5-I 교육 PPT: 표준 17종·난이도·글꼴·핵심 메시지·흐름도/비교·그림 비율(PPTX)·인쇄용 PDF·목차/정답 다시 만들기·대본·내레이션·자막·SRT 교정·문장 다듬기·권한', { timeout: 180000 }, async () => {
+  const { createRequire } = await import('node:module');
+  const req2 = createRequire(import.meta.url);
+  const { Resvg } = req2('@resvg/resvg-js');
+  const raw = async (u, as = token) => { const x = await fetch(BASE + u, { headers: { Authorization: `Bearer ${as}` } }); return { status: x.status, headers: x.headers, buf: Buffer.from(await x.arrayBuffer()) }; };
+  const sr = await call('POST', '/api/records', { type: 'site', force: true, data: { name: '[시험I] 레미콘 사업장', industry: '레미콘' } }); assert.equal(sr.status, 200, JSON.stringify(sr.body));
+  const site = sr.body.record;
+  const inc = (await call('POST', '/api/records', { type: 'incident', force: true, data: { title: '[시험I] 컨베이어 청소 중 끼임(가상)', industries: ['레미콘'], accidentType: '끼임', overview: '운전 중인 컨베이어 테일 풀리 주변을 청소하던 중 장갑이 벨트에 말려 들어감', directCause: '운전 중 청소\n방호덮개 개방 상태', prevention: '청소·정비 전 운전 정지\n잠금장치 및 표지 부착' } })).body.record;
+  const ra = (await call('POST', '/api/records', { type: 'ra', data: { title: '[시험I] 컨베이어 정비 위험성평가', site: site.id, raMethod: '빈도·강도법', freqMax: 5, sevMax: 4, sheetRows: [
+    { process: '[시험I] 정비', work: '벨트 교체', step: '운전 정지·잠금', hazard: '오조작 재가동', measures: '전원 차단 후 잠금장치', freq: 2, sev: 4 },
+    { process: '[시험I] 정비', work: '벨트 교체', step: '벨트 분해', hazard: '중량물 취급', measures: '2인 1조 작업', freq: 2, sev: 3 },
+    { process: '[시험I] 정비', work: '벨트 교체', step: '시운전 전 확인', hazard: '방호덮개 미설치', measures: '덮개 설치 확인 후 시운전', freq: 1, sev: 4 },
+  ] } })).body.record;
+  assert.ok(inc && ra, '근거 자료');
+  // 1) 설정: 표준 17종·난이도·글꼴
+  const cfg = (await call('GET', '/api/ppt/config')).body;
+  assert.equal(cfg.standard.length, 17); assert.deepEqual(Object.keys(cfg.levels), ['기초', '일반', '심화']); assert.ok(cfg.fonts.includes('Noto Sans KR'));
+  // 2) 표준 17종으로 규칙 생성(AI 없음): 난이도 자동(채용 시 교육 → 기초)·글꼴·업종, 목차=실제 슬라이드 제목
+  const n0 = gemCalls.length;
+  let r = await call('POST', '/api/ppts', { title: '[시험I] 컨베이어 끼임 예방', target: '채용 시 교육', industries: ['레미콘'], sourceIds: [inc.id, ra.id], blocks: cfg.standard, fontFace: '맑은 고딕', durationMin: 30 });
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(gemCalls.length, n0, 'AI 호출 없음');
+  const ppt = r.body.record; let slides = r.body.slides;
+  assert.equal(ppt.data.level, '기초'); assert.equal(ppt.data.fontFace, '맑은 고딕'); assert.equal(slides.length, 17);
+  const by = (b) => slides.find((s) => s.block === b);
+  assert.ok(by('cover').bullets[0].includes('레미콘'), '표지에 업종');
+  assert.equal(by('procedure').layout, 'flow'); assert.deepEqual(by('procedure').bullets, ['운전 정지·잠금', '벨트 분해', '시운전 전 확인']);
+  assert.equal(by('accProcess').layout, 'flow'); assert.equal(by('compare').layout, 'compare');
+  assert.ok(by('answers').bullets.length >= 1 && by('answers').bullets.every((b) => b.includes('정답 O')));
+  assert.ok(!r.body.issues?.some?.((x) => x.kind === '목차 불일치'));
+  const agItems = [...by('agenda').bullets, ...by('agenda').bullets2].map((x) => x.replace(/^\d+\.\s*/, ''));
+  assert.deepEqual(agItems, slides.filter((s) => !['cover', 'agenda'].includes(s.block)).map((s) => s.title), '목차와 본문 제목·순서 같음');
+  assert.ok(slides.filter((s) => s.layout !== 'title' && !s.table && !['agenda', 'compare'].includes(s.block)).every((s) => s.bullets.length <= 5), JSON.stringify(slides.map((s) => [s.block, s.bullets.length]))); // 기초: 슬라이드당 5개 이하(목차·비교 제외)
+  // 3) 편집: 핵심 메시지·순서 바꾸기·그림(가로로 긴 PNG) → 저장
+  const wide = new Resvg('<svg xmlns="http://www.w3.org/2000/svg" width="800" height="200"><rect width="800" height="200" fill="#1F5FD1"/></svg>').render().asPng();
+  const pf = (await call('POST', '/api/files/prepare', { recordId: ppt.id, files: [{ name: '현장사진.png', size: wide.length }] })).body.files[0];
+  assert.equal((await storageUpload(pf.path, wide, token)).status, 200);
+  assert.equal((await call('POST', '/api/files/commit', { recordId: ppt.id, files: [{ id: pf.id, path: pf.path, name: '현장사진.png' }] })).status, 200);
+  slides = slides.map((s) => (s.block === 'rules' ? { ...s, key: '청소 전 반드시 운전 정지·잠금' } : s.block === 'hazard' ? { ...s, layout: 'imageText', image: { fileId: pf.id, caption: '[가상] 현장', source: '자체 촬영', license: '사내 이용' } } : s));
+  const iRules = slides.findIndex((s) => s.block === 'rules'); const iPrac = slides.findIndex((s) => s.block === 'practice');
+  [slides[iRules], slides[iPrac]] = [slides[iPrac], slides[iRules]]; // 순서 바꿈 → 목차 불일치 경고
+  r = await call('PUT', `/api/ppts/${ppt.id}/slides`, { slides, ratio: '16:9', level: '기초', fontFace: '맑은 고딕' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.ok(r.body.issues.some((x) => x.kind === '목차 순서' || x.kind === '목차 불일치'), JSON.stringify(r.body.issues.map((x) => x.kind)));
+  slides = r.body.slides;
+  // 목차 다시 만들기(현재 순서) → 목차 경고 없음
+  r = await call('POST', `/api/ppts/${ppt.id}/slides/${slides.find((s) => s.block === 'agenda').id}/regenerate`, { mode: 'rule' });
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.ok(!r.body.issues.some((x) => /^목차/.test(x.kind)), JSON.stringify(r.body.issues.filter((x) => /^목차/.test(x.kind))));
+  slides = r.body.slides;
+  r = await call('POST', `/api/ppts/${ppt.id}/slides/${slides.find((s) => s.block === 'answers').id}/regenerate`, { mode: 'rule' });
+  assert.equal(r.status, 200); assert.ok(r.body.slide.bullets[0].startsWith('Q1. 정답 O'));
+  // 4) PPTX: 글꼴·한국어 문단, 흐름도 화살표·번호, 비교 머리글, 핵심 띠, 그림은 원래 비율(4:1)로 상자 안
+  let o = await raw(`/api/ppts/${ppt.id}/pptx`); assert.equal(o.status, 200);
+  const { unzipSync, strFromU8 } = await import('fflate'); const z = unzipSync(new Uint8Array(o.buf));
+  const sx = Object.keys(z).filter((k) => /^ppt\/slides\/slide\d+\.xml$/.test(k)).sort((a, b) => Number(a.match(/\d+/)[0]) - Number(b.match(/\d+/)[0])).map((k) => strFromU8(z[k]));
+  assert.equal(sx.length, 17);
+  const all = sx.join('\n');
+  assert.ok(all.includes('typeface="맑은 고딕"') && all.includes('lang="ko-KR"'), '사용자 글꼴·한국어');
+  const flow = sx.find((x) => x.includes('벨트 분해')); assert.ok(flow && (flow.match(/prst="rightArrow"/g) || []).length === 2, '3단계 흐름도 화살표 2개');
+  assert.ok(sx.some((x) => x.includes('잘못된 행동') && x.includes('올바른 행동')), '비교 머리글');
+  assert.ok(sx.some((x) => x.includes('청소 전 반드시 운전 정지·잠금')), '핵심 메시지 띠');
+  const pic = sx.find((x) => x.includes('<p:pic>')); assert.ok(pic, '그림 슬라이드');
+  const ext = pic.match(/<p:pic>[\s\S]*?<a:ext cx="(\d+)" cy="(\d+)"/); assert.ok(ext); assert.ok(Math.abs(Number(ext[1]) / Number(ext[2]) - 4) < 0.02, `그림 비율 ${ext[1]}/${ext[2]}`);
+  assert.ok(o.buf.length < 400000, `압축 저장 ${o.buf.length}`);
+  // 5) PDF(기본·인쇄용)
+  o = await raw(`/api/ppts/${ppt.id}/pdf?print=1`); assert.equal(o.status, 200); assert.equal(o.buf.slice(0, 4).toString(), '%PDF');
+  assert.match(decodeURIComponent(o.headers.get('content-disposition')), /_인쇄용\.pdf/);
+  const { PDFDocument } = req2('pdf-lib'); assert.equal((await PDFDocument.load(o.buf)).getPageCount(), 17);
+  // 6) 교안: 미리보기·강사용 대본(Word)·내레이션(TXT)·자막 초안(SRT)
+  const kit = (await call('GET', `/api/ppts/${ppt.id}/edukit`)).body;
+  assert.equal(kit.level, '기초'); assert.equal(kit.script.length, 17); assert.ok(kit.cues.length >= 10); assert.match(kit.note, /AI 사용 안 함/);
+  assert.ok(!kit.script.some((x) => /제\s*\d+\s*조/.test(x.text)), '대본에 조문 번호 없음');
+  o = await raw(`/api/ppts/${ppt.id}/script`); assert.equal(o.status, 200);
+  const docXml = strFromU8(unzipSync(new Uint8Array(o.buf))['word/document.xml']); assert.ok(docXml.includes('강사용 발표 대본') && docXml.includes('1단계'));
+  o = await raw(`/api/ppts/${ppt.id}/narration`); assert.equal(o.status, 200); assert.equal(o.buf.slice(0, 3).toString('hex'), 'efbbbf', 'UTF-8 BOM(메모장 호환)');
+  o = await raw(`/api/ppts/${ppt.id}/srt`); assert.equal(o.status, 200); assert.match(o.headers.get('content-type'), /subrip/);
+  const draft = o.buf.toString('utf8'); assert.ok(/^1\r\n00:00:00,000 --> /.test(draft), draft.slice(0, 60));
+  // 7) 기존 SRT 검사·교정(AI 미연동 서버): 규칙 정리만, 순번(5 유지)·타임코드(점 표기 유지) 그대로
+  const srt = '1\n00:00:01.000 --> 00:00:03,500\n안전모를  착용 하세요 .\n\n2\n00:00:04,000 --> 00:00:06,000\n작업 전 3분 동안\n주변을 확인합니다\n\n3\n00:00:06,500 --> 00:00:08,000\n몇일 뒤 점검 되요\n\n5\n00:00:08,500 --> 00:00:11,000\n정비가 끝나면 덮개를 닫고\n시운전 전에 주변을 확인\n';
+  const chk = (await call('POST', '/api/srt/check', { text: srt })).body;
+  assert.equal(chk.cues.length, 4); assert.ok(chk.errors.some((e) => e.cue === 4 && /순번/.test(e.msg))); assert.deepEqual(chk.hints.map((h) => h.to).sort(), ['돼요', '며칠']);
+  let c = (await call('POST', '/api/srt/correct', { text: srt })).body;
+  assert.deepEqual(c.cues.map((x) => [x.no, x.time]), chk.cues.map((x) => [x.no, x.time]), '순번·타임코드 유지');
+  assert.equal(c.cues[0].text, '안전모를 착용 하세요.'); assert.equal(c.changes.length, 1); assert.equal(c.changes[0].by, '규칙'); assert.equal(c.ai, null);
+  assert.ok(c.srt.startsWith('1\n00:00:01.000 --> 00:00:03,500\n'), '원래 타임코드 문자열 그대로');
+  c = (await call('POST', '/api/srt/correct', { text: srt, renumber: true })).body;
+  assert.deepEqual(c.cues.map((x) => x.no), ['1', '2', '3', '4']); assert.deepEqual(c.cues.map((x) => x.time), chk.cues.map((x) => x.time), '순번만 다시, 타임코드 그대로');
+  r = await call('POST', '/api/srt/correct', { text: srt, ai: true }); assert.equal(r.status, 429); assert.match(r.body.error, /AI 미연동/);
+  assert.equal((await call('GET', '/api/srt/config')).body.ai.ok, false);
+  assert.equal((await call('POST', '/api/srt/check', { text: '자막이 아닌 글' })).status, 400);
+  // 문장 다듬기: AI 미연동이면 429(분석된 것처럼 보이지 않음), 잘못된 방식 400
+  const sRules = slides.find((s) => s.block === 'rules');
+  r = await call('POST', `/api/ppts/${ppt.id}/slides/${sRules.id}/sentence`, { style: '쉽게', field: 'bullets', index: 0 }); assert.equal(r.status, 429);
+  assert.equal((await call('POST', `/api/ppts/${ppt.id}/slides/${sRules.id}/sentence`, { style: '아무거나', index: 0 })).status, 400);
+  // 8) 권한: 조회 전용·사업장 403, 일반회원 401/403, 로그인 없음 401
+  const rv = await call('POST', '/api/users', { email: 'i55viewer@example.com', name: '[시험I] 조회', password: 'i55view123', role: 'viewer' }); assert.equal(rv.status, 200);
+  const vt = await signIn('i55viewer@example.com', 'i55view123');
+  const siteT = await kSiteUser('i55site@example.com', [site.id]);
+  const mem = (await signUpMember('s55i_mem', 's55ipass1')).token; await call('GET', '/api/auth/state', null, { as: mem });
+  const urls = [['GET', `/api/ppts/${ppt.id}/edukit`], ['GET', `/api/ppts/${ppt.id}/script`], ['GET', `/api/ppts/${ppt.id}/srt`], ['GET', `/api/ppts/${ppt.id}/narration`], ['GET', '/api/srt/config'], ['POST', '/api/srt/check'], ['POST', '/api/srt/correct'], ['POST', `/api/ppts/${ppt.id}/slides/${sRules.id}/sentence`]];
+  for (const [m, u] of urls) {
+    const b = m === 'POST' ? { text: srt, style: '쉽게', index: 0 } : null;
+    assert.equal((await call(m, u, b, { as: vt })).status, 403, `조회 전용 ${u}`);
+    assert.equal((await call(m, u, b, { as: siteT })).status, 403, `사업장 ${u}`);
+    assert.ok([401, 403].includes((await call(m, u, b, { as: mem })).status), `일반회원 ${u}`);
+    assert.equal((await call(m, u, b, { as: null })).status, 401, `로그인 없음 ${u}`);
+  }
+  // 9) AI 연동 서버(모의): SRT AI 교정(숫자 바뀐 교정 거절·줄 나눔 복원·순번/타임코드 유지·같은 입력 재사용), 문장 다듬기(새 숫자 거절)
+  await fetch(`http://${FS}/v1/projects/${PROJECT}/databases/(default)/documents/meta/ai_usage`, { method: 'DELETE', headers: { Authorization: 'Bearer owner' } }); // 에뮬레이터 사용량만 초기화
+  const PI = PORT + 45; const BI = `http://127.0.0.1:${PI}`;
+  const pi = spawn(process.execPath, ['server/dev.js'], { env: { ...process.env, ...ENV, PORT: String(PI), GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${FEED_PORT}/gem` }, stdio: ['ignore', 'ignore', 'inherit'] });
+  try {
+    for (let i = 0; i < 300; i++) { try { await fetch(`${BI}/api/config`); break; } catch { await new Promise((ok) => setTimeout(ok, 100)); } }
+    const ci = async (u, b) => { const x = await fetch(BI + u, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify(b) }); return { status: x.status, body: await x.json().catch(() => ({})) }; };
+    const srtCalls = () => gemCalls.filter((g) => g === 'srt').length; const s0 = srtCalls();
+    r = await ci('/api/srt/correct', { text: srt, ai: true });
+    assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(srtCalls(), s0 + 1);
+    assert.deepEqual(r.body.cues.map((x) => [x.no, x.time]), chk.cues.map((x) => [x.no, x.time]), 'AI 교정 후에도 순번·타임코드 유지');
+    assert.equal(r.body.cues[2].text, '며칠 뒤 점검 돼요');
+    assert.equal(r.body.cues[1].text, '작업 전 3분 동안\n주변을 확인합니다', '숫자 바뀐 교정은 원문 유지');
+    assert.ok(r.body.rejected.some((x) => x.cue === 2 && x.reason === '숫자가 바뀜'));
+    assert.equal(r.body.cues[3].text.split('\n').length, 2, '두 줄 자막은 두 줄로 다시 나눔');
+    assert.ok(r.body.changes.some((x) => x.cue === 1 && x.by.includes('규칙')) && r.body.changes.some((x) => x.cue === 3 && x.by === 'AI'));
+    assert.equal(r.body.ai.next, null); assert.equal(r.body.ai.used, true);
+    const again = await ci('/api/srt/correct', { text: srt, ai: true }); assert.equal(again.body.ai.cached, true); assert.equal(srtCalls(), s0 + 1, '같은 입력은 다시 호출하지 않음');
+    const sentCalls = () => gemCalls.filter((g) => g === 'sentence').length; const t0 = sentCalls();
+    const okS = await ci(`/api/ppts/${ppt.id}/slides/${sRules.id}/sentence`, { style: '쉽게', field: 'bullets', index: sRules.bullets.findIndex((b) => b.includes('운전 정지')) });
+    assert.equal(okS.status, 200, JSON.stringify(okS.body)); assert.equal(okS.body.text, '청소나 정비를 하기 전에는 꼭 기계를 멈춥니다'); assert.match(okS.body.note, /AI 초안/);
+    const badS = await ci(`/api/ppts/${ppt.id}/slides/${sRules.id}/sentence`, { style: '짧게', field: 'bullets', index: sRules.bullets.findIndex((b) => b.includes('잠금장치')) });
+    assert.equal(badS.status, 422, JSON.stringify(badS.body)); assert.match(badS.body.error, /숫자/);
+    assert.equal(sentCalls(), t0 + 2);
+    assert.equal((await ci(`/api/ppts/${ppt.id}/slides/${sRules.id}/sentence`, { style: '쉽게', field: 'bullets', index: 0, text: '저장 안 된 다른 문장' })).status, 409, '저장된 문장과 다르면 거절');
+    assert.deepEqual((await call('GET', `/api/ppts/${ppt.id}/slides`)).body.slides.find((s) => s.id === sRules.id).bullets, sRules.bullets, '다듬기 결과는 저장하지 않음');
+  } finally { pi.kill(); }
 });

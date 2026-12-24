@@ -6,11 +6,13 @@
   - `collectDiag`(수집처별 진단 12개 항목·누락 가능성·중복률·중점 기관, 55-E)
   - `workMemory`(업무 기억 13종·저장 거절 규칙·질문별 활용 기억·이어서 질문, 55-F)
   - `followup`(업무 상태 11종 표시·자동 분류·우선순위 점수·월간 이월·효과 확인·완료 후 정보·중복 판단·관리번호 추출·반복업무 템플릿 8종, 55-G)
+  - `eduScript`(교육 난이도 3종·글자량·목차 대조·정답 및 해설·강사 대본·내레이션, 55-I), `srt`(SRT 읽기·쓰기·검사·규칙 교정·AI 교정 받아들이기 판단 — 순번·타임코드·줄바꿈 방식 유지, 55-I). `ppt.js`에 구성 요소 29종·표준 17종(`PPT_STANDARD`)·글꼴(`PPT_FONTS`)·흐름도/비교 배치·상자 위치(`slideBoxes`) 추가(55-I)
   - `raReview`(위험성평가 품질검토 12종·규칙 기반 감소대책 후보, 55-H). `raSheet.js`에 작업 유형 10종(`RA_KINDS`)·상세 열·사내 기본 기준 정리(`cleanRaDefaults`)·AI 초안 행 정리(`cleanAiRows`)·연결 자료 맥락(`raContext`) 추가. `raReview.js`는 `schema.js`가 불러오지 않음(순환 참조 방지)
 - 새 API:
   - 55-E `GET /api/collect/diagnosis`, `POST /api/sources/:id/linkcheck`(담당자 이상)
   - 55-F `GET·POST /api/me/memory`, `PATCH·DELETE /api/me/memory/:id`, `POST /api/me/memory/reset`, `POST /api/me/memory/settings` — 본인 기억만, 사내·일반회원 공용
   - 55-G `GET·POST /api/tasks/carry`, `POST /api/tasks/carry/undo`(담당자 이상), `GET /api/tasks/:id/followup`(볼 수 있는 업무만 — 사업장 계정은 자기 사업장), `POST /api/tasks/templates/:key`(담당자 이상)
+  - 55-I(모두 담당자 이상, 조회 전용·사업장 403): `GET /api/ppts/:id/edukit|script|narration|srt`(교안 미리보기·강사 대본 Word·내레이션 TXT·자막 초안 SRT, AI 사용 안 함), `GET /api/srt/config`, `POST /api/srt/check`, `POST /api/srt/correct`(규칙 정리 또는 AI 교정, 저장 안 함), `GET /api/ppt/sentence-styles`, `POST /api/ppts/:id/slides/:sid/sentence`(문장 하나 AI 다듬기, 저장 안 함). 기존 `POST/PUT /api/ppts` 에 `level`·`fontFace`, `regenerate`에 목차·정답 및 해설, `GET /api/ppts/:id/pdf?print=1`(인쇄용) 추가
   - 55-H `POST /api/ra/:id/ai-rows`(담당자 이상, 저장 안 함 — AI 행 초안만 돌려줌), `GET /api/ra/:id/export?format=xlsx|pptx&ratio=16:9|4:3`(볼 수 있는 평가표만 — 사업장 계정은 자기 사업장, `SITE_ALLOW`에 추가). 라우트는 `server/raSheet.js`의 `registerRaRoutes`(로그인 확인 뒤 등록)
   - 기존 `POST /api/records`(업무): 처리 중인 같은 업무(제목 공백·기호 무시, 사업장·상위 업무·처리기한 기준)는 409 `duplicates`, `force`로 그래도 등록. 일괄 등록은 건너뜀. AI 업무 등록 초안도 같은 기준
 - 새 저장 위치: `work_memory/{uid}`(사용 여부)·`work_memory/{uid}/items/{id}`(기억) — 서버 전용(보안 규칙 기본 거부), 탈퇴 시 삭제. 관리자 백업(`BACKUP_COLLECTIONS`)에는 아직 없음(55-R에서 검토).
@@ -19,6 +21,11 @@
 - 위험성평가(`ra`) 필드 추가: `raKind`(평가 작업 유형 10종 선택, 다른 값 400)·`shareMethod`(평가결과 공유 방법)·`refs`(관련 법령·기술지침 확인)·`evidence`(증빙자료 확인). 작업표 행(`sheetRows`) 선택 열 추가: `work`·`step`·`place`·`equip`·`agent`·`accType`·`basis`·`verify`·`workerAsk`(값이 있을 때만 저장), 표시 `aiDraft`(AI 초안 확인 전). 설정 `raDefaults`(사내 기본 평가 기준, 관리자 저장, `DEFAULT_SETTINGS`에 추가).
 - AI 행 초안은 `aiJson` 경로(가림·길이·캐시·한도)로 `kind: 'ra'`(일일 한도 `aiDaily`)를 씁니다. 응답의 점수·담당자·날짜·참여·완료 값은 버리고, 입력에 없는 조문·법령·수치가 든 부분은 지웁니다(`screenAiRows`).
 - Excel(ExcelJS)·PPTX(pptxgenjs, `createRequire`로 필요할 때 로드)는 `server/raSheet.js`에서 만듭니다. PPTX는 스트림 출력의 압축 옵션으로 저장(`write` 버퍼 출력은 압축 옵션을 무시 — 교육 PPT·경영진 보고는 55-I·55-K에서 같은 방식으로 바꿀 예정).
+- 교육 PPT·경영진 보고 PPTX도 스트림 출력의 압축 옵션으로 저장합니다(55-I).
+- PDF(pdf-lib)에 Noto Sans KR을 넣을 때는 `server/ppt.js`의 `PDF_FONT_OPTS`를 씁니다. 대체 글자 기능을 끄는 설정이라, 글자 뒤 숫자가 벌어지고 복사할 때 빠지는 문제를 막습니다(I-32).
+- 교육 PPT 필드 추가: `level`(기초·일반·심화), `fontFace`(PPTX 글꼴). 슬라이드는 기존처럼 Storage `ppt/` 본문에 있고, 새 필드 `key`(핵심 메시지 80자)가 늘었습니다. 흐름도는 `bullets`를 단계로, 비교표는 기존 `bullets`·`bullets2`를 좌우로 씁니다. 그림 원래 크기는 저장하지 않고 PPTX·PDF를 만들 때 파일 머리에서 읽습니다.
+- 자막 AI 교정은 `aiJson` 경로의 `kind: 'srt'`(일일 한도 `aiDaily`)를 쓰고, 문장 다듬기는 `kind: 'slide'`를 씁니다. 자막 글자만 보냅니다(타임코드·파일 이름은 보내지 않음).
+- 화면: 교육 PPT 만들기 마법사(난이도·업종·표준 17종·글꼴)·편집(핵심 메시지·그림 올리기·문장 다듬기·목차 다시 만들기)·교안 탭, `/ppt/srt` 자막 검사·교정(담당자 이상, 사업장 메뉴에 없음).
 - 자동화(`shared/automation.js`): 대상 유형에 `content`·`execreport` 추가. 반복업무 템플릿 규칙은 기존 자동화로 꺼진 상태로만 생성.
 - 설정 저장(`server/store.js setSettings`): 최상위 항목 단위로 바꿔 씀(`mergeFields`). 이전에는 저장소가 하위 항목을 깊게 합쳐, 지운 하위 값이 새 인스턴스에서 되살아날 수 있었음.
 - 화면: 위험성평가 상세 작업표 카드(작업 유형·상세 항목 표시·품질검토 12칸·대책 후보·AI 행 초안 창·Excel/PPTX 내려받기·사내 기본 기준), `/tasks/followup`(업무 후속관리), 업무 상세 '후속관리' 카드, 업무비서 '업무 기억'·이어서 질문, 회원 마이페이지 'AI 업무 기억', 수집처 '수집 진단' 카드.

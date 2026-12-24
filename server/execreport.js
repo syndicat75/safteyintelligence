@@ -17,7 +17,7 @@ import {
 import { fbucket } from './firebase.js';
 import { allRecords, getRecord, createRecord, updateRecord, link, commit, getSettings, setSettings, now } from './store.js';
 import { aiJson, aiGate, AI_RULES } from './ai3.js';
-import { wrap as wrapPt, drawLine } from './ppt.js';
+import { wrap as wrapPt, drawLine, PDF_FONT_OPTS } from './ppt.js';
 
 const requireCjs = createRequire(import.meta.url);
 let LIBS = null;
@@ -222,7 +222,7 @@ export async function buildPptx(c, slides) {
     const notes = [s.notes, c.status === '확정' ? `확정본(${c.code} v${c.version}, 지문 ${String(c.contentHash || '').slice(0, 12)})` : '작성 중(미확정) 보고서'].filter(Boolean).join('\n');
     sl.addNotes(notes);
   }
-  return p.write({ outputType: 'nodebuffer' });
+  return Buffer.from(await p.stream({ compression: true })); // 5.5-I 압축 저장(I-24, 비압축 대비 약 1/4 크기)
 }
 
 // ───────── PDF ─────────
@@ -231,7 +231,7 @@ const rgb = (h) => libs().pdfLib.rgb(parseInt(h.slice(0, 2), 16) / 255, parseInt
 export async function buildPdfDoc(c, mode) {
   const { PDFDocument } = libs().pdfLib; const pdf = await PDFDocument.create(); pdf.registerFontkit(libs().fontkit);
   pdf.setTitle(c.title); pdf.setCreator('Safety Intelligence'); pdf.setProducer('Safety Intelligence');
-  const F = fonts(); const reg = await pdf.embedFont(F.regular, { subset: false }); const bold = await pdf.embedFont(F.bold, { subset: false });
+  const F = fonts(); const reg = await pdf.embedFont(F.regular, PDF_FONT_OPTS); const bold = await pdf.embedFont(F.bold, PDF_FONT_OPTS);
   let pg = null; let y = 0; const W = A4[0] - 2 * M;
   const newPage = () => { pg = pdf.addPage(A4); y = A4[1] - M; };
   const ensure = (h) => { if (!pg || y - h < M + 14) { if (mode === 'a4' && pg) return false; newPage(); } return true; };

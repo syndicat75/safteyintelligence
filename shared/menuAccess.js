@@ -20,7 +20,7 @@ SITE_OK.push(/^\/settings$/); // 환경설정(내 계정 등) — 휴지통·관
 // 조회 전용(viewer): 만들기·관리 화면(저장 단계에서 '조회 전용 사용자는 변경할 수 없습니다'로 거부)과
 // 편집 권한이 있어야 열리는 화면(교육 주제 추천·보고 항목 설정·가디언스 연동 — 화면이 '편집 권한 필요' 안내만 표시)
 const VIEWER_HIDE = [
-  ...['/ppt/new', '/ppt/topics', '/creative/new', '/execreport/new', '/execreport/items', '/docs/run', '/pubadmin']
+  ...['/ppt/new', '/ppt/topics', '/ppt/srt', '/creative/new', '/execreport/new', '/execreport/items', '/docs/run', '/pubadmin']
     .map((p) => new RegExp(`^${p.replace(/\//g, '\\/')}${q}`)),
   /^\/guardians(\/|\?|$)/,
 ];

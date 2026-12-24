@@ -1,6 +1,6 @@
 # 5.5단계 인수인계
 
-갱신 2026-12-24 (3차 55-H 완료, 다음 55-I)
+갱신 2026-12-24 (3차 55-I 완료, 다음 55-J)
 
 ## 1. 위치
 | 항목 | 값 |
@@ -8,18 +8,28 @@
 | 현재 브랜치 | `feature/phase5.5-quality` |
 | 기준 커밋 | `e70ab8d` (= 운영 main) |
 | 최신 작업 커밋 | `git log -1 origin/feature/phase5.5-quality`로 확인 |
-| 미커밋 변경 | 없음(3차 55-H 커밋·push 후) |
+| 미커밋 변경 | 없음(3차 55-I 커밋·push 후) |
 | 운영 반영 | 없음 — main 병합·운영 배포·운영 규칙 배포는 5.5 최종 후 사용자 승인 필요 |
 
 ## 2. 진행 상태
-- 마지막 완료 작업: 3차 55-H 위험성평가서 작성 품질(한 커밋).
+- 마지막 완료 작업: 3차 55-I 교육 PPT·교안·자막 품질(한 커밋). 내용은 [진행 기록](PHASE55_PROGRESS.md) 55-I 절을 보세요.
+  - 공통 규칙:
+    - `shared/ppt.js`: 구성 요소 29종(기존 22 유지), 표준 17종 `PPT_STANDARD`, 글꼴 `PPT_FONTS`, 흐름도·비교 배치, 상자 위치 `slideBoxes`.
+    - `shared/eduScript.js`(새): 난이도, 목차 대조, 정답 및 해설, 대본, 내레이션.
+    - `shared/srt.js`(새): SRT 읽기·쓰기·검사·규칙 교정·AI 교정 받아들이기 판단.
+  - 서버:
+    - `server/ppt.js`: 검사 추가, 그림 비율, 인쇄용 PDF, `PDF_FONT_OPTS`.
+    - `server/eduTools.js`(새): 교안·자막·문장 다듬기 API.
+  - 화면: `client/src/pages/Ppt.jsx`(마법사·편집·교안 탭), `client/src/pages/Srt.jsx`(새, `/ppt/srt`).
+  - PDF 숫자 표시(I-32) 수정은 경영진 보고 PDF(`server/execreport.js`)에도 적용했습니다. PDF를 새로 만드는 코드는 `PDF_FONT_OPTS`로 글꼴을 넣으세요.
+- 이전 완료 작업: 3차 55-H 위험성평가서 작성 품질(한 커밋).
   - 공통 규칙: `shared/raSheet.js`(작업 유형 10종·상세 열·AI 초안 행 정리·사내 기본 기준 정리), `shared/raReview.js`(새: 품질검토 12종·감소대책 후보 — `schema.js`가 불러오면 순환 참조가 되므로 따로 둠).
   - 서버: `server/raSheet.js`(새: `POST /api/ra/:id/ai-rows` AI 행 초안·저장 안 함, `GET /api/ra/:id/export` Excel·PPTX). `server/app.js`는 라우트 등록·작업 유형 값 검사·`raDefaults` 정리만.
   - 화면: `client/src/pages/RaSheet.jsx`(위험성평가 상세 작업표 카드, AI 행 초안 창 `RaAiModal`).
   - 인정심사 준비 비교(`shared/certReadiness.js`)도 품질검토 12종으로 셈 — 배포하면 '작업표 평가(검토 의견)' 수가 늘 수 있음(자료 변경 없음, 사용자에게 알릴 것).
 - 2차까지 완료 작업: 55-F 계정별 AI 업무 기억(`shared/workMemory.js`, `server/memory.js`), 55-G 업무 후속관리(`shared/followup.js`, `server/followup.js`, `/tasks/followup`), I-20 설정 저장 결함 수정.
-- 다음 작업: 55-I 교육 PPT·강사용 교안·SRT(지시서 745행~) → 55-J 홍보물 → 55-K 경영진 보고 → 55-L 문서 검토표.
-- 다음 수정 대상 파일(예상): `server/ppt.js`·`shared/ppt.js`·`client/src/pages/Ppt.jsx`(교안·SRT), `server/creative.js`·`shared/creative.js`(홍보물), `server/execreport.js`·`shared/execreport.js`(경영진 보고).
+- 다음 작업: 55-J 홍보물(웹툰·포스터·카드뉴스·섬네일·스토리보드, 지시서 833행~) → 55-K 경영진 보고 → 55-L 문서 검토표.
+- 다음 수정 대상 파일(예상): `server/creative.js`·`shared/creative.js`(홍보물), `server/execreport.js`·`shared/execreport.js`(경영진 보고).
 - PPTX 압축 주의(I-24): pptxgenjs의 `write({ outputType: 'nodebuffer' })`는 압축 옵션을 무시합니다. `server/ppt.js`·`server/execreport.js`도 `Buffer.from(await p.stream({ compression: true }))`로 바꾸고 기존 시험(슬라이드 XML·selftest)으로 확인하세요.
 - 렌더 점검 방법: `soffice --headless --convert-to pdf` 후 `pdftoppm -png`. 이 환경에는 Noto Sans KR이 없어 대체 글꼴로 렌더됩니다(대체 글꼴이 더 넓어 넘침 확인에는 더 엄격). 결과는 [출력물 품질 보고서](PHASE55_OUTPUT_QUALITY_REPORT.md)에 기록합니다.
 - 브라우저 내려받기 시험 주의: 이 컨테이너의 headless Chromium은 로캘이 없으면 한글 파일 이름을 'download'로 바꿉니다. 시험 브라우저를 `LANG=C.UTF-8`로 띄우세요(`test/ui-ra55.mjs` 참고). 실제 사용자 브라우저와는 무관합니다.
@@ -60,7 +70,20 @@ node test/ui-ra55.mjs <캡처 폴더>
 ```
 - 화면·생성 파일 스크립트(`ui-*.mjs`, `render5.mjs`)는 에뮬레이터 자료를 지웁니다. 전체 시험·다른 화면 스크립트와 동시에 실행하지 마세요.
 
-## 4. 시험 결과(3차 55-H 완료 시점, 새 에뮬레이터)
+## 4. 시험 결과(3차 55-I 완료 시점, 새 에뮬레이터)
+| 시험 | 결과 |
+|---|---|
+| 전체 시험 | 261/261 |
+| 버튼 전수 점검 | 389/389(96경로, 799개 누름) |
+| 기능 흐름 7단계 | 105/105 |
+| 권한별 메뉴·링크 | 19/19 |
+| 업무 후속관리 | 49/49 |
+| 위험성평가 작업표 화면 | 36/36 |
+| 교육 PPT·자막 화면 `test/ui-edu55.mjs` | 56/56 |
+| 교육 PPT 렌더 점검 `test/render55i.mjs` | 45/45 |
+| 서버 초기화 검사·빌드 | 통과 |
+
+### 3차 55-H 완료 시점
 | 시험 | 결과 |
 |---|---|
 | 전체 시험 | 250/250(새 에뮬레이터, 커밋 직전 재실행) |
@@ -80,4 +103,9 @@ node test/ui-ra55.mjs <캡처 폴더>
 - 참고: 메뉴 숨김은 화면 정리이며 권한 검사는 서버(`server/access.js`)가 그대로 합니다.
 - 배포 시 알릴 것(55-H): 위험성평가 품질검토가 6종에서 12종으로 늘어, 같은 평가표라도 인정심사 준비 비교의 '작업표 평가(검토 의견)' 건수가 늘어날 수 있습니다(운영 자료는 바뀌지 않음, 화면 계산만 달라짐).
 - 확인하지 못한 것(55-H, ⚪): 위험성평가 작업표 PPTX·Excel을 Microsoft Office에서 직접 열기(이 환경에 없음). LibreOffice 변환으로 행 높이·인쇄 너비·칸 잘림 안내만 확인했습니다.
+- 확인하지 못한 것(55-I, ⚪):
+  - 교육 PPT를 Microsoft PowerPoint에서 직접 열기.
+  - Noto Sans KR이 없는 PC에서 보이는 모습(G-10).
+  - 실제 Gemini 자막 교정·문장 다듬기 품질.
+  - 인쇄물 실물.
 - 사용자 확인 필요(G-09): 회사가 쓰던 고유 양식 Excel(칸 위치가 다른 파일)에 그대로 채워 넣는 기능은 없습니다. 양식 파일 칸 대응표를 정해 주시면 만들 수 있습니다(5.5 범위 밖으로 기록).

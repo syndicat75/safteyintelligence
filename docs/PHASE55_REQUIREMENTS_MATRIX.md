@@ -54,7 +54,7 @@
 | 3-B | 인정·재인정 심사(기준·모의심사·증빙·D-day) | `/certs/hub` 등 | `server/certs.js`, `shared/cert.js` | `/api/criteria`, `/api/mocks`, `/api/certdocs` | records | 관·담 | phase3, api | 1, 8 | 공식 배점 미등록 시 계산 안 함(정상) | — | 심사기준 등록 |
 | 3-C | 사내 문서 추출·버전·법령 대조 | `/docs/hub` | `server/doctext.js`, `server/docimpact.js` | `/api/regdocs`, `/api/docimpact/*`, `/api/docdrafts` | records, Storage `texts/` | 관·담 | phase3 | 1, 8 | 구형 DOC/PPT/XLS·스캔 PDF 추출 불가 | — | 55-L 검토 결과표 |
 | 3-D | 가디언스 연동 인터페이스(모의) | 가디언스 연동 | `server/guardians.js`, `shared/guardians.js` | `/api/guardians/preview`, `/api/guardians/test` | guardians_log | 관 | api(모의 서버) | 7 | 상대 수신 함수·비밀키 없음 | — | 55-S |
-| 3-E | 교육 PPT(16:9·4:3, 블록, 강사 메모, 넘침 검사) | `/ppt/new` | `server/ppt.js`, `shared/ppt.js` | `/api/ppts/*` | records, Storage `ppt/` | 관·담 | phase3, render5 | 1 | 편집 후 목차 자동 갱신 없음 | — | 55-I |
+| 3-E | 교육 PPT(16:9·4:3, 블록, 강사 메모, 넘침 검사) | `/ppt/new` | `server/ppt.js`, `shared/ppt.js` | `/api/ppts/*` | records, Storage `ppt/` | 관·담 | phase3, render5 | 1 | 편집 후 목차 자동 갱신 없음 → 55-I에서 목차 대조 경고·목차 다시 만들기 추가 | — | 55-I |
 | 3-F | 웹툰·포스터·카드뉴스·TBM·홈페이지 | `/creative/new` | `server/creative.js`, `shared/creative.js` | `/api/creatives/*`, `/api/creative/*` | records, Storage `creative/` | 관·담 | phase3, render5 | 1, 7 | 외부 그림 생성 미연결(프롬프트·업로드 방식) | — | 55-J |
 | 3-G | 경영진 업무보고(PDF·PPTX·Excel) | `/execreport/new` | `server/execreport.js`, `shared/execreport.js` | `/api/execreports/*` | records, Storage `execreport/` | 관·담 | phase3, render5 | 1 | — | — | 55-K |
 | 3-H | AI 업무비서(검색 14종·근거 링크·권한 범위) | `/assistant` | `server/assistant.js`, `shared/assistant.js` | `/api/assistant/search`, `/api/assistant/ai` | ai_answers, assistant_history | 관·담·회 | api, phase5 | 1 | 근거상태 구분 표시 없음 | — | 55-D·55-F |
@@ -116,7 +116,7 @@
 | 5-G | 사고 동향 분석 | `/incidents/trends` | `shared/incidentTrend.js` | — | — | 관·담 | phase5, ui-incidentfill | 1 | — | — | — |
 | 5-H | 위험성평가 작업표·4방법·점검 6종 | `/ra` | `shared/raSheet.js`, `client/src/pages/RaSheet.jsx` | `/api/records`(작업표 필드) | records | 관·담 | phase5, api | 1, 8 | 품질검토 6종(요구 12종), 출력 형식 | — | 55-H |
 | 5-I | 인정심사 사업장별 비교 | `/certs/hub` | `shared/certReadiness.js` | — | — | 관·담 | phase5 | 8 | — | — | — |
-| 5-J | 교육자료(퀴즈·유인물·정답지) | 교육 PPT | `shared/eduHandout.js` | `/api/ppts/:id/quiz` 등 | records | 관·담 | phase5, render5 | 1 | 대본·SRT 없음 | — | 55-I |
+| 5-J | 교육자료(퀴즈·유인물·정답지) | 교육 PPT | `shared/eduHandout.js` | `/api/ppts/:id/quiz` 등 | records | 관·담 | phase5, render5 | 1 | 대본·SRT 없음 → 55-I에서 대본(Word)·내레이션·SRT 초안·SRT 교정 추가 | — | 55-I |
 | 5-K | 홍보 콘텐츠(웹툰 4~12컷·포스터) | 홍보물 | `shared/creative.js` | `/api/creatives/*` | records | 관·담 | phase5, render5 | 1 | 썸네일·스토리보드 없음 | — | 55-J |
 | 5-L | 사용자 지정 자동화(기본 꺼짐) | `/automations` | `server/automation.js`, `shared/automation.js` | `/api/admin/automations` | automations | 관 | phase5, api | 1, 7 | 운영 규칙 켜기는 승인. 55-G 반복업무 템플릿 8종(꺼진 상태로 생성)·대상 유형 콘텐츠·경영진 보고 추가 | — | 55-G 템플릿 |
 | 5-M | 통합 캘린더(연간·겹침·인쇄) | `/calendar` | `shared/calendarPlus.js` | — | records | 관·담 | ui-calendar5 | 1 | — | — | — |
@@ -140,4 +140,5 @@
 | 55-F | 계정별 AI 업무 기억 13종(등록·목록·수정·삭제·초기화·끄기·활용 표시)·업무 이어가기 4종·이어서 질문·이전 결과물 기반 수정 | 1 구현 및 실제 검증 완료(모의 응답) | `/assistant` 업무 기억·이어서 질문, 회원 마이페이지 'AI 업무 기억', `/api/me/memory*`. 순수 함수 6건 + API 시험 1건(계정 분리·비밀정보 거절·AI 전송 범위). 실제 Gemini 응답은 ⚪ 미실행 |
 | 55-G | 업무 후속관리(관리 항목 14종·상태 11종·자동 분류·장기 미처리 경고·기한 임박·우선순위 추천·월간 이월·효과 확인·완료 후 후속정보·중복 등록 방지·관련 문서 자동연결·반복업무 템플릿 8종) | 1 구현 및 실제 검증 완료 | `/tasks/followup`, 업무 상세 '후속관리' 카드, `/api/tasks/carry*`·`/api/tasks/:id/followup`·`/api/tasks/templates/:key`. 순수 함수 8건 + API 시험 1건. 자동화 규칙은 꺼진 상태로만 생성(켜기는 관리자 승인) |
 | 55-H | 위험성평가서 작성 품질(작업 유형 10종·작업표 항목 16종·추상적 위험요인/일반 문구 대책 점검·규칙 기반 대책 후보·AI 행 초안·품질검토 12종·사용자 기준(사내 기본 기준)·근로자 참여/현장 확인/서명/조치 결과 대신 작성 금지·편집 가능한 Excel·PPTX) | 1 구현 및 실제 검증 완료(모의 AI 응답) | `/ra/:id` 작업표 카드, `shared/raReview.js`·`server/raSheet.js`(새), `/api/ra/:id/ai-rows`·`/api/ra/:id/export`. 순수 시험 10건 + API 시험 1건, 화면 점검 `test/ui-ra55.mjs` 36/36, 출력 렌더는 [출력물 품질 보고서](PHASE55_OUTPUT_QUALITY_REPORT.md). 실제 Gemini 응답·Microsoft Office 열기 ⚪ 미실행. 회사 고유 양식 파일 채우기 미지원(G-09). 수정 I-24~I-29 |
-| 55-I ~ 55-T | [계획](PHASE55_PLAN.md) 2절 | 대기 | 미구현·보완 항목은 [문제 목록](PHASE55_ISSUES.md) 3절 |
+| 55-I | 교육 PPT 품질(4:3·16:9·사용자 글꼴·난이도 3종·업종 관련 자료 추천·구성 요소 29종 중 표준 17종 선택·핵심 메시지·아이콘·위험 강조·흐름도·비교표·그림 자리·그림 비율 유지·미리보기·슬라이드/문장 다시 만들기·순서/추가/삭제·그림 교체·강사용 대본·유인물·퀴즈·내레이션·SRT 초안·SRT 검사/교정(순번·타임코드 유지)·렌더 점검) | 1 구현 및 실제 검증 완료(실제 Gemini 품질·MS Office 열기는 ⚪) | 순수 10, API 1(5.5-I), 화면 `ui-edu55.mjs`, 렌더 `render55i.mjs` 45/45. 수정 I-30~I-37. [출력물 품질](PHASE55_OUTPUT_QUALITY_REPORT.md) 3장. 남은 제한 G-10 |
+| 55-J ~ 55-T | [계획](PHASE55_PLAN.md) 2절 | 대기 | 미구현·보완 항목은 [문제 목록](PHASE55_ISSUES.md) 3절 |
