@@ -22,6 +22,7 @@ import { RegdocPanel, DocImpactPanel, DocDraftPanel, LawDocLink } from '../pages
 import { GxSendPanel } from '../pages/Guardians.jsx';
 import { PptPanel } from '../pages/Ppt.jsx';
 import { DocReviewPanel } from '../pages/DocReview.jsx';
+import { TaskBundle } from '../pages/TaskBundle.jsx';
 import { CreativePanel } from '../pages/Creative.jsx';
 import { ExecPanel } from '../pages/ExecReport.jsx';
 import { KIND_OF_CONTENT_TYPE } from '@shared/creative.js';
@@ -302,6 +303,7 @@ export default function RecordDetail({ id }) {
     ...(rec.type === 'site' ? [{ key: 'holdings', label: '보유설비·공정' }, { key: 'legal', label: '법정관리 대상' }, { key: 'laws', label: '관련 법령' }, { key: 'incidents', label: '관련 사고사례' }, { key: 'review', label: '검토 필요사항' }, { key: 'impacts', label: '영향 분석 이력' }] : []),
     ...(rec.type !== 'task' ? [{ key: 'tasks', label: '관련 업무', count: tasks.length }] : []),
     ...(rec.type !== 'content' ? [{ key: 'contents', label: '콘텐츠', count: contents.length }] : []),
+    ...(rec.type === 'task' ? [{ key: 'bundle', label: '자료함' }] : []),
     { key: 'links', label: '연결 자료', count: all.length },
     { key: 'files', label: '첨부자료', count: files.length },
     { key: 'history', label: '변경이력' },
@@ -459,6 +461,7 @@ export default function RecordDetail({ id }) {
           {tab === 'contents' && <>{store.canEdit && <div className="row mb-8"><button className="btn sm primary" onClick={newContent}>+ 콘텐츠 제작 과제 등록</button><button className="btn sm" onClick={() => setModal('link-content')}>기존 콘텐츠 연결</button></div>}<LinkedList rec={rec} type="content" emptyText="연결된 콘텐츠 제작 과제가 없습니다. 하나의 정보로 교육자료·포스터·웹툰·TBM 등 여러 콘텐츠를 만들 수 있습니다." /></>}
           {tab === 'links' && <>{store.canEdit && <div className="row mb-8"><button className="btn sm" onClick={() => setModal('link')}>+ 관련 자료 연결</button></div>}<LinkedList rec={rec} /><RelatedSuggest rec={rec} /></>}
           {tab === 'files' && <Attachments rec={rec} />}
+          {tab === 'bundle' && <TaskBundle rec={rec} onLink={() => setModal('link')} />}
           {tab === 'history' && <HistoryPanel rec={rec} />}
           {tab === 'ai' && <AiPanel rec={rec} tasks={aiTasks} />}
         </div>

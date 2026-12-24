@@ -5317,3 +5317,47 @@ test('5.5-L AI 문서 검토: 첨부 → 검토 → 고른 항목만 수정본(�
   }
   assert.ok(!(await call('GET', '/api/bootstrap', null, { as: st })).body.records.some((r) => r.type === 'docreview'));
 });
+
+test('5.5-M 업무 자료함: 연결·하위 업무 자료와 파일, ZIP(자료목록 포함), 권한 밖 자료·파일·이력 차단', { timeout: 120000 }, async () => {
+  const mk = async (type, data) => { const r = await call('POST', '/api/records', { type, force: true, data }); assert.ok(r.body.record, JSON.stringify(r.body)); return r.body.record; };
+  const A = await mk('site', { name: '[시험M] A사업장' }); const B = await mk('site', { name: '[시험M] B사업장' });
+  const root = await mk('task', { title: '[시험M] 믹서트럭 승하차 추락 예방', status: '진행 중', workKind: '기타' });
+  const ca = await mk('task', { title: '[시험M] A 발판 점검', parentTask: root.id, site: A.id, status: '미착수', workKind: '기타' });
+  const cb = await mk('task', { title: '[시험M] B 발판 점검', parentTask: root.id, site: B.id, status: '미착수', workKind: '기타' });
+  const reg = await mk('regdoc', { title: '[시험M] 사내 승하차 규정', security: '사내 한정', status: '사용 중' });
+  const inc = await mk('incident', { title: '[시험M] 승하차 추락 사례(가상)' });
+  const outsider = await mk('regdoc', { title: '[시험M] 연결 안 한 문서' });
+  for (const [a, b] of [[root.id, reg.id], [root.id, inc.id], [ca.id, reg.id]]) assert.equal((await call('POST', '/api/links', { a, b })).status, 200);
+  const up = async (rec, name, body) => {
+    const p = (await call('POST', '/api/files/prepare', { recordId: rec.id, files: [{ name, size: Buffer.byteLength(body) }] })).body.files[0];
+    assert.equal((await storageUpload(p.path, body, token)).status, 200);
+    await call('POST', '/api/files/commit', { recordId: rec.id, files: [{ id: p.id, path: p.path, name }] });
+    return p.id;
+  };
+  const fReg = await up(reg, '규정.txt', '사내 규정'); const fA = await up(ca, '점검.txt', 'A 점검'); const fA2 = await up(ca, '점검_v2.txt', 'A 점검 2'); const fB = await up(cb, '점검.txt', 'B 점검'); const fOut = await up(outsider, '밖.txt', '밖');
+  const b = (await call('GET', `/api/tasks/${root.id}/bundle`)).body;
+  assert.deepEqual(b.items.map((i) => i.id).sort((x, y) => x - y), [root.id, ca.id, cb.id, reg.id, inc.id].sort((x, y) => x - y), '같은 자료는 한 번만');
+  assert.deepEqual(b.files.map((f) => f.id).sort((x, y) => x - y), [fReg, fA, fA2, fB].sort((x, y) => x - y));
+  assert.equal(b.files.find((f) => f.id === fA2).version, 2);
+  assert.ok(b.history.some((h) => h.code === reg.code && h.action === 'link'));
+  const zip = async (body, opt = {}) => call('POST', `/api/tasks/${root.id}/bundle/zip`, body, { raw: true, ...opt });
+  const res = await zip({ fileIds: [fReg, fA] }); assert.equal(res.status, 200);
+  const { unzipSync, strFromU8 } = await import('fflate');
+  const z = unzipSync(new Uint8Array(await res.arrayBuffer()));
+  assert.deepEqual(Object.keys(z).sort(), [`${ca.code}/점검.txt`, `${reg.code}/규정.txt`, '자료목록.xlsx'].sort());
+  assert.equal(strFromU8(z[`${reg.code}/규정.txt`]), '사내 규정');
+  assert.equal((await zip({ fileIds: [fOut] })).status, 403, '자료함 밖 파일');
+  // 사업장 계정(A): 자기 사업장 업무 자료함만, 사내 규정·B 업무는 보이지 않음
+  assert.equal((await call('POST', '/api/users', { email: 'site.m@example.com', name: '[시험M] 현장', password: 'sitem1234', role: 'site', siteIds: [A.id] })).status, 200);
+  const st = await signIn('site.m@example.com', 'sitem1234');
+  assert.equal((await call('GET', `/api/tasks/${root.id}/bundle`, null, { as: st })).status, 404);
+  assert.equal((await call('GET', `/api/tasks/${cb.id}/bundle`, null, { as: st })).status, 404);
+  const mine = await call('GET', `/api/tasks/${ca.id}/bundle`, null, { as: st }); assert.equal(mine.status, 200, JSON.stringify(mine.body));
+  assert.deepEqual(mine.body.items.map((i) => i.id), [ca.id]);
+  assert.deepEqual(mine.body.files.map((f) => f.id).sort((x, y) => x - y), [fA, fA2].sort((x, y) => x - y));
+  const dump = JSON.stringify(mine.body); assert.ok(!dump.includes('사내 승하차 규정') && !dump.includes('B 발판'), dump.slice(0, 2000));
+  const hist = JSON.stringify((await call('GET', `/api/records/${ca.id}/history`, null, { as: st })).body);
+  assert.ok(!hist.includes('사내 승하차 규정') && hist.includes('권한 밖 자료'), '변경이력의 연결 제목도 가림');
+  assert.equal((await call('POST', `/api/tasks/${ca.id}/bundle/zip`, { fileIds: [fReg] }, { as: st })).status, 403);
+  assert.equal((await call('POST', `/api/tasks/${ca.id}/bundle/zip`, { fileIds: [fA] }, { as: st, raw: true })).status, 200);
+});

@@ -42,6 +42,7 @@ import { registerEduRoutes } from './eduTools.js';
 import { registerCreativeRoutes, registerCreativePublic } from './creative.js';
 import { registerExecReportRoutes } from './execreport.js';
 import { registerDocReviewRoutes } from './docReview.js';
+import { registerBundleRoutes } from './bundle.js';
 import { registerIncidentFillRoutes } from './incidentFill.js';
 import { registerAssistantRoutes } from './assistant.js';
 import { registerMemoryRoutes } from './memory.js';
@@ -56,7 +57,7 @@ import { registerReviewRoutes } from './review.js';
 import { registerTaskRoutes, propagateParent } from './tasks.js';
 import { registerRecRoutes } from './recs.js';
 import { registerDiagRoutes, recordAdminOp } from './diag.js';
-import { siteGuard, filterForUser, canSee, canActOnTask, isSiteUser } from './access.js';
+import { siteGuard, filterForUser, canSee, canActOnTask, isSiteUser, redactHistory } from './access.js';
 import { registerBaseRoutes, propagateRename, prepareImportRow, importDuplicates, MASTER_TYPES } from './base.js';
 
 const app = express();
@@ -466,7 +467,7 @@ app.post('/api/records/bulk-delete', requireEditor, wrap(async (req, res) => {
 app.get('/api/records/:id/history', wrap(async (req, res) => {
   if (!canSee(req.user, getRecord(req.params.id))) return res.status(404).json({ error: '자료를 찾을 수 없습니다.' });
   const names = new Map(cachedUsers().map((u) => [u.uid, u.name]));
-  const rows = await historyOf(req.params.id);
+  const rows = redactHistory(req.user, await historyOf(req.params.id));
   res.json({ history: rows.map((r) => ({ ...r, user_name: names.get(r.user_id) || '' })) });
 }));
 
@@ -679,6 +680,7 @@ registerImpactRoutes(app, { wrap, requireEditor, requireAdmin });
 registerReviewRoutes(app, { wrap, requireEditor, requireAdmin });
 registerIncidentFillRoutes(app, { wrap, requireAdmin });
 registerTaskRoutes(app, { wrap, requireEditor, requireAdmin });
+registerBundleRoutes(app, { wrap }); // 5.5-M 업무별 자료함
 registerFollowupRoutes(app, { wrap, requireEditor }); // 5.5-G 업무 후속관리(이월·후속정보·관련 문서·템플릿) — 로그인 확인 뒤
 registerRaRoutes(app, { wrap, requireEditor }); // 5.5-H 위험성평가 AI 행 초안(저장 안 함)·편집 가능한 Excel/PPTX — 로그인 확인 뒤
 registerRecRoutes(app, { wrap, requireEditor });

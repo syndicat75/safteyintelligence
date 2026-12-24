@@ -3,7 +3,7 @@
 // - 공개 수집 정보(법령·변경사항·재해사례·정보)와 공정·설비·위험요인 목록은 열람 가능.
 // - 그 밖의 내부 자료(사내 문서·협력업체·회사정보·영향 분석·보고서·수집함 등)는 볼 수 없다.
 // - API는 허용 목록 방식: 목록에 없는 API는 사업장 담당자에게 403.
-import { getRecord, cachedUsers } from './store.js';
+import { getRecord, cachedUsers, allRecords } from './store.js';
 
 const PUBLIC_TYPES = new Set(['info', 'law', 'law_change', 'incident', 'process', 'equipment', 'hazard', 'chemical', 'event', 'criteria']);
 const SITE_SCOPED = new Set(['task', 'ra', 'checklist', 'cert', 'mock', 'certdoc', 'obligation']); // 5-F 이행 항목은 자기 사업장 것만(읽기) // data.site 로 범위 판단
@@ -42,6 +42,15 @@ export function filterForUser(u, { records, links, files }) {
   };
 }
 
+// 변경이력의 연결 기록에는 상대 자료의 관리번호·제목이 남는다. 사업장 계정에는 볼 수 있는 자료의 것만 보여 준다.
+export function redactHistory(u, rows) {
+  if (!isSiteUser(u)) return rows;
+  const byCode = new Map(allRecords({ includeDeleted: true }).map((r) => [r.code, r]));
+  const scope = scopeOf(u);
+  const hide = (v) => { if (!v) return v; const r = byCode.get(String(v).split(' ')[0]); return r && canSee(u, r, scope) ? v : '(권한 밖 자료)'; };
+  return rows.map((h) => (Array.isArray(h.changes) && h.changes.some((c) => c.field === '_link') ? { ...h, changes: h.changes.map((c) => (c.field === '_link' ? { ...c, from: hide(c.from), to: hide(c.to) } : c)) } : h));
+}
+
 // 허용 목록(메서드 경로 정규식). :id 가 있는 경로는 각 라우트에서 canSee/canActOnTask로 다시 확인.
 const SITE_ALLOW = [
   ['GET', /^\/api\/(health|config|auth\/state|bootstrap|records\/sync|notifications|saved-searches)$/],
@@ -51,6 +60,8 @@ const SITE_ALLOW = [
   ['GET', /^\/api\/files\/\d+\/url$/],
   ['POST', /^\/api\/files\/(prepare|commit)$/],
   ['GET', /^\/api\/tasks\/\d+\/progress$/],
+  ['GET', /^\/api\/tasks\/\d+\/bundle$/], // 5.5-M 자료함(자료마다 canSee)
+  ['POST', /^\/api\/tasks\/\d+\/bundle\/zip$/],
   ['GET', /^\/api\/tasks\/\d+\/followup$/], // 5.5-G 업무 후속정보·관련 문서 후보(볼 수 있는 자료만)
   ['GET', /^\/api\/ra\/\d+\/export$/], // 5.5-H 자기 사업장 위험성평가표 Excel/PPTX 내려받기(canSee 확인)
   ['POST', /^\/api\/tasks\/\d+\/flow$/],
