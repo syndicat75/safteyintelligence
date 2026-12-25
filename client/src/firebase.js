@@ -20,6 +20,7 @@ export async function initFirebase() {
   const app = initializeApp(cfg.firebase);
   const auth = getAuth(app);
   const storage = getStorage(app);
+  storage.maxUploadRetryTime = 60000; // 5.5-R 연결이 끊기면 기본 10분 대신 1분 안에 실패를 알린다
   if (cfg.emulator?.auth) connectAuthEmulator(auth, `http://${cfg.emulator.auth}`, { disableWarnings: true });
   if (cfg.emulator?.storage) { const [h, p] = cfg.emulator.storage.split(':'); connectStorageEmulator(storage, h, Number(p)); }
   await setPersistence(auth, browserLocalPersistence);
@@ -96,9 +97,15 @@ export async function changePassword(current, next) {
 // Storage 직접 업로드 (경로는 서버가 발급). onProgress(0~1)
 export function uploadTo(path, file, onProgress) {
   return new Promise((resolve, reject) => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) { reject(new Error('인터넷 연결이 끊겨 업로드하지 못했습니다. 연결을 확인한 뒤 다시 올려 주세요.')); return; }
     const task = uploadBytesResumable(ref(fb.storage, path), file, { contentType: file.type || 'application/octet-stream' });
+    // 5.5-R 업로드 중 연결이 끊기면 바로 멈추고 알린다(조용히 재시도하지 않음)
+    const off = () => { task.cancel(); };
+    window.addEventListener('offline', off, { once: true });
+    const done = (fn) => (x) => { window.removeEventListener('offline', off); fn(x); };
+    resolve = done(resolve); const rejectRaw = reject; reject = done((e) => rejectRaw(e));
     task.on('state_changed', (s) => onProgress?.(s.totalBytes ? s.bytesTransferred / s.totalBytes : 0), (e) => {
-      reject(new Error(e.code === 'storage/unauthorized' ? '첨부파일 업로드 권한이 없습니다. (Storage 보안 규칙·사용자 권한 확인)' : e.code === 'storage/unknown' || e.code === 'storage/bucket-not-found' || e.code === 'storage/project-not-found' ? `Firebase Storage에 연결할 수 없습니다. (${e.code}) Storage 버킷 생성 여부를 확인하세요.` : e.message));
+      reject(new Error(e.code === 'storage/canceled' || e.code === 'storage/retry-limit-exceeded' ? '인터넷 연결이 끊기거나 응답이 없어 업로드하지 못했습니다. 연결을 확인한 뒤 다시 올려 주세요.' : e.code === 'storage/unauthorized' ? '첨부파일 업로드 권한이 없습니다. (Storage 보안 규칙·사용자 권한 확인)' : e.code === 'storage/unknown' || e.code === 'storage/bucket-not-found' || e.code === 'storage/project-not-found' ? `Firebase Storage에 연결할 수 없습니다. (${e.code}) Storage 버킷 생성 여부를 확인하세요.` : e.message));
     }, () => resolve());
   });
 }

@@ -12,7 +12,8 @@
 | 운영 반영 | 없음 — main 병합·운영 배포·운영 규칙 배포는 5.5 최종 후 사용자 승인 필요 |
 
 ## 2. 진행 상태
-- 마지막 완료 작업: 5차 55-Q(전체 292/292). 다음은 55-R 백업·장애 대응.
+- 마지막 완료 작업: 5차 55-R(전체 294/294, 화면 `ui-recovery55` 10/10). 다음은 55-S Guardians 사전검증.
+- 그 전: 5차 55-Q(292/292)
 - 그 전: 5차 55-P(전체 291/291, 성능 보고 `PHASE55_PERFORMANCE_REPORT.md`). 다음은 55-Q 보안·55-R 백업.
 - 그 전 작업: 4차 55-O 일반회원(`shared/personal.js`, `server/members.js`, `client/src/pages/Member.jsx`, 전체 288/288, `ui-member` 34/34). 다음은 5차 55-P·Q·R.
 - 그 전 작업: 4차 55-N 사용성(`client/src/ux.js`, `components/ScreenHelp.jsx`, `test/ui-usability55.mjs`, 화면 점검 11종 통과). 다음은 55-O.

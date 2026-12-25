@@ -821,23 +821,29 @@ app.post('/api/admin/demo', requireAdmin, wrap(async (req, res) => {
 
 const BACKUP_COLLECTIONS = ['records', 'links', 'files', 'history', 'reports', 'collect_logs', 'collect_status'];
 // 백업: 전체 데이터를 JSON으로 만들어 Storage backups/ 에 저장 → 브라우저가 관리자 권한으로 내려받는다.
-app.post('/api/admin/backup', requireAdmin, wrap(async (req, res) => {
+async function makeBackup(withFiles, tag = '') {
   const out = { app: 'safety-intelligence', version: 3, exportedAt: now(), collections: {} };
   for (const c of BACKUP_COLLECTIONS) out.collections[c] = (await fdb().collection(c).get()).docs.map((d) => ({ _id: d.id, ...d.data() }));
   out.settings = (await fdb().doc('settings/app').get()).data() || {};
   out.users = cachedUsers().map(({uid,name})=>({uid,name}));
   out.extra = { policies: (await fdb().collection('policies').get()).docs.map((d) => ({ _id: d.id, ...d.data() })) }; // 4.5-Q 선택 컬렉션(이전 백업에는 없음)
-  if (req.body?.withFiles) {
+  // 5.5-R 자동화 규칙(선택 항목). 복원하면 꺼진 상태로 들어온다
+  out.extra.automations = (await fdb().collection('automations').get()).docs.map((d) => ({ _id: d.id, ...d.data() }));
+  if (withFiles) {
     out.fileContents = {};
     for (const f of out.collections.files.filter(x=>!x.deleted)) {
-      try { const [buf] = await fbucket().file(f.storage_path).download(); out.fileContents[f.storage_path] = buf.toString('base64'); } catch { return res.status(409).json({error:"첨부 읽기 실패로 백업이 중단됐습니다. 파일 상태를 확인하세요."}); }
+      try { const [buf] = await fbucket().file(f.storage_path).download(); out.fileContents[f.storage_path] = buf.toString('base64'); } catch { throw Object.assign(new Error('첨부 읽기 실패로 백업이 중단됐습니다. 파일 상태를 확인하세요.'), { status: 409, expose: true }); }
     }
   }
-  const path = `backups/safety-intelligence-backup-${now().replace(/[:.]/g, '-')}${req.body?.withFiles ? '-with-files' : ''}.json`;
+  const path = `backups/safety-intelligence-backup-${tag}${now().replace(/[:.]/g, '-')}${withFiles ? '-with-files' : ''}.json`;
   const clean=safeExport(out);
   clean.checksum=digest(clean);
   inspectBackup(clean,BACKUP_COLLECTIONS);
   await fbucket().file(path).save(JSON.stringify(clean), { contentType: 'application/json' });
+  return path;
+}
+app.post('/api/admin/backup', requireAdmin, wrap(async (req, res) => {
+  const path = await makeBackup(!!req.body?.withFiles);
   await recordAdminOp({ backupAt: now() });
   res.json({ path, url: await signedUrl(path, { filename: path.split('/')[1] }) });
 }));
@@ -867,6 +873,10 @@ app.post('/api/admin/restore', requireAdmin, wrap(async (req, res) => {
     return res.json({...preview,overlap:current.filter(r=>ids.has(String(r.id))).length,removed:current.filter(r=>!ids.has(String(r.id))).length,diff,policies:Array.isArray(data.extra?.policies)?data.extra.policies.length:null});
   }
   if(req.body.checksum&&req.body.checksum!==preview.checksum)return res.status(409).json({error:'미리보기 후 파일이 변경됐습니다.'});
+  // 5.5-R 복원 직전 현재 자료를 자동 백업한다. 실패하면 복원하지 않는다
+  let preBackup;
+  try { preBackup = await makeBackup(false, 'before-restore-'); }
+  catch (e) { console.error('pre-restore backup', e); return res.status(500).json({ error: '복원 직전 백업을 만들지 못해 복원하지 않았습니다. 잠시 후 다시 시도하세요.' }); }
   const db = fdb();
   // 신규 자료 저장이 성공한 경우에만 기존 전용 문서를 정리한다.
   const obsolete=[];
@@ -884,10 +894,12 @@ app.post('/api/admin/restore', requireAdmin, wrap(async (req, res) => {
     for(const {_id,...rest} of data.collections[c])writes.push(w=>w.set(db.collection(c).doc(_id),rest));
   }
   writes.push(w=>w.set(db.doc('settings/app'),data.settings));
-  const report={at:now(),by:req.user.uid,checksum:preview.checksum,exportedAt:data.exportedAt||'',written:{},deleted:{}};
+  const report={at:now(),by:req.user.uid,checksum:preview.checksum,exportedAt:data.exportedAt||'',preBackup,written:{},deleted:{}};
   for(const c of BACKUP_COLLECTIONS){report.written[c]=data.collections[c].length}
   // 4.5-Q 약관 버전: 백업에 있을 때만 덮어쓴다(이전 형식 백업은 현재 약관 유지)
   if(Array.isArray(data.extra?.policies))for(const {_id,...rest} of data.extra.policies)if(/^(terms|privacy)$/.test(_id))writes.push(w=>w.set(db.doc('policies/'+_id),rest));
+  // 5.5-R 자동화 규칙: 백업에 있을 때만, 의도치 않은 실행을 막기 위해 꺼진 상태로 넣는다(기존 규칙은 지우지 않음)
+  for(const {_id,...rest} of Array.isArray(data.extra?.automations)?data.extra.automations:[])if(/^[\w-]+$/.test(_id))writes.push(w=>w.set(db.doc('automations/'+_id),{...rest,enabled:false}));
   const uids=new Set(cachedUsers().map(u=>u.uid));
   for(const u of data.users)if(uids.has(u.uid)&&typeof u.name==='string')writes.push(w=>w.set(db.doc('users/'+u.uid),{name:u.name},{merge:true}));
   await write(writes);

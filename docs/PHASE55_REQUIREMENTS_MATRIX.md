@@ -149,4 +149,5 @@
 | 55-O | 일반회원(가입 필수는 아이디·비밀번호, 업종 간단 선택, 키워드 추천, 추천 이유, 관심 없음, 읽음 표시, 새 자료만, 읽은 자료 숨기기, 관련성 낮은 자료 후순위, AI 남은 사용량, 복구 안내, 탈퇴·개인정보 안내, 본인·공개 자료만) | 1 구현 및 실제 검증 완료 | `shared/personal.js`(filterFeed·suggestKeywords), `/api/me/feed`·`/api/me/keyword-suggest`, 시험 `phase55-member` 3·API 1, 화면 `ui-member.mjs` 34/34. 남은 제한 G-14 |
 | 55-P | AI·운영비 절감(중복 분석·요청 차단, 재사용, 한도, 자동화 실행 상한, Firestore 최적화, 규모별 성능 전후 비교, 모의/실측 구분) | 2 구현 완료(운영 수치 미검증) | `PHASE55_COST_REPORT`·`PHASE55_PERFORMANCE_REPORT`, 시험 `phase55-cost` 2·API. 남은 제한 G-15 |
 | 55-Q | 역할별 권한 시험(비로그인~최고관리자), 자료 분리, 권한 변경 이력, 비밀값·개인정보 노출, 가입 제한 | 2 구현 완료(경로 전수+기존 개별 시험, 운영 미검증) | `PHASE55_SECURITY_REPORT`, 시험 `phase55-security`. '최고관리자'는 별도 등급이 없어 관리자로 갈음 |
-| 55-R ~ 55-T | [계획](PHASE55_PLAN.md) 2절 | 대기 | 미구현·보완 항목은 [문제 목록](PHASE55_ISSUES.md) 3절 |
+| 55-R | 장애 대응(원인 안내·재시도·임시 저장·중복 방지·실패 작업 목록·반복 오류 경고), 백업·복원(범위·무결성·미리보기·충돌·직전 자동 백업·자동화 규칙) | 2 구현 완료(에뮬레이터, 운영 복구 미실행) | `PHASE55_OPERATION_GUIDE`, 시험 `phase55-recovery`·API 5.5-R·`ui-recovery55` 10/10 |
+| 55-S ~ 55-T | [계획](PHASE55_PLAN.md) 2절 | 대기 | 미구현·보완 항목은 [문제 목록](PHASE55_ISSUES.md) 3절 |

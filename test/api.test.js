@@ -5395,3 +5395,25 @@ test('5.5-P 첫 화면 자료: 크면 gzip 으로 보내고 내용은 같다', a
   assert.equal(res.headers.get('content-encoding'), 'gzip', '시험 자료가 100KB 이상');
   const j = await res.json(); assert.ok(j.records.length > 0 && j.user);
 });
+
+test('5.5-R 복원 직전 자동 백업·자동화 규칙은 꺼진 상태로 복원, 장애 목록은 관리자만', { timeout: 120000 }, async () => {
+  const made = await call('POST', '/api/admin/automations', { name: '[시험R] 규칙', trigger: 'daily', target: { type: 'task', where: [{ field: 'status', op: 'eq', value: '시험R' }] }, action: { kind: 'notify', to: 'admins', title: '[시험R]' } });
+  assert.equal(made.status, 200, JSON.stringify(made.body));
+  const rid = made.body.rule.id;
+  assert.equal((await call('PATCH', `/api/admin/automations/${rid}`, { enabled: true, confirm: true })).status, 200);
+  const bk = await call('POST', '/api/admin/backup', {});
+  assert.equal(bk.status, 200);
+  const rp = bk.body.path; // 저장된 백업을 그대로 복원 대상으로
+  const pv = await call('POST', '/api/admin/restore', { path: rp, preview: true });
+  assert.equal(pv.status, 200);
+  const rs = await call('POST', '/api/admin/restore', { path: rp, checksum: pv.body.checksum });
+  assert.equal(rs.status, 200, JSON.stringify(rs.body));
+  assert.match(rs.body.report.preBackup, /before-restore-/);
+  const list = await call('GET', '/api/admin/backups');
+  assert.ok(list.body.list.some((x) => x.path === rs.body.report.preBackup), '직전 백업이 목록에 있음');
+  const rules = await call('GET', '/api/admin/automations');
+  assert.equal(rules.body.rules.find((r) => r.id === rid).enabled, false);
+  const inc = await call('GET', '/api/system/incidents');
+  assert.equal(inc.status, 200); assert.ok(Array.isArray(inc.body.list));
+  assert.equal((await call('GET', '/api/system/incidents', null, { as: null })).status, 401);
+});

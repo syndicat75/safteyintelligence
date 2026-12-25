@@ -30,19 +30,22 @@ export function Attachments({ rec }) {
       const hashes = [];
       for (let i = 0; i < arr.length; i++) { setProgress(`${i + 1}/${arr.length} 중복 확인 중`); hashes.push(await sha256(arr[i])); }
       const prep = await api.post('/api/files/prepare', { recordId: rec.id, files: arr.map((f, i) => ({ name: f.name, size: f.size, mime: f.type, hash: hashes[i] })) });
-      const ok = []; const rejected = [];
+      const ok = []; const rejected = []; const failed = []; let failMsg = '';
       const dups = prep.files.filter((p) => p.duplicate && !p.rejected);
       const skipDup = dups.length > 0 && !(await store.confirm(`같은 내용의 파일이 이미 등록되어 있습니다.\n${dups.map((p) => `· ${p.name} → ${p.duplicate.sameRecord ? '이 자료' : p.duplicate.code || '다른 자료'}의 '${p.duplicate.name}'`).join('\n')}\n\n그래도 업로드할까요? (취소하면 중복 파일만 건너뜁니다)`, { ok: '그래도 업로드', cancel: '중복 건너뛰기' }));
       for (let i = 0; i < prep.files.length; i++) {
         const p = prep.files[i]; const file = arr[i];
         if (p.rejected) { rejected.push(`${p.name}(${p.rejected})`); continue; }
         if (p.duplicate && skipDup) { rejected.push(`${p.name}(중복 건너뜀)`); continue; }
-        await uploadTo(p.path, file, (x) => setProgress(`${i + 1}/${arr.length} 업로드 중 ${Math.round(x * 100)}%`));
+        // 5.5-R 한 파일이 실패해도 앞서 올라간 파일은 등록하고, 실패한 파일만 다시 올리도록 알린다
+        try { await uploadTo(p.path, file, (x) => setProgress(`${i + 1}/${arr.length} 업로드 중 ${Math.round(x * 100)}%`)); }
+        catch (e) { failed.push(p.name); failMsg = e.message; continue; }
         ok.push({ id: p.id, path: p.path, name: file.name, mime: file.type, hash: hashes[i] });
       }
       const r = ok.length ? await api.post('/api/files/commit', { recordId: rec.id, files: ok }) : { ids: [] };
       for (const x of r.rejected || []) rejected.push(`${x.name}(${x.reason})`);
-      store.toast(`${r.ids.length}개 파일이 업로드되었습니다.${rejected.length ? ` (제외: ${rejected.join(', ')})` : ''}`, rejected.length ? 'warn' : 'ok');
+      if (failed.length) store.toast(`업로드 실패 ${failed.length}개(${failed.join(', ')}): ${failMsg}${r.ids.length ? ` 다른 ${r.ids.length}개는 등록되었습니다.` : ''}`, 'error');
+      else store.toast(`${r.ids.length}개 파일이 업로드되었습니다.${rejected.length ? ` (제외: ${rejected.join(', ')})` : ''}`, rejected.length ? 'warn' : 'ok');
       await store.sync();
     } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); setProgress(''); }
   }

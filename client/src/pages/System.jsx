@@ -26,9 +26,33 @@ export function SystemPage() {
       </div>
       {err && <div className="notice warn mb-8">진단 정보를 불러오지 못했습니다: {err}</div>}
       {!d && !err && <Spinner />}
+      {d && tab === 'diag' && <Incidents />}
       {d && tab === 'diag' && <Diag d={d.diag} at={d.facts.at} />}
       {d && tab === 'setup' && <Setup s={d.setup} />}
     </div>
+  );
+}
+
+// 5.5-R 장애·실패 작업: 발생·마지막·복구 시각과 반복 오류 경고
+function Incidents() {
+  const [d, setD] = useState(null); const [err, setErr] = useState('');
+  const load = () => api.get('/api/system/incidents').then((r) => { setD(r); setErr(''); }).catch((e) => setErr(e.message));
+  useEffect(() => { load(); }, []);
+  return (
+    <div className="card mb-16" data-testid="incidents"><div className="card-h"><h2>장애·실패 작업</h2><button className="btn xs" onClick={load}>다시 읽기</button></div>
+      <div className="card-b tight">
+        {err && <div className="notice warn">실패 작업을 불러오지 못했습니다: {err}</div>}
+        {!d && !err && <Spinner />}
+        {d && d.repeated > 0 && <div className="notice warn mb-8" data-testid="incident-repeat">같은 대상에서 3회 이상 연속 실패 중인 작업이 {d.repeated}개 있습니다. 원인을 확인한 뒤 해당 화면에서 다시 실행하세요.</div>}
+        {d && !d.list.length && <p className="muted">최근 실행 기록에 실패한 작업이 없습니다.</p>}
+        {d && d.list.length > 0 && <div className="table-wrap"><table className="tbl compact"><thead><tr><th>상태</th><th>작업</th><th>원인</th><th>처음 실패</th><th>마지막 실패</th><th>복구</th></tr></thead>
+          <tbody>{d.list.slice(0, 30).map((x, i) => (
+            <tr key={i}><td className="nowrap"><Badge cls={x.recoveredAt ? 'green' : x.repeated ? 'red' : 'amber'}>{x.recoveredAt ? '복구됨' : x.repeated ? '반복 오류' : '실패'}</Badge></td>
+              <td><Link to={x.link}>{x.kind} · {x.target}</Link><div className="small muted">연속 {x.count}회</div></td><td className="small">{x.message}</td>
+              <td className="nowrap small">{kst(x.firstAt)}</td><td className="nowrap small">{kst(x.lastAt)}</td><td className="nowrap small">{x.recoveredAt ? kst(x.recoveredAt) : '-'}</td></tr>
+          ))}</tbody></table></div>}
+        {d && <p className="small muted mt-8">최근 수집 기록 500건·AI 실행 기록·자동화 마지막 결과 기준입니다. 그보다 오래된 실패는 표시되지 않습니다.</p>}
+      </div></div>
   );
 }
 
