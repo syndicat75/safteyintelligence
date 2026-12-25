@@ -111,3 +111,71 @@ export function impView(d, today) {
   const state = IMP_STATES.includes(d.state) ? d.state : '신규';
   return { state, overdue: !!d.dueAt && d.dueAt < today && !IMP_CLOSED.includes(state) };
 }
+
+// ───────── 2차(7.5-D) 처리상태 전환표 ─────────
+// 승인 대기·승인 완료는 승인 기능(approve)으로만, 재점검 결과는 recheck 기능으로만 들어간다.
+// staff: 본사 담당자(관리자·담당자). site: 사업장 담당자는 IMP_SITE_STATES 로 가는 전환만.
+export const IMP_NEXT = {
+  신규: ['검토 필요', '개선 요청', '계획 수립', '개선 진행 중', '보류', '해당 없음'],
+  '검토 필요': ['개선 요청', '계획 수립', '개선 진행 중', '보류', '해당 없음'],
+  '개선 요청': ['계획 수립', '개선 진행 중', '보류', '해당 없음'],
+  '계획 수립': ['개선 진행 중', '개선 요청', '보류'],
+  '개선 진행 중': ['개선결과 등록', '계획 수립', '보류'],
+  '개선결과 등록': ['검토 요청', '개선 진행 중'],
+  '검토 요청': ['검토 필요', '개선 진행 중'],
+  '추가자료 요청': ['개선결과 등록', '개선 진행 중', '검토 요청'],
+  '보완 필요': ['계획 수립', '개선 진행 중', '개선결과 등록', '검토 요청'],
+  '승인 대기': [],
+  '승인 완료': ['재점검 예정'],
+  '재점검 예정': ['재발견'],
+  재발견: ['개선 요청', '계획 수립', '개선 진행 중'],
+  보류: ['검토 필요', '개선 요청', '계획 수립'],
+  '해당 없음': ['검토 필요'],
+};
+// 반환: '' 이면 허용, 아니면 거부 사유
+export function transitionError(from, to, { staff = false } = {}) {
+  if (!IMP_STATES.includes(to)) return '처리상태가 올바르지 않습니다.';
+  if (!staff && !IMP_SITE_STATES.includes(to)) return `사업장 담당자는 ${IMP_SITE_STATES.join('·')}만 선택할 수 있습니다.`;
+  if (['승인 완료', '승인 대기'].includes(to)) return `${to}는 승인 기능으로만 정합니다.`;
+  if (from === to) return '이미 같은 상태입니다.';
+  if (!(IMP_NEXT[from] || []).includes(to)) return `'${from}'에서 '${to}'(으)로 바꿀 수 없습니다. 가능한 상태: ${(IMP_NEXT[from] || []).join('·') || '없음(승인·반려 기능 사용)'}`;
+  return '';
+}
+export const nextStates = (from, { staff = false } = {}) => (IMP_NEXT[from] || []).filter((to) => !transitionError(from, to, { staff }));
+
+// ───────── 2차(7.5-C) 개선조치 적정성 검토 질문 ─────────
+// 사내 기준·법정 의무 항목이 아니다. 담당자가 확인을 빠뜨리지 않도록 돕는 질문이며 답은 사람이 입력한다(배점 없음).
+export const ADEQ_ANSWERS = ['미확인', '예', '아니오', '해당 없음'];
+export const ADEQ_QUESTIONS = [
+  { k: 'cause', q: '최초 지적사항의 원인에 대한 조치인가' },
+  { k: 'tempPlan', q: '임시 조치라면 근본 개선 계획(내용·예정일)이 있는가' },
+  { k: 'noNewRisk', q: '개선으로 새로운 위험(걸림·협착·통로 협소·시야 가림 등)이 생기지 않았는가' },
+  { k: 'procedure', q: '변경 내용이 작업 방법·절차·점검표에 반영되었는가' },
+  { k: 'shared', q: '관련 근로자에게 변경 내용이 공유되었는가' },
+  { k: 'spread', q: '같은 위험이 다른 설비·장소에 있는지 확인했는가' },
+];
+export const ADEQ_RESULTS = ['판단 보류', '적정', '부분 적정', '부적정'];
+// 프로그램 계산: 답 분포만 센다(점수·합격 판정 없음)
+export function adequacySummary(answers = {}) {
+  const out = { 예: 0, 아니오: 0, '해당 없음': 0, 미확인: 0, total: ADEQ_QUESTIONS.length };
+  for (const { k } of ADEQ_QUESTIONS) out[ADEQ_ANSWERS.includes(answers[k]) ? answers[k] : '미확인']++;
+  return out;
+}
+
+// ───────── 2차(7.5-K) 위험성평가 개선효과(담당자 입력 점수만) ─────────
+// 사진·AI로 개선 후 점수를 정하지 않는다. 감소율은 '위험성 점수'의 변화이며 사고 발생확률 감소가 아니다.
+export const RISK_EFFECT_NOTICE = '위험성 점수는 담당자가 입력한 값으로 계산합니다. 점수 감소율은 사고 발생확률의 감소를 뜻하지 않습니다.';
+export function riskEffect(r, calc) {
+  if (!r || !r.method) return null;
+  const c = calc(r, { method: r.method, freqMax: r.freqMax, sevMax: r.sevMax, bands: r.bands });
+  const out = { method: r.method, before: c.risk, after: c.riskAfter, level: c.level, levelAfter: c.levelAfter, errors: c.errors, change: null, rate: null, label: '' };
+  if (c.risk != null && c.riskAfter != null) {
+    out.change = c.riskAfter - c.risk;
+    out.rate = c.risk > 0 ? Math.round(((c.risk - c.riskAfter) / c.risk) * 1000) / 10 : null; // 분모 0이면 표시 안 함
+    out.label = out.change < 0 ? '위험성 점수 감소' : out.change > 0 ? '위험성 점수 증가' : '변화 없음';
+  } else if (r.method === '3단계 판단법' && c.level && c.levelAfter) {
+    const ord = { 하: 1, 중: 2, 상: 3 }; const d = ord[c.levelAfter] - ord[c.level];
+    out.label = d < 0 ? '판단 단계 낮아짐' : d > 0 ? '판단 단계 높아짐' : '변화 없음';
+  } else out.label = c.risk != null && c.riskAfter == null ? '개선 후 점수 미입력' : '개선 전 점수 미입력';
+  return out;
+}

@@ -72,8 +72,8 @@ const SITE_ALLOW = [
   ['GET', /^\/api\/inspect\/([\w]+\/(edu\/[a-z]+|edu-links)|cases\/book|photos\/[\w]+\/find\/(reveal|sessions))$/],
   ['POST', /^\/api\/inspect\/(cases|photos\/[\w]+\/find\/sessions|find-sessions\/[\w]+\/promote|[\w]+\/share)$/],
   // 7.5단계 개선 전후 비교: 원래 점검을 볼 수 있을 때만(server/improve.js loadImp). 승인·반려·승인 취소·판단 입력은 서버에서 본사 담당자만
-  ['GET', /^\/api\/improve(\/(meta|report|[\w]+|[\w]+\/after\/[\w]+\/image))?$/],
-  ['POST', /^\/api\/improve(\/[\w]+\/(after|after\/import-task|after\/[\w]+\/privacy-ok|compare|state))?$/], ['PATCH', /^\/api\/improve\/[\w]+$/], ['PUT', /^\/api\/improve\/[\w]+\/before$/], ['DELETE', /^\/api\/improve\/[\w]+\/after\/[\w]+$/],
+  ['GET', /^\/api\/improve(\/(meta|report|[\w]+|[\w]+\/before-candidates|[\w]+\/after\/[\w]+\/image))?$/],
+  ['POST', /^\/api\/improve(\/[\w]+\/(after|after\/import-task|after\/[\w]+\/privacy-ok|compare|state|revision-requests))?$/], ['PATCH', /^\/api\/improve\/[\w]+$/], ['PUT', /^\/api\/improve\/[\w]+\/before$/], ['DELETE', /^\/api\/improve\/[\w]+\/after\/[\w]+$/],
   ['POST', /^\/api\/inspect\/actions\/\d+\/(state|photo)$/], ['PUT', /^\/api\/inspect\/photos\/[\w]+\/refs$/],
   ['POST', /^\/api\/inspect(\/[\w]+\/photos|\/photos\/[\w]+\/(analyze|privacy-ok))?$/],
   ['PATCH', /^\/api\/inspect\/(photos\/)?[\w]+$/], ['PUT', /^\/api\/inspect\/photos\/[\w]+\/hazards$/], ['DELETE', /^\/api\/inspect\/(photos\/)?[\w]+$/], // 5.5-H 자기 사업장 위험성평가표 Excel/PPTX 내려받기(canSee 확인)

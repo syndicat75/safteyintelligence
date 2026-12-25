@@ -771,7 +771,7 @@ app.delete('/api/saved-searches/:id', wrap(async (req, res) => {
 // ───────── 환경설정 ─────────
 app.put('/api/settings', requireAdmin, wrap(async (req, res) => {
   const patch = {};
-  for (const [k, v] of Object.entries(req.body || {})) if (k in DEFAULT_SETTINGS && !['guardians', 'pptBlocks', 'imageGen', 'execItems', 'assistant', 'memberService', 'inspect'].includes(k)) patch[k] = v; // 연동 설정은 전용 API에서만
+  for (const [k, v] of Object.entries(req.body || {})) if (k in DEFAULT_SETTINGS && !['guardians', 'pptBlocks', 'imageGen', 'execItems', 'assistant', 'memberService', 'inspect', 'improve'].includes(k)) patch[k] = v; // 연동 설정은 전용 API에서만
   if ('costConfig' in patch) { // 단가·경고 기준: 알려진 키만, 숫자 또는 빈 값만 저장
     const c = {}; const src = patch.costConfig || {};
     for (const k of Object.keys(DEFAULT_SETTINGS.costConfig)) { const v = String(src[k] ?? '').trim(); c[k] = k === 'currency' ? (['USD', 'KRW'].includes(v) ? v : 'USD') : v === '' || !Number.isFinite(Number(v)) || Number(v) < 0 ? '' : String(Number(v)); }

@@ -7,7 +7,8 @@ import { api } from '../api.js';
 import { download } from '../util.js';
 import { PageHead, Badge, Empty, Spinner } from '../components/ui.jsx';
 import { useAuthImage, PriorityBadge, decodeImage, drawPrepared, toBlob, uploadXhr, PrepItem } from './Inspect.jsx';
-import { COMPARE_STATUS, IMP_STATES, IMP_SITE_STATES, SAME_TARGET, IMPROVE_KINDS, FIELD_RESULTS, PHOTO_STAGES } from '@shared/improve.js';
+import { COMPARE_STATUS, IMP_STATES, IMP_SITE_STATES, SAME_TARGET, IMPROVE_KINDS, FIELD_RESULTS, PHOTO_STAGES, ADEQ_QUESTIONS, ADEQ_ANSWERS, ADEQ_RESULTS, RISK_EFFECT_NOTICE } from '@shared/improve.js';
+import { RA_METHODS, GRADE3 } from '@shared/raSheet.js';
 import './Inspect.css';
 
 const CRUMB = '10. AI 현장점검';
@@ -172,6 +173,64 @@ function ReviewForm({ item, staff, onSaved }) {
   );
 }
 
+function AdequacyForm({ item, staff, onSaved }) {
+  const a = item.adequacy || {}; const kindTemp = item.review?.improveKind === '임시 조치';
+  const [f, setF] = useState({ answers: { ...(a.answers || {}) }, result: a.result || '판단 보류', rootPlan: a.rootPlan || '', rootDue: a.rootDue || '', newRiskNote: a.newRiskNote || '', reason: '' });
+  const approved = item.state === '승인 완료';
+  const save = async () => {
+    const adequacy = { rootPlan: f.rootPlan, rootDue: f.rootDue, newRiskNote: f.newRiskNote };
+    if (staff) Object.assign(adequacy, { answers: f.answers, result: f.result });
+    try { await api.patch(`/api/improve/${item.id}`, { adequacy, ...(approved ? { reason: f.reason } : {}) }); onSaved('적정성 검토를 저장했습니다.'); } catch (e) { alert(e.message); }
+  };
+  const sm = item.adequacySummary || {};
+  return (
+    <div className="card" data-testid="imp-adequacy">
+      <b>개선조치 적정성 검토</b> <span className="small muted">검토 질문은 확인을 돕는 목록이며 사내 기준·법정 의무가 아닙니다(배점 없음). 답 분포: 예 {sm['예'] ?? 0} · 아니오 {sm['아니오'] ?? 0} · 해당 없음 {sm['해당 없음'] ?? 0} · 미확인 {sm['미확인'] ?? 0}</span>
+      <table className="table small"><tbody>{ADEQ_QUESTIONS.map(({ k, q }) => <tr key={k}><td>{q}</td><td style={{ width: 130 }}>{staff ? <select className="input sm" value={f.answers[k] || '미확인'} onChange={(e) => setF({ ...f, answers: { ...f.answers, [k]: e.target.value } })} aria-label={q} data-testid={`imp-adq-${k}`}>{ADEQ_ANSWERS.map((x) => <option key={x}>{x}</option>)}</select> : (a.answers?.[k] || '미확인')}</td></tr>)}</tbody></table>
+      <div className="imp-grid">
+        {staff ? <label className="small">적정성 판단(담당자)<select className="input sm" value={f.result} onChange={(e) => setF({ ...f, result: e.target.value })} data-testid="imp-adq-result">{ADEQ_RESULTS.map((x) => <option key={x}>{x}</option>)}</select></label> : <div className="small">적정성 판단: {a.result || '판단 보류'}</div>}
+        <label className="small">근본 개선 계획{kindTemp && <b className="warn-text"> (임시 조치 — 승인 전 필수)</b>}<textarea className="input sm" rows={2} value={f.rootPlan} onChange={(e) => setF({ ...f, rootPlan: e.target.value })} data-testid="imp-adq-root" /></label>
+        <label className="small">근본 개선 예정일<input className="input sm" type="date" value={f.rootDue} onChange={(e) => setF({ ...f, rootDue: e.target.value })} /></label>
+        <label className="small">개선 후 생긴 추가 위험(있으면)<textarea className="input sm" rows={2} value={f.newRiskNote} onChange={(e) => setF({ ...f, newRiskNote: e.target.value })} /></label>
+      </div>
+      {approved && <label className="small">승인 후 수정 사유(필수)<input className="input sm" value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></label>}
+      <div><button className="btn sm" onClick={save} data-testid="imp-adq-save">적정성 검토 저장</button></div>
+    </div>
+  );
+}
+const iv = (v) => (v === '' || v == null ? null : Number(v));
+function RiskForm({ item, staff, onSaved }) {
+  const r = item.risk || {}; const e = item.riskEffect;
+  const [f, setF] = useState({ method: r.method || '빈도·강도법', freqMax: r.freqMax ?? '', sevMax: r.sevMax ?? '', bands: r.bands || '', freq: r.freq ?? '', sev: r.sev ?? '', freqAfter: r.freqAfter ?? '', sevAfter: r.sevAfter ?? '', grade3: r.grade3 || '', grade3After: r.grade3After || '', basis: r.basis || '', afterBasis: r.afterBasis || '', reason: '' });
+  const set = (k) => (ev) => setF({ ...f, [k]: ev.target.value });
+  const fs = f.method !== '3단계 판단법';
+  const save = async () => {
+    const risk = { method: f.method, bands: f.bands, basis: f.basis, afterBasis: f.afterBasis, grade3: f.grade3, grade3After: f.grade3After, freqMax: iv(f.freqMax), sevMax: iv(f.sevMax), freq: iv(f.freq), sev: iv(f.sev), freqAfter: iv(f.freqAfter), sevAfter: iv(f.sevAfter) };
+    try { await api.patch(`/api/improve/${item.id}`, { risk, ...(item.state === '승인 완료' ? { reason: f.reason } : {}) }); onSaved('위험성 점수를 저장했습니다.'); } catch (er) { alert(er.message); }
+  };
+  const num = (k, l) => <label className="small">{l}<input className="input sm" type="number" min={1} value={f[k]} onChange={set(k)} style={{ width: 90 }} data-testid={`imp-risk-${k}`} /></label>;
+  return (
+    <div className="card" data-testid="imp-risk">
+      <b>위험성평가 개선효과</b> <span className="small muted">{RISK_EFFECT_NOTICE} 사진·AI로 개선 후 점수를 정하지 않습니다.</span>
+      {e && <div className="small" data-testid="imp-risk-effect">{e.method}: 개선 전 {e.before ?? e.level ?? '미입력'}{e.before != null && e.level ? `(${e.level})` : ''} → 개선 후 {e.after ?? e.levelAfter ?? '미입력'}{e.after != null && e.levelAfter ? `(${e.levelAfter})` : ''} · <b>{e.label}</b>{e.rate != null && (e.rate >= 0 ? ` · 점수 감소율 ${e.rate}%` : ` · 점수 증가율 ${-e.rate}%`)}</div>}
+      {staff ? <>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <label className="small">평가 방법<select className="input sm" value={f.method} onChange={set('method')} data-testid="imp-risk-method">{RA_METHODS.filter((m) => m !== '체크리스트법').map((m) => <option key={m}>{m}</option>)}</select></label>
+          {fs ? <>{num('freqMax', '빈도 최대')}{num('sevMax', '강도 최대')}{num('freq', '개선 전 빈도')}{num('sev', '개선 전 강도')}{num('freqAfter', '개선 후 빈도')}{num('sevAfter', '개선 후 강도')}
+            <label className="small">등급 기준(선택, 예: 1-4:낮음, 5-9:보통)<input className="input sm" value={f.bands} onChange={set('bands')} style={{ width: 220 }} /></label></>
+            : <>{[['grade3', '개선 전 판단'], ['grade3After', '개선 후 판단']].map(([k, l]) => <label key={k} className="small">{l}<select className="input sm" value={f[k]} onChange={set(k)} data-testid={`imp-risk-${k}`}><option value="">선택</option>{GRADE3.map((g) => <option key={g}>{g}</option>)}</select></label>)}</>}
+        </div>
+        <div className="imp-grid">
+          <label className="small">개선 전 판단 근거<textarea className="input sm" rows={2} value={f.basis} onChange={set('basis')} /></label>
+          <label className="small">개선 후 점수 근거(현장 확인 내용, 개선 후 점수 입력 시 필수)<textarea className="input sm" rows={2} value={f.afterBasis} onChange={set('afterBasis')} data-testid="imp-risk-afterbasis" /></label>
+        </div>
+        {item.state === '승인 완료' && <label className="small">승인 후 수정 사유(필수)<input className="input sm" value={f.reason} onChange={set('reason')} /></label>}
+        <div><button className="btn sm" onClick={save} data-testid="imp-risk-save">점수 저장</button></div>
+      </> : !e && <div className="small muted">본사 담당자가 입력합니다.</div>}
+    </div>
+  );
+}
+
 function CompareResult({ c, aiOk, onRun, running }) {
   const [consent, setConsent] = useState(false);
   const list = (t, arr) => arr?.length > 0 && <div><b className="small">{t}</b><ul className="small">{arr.map((x, i) => <li key={i}>{typeof x === 'string' ? x : `${x.name}${x.fact ? ` — ${x.fact}` : ''}`}</li>)}</ul></div>;
@@ -204,7 +263,7 @@ function CompareResult({ c, aiOk, onRun, running }) {
 export function ImproveDetail({ id }) {
   const store = useStore(); const [d, setD] = useState(null); const [err, setErr] = useState(''); const [msg, setMsg] = useState(''); const [running, setRunning] = useState(false);
   const [bSel, setBSel] = useState(''); const [aSel, setASel] = useState(''); const [meta, setMeta] = useState(null); const [stNext, setStNext] = useState(''); const [stNote, setStNote] = useState('');
-  const [pick, setPick] = useState(null);
+  const [pick, setPick] = useState(null); const [recheckAt, setRecheckAt] = useState('');
   const load = () => api.get(`/api/improve/${id}`).then((x) => { setD(x); setErr(''); }).catch((e) => setErr(e.message));
   useEffect(() => { load(); api.get('/api/inspect/meta').then(setMeta).catch(() => {}); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (err) return <div className="notice warn">{err}</div>;
@@ -213,9 +272,9 @@ export function ImproveDetail({ id }) {
   const done = (m) => { setMsg(m || ''); load(); };
   const run = async (force) => { setRunning(true); setMsg(''); try { const r = await api.post(`/api/improve/${id}/compare`, { consent: true, force }); setMsg(r.cached ? '저장된 비교 결과를 다시 사용했습니다(AI 사용량 차감 없음).' : 'AI 비교 초안을 만들었습니다. 담당자 검토가 필요합니다.'); load(); } catch (e) { setMsg(e.message); } setRunning(false); };
   const act = async (path, body, ok) => { try { await api.post(`/api/improve/${id}/${path}`, body); done(ok); } catch (e) { alert(e.message); } };
-  const states = (staff ? IMP_STATES : IMP_SITE_STATES).filter((s) => s !== '승인 완료' && s !== it.state);
+  const states = it.nextStates || [];
   const pdf = async (fmt) => download(await api.blob('GET', `/api/improve/report?ids=${id}&format=${fmt}`), `${it.title}-개선결과보고서.${fmt}`);
-  const openPick = async () => { const r = await api.get(`/api/inspect/${it.insId}`).catch((e) => { alert(e.message); return null; }); if (r) setPick({ photos: r.photos.filter((p) => p.state !== '분석 제외'), sel: new Set(it.beforeIds) }); };
+  const openPick = async () => { const r = await api.get(`/api/improve/${id}/before-candidates`).catch((e) => { alert(e.message); return null; }); if (r) setPick({ photos: r.items, note: r.note, sel: new Set(it.beforeIds) }); };
   const savePick = async () => { try { await api.put(`/api/improve/${id}/before`, { photoIds: [...pick.sel] }); setPick(null); done('개선 전 사진을 바꿨습니다.'); } catch (e) { alert(e.message); } };
   const aiOk = meta ? meta.ai : { ok: false, reason: '설정 확인 중' };
   return (
@@ -238,10 +297,10 @@ export function ImproveDetail({ id }) {
       <div className="card" data-testid="imp-photos">
         <div className="row" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
           <b>사진</b><span className="small">개선 전 {d.before.length}장 · 개선 후·진행 {it.after.length}장</span>
-          {it.canEdit && <button className="btn xs" onClick={openPick} data-testid="imp-before-pick">개선 전 사진 추가(같은 점검)</button>}
+          {it.canEdit && <button className="btn xs" onClick={openPick} data-testid="imp-before-pick">개선 전 사진 추가(같은 점검·이전 점검)</button>}
           {it.canEdit && d.task?.donePhotos > 0 && <button className="btn xs" onClick={() => act('after/import-task', {}, '업무 완료사진을 가져왔습니다.')} data-testid="imp-import">업무 완료사진 {d.task.donePhotos}장 가져오기</button>}
         </div>
-        {pick && <div className="imp-pick" data-testid="imp-pick-list">{pick.photos.map((p) => <label key={p.id} className="small row" style={{ gap: 4 }}><input type="checkbox" disabled={p.id === it.photoId} checked={pick.sel.has(p.id)} onChange={(e) => { const s = new Set(pick.sel); if (e.target.checked) s.add(p.id); else s.delete(p.id); setPick({ ...pick, sel: s }); }} />{p.name}</label>)}<button className="btn xs primary" onClick={savePick}>반영</button><button className="btn xs" onClick={() => setPick(null)}>취소</button></div>}
+        {pick && <div className="imp-pick" data-testid="imp-pick-list"><div className="small muted" style={{ width: '100%' }}>{pick.note} 최대 4장.</div>{pick.photos.map((p) => <label key={p.id} className="small row" style={{ gap: 4 }} data-testid="imp-pick-item"><input type="checkbox" disabled={p.id === it.photoId} checked={pick.sel.has(p.id)} onChange={(e) => { const s2 = new Set(pick.sel); if (e.target.checked) s2.add(p.id); else s2.delete(p.id); setPick({ ...pick, sel: s2 }); }} />{p.name} <span className="muted">({p.same ? '같은 점검' : `${p.date} ${p.insTitle}`}{p.match.length ? ` · ${p.match.join('·')}` : ''})</span></label>)}{!pick.photos.length && <span className="small muted">후보 사진이 없습니다.</span>}<button className="btn xs primary" onClick={savePick} data-testid="imp-pick-save">반영</button><button className="btn xs" onClick={() => setPick(null)}>취소</button></div>}
         <div className="imp-thumbs">{it.after.map((a) => <div key={a.id} className="imp-thumb" data-testid="imp-after-item">
           <AuthImg url={`/api/improve/${id}/after/${a.id}/image?kind=thumb`} alt={a.name} style={{ width: 120, height: 90, objectFit: 'cover' }} />
           <div className="small"><b>{a.stage}</b> {a.name}</div><div className="small muted">{a.takenAt || String(a.createdAt).slice(0, 10)}{a.source === 'task' && ' · 업무 완료사진'}{a.qualityFlags.length > 0 && ` · ${a.qualityFlags.join(', ')}`}</div>
@@ -252,19 +311,33 @@ export function ImproveDetail({ id }) {
       {it.canEdit && it.state !== '승인 완료' && <AfterUpload item={it} onDone={() => done('사진을 등록했습니다.')} />}
       <CompareResult c={it.compare} aiOk={aiOk} onRun={run} running={running} />
       <ReviewForm key={it.updatedAt} item={it} staff={staff} onSaved={done} />
+      <AdequacyForm key={`a-${it.updatedAt}`} item={it} staff={staff} onSaved={done} />
+      <RiskForm key={`r-${it.updatedAt}`} item={it} staff={staff} onSaved={done} />
       <div className="card" data-testid="imp-flow">
         <b>처리상태·승인</b>
-        {it.canEdit && it.state !== '승인 완료' && <div className="row small" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center', margin: '4px 0' }}>
-          <select className="input sm" style={{ width: 150 }} value={stNext} onChange={(e) => setStNext(e.target.value)} aria-label="다음 상태" data-testid="imp-state"><option value="">상태 선택</option>{states.map((s) => <option key={s}>{s}</option>)}</select>
-          <input className="input sm grow" placeholder="메모(선택)" value={stNote} onChange={(e) => setStNote(e.target.value)} />
-          <button className="btn xs" disabled={!stNext} onClick={() => act('state', { state: stNext, note: stNote }, `상태를 '${stNext}'(으)로 바꿨습니다.`)} data-testid="imp-state-go">반영</button>
+        <div className="small muted">승인 방식: {it.approvalSteps >= 2 ? '2단계(담당자 1차 검토 → 관리자 최종 승인, 서로 다른 사람)' : '1단계(본사 담당자 승인)'}{it.step1 && ` · 1차 검토 ${String(it.step1.at).slice(0, 10)} ${it.step1.byName}`}</div>
+        {it.canEdit && states.length > 0 && <div className="row small" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center', margin: '4px 0' }}>
+          <select className="input sm" style={{ width: 150 }} value={stNext} onChange={(e) => setStNext(e.target.value)} aria-label="다음 상태" data-testid="imp-state"><option value="">상태 선택</option>{states.map((s2) => <option key={s2}>{s2}</option>)}</select>
+          {stNext === '재점검 예정' && <input className="input sm" type="date" style={{ width: 150 }} value={recheckAt} onChange={(e) => setRecheckAt(e.target.value)} aria-label="재점검 예정일" data-testid="imp-recheck-at" />}
+          <input className="input sm grow" placeholder={['보류', '해당 없음'].includes(stNext) ? '사유(필수)' : '메모(선택)'} value={stNote} onChange={(e) => setStNote(e.target.value)} data-testid="imp-state-note" />
+          <button className="btn xs" disabled={!stNext} onClick={() => { act('state', { state: stNext, note: stNote, recheckAt }, `상태를 '${stNext}'(으)로 바꿨습니다.`); setStNext(''); setStNote(''); }} data-testid="imp-state-go">반영</button>
         </div>}
-        {staff && it.state !== '승인 완료' && <div className="row small" style={{ gap: 6, flexWrap: 'wrap' }}>
-          <button className="btn xs primary" onClick={() => { const o = window.prompt('승인 의견(선택)'); if (o !== null) act('approve', { opinion: o }, '승인했습니다.'); }} data-testid="imp-approve">승인</button>
+        {staff && !['승인 완료', '재점검 예정', '해당 없음', '보류', '신규'].includes(it.state) && <div className="row small" style={{ gap: 6, flexWrap: 'wrap' }}>
+          {(it.state !== '승인 대기' || it.canFinal) && <button className="btn xs primary" onClick={() => { const o = window.prompt(it.approvalSteps >= 2 && it.state !== '승인 대기' ? '1차 검토 의견(선택)' : '승인 의견(선택)'); if (o !== null) act('approve', { opinion: o }, it.approvalSteps >= 2 && it.state !== '승인 대기' ? '1차 검토를 마쳤습니다(최종 승인 대기).' : '승인했습니다.'); }} data-testid="imp-approve">{it.approvalSteps >= 2 ? (it.state === '승인 대기' ? '최종 승인' : '1차 검토 승인') : '승인'}</button>}
+          {it.state === '승인 대기' && !it.canFinal && <span className="muted">최종 승인은 관리자가 합니다.</span>}
           <button className="btn xs" onClick={() => { const r = window.prompt('보완 필요 사유'); if (r) act('reject', { reason: r, kind: '보완 필요' }, '보완 필요로 반려했습니다.'); }} data-testid="imp-reject">보완 요청(반려)</button>
           <button className="btn xs" onClick={() => { const r = window.prompt('추가로 필요한 자료·사진'); if (r) act('reject', { reason: r, kind: '추가자료 요청' }, '추가자료를 요청했습니다.'); }}>추가자료 요청</button>
         </div>}
-        {staff && it.state === '승인 완료' && <button className="btn xs" onClick={() => { const r = window.prompt('승인 취소·재검토 사유'); if (r) act('revoke', { reason: r }, '승인을 취소하고 재검토로 돌렸습니다.'); }} data-testid="imp-revoke">승인 취소·재검토</button>}
+        {staff && it.state === '재점검 예정' && <div className="row small" style={{ gap: 6, flexWrap: 'wrap' }} data-testid="imp-recheck">
+          <span>재점검 예정일 {it.recheckAt || '-'}</span>
+          <button className="btn xs primary" onClick={() => { const n = window.prompt('재점검 내용(적정)'); if (n) act('recheck', { result: '적정', note: n }, '재점검 결과를 적정으로 기록했습니다.'); }} data-testid="imp-recheck-ok">재점검 적정</button>
+          <button className="btn xs" onClick={() => { const n = window.prompt('재점검 내용(재발견)'); if (n) act('recheck', { result: '재발견', note: n }, '재발견으로 기록했습니다.'); }} data-testid="imp-recheck-again">재발견</button>
+        </div>}
+        {staff && ['승인 완료', '재점검 예정'].includes(it.state) && <button className="btn xs" onClick={() => { const r = window.prompt('승인 취소·재검토 사유'); if (r) act('revoke', { reason: r }, '승인을 취소하고 재검토로 돌렸습니다.'); }} data-testid="imp-revoke">승인 취소·재검토</button>}
+        {it.canEdit && ['승인 완료', '재점검 예정'].includes(it.state) && !it.revReqs.some((x) => x.status === '요청') && <button className="btn xs" onClick={() => { const r = window.prompt('개정 요청 사유(무엇이 잘못되었는지)'); if (r) act('revision-requests', { reason: r }, '개정을 요청했습니다.'); }} data-testid="imp-revreq">개정 요청</button>}
+        {it.revReqs.length > 0 && <div className="small" data-testid="imp-revreqs"><b>개정 요청</b><ul>{it.revReqs.map((x) => <li key={x.id}>{String(x.at).slice(0, 10)} {x.byName}: {x.reason} — <b>{x.status}</b>{x.note ? ` (${x.doneByName}: ${x.note})` : ''}
+          {staff && x.status === '요청' && <> <button className="btn xs" onClick={() => { const n = window.prompt('수용 의견(승인이 취소되고 재검토로 돌아갑니다)'); if (n) act(`revision-requests/${x.id}`, { accept: true, note: n }, '개정 요청을 수용했습니다.'); }} data-testid="imp-revreq-accept">수용</button> <button className="btn xs ghost" onClick={() => { const n = window.prompt('반려 의견'); if (n) act(`revision-requests/${x.id}`, { accept: false, note: n }, '개정 요청을 반려했습니다.'); }} data-testid="imp-revreq-reject">반려</button></>}</li>)}</ul></div>}
+        {it.recheck.length > 0 && <div className="small" data-testid="imp-rechecks"><b>재점검 기록</b><ul>{it.recheck.map((x, i) => <li key={i}>{x.date} {x.result} — {x.note}</li>)}</ul></div>}
         {site && <div className="small muted">사업장 계정은 {IMP_SITE_STATES.join('·')}까지 바꿀 수 있습니다. 승인은 본사 담당자가 합니다.</div>}
         {it.approvals.length > 0 && <ul className="small" data-testid="imp-approvals">{it.approvals.map((x, i) => <li key={i}>{String(x.at).slice(0, 16).replace('T', ' ')} {x.act}{x.opinion ? ` — ${x.opinion}` : ''}</li>)}</ul>}
         {it.revisions.length > 0 && <div className="small" data-testid="imp-revisions"><b>승인 후 수정 기록</b><ul>{it.revisions.map((x, i) => <li key={i}>{String(x.at).slice(0, 10)} {x.reason} — {Object.keys(x.after || {}).join(', ')}</li>)}</ul></div>}

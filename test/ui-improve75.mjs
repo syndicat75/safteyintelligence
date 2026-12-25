@@ -156,6 +156,25 @@ try {
     await shot('imp-compare');
   });
 
+  await step('개선 전 사진 후보·적정성 검토·위험성 점수(2차)', async () => {
+    await tid('imp-before-pick').click(); await tid('imp-pick-list').waitFor({ timeout: 10000 });
+    ok('개선 전 사진 후보 표시', (await tid('imp-pick-item').count()) >= 1);
+    ok('같은 대상 확인 안내', /담당자가 확인/.test(await tid('imp-pick-list').innerText()));
+    await tid('imp-pick-list').getByRole('button', { name: '취소' }).click();
+    ok('다음 상태 목록(전환표)', (await tid('imp-state').locator('option').allInnerTexts()).includes('검토 요청'));
+    await tid('imp-adq-cause').selectOption('예'); await tid('imp-adq-result').selectOption('적정');
+    await tid('imp-adq-save').click(); await page.waitForTimeout(1000);
+    ok('적정성 검토 저장·답 분포', /예 1/.test(await tid('imp-adequacy').innerText()));
+    ok('배점 없음 안내', /배점 없음/.test(await tid('imp-adequacy').innerText()));
+    for (const [k, v] of [['freqMax', '5'], ['sevMax', '5'], ['freq', '4'], ['sev', '3'], ['freqAfter', '2'], ['sevAfter', '2']]) await tid(`imp-risk-${k}`).fill(v);
+    await tid('imp-risk-afterbasis').fill('[시험75] 현장 확인: 난간 연결');
+    await tid('imp-risk-save').click(); await page.waitForTimeout(1000);
+    const rt = await tid('imp-risk-effect').innerText();
+    ok('위험성 점수 12→4·감소율 66.7%', /12/.test(rt) && /4/.test(rt) && /66\.7%/.test(rt), rt);
+    ok('사고 발생확률 아님 안내', /사고 발생확률의 감소를 뜻하지 않습니다/.test(await tid('imp-risk').innerText()));
+    await shot('imp-adequacy-risk');
+  });
+
   await step('담당자 검토 → 승인', async () => {
     await tid('imp-actual').fill('[시험75] 난간 중앙 연결·고정'); await tid('imp-same').check();
     await tid('imp-judge').selectOption('improved'); await tid('imp-field').selectOption('현장 확인 — 적정');
@@ -167,6 +186,8 @@ try {
     ok('승인 기록', /승인/.test(await tid('imp-approvals').innerText()));
     ok('승인 후 사진 추가 숨김', (await tid('imp-upload').count()) === 0);
     ok('승인 취소 버튼', (await tid('imp-revoke').count()) === 1);
+    ok('개정 요청 버튼', (await tid('imp-revreq').count()) === 1);
+    ok('다음 상태는 재점검 예정만', JSON.stringify(await tid('imp-state').locator('option').allInnerTexts()) === JSON.stringify(['상태 선택', '재점검 예정']));
     await shot('imp-approved');
   });
 
@@ -206,6 +227,9 @@ try {
     await tid('imp-row').first().locator('a').first().click(); await tid('imp-detail').waitFor();
     ok('승인·승인 취소 버튼 없음', (await tid('imp-approve').count()) === 0 && (await tid('imp-revoke').count()) === 0);
     ok('판단 입력 없음', (await tid('imp-judge').count()) === 0);
+    ok('적정성 답·점수 입력 없음(본사 담당자 입력)', (await tid('imp-adq-cause').count()) === 0 && (await tid('imp-risk-save').count()) === 0);
+    ok('점수 결과는 보임', /66\.7%/.test(await tid('imp-risk').innerText()));
+    ok('사업장 계정 개정 요청 가능', (await tid('imp-revreq').count()) === 1);
     await shot('imp-site');
     await p.context().close(); page = prev;
   });

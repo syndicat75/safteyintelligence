@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import multer from 'multer';
 import { fdb, fbucket } from './firebase.js';
-import { getRecord, updateRecord, commit, now, cachedUsers, filesOf, allRecords } from './store.js';
+import { getRecord, updateRecord, commit, now, cachedUsers, filesOf, allRecords, getSettings, setSettings } from './store.js';
 import { canSee, isSiteUser } from './access.js';
 import { aiJson } from './ai3.js';
 import { reserveInspect, releaseInspect, noteInspect } from './inspectQuota.js';
@@ -18,7 +18,11 @@ import { ACTION_TO_TASK } from '../shared/inspect4.js';
 import {
   IMP_STATES, IMP_CLOSED, IMP_SITE_STATES, IMP_APPROVAL_ONLY, IMP_TO_ACTION, COMPARE_STATUS, COMPARE_KEYS, SAME_TARGET, IMPROVE_KINDS, FIELD_RESULTS, PHOTO_STAGES,
   IMPROVE_NOTICE, precheck, normalizeCompare, COMPARE_SYSTEM, COMPARE_SCHEMA, COMPARE_PROMPT_VER, impView,
+  transitionError, nextStates, ADEQ_QUESTIONS, ADEQ_ANSWERS, ADEQ_RESULTS, adequacySummary, riskEffect, RISK_EFFECT_NOTICE,
 } from '../shared/improve.js';
+import { RA_METHODS, GRADE3, calcRow } from '../shared/raSheet.js';
+import { createRequire } from 'node:module';
+const lazy = createRequire(import.meta.url);
 import { loadIns, loadPhoto, PH, INS, annotated, libs, fontFiles, err, str, wrapText, isJpeg, canSeeInspection, inspectSettings, stripJpegMeta, hasExif, measureQuality, overlaySvg, renderJpg } from './inspect.js';
 
 const IMP = () => fdb().collection('inspect_improves');
@@ -31,6 +35,8 @@ const isStaff = (u) => ['admin', 'user'].includes(u?.role) && !isSiteUser(u); //
 const MAX_AFTER = 10; const MAX_BEFORE = 4; const AI_BEFORE = 2; const AI_AFTER = 2;
 const hist = (d, by, act, extra = {}) => [...(d.history || []), { at: now(), by, act, ...extra }].slice(-80);
 const ymd = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : '');
+// 7.5 설정: 승인 단계(1 = 본사 담당자 승인, 2 = 담당자 1차 검토 후 관리자 최종 승인). 기본 1
+export const improveSettings = () => ({ approvalSteps: 1, ...(getSettings().improve || {}) });
 
 async function loadImp(u, id, { edit = false } = {}) {
   const s = await IMP().doc(String(id)).get();
@@ -56,7 +62,11 @@ function impOut(u, d, ins, extra = {}) {
     beforeIds: d.beforeIds || [], after: (d.after || []).filter((a) => !a.deletedAt).map(afterOut), sameTargetOk: !!d.sameTargetOk,
     compare: d.compare || null, aiOriginal: d.aiOriginal || null, review: d.review || {}, approval: d.approval || null, approvals: (d.approvals || []).slice(-10), revisions: (d.revisions || []).slice(-20),
     taskId: d.taskId || null, taskCode: t?.code || '', taskState: t?.data?.actionState || '', history: (d.history || []).slice(-40),
-    canEdit: u.role !== 'viewer', canApprove: isStaff(u), createdBy: userName(d.createdBy), createdAt: d.createdAt, updatedAt: d.updatedAt, demo: !!d.demo, ...extra,
+    adequacy: d.adequacy || {}, adequacySummary: adequacySummary(d.adequacy?.answers), risk: d.risk || null, riskEffect: riskEffect(d.risk, calcRow),
+    revReqs: (d.revReqs || []).slice(-20).map((x) => ({ ...x, byName: userName(x.by), doneByName: userName(x.doneBy) })), recheck: (d.recheck || []).slice(-10),
+    approvalSteps: improveSettings().approvalSteps, step1: d.step1 ? { ...d.step1, byName: userName(d.step1.by) } : null,
+    nextStates: nextStates(v.state, { staff: isStaff(u) }),
+    canEdit: u.role !== 'viewer', canApprove: isStaff(u), canFinal: isStaff(u) && (improveSettings().approvalSteps < 2 || u.role === 'admin'), createdBy: userName(d.createdBy), createdAt: d.createdAt, updatedAt: d.updatedAt, demo: !!d.demo, ...extra,
   };
 }
 // 기존 개선조치 업무(task)에 같은 뜻의 상태를 맞춘다(업무 화면·캘린더·관리대장이 그대로 보이게)
@@ -91,8 +101,16 @@ function reportRows(d, ins) {
       ...(c.improved || []).map((x) => `개선된 것으로 보임: ${x}`), ...(c.remaining || []).map((x) => `잔존 의심: ${x}`), ...(c.newHazards || []).map((x) => `새 위험요인: ${x.name}${x.fact ? ` — ${x.fact}` : ''}`),
       ...(c.fieldChecks || []).map((x) => `현장 확인: ${x}`), ...(c.cannotJudge || []).map((x) => `사진으로 판단 불가: ${x}`), c.basis && `판단 근거: ${c.basis}`].filter(Boolean) : ['AI 비교를 실행하지 않았습니다(담당자 검토만).']],
     ['담당자 검토(확정)', [`담당자 판단: ${r.judgement ? COMPARE_STATUS[r.judgement]?.label : '미입력'}`, `현장 확인 결과: ${r.fieldResult || '미확인'}${r.fieldNote ? ` — ${r.fieldNote}` : ''}`, r.remainingNote && `잔여 위험요인: ${r.remainingNote}`, r.opinion && `검토 의견: ${r.opinion}`, d.recheckAt && `재점검 예정일: ${d.recheckAt}`].filter(Boolean)],
+    ['개선조치 적정성 검토(담당자 입력)', (() => { const a = d.adequacy || {}; const sm = adequacySummary(a.answers);
+      return [`적정성 판단: ${a.result || '판단 보류'}`, `검토 질문 ${sm.total}개 — 예 ${sm['예']} · 아니오 ${sm['아니오']} · 해당 없음 ${sm['해당 없음']} · 미확인 ${sm['미확인']}`,
+        ...ADEQ_QUESTIONS.filter(({ k }) => a.answers?.[k] === '아니오').map(({ q }) => `아니오: ${q}`), a.rootPlan && `근본 개선 계획: ${a.rootPlan}${a.rootDue ? ` (${a.rootDue})` : ''}`, a.newRiskNote && `개선 후 추가 위험: ${a.newRiskNote}`].filter(Boolean); })()],
+    ['위험성평가 개선효과(담당자 입력 점수)', (() => { const e = riskEffect(d.risk, calcRow); if (!e) return ['입력되지 않음'];
+      return [`평가 방법: ${e.method}`, e.before != null ? `개선 전 위험성 ${e.before}${e.level ? `(${e.level})` : ''} → 개선 후 ${e.after ?? '미입력'}${e.levelAfter ? `(${e.levelAfter})` : ''}` : `개선 전 ${e.level || '미입력'} → 개선 후 ${e.levelAfter || '미입력'}`,
+        `${e.label}${e.rate != null ? (e.rate >= 0 ? ` · 점수 감소율 ${e.rate}%` : ` · 점수 증가율 ${-e.rate}%`) : ''}`, RISK_EFFECT_NOTICE]; })()],
     ['처리상태·승인', [`처리상태: ${impView(d, kstToday()).state}${impView(d, kstToday()).overdue ? ' (기한 초과)' : ''} · 개선기한: ${d.dueAt || '미정'} · 담당: ${userName(d.assignee) || '미지정'}`,
-      d.approval ? `승인: ${d.approval.at.slice(0, 10)} ${userName(d.approval.by)}${d.approval.opinion ? ` — ${d.approval.opinion}` : ''}` : '승인 전', ...(d.revisions || []).slice(-3).map((x) => `승인 후 수정: ${x.at.slice(0, 10)} ${userName(x.by)} — ${x.reason}`)]],
+      d.step1 && `1차 검토: ${d.step1.at.slice(0, 10)} ${userName(d.step1.by)}${d.step1.opinion ? ` — ${d.step1.opinion}` : ''}`,
+      d.approval ? `승인: ${d.approval.at.slice(0, 10)} ${userName(d.approval.by)}${d.approval.opinion ? ` — ${d.approval.opinion}` : ''}` : '승인 전',
+      ...(d.recheck || []).slice(-2).map((x) => `재점검: ${x.at.slice(0, 10)} ${x.result}${x.note ? ` — ${x.note}` : ''}`), ...(d.revisions || []).slice(-3).map((x) => `승인 후 수정: ${x.at.slice(0, 10)} ${userName(x.by)} — ${x.reason}`)].filter(Boolean)],
   ];
 }
 async function reportPdf(list) {
@@ -178,6 +196,36 @@ export function registerImproveRoutes(app, { wrap }) {
     const fmt = req.query.format === 'pptx' ? 'pptx' : 'pdf'; const buf = fmt === 'pptx' ? await reportPptx(list) : await reportPdf(list);
     res.set({ 'Content-Type': fmt === 'pptx' ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation' : 'application/pdf', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`개선조치_결과보고서_${kstToday()}.${fmt}`)}` });
     res.send(buf);
+  }));
+  // 7.5-D 승인 단계 설정(관리자). 1 = 본사 담당자 승인, 2 = 담당자 1차 검토 후 관리자 최종 승인
+  app.get('/api/improve/settings', wrap(async (req, res) => { res.json({ settings: improveSettings() }); }));
+  app.put('/api/improve/settings', wrap(async (req, res) => {
+    if (req.user?.role !== 'admin') throw err(403, '관리자만 바꿀 수 있습니다.');
+    const n = Number(req.body?.approvalSteps); if (![1, 2].includes(n)) throw err(400, '승인 단계는 1 또는 2입니다.');
+    await setSettings({ improve: { ...improveSettings(), approvalSteps: n } }); res.json({ settings: improveSettings() });
+  }));
+  // 7.5-K 개선효과 관리대장(Excel): 볼 수 있는 검토만. 점수는 담당자 입력값, 감소율은 위험성 점수 변화(사고 확률 아님)
+  app.get('/api/improve/export', wrap(async (req, res) => {
+    const docs = (await IMP().get()).docs.map((x) => ({ id: x.id, ...x.data() })).filter((x) => !x.deletedAt);
+    const ids = String(req.query.ids || '').split(',').filter(Boolean); const rows = [];
+    for (const d of docs) {
+      if (ids.length && !ids.includes(d.id)) continue;
+      const s0 = await INS().doc(d.insId).get(); if (!s0.exists) continue; const ins = { id: s0.id, ...s0.data() };
+      if (!canSeeInspection(req.user, ins)) continue;
+      const e = riskEffect(d.risk, calcRow); const v = impView(d, kstToday()); const sm = adequacySummary(d.adequacy?.answers);
+      rows.push([ins.date || '', siteName(ins.site), [ins.area, ins.equipment].filter(Boolean).join(' / '), d.hazard?.name || d.title, d.review?.actualWork || '', d.review?.improveKind || '',
+        d.compare ? `${COMPARE_STATUS[d.compare.status]?.label}${d.compare.mock ? '(모의)' : ''}` : '', d.review?.judgement ? COMPARE_STATUS[d.review.judgement]?.label : '', d.adequacy?.result || '판단 보류', `예 ${sm['예']}/아니오 ${sm['아니오']}/미확인 ${sm['미확인']}`,
+        e?.method || '', e?.before ?? e?.level ?? '', e?.after ?? e?.levelAfter ?? '', e?.label || '미입력', e?.rate ?? '', v.state, v.overdue ? '기한 초과' : '', d.dueAt || '', d.approval && !d.revoked ? d.approval.at.slice(0, 10) : '']);
+    }
+    const ExcelJS = lazy('exceljs'); const wb = new ExcelJS.Workbook(); wb.creator = 'Safety Intelligence';
+    const ws = wb.addWorksheet('개선효과 관리대장');
+    ws.addRow(['개선 전후 검토 — 개선효과 관리대장']); ws.addRow([RISK_EFFECT_NOTICE]); ws.addRow(['AI 비교는 초안(모의 표시 포함), 담당자 판단·적정성·점수는 담당자 입력값입니다.']); ws.addRow([]);
+    const head = ['점검일', '사업장', '장소·설비', '지적사항', '실제 개선내용', '조치 구분', 'AI 비교(초안)', '담당자 판단', '적정성 판단', '검토 질문 답', '평가 방법', '개선 전 위험성', '개선 후 위험성', '변화', '점수 감소율(%)', '처리상태', '기한', '개선기한', '승인일'];
+    ws.addRow(head).font = { bold: true }; rows.forEach((r) => ws.addRow(r));
+    ws.columns.forEach((c, i) => { c.width = [11, 16, 18, 28, 30, 10, 18, 16, 10, 18, 12, 12, 12, 16, 12, 12, 9, 11, 11][i] || 12; });
+    ws.addRow([]); ws.addRow([`대상 ${rows.length}건 · 개선 전·후 점수가 모두 입력된 건 ${rows.filter((r) => r[14] !== '').length}건(감소율은 이 건만 계산)`]);
+    const buf = Buffer.from(await wb.xlsx.writeBuffer());
+    res.set({ 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`개선효과_관리대장_${kstToday()}.xlsx`)}` }); res.send(buf);
   }));
   // 목록: 볼 수 있는 점검의 개선 검토만
   app.get('/api/improve', wrap(async (req, res) => {
@@ -347,6 +395,35 @@ export function registerImproveRoutes(app, { wrap }) {
     if ('recheckAt' in b) patch.recheckAt = ymd(b.recheckAt);
     if ('assignee' in b) patch.assignee = b.assignee && cachedUsers().some((x) => x.uid === b.assignee) ? String(b.assignee) : null;
     if ('showMarks' in b && d.compare) patch.compare = { ...d.compare, showMarks: !!b.showMarks };
+    // 7.5-C 적정성 검토: 질문 답·적정성 판단은 본사 담당자, 근본 개선 계획·추가 위험 메모는 사업장 담당자도
+    if (b.adequacy && typeof b.adequacy === 'object') {
+      const x = b.adequacy; const a = { ...(d.adequacy || {}) };
+      if (x.answers && typeof x.answers === 'object') { if (!isStaff(req.user)) throw err(403, '적정성 검토 질문의 답은 본사 담당자가 입력합니다.'); a.answers = Object.fromEntries(ADEQ_QUESTIONS.map(({ k }) => [k, ADEQ_ANSWERS.includes(x.answers[k]) ? x.answers[k] : (a.answers?.[k] || '미확인')])); }
+      if ('result' in x) { if (!isStaff(req.user)) throw err(403, '적정성 판단은 본사 담당자가 입력합니다.'); a.result = ADEQ_RESULTS.includes(x.result) ? x.result : '판단 보류'; }
+      if ('rootPlan' in x) a.rootPlan = str(x.rootPlan, 1000);
+      if ('rootDue' in x) a.rootDue = ymd(x.rootDue);
+      if ('newRiskNote' in x) a.newRiskNote = str(x.newRiskNote, 1000);
+      a.updatedAt = now(); a.updatedBy = req.user.uid; patch.adequacy = a;
+    }
+    // 7.5-K 위험성평가 개선효과: 담당자가 입력한 점수만(사진·AI로 개선 후 점수를 정하지 않음)
+    if ('risk' in b) {
+      if (!isStaff(req.user)) throw err(403, '위험성 점수는 본사 담당자가 입력합니다.');
+      if (b.risk === null) patch.risk = null;
+      else {
+        const x = b.risk || {}; const def = getSettings().raDefaults || {};
+        const method = RA_METHODS.includes(x.method) ? x.method : '';
+        if (!method || method === '체크리스트법') throw err(400, '위험성 점수 비교는 빈도·강도법·사용자 정의·3단계 판단법만 지원합니다.');
+        const int = (v) => (v === '' || v == null ? null : Number.isInteger(Number(v)) ? Number(v) : NaN);
+        const r = { method, freqMax: int(x.freqMax ?? def.freqMax), sevMax: int(x.sevMax ?? def.sevMax), bands: str(x.bands ?? def.bands ?? '', 200), freq: int(x.freq), sev: int(x.sev), freqAfter: int(x.freqAfter), sevAfter: int(x.sevAfter),
+          grade3: GRADE3.includes(x.grade3) ? x.grade3 : '', grade3After: GRADE3.includes(x.grade3After) ? x.grade3After : '', basis: str(x.basis, 1000), afterBasis: str(x.afterBasis, 1000), source: 'user', by: req.user.uid, at: now() };
+        if ([r.freqMax, r.sevMax, r.freq, r.sev, r.freqAfter, r.sevAfter].some((v) => Number.isNaN(v))) throw err(400, '빈도·강도는 정수로 입력하세요.');
+        if (method !== '3단계 판단법' && (!(r.freqMax >= 2 && r.freqMax <= 10) || !(r.sevMax >= 2 && r.sevMax <= 10))) throw err(400, '빈도·강도 척도 최대값(2~10)을 입력하세요.');
+        const e = calcRow(r, { method, freqMax: r.freqMax, sevMax: r.sevMax, bands: r.bands });
+        if (e.errors.length) throw err(400, e.errors.join(', '));
+        if ((r.freqAfter != null || r.grade3After) && !r.afterBasis) throw err(400, '개선 후 점수의 근거(현장 확인 내용)를 입력하세요. 사진만으로 개선 후 점수를 정하지 않습니다.');
+        patch.risk = r;
+      }
+    }
     // 판단·현장 확인·의견은 본사 담당자만(사업장 담당자는 개선내용·근거만)
     if (!isStaff(req.user) && ['judgement', 'fieldResult', 'fieldNote', 'opinion', 'remainingNote', 'sameTargetOk', 'assignee'].some((k) => k in b)) throw err(403, '검토 판단·현장 확인·담당자 지정은 본사 담당자가 입력합니다.');
     patch.review = review;
@@ -354,7 +431,7 @@ export function registerImproveRoutes(app, { wrap }) {
       const reason = str(b.reason, 500); if (!reason) throw err(409, '승인 완료된 검토를 고치려면 변경 사유를 입력하세요(수정 전후 내용을 기록합니다).');
       if (!isStaff(req.user)) throw err(403, '승인 완료된 검토는 본사 담당자만 고칠 수 있습니다.');
       const changed = Object.keys(b).filter((k) => k !== 'reason');
-      patch.revisions = [...(d.revisions || []), { at: now(), by: req.user.uid, reason, before: Object.fromEntries(changed.map((k) => [k, k in REVIEW_KEYS || ['improveKind', 'fieldResult', 'judgement', 'recheckNeeded'].includes(k) ? (d.review || {})[k] ?? '' : d[k] ?? ''])), after: Object.fromEntries(changed.map((k) => [k, b[k]])) }].slice(-50);
+      patch.revisions = [...(d.revisions || []), { at: now(), by: req.user.uid, reason, before: Object.fromEntries(changed.map((k) => [k, k in REVIEW_KEYS || ['improveKind', 'fieldResult', 'judgement', 'recheckNeeded'].includes(k) ? (d.review || {})[k] ?? '' : d[k] ?? null])), after: Object.fromEntries(changed.map((k) => [k, b[k]])) }].slice(-50);
     }
     patch.history = hist(d, req.user.uid, d.state === '승인 완료' ? '승인 후 수정' : '검토 내용 저장');
     await IMP().doc(d.id).set(patch, { merge: true });
@@ -364,30 +441,46 @@ export function registerImproveRoutes(app, { wrap }) {
   // 처리상태 변경(승인 완료 제외). 사업장 담당자는 계획 수립·개선 진행 중·개선결과 등록·검토 요청만
   app.post('/api/improve/:id/state', writer, wrap(async (req, res) => {
     const { d, ins } = await loadImp(req.user, req.params.id, { edit: true }); const st = String(req.body?.state || '');
-    if (!IMP_STATES.includes(st)) throw err(400, '처리상태가 올바르지 않습니다.');
-    if (IMP_APPROVAL_ONLY.includes(st)) throw err(400, '승인 완료는 승인 기능으로만 정합니다.');
-    if (d.state === '승인 완료') throw err(409, '승인 완료된 검토는 승인 취소(재검토) 후 상태를 바꿀 수 있습니다.');
-    if (!isStaff(req.user) && !IMP_SITE_STATES.includes(st)) throw err(403, `사업장 담당자는 ${IMP_SITE_STATES.join('·')}만 선택할 수 있습니다.`);
-    if (['검토 요청', '승인 대기'].includes(st) && !(d.after || []).some((a) => !a.deletedAt && a.stage === '개선 후') && !str(d.review?.actualWork, 5)) throw err(409, '검토 요청 전에 개선 후 사진을 올리거나 실제 개선내용을 적어 주세요.');
+    const cur = impView(d, kstToday()).state;
+    const why = transitionError(cur, st, { staff: isStaff(req.user) });
+    if (why) throw err(/사업장 담당자는/.test(why) ? 403 : !IMP_STATES.includes(st) || ['승인 완료', '승인 대기'].includes(st) ? 400 : 409, why);
+    if (['검토 요청'].includes(st) && !(d.after || []).some((a) => !a.deletedAt && a.stage === '개선 후') && !str(d.review?.actualWork, 5)) throw err(409, '검토 요청 전에 개선 후 사진을 올리거나 실제 개선내용을 적어 주세요.');
     const note = str(req.body?.note, 500);
-    const patch = { state: st, updatedAt: now(), history: hist(d, req.user.uid, `상태: ${st}`, note ? { note } : {}) };
-    if (st === '재점검 예정' && ymd(req.body?.recheckAt)) patch.recheckAt = ymd(req.body.recheckAt);
+    if (['보류', '해당 없음'].includes(st) && !note) throw err(400, `${st}로 바꾸려면 사유(메모)를 입력하세요.`);
+    const patch = { state: st, updatedAt: now(), history: hist(d, req.user.uid, `상태: ${cur} → ${st}`, note ? { note } : {}) };
+    if (st === '재점검 예정') { const at = ymd(req.body?.recheckAt) || d.recheckAt; if (!at) throw err(400, '재점검 예정일을 입력하세요.'); patch.recheckAt = at; }
     await IMP().doc(d.id).set(patch, { merge: true }); syncTask(d, st, req.user.uid, note); await commit();
     res.json({ item: impOut(req.user, { ...d, ...patch }, ins) });
   }));
   // 승인: 본사 담당자. AI 결과와 무관하게 사람이 판단·현장 확인을 입력해야 한다. 승인 당시 내용을 그대로 보존(approvals)
+  // 2단계 설정이면 담당자 승인 = 1차 검토(승인 대기), 관리자 승인 = 최종 승인(1차 검토자와 다른 사람)
   app.post('/api/improve/:id/approve', staff, wrap(async (req, res) => {
-    const { d, ins } = await loadImp(req.user, req.params.id, { edit: true }); const r = d.review || {};
-    if (d.state === '승인 완료') throw err(409, '이미 승인 완료된 검토입니다.');
+    const { d, ins } = await loadImp(req.user, req.params.id, { edit: true }); const r = d.review || {}; const a = d.adequacy || {};
+    const cur = impView(d, kstToday()).state;
+    if (cur === '승인 완료') throw err(409, '이미 승인 완료된 검토입니다.');
+    if (['재점검 예정', '해당 없음', '보류', '신규'].includes(cur)) throw err(409, `'${cur}' 상태에서는 승인할 수 없습니다.`);
     if (!r.judgement) throw err(409, '담당자 판단(개선 결과)을 먼저 입력하세요. AI 비교 결과만으로는 승인할 수 없습니다.');
     if (!r.fieldResult || r.fieldResult === '미확인') throw err(409, '현장 확인 결과를 먼저 입력하세요(사진만으로 승인하지 않습니다).');
-    if (!(d.after || []).some((a) => !a.deletedAt && a.stage === '개선 후') && req.body?.noPhoto !== true) throw err(409, '개선 후 사진이 없습니다. 사진 없이 승인하려면 사유를 의견에 적고 다시 확인해 주세요.');
-    const opinion = str(req.body?.opinion, 1000);
-    const approval = { at: now(), by: req.user.uid, opinion, snapshot: { review: r, compareStatus: d.compare?.status || null, compareAt: d.compare?.at || null, afterIds: (d.after || []).filter((a) => !a.deletedAt).map((a) => a.id), sameTargetOk: !!d.sameTargetOk } };
-    const patch = { state: '승인 완료', approval, approvals: [...(d.approvals || []), { ...approval, act: '승인' }], revoked: false, updatedAt: now(), history: hist(d, req.user.uid, '승인', opinion ? { note: opinion } : {}) };
+    if (r.fieldResult === '현장 확인 — 보완 필요' || a.result === '부적정') throw err(409, '현장 확인 결과 또는 적정성 판단이 보완 필요·부적정입니다. 반려(보완 요청)를 사용하세요.');
+    if (r.improveKind === '임시 조치' && !str(a.rootPlan, 3)) throw err(409, '임시 조치는 근본 개선 계획을 적정성 검토에 입력해야 승인할 수 있습니다.');
+    if (!(d.after || []).some((x) => !x.deletedAt && x.stage === '개선 후') && req.body?.noPhoto !== true) throw err(409, '개선 후 사진이 없습니다. 사진 없이 승인하려면 사유를 의견에 적고 다시 확인해 주세요.');
+    const opinion = str(req.body?.opinion, 1000); const steps = improveSettings().approvalSteps;
+    const snap = { review: r, adequacy: a, risk: d.risk || null, compareStatus: d.compare?.status || null, compareAt: d.compare?.at || null, afterIds: (d.after || []).filter((x) => !x.deletedAt).map((x) => x.id), sameTargetOk: !!d.sameTargetOk };
+    if (steps >= 2 && cur !== '승인 대기') {
+      const step1 = { at: now(), by: req.user.uid, opinion, snapshot: snap };
+      const patch = { state: '승인 대기', step1, approvals: [...(d.approvals || []), { ...step1, act: '1차 검토 승인' }], updatedAt: now(), history: hist(d, req.user.uid, '1차 검토 승인', opinion ? { note: opinion } : {}) };
+      await IMP().doc(d.id).set(patch, { merge: true }); syncTask(d, '승인 대기', req.user.uid, opinion || '1차 검토 승인'); await commit();
+      return res.json({ item: impOut(req.user, { ...d, ...patch }, ins), step: 1 });
+    }
+    if (steps >= 2) {
+      if (req.user.role !== 'admin') throw err(403, '최종 승인은 관리자가 합니다(2단계 승인 설정).');
+      if (d.step1?.by === req.user.uid) throw err(409, '1차 검토자와 최종 승인자는 달라야 합니다.');
+    }
+    const approval = { at: now(), by: req.user.uid, opinion, snapshot: snap };
+    const patch = { state: '승인 완료', approval, approvals: [...(d.approvals || []), { ...approval, act: steps >= 2 ? '최종 승인' : '승인' }], revoked: false, updatedAt: now(), history: hist(d, req.user.uid, steps >= 2 ? '최종 승인' : '승인', opinion ? { note: opinion } : {}) };
     if (ymd(req.body?.recheckAt)) patch.recheckAt = ymd(req.body.recheckAt);
-    await IMP().doc(d.id).set(patch, { merge: true }); syncTask(d, '승인 완료', req.user.uid, opinion || '개선 전후 검토 승인'); await commit();
-    res.json({ item: impOut(req.user, { ...d, ...patch }, ins) });
+    await IMP().doc(d.id).set(patch, { merge: true }); syncTask({ ...d, ...patch }, '승인 완료', req.user.uid, opinion || '개선 전후 검토 승인'); await commit();
+    res.json({ item: impOut(req.user, { ...d, ...patch }, ins), step: steps >= 2 ? 2 : 1 });
   }));
   // 반려: 보완 필요 또는 추가자료 요청(사유 필수)
   app.post('/api/improve/:id/reject', staff, wrap(async (req, res) => {
@@ -395,17 +488,65 @@ export function registerImproveRoutes(app, { wrap }) {
     if (!reason) throw err(400, '반려 사유를 입력하세요.');
     if (d.state === '승인 완료') throw err(409, '승인 완료된 검토는 승인 취소 후 반려할 수 있습니다.');
     const st = req.body?.kind === '추가자료 요청' ? '추가자료 요청' : '보완 필요';
-    const patch = { state: st, approvals: [...(d.approvals || []), { at: now(), by: req.user.uid, act: st, opinion: reason }], updatedAt: now(), history: hist(d, req.user.uid, st, { note: reason }) };
+    const patch = { state: st, step1: null, approvals: [...(d.approvals || []), { at: now(), by: req.user.uid, act: st, opinion: reason }], updatedAt: now(), history: hist(d, req.user.uid, st, { note: reason }) };
     await IMP().doc(d.id).set(patch, { merge: true }); syncTask(d, st, req.user.uid, reason); await commit();
     res.json({ item: impOut(req.user, { ...d, ...patch }, ins) });
   }));
   // 승인 취소·재검토: 승인 기록(approvals)은 지우지 않고 취소 기록을 더한다
   app.post('/api/improve/:id/revoke', staff, wrap(async (req, res) => {
     const { d, ins } = await loadImp(req.user, req.params.id, { edit: true }); const reason = str(req.body?.reason, 1000);
-    if (d.state !== '승인 완료') throw err(409, '승인 완료 상태가 아닙니다.');
+    if (!['승인 완료', '재점검 예정'].includes(d.state)) throw err(409, '승인 완료 상태가 아닙니다.');
     if (!reason) throw err(400, '승인 취소 사유를 입력하세요.');
-    const patch = { state: '검토 필요', revoked: true, approvals: [...(d.approvals || []), { at: now(), by: req.user.uid, act: '승인 취소', opinion: reason }], updatedAt: now(), history: hist(d, req.user.uid, '승인 취소', { note: reason }) };
+    const patch = { state: '검토 필요', revoked: true, step1: null, approvals: [...(d.approvals || []), { at: now(), by: req.user.uid, act: '승인 취소', opinion: reason }], updatedAt: now(), history: hist(d, req.user.uid, '승인 취소', { note: reason }) };
     await IMP().doc(d.id).set(patch, { merge: true }); syncTask(d, '검토 필요', req.user.uid, `승인 취소: ${reason}`); await commit();
+    res.json({ item: impOut(req.user, { ...d, ...patch }, ins) });
+  }));
+  // 7.5-B 개선 전 사진 후보: 같은 점검 + 볼 수 있는 이전 점검(같은 사업장·장소·설비 우선). 같은 대상인지는 담당자가 확인
+  app.get('/api/improve/:id/before-candidates', wrap(async (req, res) => {
+    const { d, ins } = await loadImp(req.user, req.params.id);
+    const all = (await INS().get()).docs.map((x) => ({ id: x.id, ...x.data() })).filter((x) => !x.deletedAt && canSeeInspection(req.user, x) && (x.date || '') <= (ins.date || '9999'));
+    const score = (x) => (x.id === ins.id ? 100 : 0) + (x.site && x.site === ins.site ? 10 : 0) + (x.area && x.area === ins.area ? 5 : 0) + (x.equipment && x.equipment === ins.equipment ? 5 : 0);
+    const pick = all.filter((x) => x.id === ins.id || score(x) >= 10).sort((a, b) => score(b) - score(a) || String(b.date).localeCompare(String(a.date))).slice(0, 12);
+    const out = [];
+    for (const x of pick) {
+      const ps = (await PH().where('inspectionId', '==', x.id).get()).docs.map((p) => ({ id: p.id, ...p.data() })).filter((p) => !p.deletedAt).slice(0, 30);
+      for (const p of ps) out.push({ id: p.id, name: p.name, insId: x.id, insTitle: x.title, date: x.date, same: x.id === ins.id, selected: (d.beforeIds || []).includes(p.id), match: [x.site === ins.site && '같은 사업장', x.area && x.area === ins.area && '같은 장소', x.equipment && x.equipment === ins.equipment && '같은 설비'].filter(Boolean) });
+    }
+    res.json({ items: out.slice(0, 120), note: '비슷한 장소·설비의 사진이라도 같은 대상인지는 담당자가 확인합니다.' });
+  }));
+  // 7.5-D 재점검 결과(본사 담당자): 적정 → 승인 완료 유지, 재발견 → 재발견(개선 요청 단계로)
+  app.post('/api/improve/:id/recheck', staff, wrap(async (req, res) => {
+    const { d, ins } = await loadImp(req.user, req.params.id, { edit: true });
+    if (d.state !== '재점검 예정') throw err(409, '재점검 예정 상태에서만 재점검 결과를 기록합니다.');
+    const result = ['적정', '재발견'].includes(req.body?.result) ? req.body.result : ''; const note = str(req.body?.note, 1000);
+    if (!result) throw err(400, '재점검 결과(적정·재발견)를 고르세요.');
+    if (!note) throw err(400, '재점검 내용을 입력하세요.');
+    const rec = { at: now(), by: req.user.uid, result, note, date: ymd(req.body?.date) || kstToday() };
+    const st = result === '적정' ? '승인 완료' : '재발견';
+    const patch = { state: st, recheck: [...(d.recheck || []), rec].slice(-30), updatedAt: now(), history: hist(d, req.user.uid, `재점검: ${result}`, { note }) };
+    if (result === '재발견') { patch.revoked = true; patch.approvals = [...(d.approvals || []), { at: now(), by: req.user.uid, act: '재점검 재발견', opinion: note }]; }
+    await IMP().doc(d.id).set(patch, { merge: true }); syncTask({ ...d, ...patch }, st, req.user.uid, `재점검 ${result}: ${note}`); await commit();
+    res.json({ item: impOut(req.user, { ...d, ...patch }, ins) });
+  }));
+  // 7.5-D 개정 요청: 승인 완료 후 누구나(편집 가능) 사유와 함께 요청 → 본사 담당자가 수용(승인 취소·재검토) 또는 반려
+  app.post('/api/improve/:id/revision-requests', writer, wrap(async (req, res) => {
+    const { d, ins } = await loadImp(req.user, req.params.id, { edit: true });
+    if (!['승인 완료', '재점검 예정'].includes(d.state)) throw err(409, '개정 요청은 승인 완료된 검토에만 할 수 있습니다.');
+    const reason = str(req.body?.reason, 1000); if (!reason) throw err(400, '개정 요청 사유를 입력하세요.');
+    if ((d.revReqs || []).some((x) => x.status === '요청')) throw err(409, '처리되지 않은 개정 요청이 이미 있습니다.');
+    const rr = { id: newId(), at: now(), by: req.user.uid, reason, status: '요청' };
+    const patch = { revReqs: [...(d.revReqs || []), rr].slice(-30), updatedAt: now(), history: hist(d, req.user.uid, '개정 요청', { note: reason }) };
+    await IMP().doc(d.id).set(patch, { merge: true }); res.json({ item: impOut(req.user, { ...d, ...patch }, ins) });
+  }));
+  app.post('/api/improve/:id/revision-requests/:rid', staff, wrap(async (req, res) => {
+    const { d, ins } = await loadImp(req.user, req.params.id, { edit: true });
+    const k = (d.revReqs || []).findIndex((x) => x.id === req.params.rid && x.status === '요청'); if (k < 0) throw err(404, '처리할 개정 요청이 없습니다.');
+    const note = str(req.body?.note, 1000); if (!note) throw err(400, '처리 의견을 입력하세요.');
+    const accept = req.body?.accept === true;
+    const revReqs = d.revReqs.map((x, i) => (i === k ? { ...x, status: accept ? '수용' : '반려', doneBy: req.user.uid, doneAt: now(), note } : x));
+    const patch = { revReqs, updatedAt: now(), history: hist(d, req.user.uid, accept ? '개정 요청 수용' : '개정 요청 반려', { note }) };
+    if (accept) Object.assign(patch, { state: '검토 필요', revoked: true, step1: null, approvals: [...(d.approvals || []), { at: now(), by: req.user.uid, act: '개정 요청 수용 — 승인 취소', opinion: `${d.revReqs[k].reason} / ${note}` }] });
+    await IMP().doc(d.id).set(patch, { merge: true }); if (accept) { syncTask(d, '검토 필요', req.user.uid, `개정 요청 수용: ${note}`); await commit(); }
     res.json({ item: impOut(req.user, { ...d, ...patch }, ins) });
   }));
 }

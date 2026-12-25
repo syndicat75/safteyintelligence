@@ -79,6 +79,7 @@ npm run build
 node --no-experimental-detect-module -e "import('./server/app.js').then(()=>{console.log('INIT OK');process.exit(0)}).catch(e=>{console.error(e);process.exit(1)})"
 ```
 - `npm test` = `node --test test/*.test.js` (에뮬레이터 필요). 2026-12-20 기준 103/103 통과(3.5단계 99건 + 수집·분석 분리 4건). **전체 실행 전 에뮬레이터를 새로 시작**(부분 실행 자료가 남으면 실패).
+- 2026-12-25 7.5단계 2차 후 전체 306/306(새 에뮬레이터). 2차 시험 `test/phase75-improve2.test.js`(포트 3373), 규칙 시험 `test/phase75-unit.test.js`(에뮬레이터 불필요), 화면 `ui-improve75` 47항목. 새 7.5 시험 포트는 3374부터.
 - 2026-12-25 7.5단계 1차 후 전체 301/301(새 에뮬레이터, 시작 기준 300/300). 개선 전후 비교 `test/phase75-improve.test.js`(포트 3371), 화면 `node test/ui-improve75.mjs <폴더>`(빌드 후, 포트 3372) 35항목. 7.5단계 인계는 `feature/phase7.5-improvement`에서 [인수인계](docs/PHASE75_HANDOVER.md)부터 읽는다.
 - 2026-12-25 7단계 7차(7-T) 후 299/299 + `test/phase7-scenarios.test.js` 1/1 통과(화면 ui-inspect7 96항목, 결과물 렌더 `node test/render-inspect7.mjs <ui-inspect7 폴더>`, 75개 시나리오는 docs/PHASE7_TEST_REPORT.md). 7단계 운영 배포 완료(main `3dd581c`). 6차 후 299/299(화면 87항목, 버튼 전수 407, 대량 모의는 사용자별 사진 한도 0으로 실행). 5차 후 299/299(화면 80항목), 4차 후 299/299(화면 67항목). 1차 기준도 299/299 통과(새 에뮬레이터, `test/phase7-inspect.test.js` 포함, 작업 브랜치 `feature/phase7-ai-inspection`). AI 현장점검 화면 `node test/ui-inspect7.mjs <폴더>`(빌드 후, 포트 3368). 대량 사진 모의시험 `node test/perf-inspect7.mjs <폴더>`(포트 3369, 1~100장). 7단계 인계는 [인수인계](docs/PHASE7_HANDOVER.md)부터 읽는다(최종 보고 docs/PHASE7_FINAL_REPORT.md).
 - 2026-12-25 자동 분석 혼잡 대응 후 298/298 통과(새 에뮬레이터, `test/phase55-aifallback.test.js` 포함, 운영 main `285eb25` 반영).
