@@ -25,6 +25,7 @@ import SrtPage from './pages/Srt.jsx';
 import { InspectDashboard, InspectNew, InspectWorkRoute, InspectLibrary } from './pages/Inspect.jsx';
 import { InspectActions } from './pages/Inspect4.jsx';
 import { ImproveList, ImproveDetailRoute } from './pages/Improve.jsx';
+import * as I3 from './pages/Improve3.jsx';
 import { InspectCases, InspectFindRoute } from './pages/Inspect5.jsx';
 import * as CR from './pages/Creative.jsx';
 import * as EX from './pages/ExecReport.jsx';
@@ -119,6 +120,7 @@ function BottomNav({ onMenu }) {
 // ───────── 라우팅 ─────────
 const LIST_ROUTES = {
   '/inspect': InspectDashboard, '/inspect/new': InspectNew, '/inspect/library': InspectLibrary, '/inspect/actions': InspectActions, '/inspect/improve': ImproveList, '/inspect/cases': InspectCases,
+  '/inspect/recur': I3.RecurPage, '/inspect/maps': I3.MapsPage, '/inspect/equip': I3.EquipPage, '/inspect/checklists': I3.ChecklistsPage,
   '/ai-center': AiCenter, '/members-admin': MembersAdminPage, '/pubadmin': PubAdminPage, '/member-preview': MemberPreviewPage,
   '/': Dashboard, '/info': L.InfoPage, '/incidents': L.IncidentsPage, '/incidents/trends': IncidentTrendsPage, '/inbox': InboxPage, '/briefing': BriefingPage, '/recs': RecsPage, '/today': TodayPage, '/system': SystemPage, '/changes': L.ChangesPage, '/changes/compare': ComparePage,
   '/laws': L.LawsPage, '/contents': L.ContentsPage, '/contents/plan': L.EduPlanPage, '/tasks': L.TasksPage, '/tasks/followup': TaskFollowupPage, '/calendar': CalendarPage, '/events': L.EventsPage,
@@ -143,6 +145,12 @@ function Router() {
   const p = path.length > 1 ? path.replace(/\/+$/, '') : path;
   if (LIST_ROUTES[p]) { const C = LIST_ROUTES[p]; return <C key={p} />; }
   if (/^\/inspect\/improve\/[\w]+$/.test(p)) return <ImproveDetailRoute key={p} />; // 7.5 개선 전후 비교
+  if (/^\/inspect\/recur\/[\w]+$/.test(p)) return <I3.RecurDetailRoute key={p} />; // 7.5 3차
+  if (/^\/inspect\/equip\/[\w]+$/.test(p)) return <I3.EquipDetailRoute key={p} />;
+  if (/^\/inspect\/maps\/[\w]+$/.test(p)) return <I3.MapDetailRoute key={p} />;
+  if (/^\/inspect\/checklists\/[\w]+$/.test(p)) return <I3.ChecklistDetailRoute key={p} />;
+  if (/^\/inspect\/run\/[\w]+$/.test(p)) return <I3.RunRoute key={p} />;
+  if (/^\/q\/[0-9a-f]{32}$/.test(p)) return <I3.QrRoute key={p} />;
   if (/^\/inspect\/[\w]+\/find$/.test(p)) return <InspectFindRoute key={p} />; // 7-N 위험요인 찾기 모드
   if (/^\/inspect\/[\w]+$/.test(p)) return <InspectWorkRoute key={p} />;
   let m = p.match(/^\/reports\/(\d+)$/);

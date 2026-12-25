@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { IMP_STATES, IMP_NEXT, IMP_SITE_STATES, transitionError, nextStates, precheck, adequacySummary, ADEQ_QUESTIONS, riskEffect } from '../shared/improve.js';
 import { calcRow } from '../shared/raSheet.js';
+import { classifyGroup, suggestGroups, similarCases, pinStatus, zoneSummary, clScore, clDiff, clProgress, nextCheck, CL_RESULTS } from '../shared/improve3.js';
 
 test('7.5-D 상태 전환표: 15개 상태 전부 정의, 승인 상태는 승인 기능으로만, 사업장 계정 제한', () => {
   assert.equal(IMP_STATES.length, 15);
@@ -63,4 +64,55 @@ test('7.5-K 위험성 점수 개선효과: 입력값만 계산, 분모 0·미입
   e = riskEffect({ method: '빈도·강도법', freq: 2, sev: 2, freqAfter: 1, sevAfter: 1 }, calcRow); assert.equal(e.rate, null, '척도 미정이면 계산 안 함');
   e = riskEffect({ method: '3단계 판단법', grade3: '상', grade3After: '하' }, calcRow); assert.equal(e.label, '판단 단계 낮아짐'); assert.equal(e.rate, null);
   e = riskEffect({ method: '3단계 판단법', grade3: '중', grade3After: '중' }, calcRow); assert.equal(e.label, '변화 없음');
+});
+
+// ───────── 7.5단계 3차 ─────────
+const occ = (key, insId, date, extra = {}) => ({ key, insId, date, site: 1, area: '플랜트', equipment: '건조기', category: '안전난간', name: '난간 틈', state: '', doneAt: '', ...extra });
+test('7.5-E 반복 분류: 미완료 중 재확인은 재발 아님, 개선 확인 후 다시 발견만 재발, 같은 점검 중복·날짜 없음 구분', () => {
+  let g = classifyGroup([occ('a', 'i1', '2026-01-05'), occ('b', 'i2', '2026-02-05')]);
+  assert.deepEqual(g.items.map((x) => x.cls), ['최초 발견', '기존 미완료 사항']); assert.equal(g.recur, 0); assert.equal(g.repeat, 1);
+  g = classifyGroup([occ('a', 'i1', '2026-01-05', { state: '개선 진행 중' }), occ('b', 'i2', '2026-02-05')]);
+  assert.equal(g.items[1].cls, '개선 진행 중 재확인'); assert.equal(g.recur, 0);
+  g = classifyGroup([occ('b', 'i2', '2026-03-10'), occ('a', 'i1', '2026-01-05', { state: '승인 완료', doneAt: '2026-02-01' })]);
+  assert.equal(g.items[0].key, 'a', '날짜순'); assert.equal(g.items[1].cls, '개선완료 후 재발 의심'); assert.equal(g.items[1].gapDays, 37); assert.equal(g.recur, 1);
+  g = classifyGroup([occ('a', 'i1', '2026-01-05', { doneAt: '2026-03-01' }), occ('b', 'i2', '2026-02-05')]);
+  assert.equal(g.items[1].cls, '기존 미완료 사항', '두 번째 발견 당시 개선 확인 전'); assert.equal(g.recur, 0);
+  g = classifyGroup([occ('a', 'i1', '2026-01-05', { doneAt: '2026-02-01' }), occ('b', 'i2', '2026-01-20'), occ('c', 'i3', '2026-03-10')]);
+  assert.deepEqual(g.items.map((x) => x.cls), ['최초 발견', '기존 미완료 사항', '개선완료 후 재발 의심'], '개선 확인 전에 다시 본 기록은 그 확인으로 해소'); assert.equal(g.items[2].gapDays, 37);
+  g = classifyGroup([occ('a', 'i1', '2026-01-05'), occ('b', 'i1', '2026-01-05'), occ('c', 'i3', '')]);
+  assert.deepEqual(g.items.map((x) => x.cls), ['비교정보 부족', '최초 발견', '동일 항목 중복등록']); assert.equal(g.repeat, 0); assert.equal(g.firstAt, '2026-01-05');
+  g = classifyGroup([occ('a', 'i1', '2026-01-05', { state: '해당 없음' }), occ('b', 'i2', '2026-02-05')]);
+  assert.equal(g.items[1].cls, '비교정보 부족', '해당 없음 처리된 앞선 발견은 미완료로 세지 않음');
+});
+test('7.5-E 후보·유사사례: 같은 사업장·위치·유형이 서로 다른 점검 2건 이상, 확정분 제외, 다른 사업장은 유사사례로만', () => {
+  const all = [occ('a', 'i1', '2026-01-05'), occ('b', 'i2', '2026-02-05'), occ('c', 'i2', '2026-02-05', { category: '정리정돈' }), occ('d', 'i3', '2026-02-07', { area: '야적장' }), occ('e', 'i4', '2026-02-08', { site: 2 }), occ('f', 'i5', '2026-02-09', { equipment: '컨베이어' })];
+  const c = suggestGroups(all); assert.equal(c.length, 1); assert.deepEqual(c[0].items.map((x) => x.key).sort(), ['a', 'b']);
+  assert.equal(suggestGroups(all, new Set(['a'])).length, 0, '확정 묶음에 들어간 기록이 있으면 후보 아님(남는 1건)');
+  assert.equal(suggestGroups([occ('a', 'i1', '2026-01-05'), occ('b', 'i1', '2026-01-05')]).length, 0, '같은 점검 2건은 후보 아님');
+  const s = similarCases([all[0], all[1]], all); const by = Object.fromEntries(s.map((x) => [x.key, x.cls]));
+  assert.equal(by.d, '유사설비에서 동일 유형 발생'); assert.equal(by.e, '다른 사업장의 유사사례'); assert.equal(by.f, '유사설비에서 동일 유형 발생'); assert.ok(!('c' in by), '다른 유형 제외');
+});
+test('7.5-F 지도 핀·구역: 정보 없으면 미점검(안전 아님), 승인만 완료, 밀집은 미완료 3건 이상', () => {
+  assert.equal(pinStatus({}), 'none'); assert.equal(pinStatus({ priority: 'good' }), 'none');
+  assert.equal(pinStatus({ priority: 'urgent' }), 'urgent'); assert.equal(pinStatus({ priority: 'unknown' }), 'check');
+  assert.equal(pinStatus({ priority: 'urgent', state: '개선 진행 중' }), 'progress'); assert.equal(pinStatus({ priority: 'high', state: '검토 요청' }), 'progress');
+  assert.equal(pinStatus({ priority: 'high', approved: true }), 'done'); assert.equal(pinStatus({ priority: 'high', state: '해당 없음' }), 'none');
+  const z = { id: 'z1' };
+  assert.match(zoneSummary(z, []).label, /미점검/); assert.equal(zoneSummary(z, []).dense, false);
+  const pins = [{ zoneId: 'z1', status: 'urgent' }, { zoneId: 'z1', status: 'high' }, { zoneId: 'z1', status: 'done' }, { zoneId: 'z2', status: 'urgent' }];
+  assert.deepEqual([zoneSummary(z, pins).total, zoneSummary(z, pins).open, zoneSummary(z, pins).dense], [3, 2, false]);
+  assert.equal(zoneSummary(z, [...pins, { zoneId: 'z1', status: 'check' }]).dense, true);
+});
+test('7.5-G·H·I 다음 점검일·점검표 점수(분모 0 없음)·진행률·충돌 비교', () => {
+  assert.equal(nextCheck('2026-01-30', 30), '2026-03-01'); assert.equal(nextCheck('', 30), ''); assert.equal(nextCheck('2026-01-01', 0), ''); assert.equal(nextCheck('2026-01-01', 1.5), '');
+  const it = (result, score) => ({ id: result + score, content: result, result, score });
+  let s = clScore([it('미점검'), it('해당 없음'), it('추가 확인 필요')], 'ratio'); assert.equal(s.value, null); assert.equal(s.denom, 0); assert.match(s.note, /계산하지 않/);
+  s = clScore([it('적정'), it('미흡'), it('부적정'), it('적정'), it('미점검')], 'ratio'); assert.equal(s.value, 50); assert.equal(s.denom, 4); assert.equal(s.checked, 4);
+  s = clScore([it('적정', 10), it('미흡', 30), it('적정', null)], 'points'); assert.equal(s.value, 25); assert.equal(s.denom, 40); assert.match(s.note, /배점이 없는/);
+  s = clScore([it('적정', 10)], 'none'); assert.equal(s.value, null); assert.equal(s.note, '');
+  assert.deepEqual(Object.keys(clScore([], 'none').counts), CL_RESULTS);
+  assert.deepEqual(clProgress([it('미점검'), it('적정'), { content: 'x' }]), { done: 1, total: 3 });
+  const d = clDiff([{ id: '1', content: 'A', result: '적정' }, { id: '2', content: 'B', result: '미점검' }, { id: '3', content: 'C' }], [{ id: '1', content: 'A', result: '미흡' }, { id: '2', content: 'B', result: '미점검' }, { id: '4', content: 'D' }]);
+  assert.deepEqual(d.map((x) => [x.id, x.kind]), [['1', '내용 다름'], ['3', '내 기기에만 있음'], ['4', '다른 기기에만 있음']]);
+  assert.deepEqual(d[0].mine, { result: '적정' }); assert.deepEqual(d[0].theirs, { result: '미흡' });
 });

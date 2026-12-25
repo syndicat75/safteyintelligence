@@ -74,6 +74,11 @@ const SITE_ALLOW = [
   // 7.5단계 개선 전후 비교: 원래 점검을 볼 수 있을 때만(server/improve.js loadImp). 승인·반려·승인 취소·판단 입력은 서버에서 본사 담당자만
   ['GET', /^\/api\/improve(\/(meta|report|[\w]+|[\w]+\/before-candidates|[\w]+\/after\/[\w]+\/image))?$/],
   ['POST', /^\/api\/improve(\/[\w]+\/(after|after\/import-task|after\/[\w]+\/privacy-ok|compare|state|revision-requests))?$/], ['PATCH', /^\/api\/improve\/[\w]+$/], ['PUT', /^\/api\/improve\/[\w]+\/before$/], ['DELETE', /^\/api\/improve\/[\w]+\/after\/[\w]+$/],
+  // 7.5단계 3차(server/improve3.js): 사업장 계정은 자기 사업장 자료만(모듈 안 canSeeSite·canSeeShared). 설비 등록·수정·연결·QR 재발급은 서버에서 본사 담당자만
+  ['GET', /^\/api\/ims\/(meta|recur|recur\/[\w]+|equip|equip\/[\w]+|equip\/[\w]+\/(qr|card|bundle)|qr\/[0-9a-f]{32}|maps|maps\/[\w]+|maps\/[\w]+\/(image|hazards)|cl|cl\/[\w]+|cl\/[\w]+\/export|cl\/[\w]+\/photos\/[\w]+)$/],
+  ['POST', /^\/api\/ims\/(recur|recur\/[\w]+\/task|maps|maps\/[\w]+\/(image|pins)|cl\/generate|cl\/[\w]+\/(revise|copy|ai-suggest|submit)|cl\/[\w]+\/items\/[\w]+\/photo)$/],
+  ['PATCH', /^\/api\/ims\/(recur|maps)\/[\w]+$/], ['PATCH', /^\/api\/ims\/maps\/[\w]+\/pins\/[\w]+$/], ['PUT', /^\/api\/ims\/cl\/[\w]+$/],
+  ['DELETE', /^\/api\/ims\/(recur|maps|cl)\/[\w]+$/], ['DELETE', /^\/api\/ims\/maps\/[\w]+\/pins\/[\w]+$/], ['DELETE', /^\/api\/ims\/cl\/[\w]+\/items\/[\w]+\/photo\/[\w]+$/],
   ['POST', /^\/api\/inspect\/actions\/\d+\/(state|photo)$/], ['PUT', /^\/api\/inspect\/photos\/[\w]+\/refs$/],
   ['POST', /^\/api\/inspect(\/[\w]+\/photos|\/photos\/[\w]+\/(analyze|privacy-ok))?$/],
   ['PATCH', /^\/api\/inspect\/(photos\/)?[\w]+$/], ['PUT', /^\/api\/inspect\/photos\/[\w]+\/hazards$/], ['DELETE', /^\/api\/inspect\/(photos\/)?[\w]+$/], // 5.5-H 자기 사업장 위험성평가표 Excel/PPTX 내려받기(canSee 확인)

@@ -1,17 +1,17 @@
 # 7.5단계 인수인계
 
-갱신 2026-12-25(2차 완료 시점) · 다음 작업자는 이 문서 → [진행 기록](PHASE75_PROGRESS.md) → [요구사항 추적표](PHASE75_REQUIREMENTS.md) → [계획](PHASE75_PLAN.md) 순서로 읽는다.
+갱신 2026-12-26(3차 완료 시점) · 다음 작업자는 이 문서 → [진행 기록](PHASE75_PROGRESS.md) → [요구사항 추적표](PHASE75_REQUIREMENTS.md) → [계획](PHASE75_PLAN.md) 순서로 읽는다.
 
 | 항목 | 내용 |
 |---|---|
 | 작업 브랜치 | `feature/phase7.5-improvement` (main 병합·운영 배포 금지 — 별도 승인) |
 | 기준 커밋 | `aa794a2` (운영 main `3dd581c` + 7단계 배포 기록) |
-| 최근 커밋 | `964d963`·`b59664d`(1차), 2차 커밋은 진행 기록 '관련 커밋' 참고 |
-| 미커밋 작업 | 없음(2차 커밋 후) |
+| 최근 커밋 | `964d963`·`b59664d`(1차), `e63339e`·`d1ccb37`(2차), 3차 커밋은 진행 기록 '관련 커밋' 참고 |
+| 미커밋 작업 | 없음(3차 커밋 후) |
 | 완료 항목 | 1차: 7.5-A 검증표, 개선 전후 검토 생성·개선 후 사진·비교 전 확인·AI 비교(모의)·담당자 검토·승인/반려/취소·업무 연동·개선결과보고서 PDF/PPTX·목록/상세 화면·권한 기반. 2차: 이전 점검 사진 후보·완료사진 가져오기 시험·비교 전 경고 시험·적정성 검토·상태 전환표·2단계 승인·개정 요청·재점검·위험성 점수 개선효과·관리대장 Excel |
-| 현재 작업 | 2차 종료, 사용자 '3차 진행' 대기 |
-| 다음 항목 | 3차: 7.5-E(재발 관리), F(위험지도), G(설비 이력·QR), H(사용자 점검표), I(모바일 점검·충돌 처리) |
-| 다음 수정 파일 | 새 서버 모듈(예: `server/improve3.js`)·`shared/improve.js`·새 화면, `server/access.js`·`shared/menuAccess.js`·`shared/schema.js`(메뉴), 시험 포트는 3374부터 |
+| 현재 작업 | 3차 종료, 사용자 '4차 진행' 대기 |
+| 다음 항목 | 4차: 7.5-J(사업장별 성과분석, 분모 표시), L(사고예방 우선순위, 설명 가능한 규칙), P(현장점검 전문비서, 볼 수 있는 자료만) |
+| 다음 수정 파일 | 새 서버 모듈(예: `server/improve4.js`)·새 화면, `server/access.js`·`shared/menuAccess.js`·`shared/schema.js`(메뉴), 3차 자료(`imp_recur`·`imp_equip`·`imp_maps`·`imp_cl`)를 성과·우선순위 계산에 재사용. 시험 포트는 3376부터 |
 | 환경설정 | 새 환경변수·보안 규칙 없음. 설정 키 `improve`(승인 단계 1/2, 기본 1, 관리자 전용 API). AI 비교는 기존 '현장 사진 AI 분석' 설정·개인 한도 공유 |
 | 승인 필요사항 | main 병합·운영 배포, 운영 규칙·환경변수·DB 변경, 실제 현장 사진의 외부 AI 전송·실제 AI 품질 시험, 대량 AI 호출, 유료 서비스, 외부 발송, 가디언스 상대 시스템 변경 |
 
@@ -29,14 +29,15 @@ npx firebase-tools emulators:start --only auth,firestore,storage --project demo-
 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_STORAGE_EMULATOR_HOST=127.0.0.1:9199 GCLOUD_PROJECT=demo-safety node --test --test-concurrency=1 test/*.test.js
 ```
 ```bash
-npm run build && node test/ui-improve75.mjs /tmp/ui-improve75
+npm run build && node test/ui-improve75.mjs /tmp/ui-improve75 && node test/ui-improve75b.mjs /tmp/ui-improve75b
 ```
-- 전체 시험은 반드시 새로 시작한 에뮬레이터에서. `phase75-improve`는 포트 3371, `phase75-improve2`는 3373, `ui-improve75`는 3372를 쓴다(다른 시험과 동시에 돌리지 않는다). `phase75-unit`은 에뮬레이터가 필요 없다.
+- 전체 시험은 반드시 새로 시작한 에뮬레이터에서. `phase75-improve`는 포트 3371, `phase75-improve2`는 3373, `phase75-improve3`는 3374, `ui-improve75`는 3372, `ui-improve75b`는 3375를 쓴다(다른 시험과 동시에 돌리지 않는다). `phase75-unit`은 에뮬레이터가 필요 없다.
 
 ## 실행한 테스트
 - 시작 기준: 새 에뮬레이터 전체 300/300 통과.
 - 1차 후: INIT OK, 빌드 성공, `phase75-improve` 1/1, `ui-improve75` 35/35, 전체 회귀 301/301, 권한별 메뉴 `ui-roles55` 19/19.
 - 2차 후: INIT OK, 빌드 성공, `phase75-unit` 4/4, `phase75-improve2` 1/1, `phase75-improve` 1/1, `ui-improve75` 47/47, 전체 회귀 306/306.
+- 3차 후: INIT OK, 빌드 성공, `phase75-unit` 8/8, `phase75-improve3` 1/1, `ui-improve75b` 56/56, 전체 회귀 311/311.
 
 ## 실패한 테스트·미해결 오류
 - 없음(진행 기록 '오류 및 수정사항'은 모두 수정됨).

@@ -1393,6 +1393,10 @@ export const MENU = [
     { label: '사진 자료실', path: '/inspect/library' },
     { label: '개선조치 현황', path: '/inspect/actions' },
     { label: '개선 전후 비교·검토', path: '/inspect/improve' },
+    { label: '반복 위험요인', path: '/inspect/recur' },
+    { label: '위험지도(도면·구역)', path: '/inspect/maps' },
+    { label: '설비 관리·QR', path: '/inspect/equip' },
+    { label: '맞춤 점검표·현장 점검', path: '/inspect/checklists' },
     { label: '아차사고·양호사례', path: '/inspect/cases' },
   ] },
 ];
