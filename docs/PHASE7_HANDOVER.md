@@ -11,7 +11,7 @@
 | 최신 커밋 | `git log -1 origin/feature/phase7-ai-inspection`로 확인 |
 | 미커밋 작업 | 이 문서 갱신 시점 기준 없음 |
 | 마지막 완료 기능 | 7차(7-T) 통합 검증 — 75개 시나리오·회귀 시험·결과물 렌더·문서 17종·최종 보고, 임시저장·네트워크 복구·영상 구간·비슷한 장면 건너뛰기 |
-| 현재 개발 기능 | 없음(7단계 개발 완료, 운영 배포 승인 대기) |
+| 현재 개발 기능 | 없음(7단계 운영 배포 완료, main `3dd581c`, 2026-12-25) |
 | 다음 개발 기능 | 승인 시 main 병합·운영 배포([배포 안내](PHASE7_DEPLOYMENT_GUIDE.md)), 승인 시 실제 AI 표본 확인, 7.5단계 추천([최종 보고](PHASE7_FINAL_REPORT.md) 26절) |
 | 다음 수정 대상 파일 | 배포 기록: `PROJECT_STATUS.md`·`CHANGELOG.md`. 남은 기능은 [문제 목록](PHASE7_ISSUES.md)·`TODO.md` |
 | 실행 명령 | 새 에뮬레이터 → `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_STORAGE_EMULATOR_HOST=127.0.0.1:9199 GCLOUD_PROJECT=demo-safety node --test --test-concurrency=1 test/*.test.js` |
