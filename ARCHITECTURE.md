@@ -274,3 +274,12 @@ vercel.json             배포 설정
 - shared/question36.js는 권한 필터를 거친 기존 검색에 적용한다. 규칙 검색과 더 보기는 AI를 호출하지 않는다.
 - server/schedule.js는 meta/analysis_schedule에 회차 시작·종료를 기록한다. shared/schedule.js에서 한국 시간과 60분 유예를 적용한다. meta/ai_usage 날짜별 pendingIds는 전송 직전 예약, 처리 기록 저장 후 해제한다. 화면에는 건수만 보낸다.
 - shared/flow36.js는 현재 수집함과 대기열 실행 기록을 사용한다. 재분석 직전 결과는 history에 저장한다. 백업 v3 검사와 내보내기 필터는 server/backup36.js에서 담당한다.
+
+## 7단계 AI 현장점검(2026-12-25~)
+- 서버 `server/inspect.js`, 공통 정의 `shared/inspect.js`, 화면 `client/src/pages/Inspect.jsx`(+`Inspect.css`).
+- 데이터: Firestore `inspections/{id}`(점검), `inspect_photos/{id}`(사진·AI 원본 `aiOriginal`·사람 수정 `hazards`·검토·이력). `records`에 넣지 않음(개인 사진 메타를 전체 적재·전송하지 않기 위해).
+- 파일: Storage `inspect/{소유자}/{점검}/{사진}/work.jpg·thumb.jpg` — 서버가 권한 확인 후 직접 전달(서명 URL 없음). 보안 규칙은 기본 차단 그대로.
+- 권한: 작성자, 공유 범위 `staff`(본사 계정)·`site`(해당 사업장 계정+본사). 관리자도 남의 비공개 점검은 건수만. 사업장 계정 허용 경로는 `server/access.js` SITE_ALLOW.
+- AI: `aiJson({ kind: 'inspect', images })` → Gemini `inlineData`. 설정 `settings.inspect.aiEnabled`(기본 꺼짐) + 요청마다 `consent: true` + 개인정보 확인. 같은 사진·같은 조건은 `ai_cache` 재사용. 시험 환경(`GEMINI_BASE_URL`)이면 결과에 `mock: true`.
+- 좌표: AI `box_2d` [ymin,xmin,ymax,xmax](0~1000) → `{x,y,w,h}`(0~1000). 범위 밖이면 `null`(위치 미확정).
+

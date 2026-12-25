@@ -1,5 +1,13 @@
 # PROJECT_STATUS — 현재 진행 상황
 
+## 2026-12-25 7단계 1차 — AI 현장점검 핵심 흐름(작업 브랜치 `feature/phase7-ai-inspection`, 운영 미반영)
+- 6단계·6.5단계(가디언스 연동)는 사용자 결정으로 보류. 7단계 기준 커밋 `2f146a2`(운영 main `285eb25` 포함).
+- 핵심 흐름 완료: 사진 등록(브라우저에서 가림·위치정보 제거) → 개인정보 확인 → 전송 미리보기·동의 → Gemini 사진 분석 → 위험부위 번호·상자 표시 → 사람 수정(AI 최초 결과 보존) → 점검결과보고서 PDF·PPTX.
+- 데이터는 새 컬렉션 `inspections`·`inspect_photos`와 Storage `inspect/`(서버만 접근)에 저장 — 기존 자료·보안 규칙 변경 없음.
+- 외부 AI 전송은 관리자 설정 '외부 AI 전송 허용'(기본 꺼짐) + 사진마다 사용자 동의가 있어야 실행된다.
+- 실제 AI 사진 분석은 미검증(모의 Gemini로만 시험). 실제 휴대폰 미시험. 일반회원용·영상·일괄·자료실·위험성평가 연계 등은 다음 차수.
+- 문서: [계획](docs/PHASE7_PLAN.md), [요구사항](docs/PHASE7_REQUIREMENTS.md), [진행](docs/PHASE7_PROGRESS.md), [인수인계](docs/PHASE7_HANDOVER.md).
+
 ## 2026-12-25 5.5단계 완료(A~S 운영 반영, 55-T 통합 시험·문서 마감)
 - 2026-12-25 13:12 KST 운영 배포(main 285eb25, 584ebbc에서 앞으로 감기): GitHub의 Vercel 배포 상태 성공, /api/health 200(AI 모델 gemini-3.8-flash), PPT·홍보물 자가 점검 통과, 화면 번들 index-BLR2sWbE.js(서버만 변경이라 이름 같음). 보안 규칙·vercel.json·환경변수·정기 작업 일정 변경 없음. 되돌리기: 584ebbc. 효과는 다음 정기 실행 후 AI 관리센터에서 확인 필요(미확인).
 - 운영 main `584ebbc`. 55-T는 시험 파일·문서만 추가(운영 재배포 불필요).

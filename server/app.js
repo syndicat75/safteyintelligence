@@ -41,6 +41,7 @@ import { registerGuardiansRoutes, registerGuardiansPublic } from './guardians.js
 import { registerPptRoutes, registerPptPublic } from './ppt.js';
 import { registerEduRoutes } from './eduTools.js';
 import { registerCreativeRoutes, registerCreativePublic } from './creative.js';
+import { registerInspectRoutes } from './inspect.js';
 import { registerExecReportRoutes } from './execreport.js';
 import { registerDocReviewRoutes } from './docReview.js';
 import { registerBundleRoutes } from './bundle.js';
@@ -699,6 +700,7 @@ registerGuardiansRoutes(app, { wrap, requireEditor, requireAdmin });
 registerPptRoutes(app, { wrap, requireEditor, requireAdmin });
 registerEduRoutes(app, { wrap, requireEditor }); // 5.5-I 강사용 대본·내레이션·자막 초안·SRT 교정·문장 다듬기
 registerCreativeRoutes(app, { wrap, requireEditor, requireAdmin });
+registerInspectRoutes(app, { wrap, requireAdmin }); // 7단계 AI 현장점검(작성자·공유 범위 권한은 모듈 안에서 확인)
 registerExecReportRoutes(app, { wrap, requireEditor, requireAdmin });
 registerDocReviewRoutes(app, { wrap, requireEditor });
 registerAssistantRoutes(app, { wrap, requireEditor, requireAdmin });
@@ -754,7 +756,7 @@ app.delete('/api/saved-searches/:id', wrap(async (req, res) => {
 // ───────── 환경설정 ─────────
 app.put('/api/settings', requireAdmin, wrap(async (req, res) => {
   const patch = {};
-  for (const [k, v] of Object.entries(req.body || {})) if (k in DEFAULT_SETTINGS && !['guardians', 'pptBlocks', 'imageGen', 'execItems', 'assistant', 'memberService'].includes(k)) patch[k] = v; // 연동 설정은 전용 API에서만
+  for (const [k, v] of Object.entries(req.body || {})) if (k in DEFAULT_SETTINGS && !['guardians', 'pptBlocks', 'imageGen', 'execItems', 'assistant', 'memberService', 'inspect'].includes(k)) patch[k] = v; // 연동 설정은 전용 API에서만
   if ('costConfig' in patch) { // 단가·경고 기준: 알려진 키만, 숫자 또는 빈 값만 저장
     const c = {}; const src = patch.costConfig || {};
     for (const k of Object.keys(DEFAULT_SETTINGS.costConfig)) { const v = String(src[k] ?? '').trim(); c[k] = k === 'currency' ? (['USD', 'KRW'].includes(v) ? v : 'USD') : v === '' || !Number.isFinite(Number(v)) || Number(v) < 0 ? '' : String(Number(v)); }

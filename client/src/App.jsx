@@ -22,6 +22,7 @@ import ReportsPage from './pages/Reports.jsx';
 import * as GX from './pages/Guardians.jsx';
 import * as PP from './pages/Ppt.jsx';
 import SrtPage from './pages/Srt.jsx';
+import { InspectDashboard, InspectNew, InspectWorkRoute } from './pages/Inspect.jsx';
 import * as CR from './pages/Creative.jsx';
 import * as EX from './pages/ExecReport.jsx';
 import * as AS from './pages/Assistant.jsx';
@@ -114,6 +115,7 @@ function BottomNav({ onMenu }) {
 
 // ───────── 라우팅 ─────────
 const LIST_ROUTES = {
+  '/inspect': InspectDashboard, '/inspect/new': InspectNew,
   '/ai-center': AiCenter, '/members-admin': MembersAdminPage, '/pubadmin': PubAdminPage, '/member-preview': MemberPreviewPage,
   '/': Dashboard, '/info': L.InfoPage, '/incidents': L.IncidentsPage, '/incidents/trends': IncidentTrendsPage, '/inbox': InboxPage, '/briefing': BriefingPage, '/recs': RecsPage, '/today': TodayPage, '/system': SystemPage, '/changes': L.ChangesPage, '/changes/compare': ComparePage,
   '/laws': L.LawsPage, '/contents': L.ContentsPage, '/contents/plan': L.EduPlanPage, '/tasks': L.TasksPage, '/tasks/followup': TaskFollowupPage, '/calendar': CalendarPage, '/events': L.EventsPage,
@@ -137,6 +139,7 @@ function Router() {
   const store = useStore();
   const p = path.length > 1 ? path.replace(/\/+$/, '') : path;
   if (LIST_ROUTES[p]) { const C = LIST_ROUTES[p]; return <C key={p} />; }
+  if (/^\/inspect\/[\w]+$/.test(p)) return <InspectWorkRoute key={p} />;
   let m = p.match(/^\/reports\/(\d+)$/);
   if (m) return <ReportsPage key={p} id={Number(m[1])} />;
   m = p.match(/^\/dash\/([a-zA-Z0-9]+)$/);

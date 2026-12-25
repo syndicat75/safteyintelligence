@@ -63,7 +63,11 @@ const SITE_ALLOW = [
   ['GET', /^\/api\/tasks\/\d+\/bundle$/], // 5.5-M 자료함(자료마다 canSee)
   ['POST', /^\/api\/tasks\/\d+\/bundle\/zip$/],
   ['GET', /^\/api\/tasks\/\d+\/followup$/], // 5.5-G 업무 후속정보·관련 문서 후보(볼 수 있는 자료만)
-  ['GET', /^\/api\/ra\/\d+\/export$/], // 5.5-H 자기 사업장 위험성평가표 Excel/PPTX 내려받기(canSee 확인)
+  ['GET', /^\/api\/ra\/\d+\/export$/],
+  // 7단계 AI 현장점검: 작성자·공유 범위(자기 사업장 공유)는 server/inspect.js canSeeInspection 이 확인. 설정 변경은 제외
+  ['GET', /^\/api\/inspect(\/(meta|summary|[\w]+|[\w]+\/report|photos\/[\w]+\/image))?$/],
+  ['POST', /^\/api\/inspect(\/[\w]+\/photos|\/photos\/[\w]+\/(analyze|privacy-ok))?$/],
+  ['PATCH', /^\/api\/inspect\/(photos\/)?[\w]+$/], ['PUT', /^\/api\/inspect\/photos\/[\w]+\/hazards$/], ['DELETE', /^\/api\/inspect\/(photos\/)?[\w]+$/], // 5.5-H 자기 사업장 위험성평가표 Excel/PPTX 내려받기(canSee 확인)
   ['POST', /^\/api\/tasks\/\d+\/flow$/],
   ['GET', /^\/api\/sites\/\d+\/tasks$/],
   // AI 업무비서: 검색·답변은 canSee 범위 자료만, 즐겨찾기는 본인 것만

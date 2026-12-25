@@ -98,10 +98,12 @@ function thinkingFor(model) {
   if (v >= 2.5) return { thinkingBudget: /pro/.test(model) ? 1024 : 512 };
   return null;
 }
-async function generateWith(model, system, userText, started, json = false) {
+// images: [{ mime, data(base64) }] — 7단계 현장사진 분석. 공식 지원 형식(PNG·JPEG·WEBP·HEIC·HEIF)만 호출자가 넘긴다.
+async function generateWith(model, system, userText, started, json = false, images = null) {
+  const parts = [...(images || []).map((im) => ({ inlineData: { mimeType: im.mime, data: im.data } })), { text: userText }];
   const req = (thinking) => ({
     systemInstruction: { parts: [{ text: system }] },
-    contents: [{ role: 'user', parts: [{ text: userText }] }],
+    contents: [{ role: 'user', parts }],
     generationConfig: { temperature: 0.2, ...(json ? { responseMimeType: 'application/json' } : {}), ...(thinking ? { thinkingConfig: thinking } : {}) },
   });
   const path = `/models/${encodeURIComponent(model)}:generateContent`;
@@ -131,7 +133,7 @@ async function runGemini(system, userText, opts = {}) {
   const auto = !!autoAttempt.getStore(); let autoFallback = false;
   for (let i = 0; i < order.length && i < 3; i++) {
     model = order[i];
-    try { r = await generateWith(model, system, userText, started, opts.json); lastErr = null; break; } catch (e) {
+    try { r = await generateWith(model, system, userText, started, opts.json, opts.images); lastErr = null; break; } catch (e) {
       lastErr = e;
       const quota = e.apiStatus === 429; const busy = e.apiStatus === 503 || e.apiStatus === 500;
       if (quota && /quota|per day/i.test(e.message)) exhausted.set(model, Date.now() + 3 * 3600 * 1000);
@@ -264,9 +266,9 @@ export async function recordAiReuse(n) {
     await fdb().doc('meta/ai_usage').update({ [`days.${d}.reused`]: FieldValue.increment(n) });
   } catch (e) { console.error('ai reuse record failed', e.message); }
 }
-export async function runGeminiJson(system, userText, { allow, budgetMs } = {}) {
+export async function runGeminiJson(system, userText, { allow, budgetMs, images } = {}) {
   if (provider() !== 'gemini') { const e = new Error('자동 분석은 Gemini API(GEMINI_API_KEY)만 사용합니다.'); e.status = 503; throw e; }
-  return runGemini(system, userText, { allow, json: true, budgetMs });
+  return runGemini(system, userText, { allow, json: true, budgetMs, images });
 }
 
 export function recordToText(rec, max = 6000) {

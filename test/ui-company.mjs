@@ -25,7 +25,7 @@ try {
   await p.getByRole('button', { name: '로그인', exact: true }).last().click();
   await p.waitForSelector('.dash-grid', { timeout: 20000 }); await p.waitForTimeout(1200);
   ok('대시보드 인사·바로가기', await p.locator('.dash-hello').isVisible());
-  ok('메뉴 9그룹', (await p.locator('.nav > div > a.nav-item .nav-no').count()) === 9, String(await p.locator('.nav > div > a.nav-item .nav-no').count()));
+  ok('메뉴 10그룹(7단계 AI 현장점검 추가)', (await p.locator('.nav > div > a.nav-item .nav-no').count()) === 10, String(await p.locator('.nav > div > a.nav-item .nav-no').count()));
   ok('관리자 요약 위젯', await p.getByText('관리자 요약 — 일반회원').isVisible());
   await p.screenshot({ path: `${OUT}/c01-dashboard.png` });
   const hasScroll = async () => p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);

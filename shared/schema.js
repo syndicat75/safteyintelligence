@@ -1327,4 +1327,9 @@ export const MENU = [
     { label: '데이터 관리·백업 및 복원', path: '/settings?tab=data', adminOnly: true },
     { label: '휴지통', path: '/settings?tab=trash' },
   ] },
+  { no: '10', label: 'AI 현장점검', icon: 'search', path: '/inspect', children: [
+    { label: 'AI 현장점검 대시보드', path: '/inspect' },
+    { label: '새 현장점검(사진 등록·AI 분석)', path: '/inspect/new' },
+    { label: '내 점검 목록', path: '/inspect?mine=1' },
+  ] },
 ];

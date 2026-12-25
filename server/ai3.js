@@ -11,11 +11,11 @@ import { aiStatus, runGeminiJson, recordAiUsage, recordAiReuse, recordLimitHit, 
 import { aiUsage, allowFor } from './collect/analyze.js';
 import { maskKnown } from './privacy.js';
 
-export const DEFAULT_LIMITS3 = { aiDaily: 30, docDaily: 20, pptDaily: 10, imageDaily: 0, memberDaily: 20, aiMonthly: 0, maxInputChars: 12000, autoAnalyze: true, warnPercent: 80, confirmLarge: true };
+export const DEFAULT_LIMITS3 = { aiDaily: 30, docDaily: 20, pptDaily: 10, imageDaily: 0, inspectDaily: 20, memberDaily: 20, aiMonthly: 0, maxInputChars: 12000, autoAnalyze: true, warnPercent: 80, confirmLarge: true };
 export const limits3 = () => ({ ...DEFAULT_LIMITS3, ...(getSettings().limits3 || {}) });
 
 // 기능 종류 → 일일 한도 키
-export const KIND_LIMIT = { cert: 'aiDaily', certdoc: 'docDaily', docimpact: 'docDaily', docdraft: 'aiDaily', ppt: 'pptDaily', slide: 'pptDaily', creative: 'aiDaily', report3: 'aiDaily', assistant: 'aiDaily', ra: 'aiDaily', srt: 'aiDaily', docreview: 'docDaily', topics: 'aiDaily', member: 'memberDaily' }; // member: 4단계 일반회원 AI(사내 기능 한도와 분리)
+export const KIND_LIMIT = { inspect: 'inspectDaily', cert: 'aiDaily', certdoc: 'docDaily', docimpact: 'docDaily', docdraft: 'aiDaily', ppt: 'pptDaily', slide: 'pptDaily', creative: 'aiDaily', report3: 'aiDaily', assistant: 'aiDaily', ra: 'aiDaily', srt: 'aiDaily', docreview: 'docDaily', topics: 'aiDaily', member: 'memberDaily' }; // member: 4단계 일반회원 AI(사내 기능 한도와 분리)
 
 function err(status, msg) { const e = new Error(msg); e.status = status; e.expose = true; return e; }
 export const inputHash = (kind, input) => crypto.createHash('sha256').update(`${kind}\n${input}`).digest('hex');
@@ -52,13 +52,14 @@ async function aiGateInner(kind) {
 }
 
 // kind: 기능 종류, system: 지시문, input: 사용자 입력(자료 포함), schema: JSON 형식 안내 문자열
-export async function aiJson({ kind, system, input, schema = '', useCache = true, force = false, confirmedLarge = false }) {
+// images: [{ mime, data, hash }] — 이미지 입력(7단계). 캐시 키에 이미지 해시를 넣어 같은 사진·같은 조건은 다시 호출하지 않는다.
+export async function aiJson({ kind, system, input, schema = '', useCache = true, force = false, confirmedLarge = false, images = null }) {
   const lim = limits3();
   let text = maskKnown(maskPII(String(input || '')));
   let cut = false; const fullChars = text.length;
   if (text.length > lim.maxInputChars) { text = text.slice(0, lim.maxInputChars); cut = true; }
   const prompt = `${text}${schema ? `\n\n출력 형식(JSON 하나만):\n${schema}` : ''}`;
-  const h = inputHash(kind, `${system}\n${prompt}`);
+  const h = inputHash(kind, `${system}\n${prompt}${images?.length ? `\n[images:${images.map((im) => im.hash || crypto.createHash('sha256').update(im.data).digest('hex')).join(',')}]` : ''}`);
   const ref = fdb().collection('ai_cache').doc(h);
   if (useCache && !force) {
     const c = await ref.get();
@@ -70,14 +71,14 @@ export async function aiJson({ kind, system, input, schema = '', useCache = true
   if (cut && lim.confirmLarge && !confirmedLarge && /^(certdoc|docimpact|docdraft|docreview)$/.test(kind)) throw Object.assign(err(409, `입력 자료가 ${fullChars.toLocaleString()}자로 1회 최대 입력(${Number(lim.maxInputChars).toLocaleString()}자)을 넘습니다. 앞부분만 잘라 보내도 되는지 확인 후 다시 실행하세요.`), { needConfirmLarge: true, chars: fullChars, max: lim.maxInputChars });
   // 5.5-P 같은 입력의 요청이 처리 중이면 그 결과를 함께 쓴다(동시에 눌러도 AI 는 1번만 호출)
   if (inFlight.has(h)) { const shared = await inFlight.get(h); await recordAiReuse(1); return { ...shared, cached: true, cachedAt: shared.at, inputCut: cut, hash: h }; }
-  const run = callOnce({ kind, system, prompt, ref });
+  const run = callOnce({ kind, system, prompt, ref, images });
   inFlight.set(h, run);
   try { return { ...(await run), cached: false, inputCut: cut, hash: h }; } finally { inFlight.delete(h); }
 }
 const inFlight = new Map(); // 서버 인스턴스 안에서만 유효(다른 인스턴스의 동시 요청은 저장된 결과가 생긴 뒤부터 재사용)
-async function callOnce({ kind, system, prompt, ref }) {
+async function callOnce({ kind, system, prompt, ref, images }) {
   let r;
-  try { r = await runGeminiJson(system, prompt, { allow: allowFor(getSettings()) }); } catch (e) { if (!e.notSent) await recordAiUsage({ ok: false, kind, quota: !!e.quota }); throw e; }
+  try { r = await runGeminiJson(system, prompt, { allow: allowFor(getSettings()), images: images?.map(({ mime, data }) => ({ mime, data })) || null }); } catch (e) { if (!e.notSent) await recordAiUsage({ ok: false, kind, quota: !!e.quota }); throw e; }
   await recordAiUsage({ ok: true, kind, model: r.model, tokens: r.tokens });
   const parsed = parseJsonLoose(r.output);
   if (!parsed) throw err(502, 'AI 응답을 해석하지 못했습니다. 다시 시도하세요.');

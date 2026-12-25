@@ -1,0 +1,48 @@
+/* 7단계 AI 현장점검 — PC: 왼쪽 사진 목록 / 가운데 사진·도구 / 오른쪽 결과 / 아래 작업 버튼. 모바일: 사진 크게 → 결과 카드 → 하단 고정 버튼 */
+.ins-form label { display: block; font-size: 13px; font-weight: 600; margin-top: 10px; }
+.ins-form label .input { margin-top: 4px; font-weight: 400; }
+.ins-pr { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; font-weight: 700; color: var(--text); padding: 2px 8px; border-radius: 999px; border: 1.5px solid var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); }
+.ins-pr b { color: var(--c); }
+.ins-add { margin-bottom: 12px; }
+.ins-prep { display: grid; grid-template-columns: minmax(0, 320px) minmax(0, 1fr); gap: 12px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.ins-prep-img { position: relative; background: #000; border-radius: 8px; overflow: hidden; touch-action: none; user-select: none; }
+.ins-prep-img img { width: 100%; height: 100%; object-fit: contain; display: block; pointer-events: none; }
+.ins-prep-side { display: flex; flex-direction: column; gap: 6px; }
+.ins-mask { position: absolute; background: rgba(0, 0, 0, .92); outline: 2px solid #fff; }
+.ins-mask.mosaic { background: repeating-conic-gradient(#555 0 25%, #888 0 50%) 0 0 / 14px 14px; }
+.ins-mask.draft { background: rgba(0, 0, 0, .5); outline: 2px dashed #fff; }
+.ins-layout { display: grid; grid-template-columns: 150px minmax(0, 1fr) minmax(300px, 380px); gap: 12px; align-items: start; }
+.ins-work .ins-layout > .ins-center { grid-column: 2; }
+.ins-thumbs { display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 220px); overflow-y: auto; }
+.ins-thumb { display: flex; flex-direction: column; gap: 2px; text-align: left; border: 2px solid var(--border); border-radius: 8px; background: var(--surface); padding: 4px; cursor: pointer; font: inherit; color: var(--text); }
+.ins-thumb.on { border-color: var(--primary); }
+.ins-thumb img, .ins-thumb-ph { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 4px; background: var(--surface-3); }
+.ins-center { min-width: 0; }
+.ins-tools { margin-bottom: 6px; }
+.ins-stage { position: relative; width: 100%; max-height: calc(100vh - 230px); background: #000; border-radius: 8px; overflow: hidden; touch-action: none; user-select: none; }
+.ins-stage img { width: 100%; height: 100%; object-fit: fill; display: block; pointer-events: none; }
+.ins-box { position: absolute; border: 3px solid var(--c, #fff); background: transparent; padding: 0; cursor: pointer; box-shadow: 0 0 0 1px rgba(0, 0, 0, .5); }
+.ins-box.circle { border-radius: 50%; }
+.ins-box.on { box-shadow: 0 0 0 3px #fff, 0 0 0 5px var(--c); background: color-mix(in srgb, var(--c) 12%, transparent); }
+.ins-box.draft { border: 2px dashed #fff; background: rgba(255, 255, 255, .15); pointer-events: none; }
+.ins-no { position: absolute; left: -12px; top: -12px; width: 24px; height: 24px; border-radius: 50%; background: var(--c, #475467); color: #fff; font-weight: 800; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; border: 2px solid #fff; }
+.ins-no.static { position: static; flex: none; }
+.ins-right { display: flex; flex-direction: column; gap: 8px; max-height: calc(100vh - 200px); overflow-y: auto; }
+.ins-hz { border: 1px solid var(--border); border-left: 5px solid var(--c); border-radius: 8px; padding: 8px; background: var(--surface); }
+.ins-hz.on { box-shadow: 0 0 0 2px var(--c); }
+.ins-facts ul { margin: 2px 0 6px 18px; padding: 0; }
+.ins-bottom { grid-column: 1 / -1; display: flex; justify-content: flex-end; align-items: center; gap: 8px; padding: 10px 0; border-top: 1px solid var(--border); }
+@media (max-width: 1100px) {
+  .ins-layout { grid-template-columns: minmax(0, 1fr); }
+  .ins-work .ins-layout > .ins-center { grid-column: auto; }
+  .ins-thumbs { flex-direction: row; max-height: none; overflow-x: auto; }
+  .ins-thumb { flex: 0 0 110px; }
+  .ins-right { max-height: none; }
+  .ins-stage { max-height: none; }
+  .ins-bottom { position: sticky; bottom: 0; background: var(--surface); padding: 10px; z-index: 5; box-shadow: 0 -2px 8px rgba(0, 0, 0, .08); }
+}
+@media (max-width: 640px) {
+  .ins-prep { grid-template-columns: minmax(0, 1fr); }
+  .ins-bottom { bottom: 58px; padding-right: 76px; } /* 모바일 하단 메뉴 위, 오른쪽 빠른 등록(+) 버튼 자리 비움 */
+  .ins-bottom .btn { flex: 1; min-height: 44px; }
+}
