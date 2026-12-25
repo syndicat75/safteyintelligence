@@ -7,7 +7,7 @@
 - 55-R 장애·복구: `shared/incidents.js`(실패 묶음·연속 3회 경고), `server/diag.js` `GET /api/system/incidents`(관리자). 복원 직전 자동 백업(`before-restore-`, 실패 시 복원 중단), 백업에 자동화 규칙 포함(복원 시 꺼짐). 화면: 업로드 끊김 즉시 안내·1분 재시도 한도(`client/src/firebase.js`), 여러 파일 중 일부 실패 시 성공분 등록(`Panels.jsx`), 닫기 직전 임시 저장(`RecordForm.jsx`).
 - 55-S 가디언스: `shared/guardians.js` `GX_REQUIRED`·`missingRequired`(유형별 필수 항목), `server/guardians.js` 보내기 직전 사업장 매핑 재확인(미매핑이면 보내지 않음)·연결 실패/시간 초과 한국어 원인. 규격은 `docs/PHASE6_GUARDIANS_REQUIREMENTS.md`.
 ## 5.5단계 추가 구조(2026-12-25 운영 반영, main `584ebbc`)
-- 자동 분석 혼잡 대응(2026-12-25, 작업 브랜치·운영 미반영): Gemini 혼잡(500·503) 시 허용 목록(무료 Flash 계열, 관리자 설정 `aiAllowedModels`) 안의 다른 모델로 1회만 다시 요청(`server/ai.js` runGemini). 유료·Pro·preview 모델 제외, 사용량 한도(429)는 대체하지 않음. 혼잡으로 처리되지 않은 요청은 하루·월간 자동 분석 한도에서 돌려줌(`server/aiQuota.js` releaseGeneration, 대기열·영향 분석 자동 실행). 혼잡 실패는 재시도 횟수(aiTries)에 넣지 않음(기존과 같음). 시험 `test/phase55-aifallback.test.js`.
+- 자동 분석 혼잡 대응(2026-12-25 운영 반영, main `285eb25`): Gemini 혼잡(500·503) 시 허용 목록(무료 Flash 계열, 관리자 설정 `aiAllowedModels`) 안의 다른 모델로 1회만 다시 요청(`server/ai.js` runGemini). 유료·Pro·preview 모델 제외, 사용량 한도(429)는 대체하지 않음. 혼잡으로 처리되지 않은 요청은 하루·월간 자동 분석 한도에서 돌려줌(`server/aiQuota.js` releaseGeneration, 대기열·영향 분석 자동 실행). 혼잡 실패는 재시도 횟수(aiTries)에 넣지 않음(기존과 같음). 시험 `test/phase55-aifallback.test.js`.
 - 규칙 모듈(`shared/`, AI 호출 없음):
   - `menuAccess`(권한별 메뉴·화면 안 링크 노출 기준, 1차), `evidence`(문장별 근거 상태 7종·법령 표시 항목, 55-D), `aiAvailable`(AI 한도 막힘 시 다음 사용 가능 시각, 한국시간)
   - `collectDiag`(수집처별 진단 12개 항목·누락 가능성·중복률·중점 기관, 55-E)
