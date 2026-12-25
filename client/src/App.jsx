@@ -24,6 +24,7 @@ import * as PP from './pages/Ppt.jsx';
 import SrtPage from './pages/Srt.jsx';
 import { InspectDashboard, InspectNew, InspectWorkRoute, InspectLibrary } from './pages/Inspect.jsx';
 import { InspectActions } from './pages/Inspect4.jsx';
+import { InspectCases, InspectFindRoute } from './pages/Inspect5.jsx';
 import * as CR from './pages/Creative.jsx';
 import * as EX from './pages/ExecReport.jsx';
 import * as AS from './pages/Assistant.jsx';
@@ -116,7 +117,7 @@ function BottomNav({ onMenu }) {
 
 // ───────── 라우팅 ─────────
 const LIST_ROUTES = {
-  '/inspect': InspectDashboard, '/inspect/new': InspectNew, '/inspect/library': InspectLibrary, '/inspect/actions': InspectActions,
+  '/inspect': InspectDashboard, '/inspect/new': InspectNew, '/inspect/library': InspectLibrary, '/inspect/actions': InspectActions, '/inspect/cases': InspectCases,
   '/ai-center': AiCenter, '/members-admin': MembersAdminPage, '/pubadmin': PubAdminPage, '/member-preview': MemberPreviewPage,
   '/': Dashboard, '/info': L.InfoPage, '/incidents': L.IncidentsPage, '/incidents/trends': IncidentTrendsPage, '/inbox': InboxPage, '/briefing': BriefingPage, '/recs': RecsPage, '/today': TodayPage, '/system': SystemPage, '/changes': L.ChangesPage, '/changes/compare': ComparePage,
   '/laws': L.LawsPage, '/contents': L.ContentsPage, '/contents/plan': L.EduPlanPage, '/tasks': L.TasksPage, '/tasks/followup': TaskFollowupPage, '/calendar': CalendarPage, '/events': L.EventsPage,
@@ -140,6 +141,7 @@ function Router() {
   const store = useStore();
   const p = path.length > 1 ? path.replace(/\/+$/, '') : path;
   if (LIST_ROUTES[p]) { const C = LIST_ROUTES[p]; return <C key={p} />; }
+  if (/^\/inspect\/[\w]+\/find$/.test(p)) return <InspectFindRoute key={p} />; // 7-N 위험요인 찾기 모드
   if (/^\/inspect\/[\w]+$/.test(p)) return <InspectWorkRoute key={p} />;
   let m = p.match(/^\/reports\/(\d+)$/);
   if (m) return <ReportsPage key={p} id={Number(m[1])} />;

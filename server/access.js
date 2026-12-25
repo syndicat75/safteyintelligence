@@ -6,7 +6,7 @@
 import { getRecord, cachedUsers, allRecords } from './store.js';
 
 const PUBLIC_TYPES = new Set(['info', 'law', 'law_change', 'incident', 'process', 'equipment', 'hazard', 'chemical', 'event', 'criteria']);
-const SITE_SCOPED = new Set(['task', 'ra', 'checklist', 'cert', 'mock', 'certdoc', 'obligation']); // 5-F 이행 항목은 자기 사업장 것만(읽기) // data.site 로 범위 판단
+const SITE_SCOPED = new Set(['task', 'ra', 'checklist', 'cert', 'mock', 'certdoc', 'obligation', 'nearmiss', 'goodcase']); // 7-O 아차사고·양호사례도 자기 사업장 것만 // 5-F 이행 항목은 자기 사업장 것만(읽기) // data.site 로 범위 판단
 
 export const isSiteUser = (u) => u?.role === 'site';
 export function scopeOf(u) {
@@ -68,6 +68,9 @@ const SITE_ALLOW = [
   ['GET', /^\/api\/inspect(\/(meta|summary|[\w]+|[\w]+\/report|photos\/[\w]+\/image))?$/],
   // 7단계 4차: 근거·결과물은 볼 수 있는 점검만, 개선조치는 자기 사업장 업무만(canSee). 위험성평가 초안·개선조치 등록은 본사 담당자만(목록에 없음)
   ['GET', /^\/api\/inspect\/([\w]+\/(evidence|output\/[a-z]+)|actions\/export|outputs\/[a-z]+)$/],
+  // 7단계 5차: 교육자료·위험요인 찾기·사례(아차사고·양호사례) 등록·공유 승인 요청(확정·승인은 본사·관리자만 — 라우트에서 확인)
+  ['GET', /^\/api\/inspect\/([\w]+\/(edu\/[a-z]+|edu-links)|cases\/book|photos\/[\w]+\/find\/(reveal|sessions))$/],
+  ['POST', /^\/api\/inspect\/(cases|photos\/[\w]+\/find\/sessions|find-sessions\/[\w]+\/promote|[\w]+\/share)$/],
   ['POST', /^\/api\/inspect\/actions\/\d+\/(state|photo)$/], ['PUT', /^\/api\/inspect\/photos\/[\w]+\/refs$/],
   ['POST', /^\/api\/inspect(\/[\w]+\/photos|\/photos\/[\w]+\/(analyze|privacy-ok))?$/],
   ['PATCH', /^\/api\/inspect\/(photos\/)?[\w]+$/], ['PUT', /^\/api\/inspect\/photos\/[\w]+\/hazards$/], ['DELETE', /^\/api\/inspect\/(photos\/)?[\w]+$/], // 5.5-H 자기 사업장 위험성평가표 Excel/PPTX 내려받기(canSee 확인)

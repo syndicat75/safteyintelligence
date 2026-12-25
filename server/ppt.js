@@ -170,6 +170,14 @@ export function sourceLines(recs) {
       for (const it of (d.items || []).slice(0, 12)) add('checklist', it.text || it.title || '', id);
     } else if (r.type === 'info') {
       for (const x of linesOf(d.summary, 4)) add('purpose', x, id);
+    } else if (r.type === 'nearmiss') {
+      // 7-O 아차사고: 등록자 설명은 사례로, 원인·대책은 담당자 확인된 것만
+      add('incident', `[아차사고] ${d.occurredAt ? `${d.occurredAt} ` : ''}${d.title}`, id);
+      for (const x of linesOf(d.situation, 3)) add('incident', x, id);
+      for (const x of linesOf(d.conditions, 3)) also('wrong', x, id);
+      if (d.status === '담당자 확인') { for (const x of linesOf(d.cause, 3)) add('cause', x, id); for (const x of linesOf(d.prevention, 5)) { add('rules', x, id); also('prevent', x, id); } }
+    } else if (r.type === 'goodcase') {
+      if (d.status === '확정 우수사례') { add('company', `[양호사례] ${d.title}${d.category ? ` (${d.category})` : ''}`, id); for (const x of linesOf(d.improvement, 4)) { add('company', x, id); also('prevent', x, id); } }
     } else if (r.type === 'content') {
       for (const x of linesOf(d.purpose, 4)) add('purpose', x, id);
       for (const x of linesOf(d.message, 4)) add('rules', x, id);

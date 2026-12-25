@@ -1,5 +1,12 @@
 # CHANGELOG — 변경 이력
 
+## 2026-12-25 7단계 5차 — 현장사진 교육·홍보 연계·위험요인 찾기·아차사고·양호사례(작업 브랜치, 운영 미반영)
+- 교육자료 8종(`GET /api/inspect/:id/edu/:kind`)·홍보물 연결(`GET /api/inspect/:id/edu-links`), 표시 없는 처리본 그림(`annotated` `clean`).
+- 외부 공개 승인(`POST /api/inspect/:id/share`, 점검 문서 `share`).
+- 위험요인 찾기(`/inspect/:id/find`, `GET /api/inspect/photos/:pid/find/reveal`, `POST|GET .../find/sessions`, `POST /api/inspect/find-sessions/:sid/promote`, 컬렉션 `inspect_finds`).
+- 자료 종류 `nearmiss`·`goodcase`, 사례 API(`/api/inspect/cases`·`/confirm`·`/book`), 메뉴 '아차사고·양호사례', 일반 자료 API의 사례 상태 규칙(`preSave`), 교육 PPT·홍보물 근거(`sourceLines`·`SRC_TYPES`).
+- 4차·5차 화면 배지 색 속성(`tone`→`cls`) 수정. 시험 `phase7-inspect` 18절, `ui-inspect7` 5차 13항목.
+
 ## 2026-12-25 7단계 4차 — 근거 연결·위험성평가 초안·결과물 10종·개선조치(작업 브랜치, 운영 미반영)
 - 위험요인별 등록 자료 근거 후보·담당자 연결(`GET /api/inspect/:id/evidence`, `PUT /api/inspect/photos/:pid/refs`), 위험요인 고유번호 `hid`.
 - 사진 기반 위험성평가 초안(`POST /api/inspect/:id/ra-draft`, 기존 `ra` 작업표·Excel·PPTX, 점수 비움).

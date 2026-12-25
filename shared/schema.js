@@ -35,6 +35,11 @@ export const OPT = {
   changeTypes: ['제정', '일부개정', '전부개정', '타법개정', '폐지', '고시·지침 개정', '기타'],
   accidentTypes: ['떨어짐', '끼임', '부딪힘', '깔림·뒤집힘', '맞음', '무너짐', '화재', '폭발', '질식', '감전', '넘어짐', '절단·베임', '이상온도 접촉', '기타', '미확인'],
   causeStatus: ['확정', '추정', '조사 중', '미확인'],
+  // 7-O 아차사고·양호사례(현장점검 연계). 확정은 본사 담당자
+  nearmissStates: ['접수(검토 전)', '담당자 확인', '해당 없음'],
+  goodcaseStates: ['후보(검토 전)', '확정 우수사례', '해당 없음'],
+  goodCategories: ['안전통로 구분', '방호장치 설치상태', '정리정돈', '안전표지', '접근통제', '작업환경 개선', '근로자 참여활동', '위험요인 개선사례'],
+  applicability: ['검토 필요', '높음', '보통', '낮음'],
   // 자동 반영 자료와 담당자가 확인한 자료 구분
   draftStates: ['자동 반영(검토 전 초안)', '정식 등록(담당자 확인)'],
   reviewNeed: ['반영 필요', '검토 필요', '불필요', '미확인'],
@@ -907,6 +912,53 @@ export const ENTITIES = {
       F('memo', '메모', 'textarea', { group: '결과', wide: true }),
     ],
   },
+  // 7-O 아차사고(사진만으로 발생을 단정하지 않음 — 등록자가 적은 상황 설명이 필수)
+  nearmiss: {
+    label: '아차사고', prefix: 'NMS', titleKey: 'title', path: 'nearmisses', noCreate: '/inspect/cases',
+    fields: [
+      F('title', '제목', 'text', { required: true, wide: true, group: '기본정보' }),
+      F('status', '검토 상태', 'select', { options: 'nearmissStates', group: '기본정보', list: true, filter: true, default: '접수(검토 전)' }),
+      F('occurredAt', '발생일', 'date', { group: '기본정보', list: true }),
+      F('site', '사업장', 'site', { group: '기본정보', list: true, filter: true }),
+      F('place', '발생장소', 'text', { group: '기본정보' }),
+      F('work', '작업내용', 'text', { group: '기본정보' }),
+      F('situation', '당시 상황(등록자 설명)', 'textarea', { group: '상황', wide: true }),
+      F('conditions', '사고로 이어질 수 있었던 조건', 'textarea', { group: '상황', wide: true }),
+      F('expectedDamage', '예상 피해', 'text', { group: '상황' }),
+      F('cause', '확인된 원인', 'textarea', { group: '원인·대책', wide: true, help: '확인된 내용만 적습니다. 추정은 추가 검토사항에 적습니다.' }),
+      F('extraReview', '추가 검토사항', 'textarea', { group: '원인·대책', wide: true }),
+      F('prevention', '재발방지대책', 'textarea', { group: '원인·대책', wide: true }),
+      F('followUp', '후속조치', 'textarea', { group: '원인·대책', wide: true }),
+      F('eduRefs', '관련 교육자료', 'tags', { group: '원인·대책' }),
+      F('inspectId', '현장점검', 'text', { hidden: true }),
+      F('inspectPhoto', '관련 사진', 'text', { hidden: true }),
+      F('confirmedBy', '확인자', 'text', { hidden: true }),
+      F('confirmedAt', '확인일', 'date', { group: '기본정보' }),
+      F('memo', '메모', 'textarea', { group: '원인·대책', wide: true }),
+    ],
+  },
+  // 7-O 양호사례(담당자가 확정한 것만 우수사례)
+  goodcase: {
+    label: '양호사례', prefix: 'GDC', titleKey: 'title', path: 'goodcases', noCreate: '/inspect/cases',
+    fields: [
+      F('title', '사례명', 'text', { required: true, wide: true, group: '기본정보' }),
+      F('status', '검토 상태', 'select', { options: 'goodcaseStates', group: '기본정보', list: true, filter: true, default: '후보(검토 전)' }),
+      F('category', '사례 분류', 'select', { options: 'goodCategories', group: '기본정보', list: true, filter: true }),
+      F('site', '사업장', 'site', { group: '기본정보', list: true, filter: true }),
+      F('process', '공정', 'text', { group: '기본정보' }),
+      F('improvement', '확인된 개선내용', 'textarea', { group: '내용', wide: true }),
+      F('target', '적용대상', 'text', { group: '내용' }),
+      F('effect', '기대효과', 'textarea', { group: '내용', wide: true }),
+      F('applicability', '다른 사업장 적용 가능성', 'select', { options: 'applicability', group: '내용', default: '검토 필요' }),
+      F('extraCheck', '추가 확인사항', 'textarea', { group: '내용', wide: true }),
+      F('inspectId', '현장점검', 'text', { hidden: true }),
+      F('inspectPhoto', '관련 사진', 'text', { hidden: true }),
+      F('inspectHid', '관련 위험부위', 'text', { hidden: true }),
+      F('confirmedBy', '확인자', 'text', { hidden: true }),
+      F('confirmedAt', '확정일', 'date', { group: '기본정보' }),
+      F('memo', '메모', 'textarea', { group: '내용', wide: true }),
+    ],
+  },
   ppt: {
     label: '교육 PPT', prefix: 'PPT', titleKey: 'title', path: 'ppts', noCreate: '/ppt/new',
     fields: [
@@ -1340,5 +1392,6 @@ export const MENU = [
     { label: '내 점검 목록', path: '/inspect?mine=1' },
     { label: '사진 자료실', path: '/inspect/library' },
     { label: '개선조치 현황', path: '/inspect/actions' },
+    { label: '아차사고·양호사례', path: '/inspect/cases' },
   ] },
 ];

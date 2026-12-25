@@ -501,3 +501,6 @@ export function registerInspect4Routes(app, { wrap }) {
     throw err(404, '결과물 종류가 없습니다.');
   }));
 }
+
+// 7단계 5차(교육·사례)에서 같은 출력 도구를 재사용
+export { esc, userName, siteName, kstDateTime, send, photosOf, ensureHids, evidencePool, actionTasks, actionOut, pdfKit, boxText, fitBox, htmlDoc, ul, dataUri, xlsxOf, tableHtml };

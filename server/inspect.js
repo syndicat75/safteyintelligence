@@ -98,7 +98,7 @@ const dhash = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 const insOut = (u, ins, extra = {}) => ({
   id: ins.id, title: ins.title, type: ins.type, mode: ins.mode, scope: ins.scope, site: ins.site || null, siteName: ins.site ? (getRecord(ins.site)?.data?.name || '') : '',
   industry: ins.industry || '', area: ins.area || '', process: ins.process || '', equipment: ins.equipment || '', work: ins.work || '', note: ins.note || '',
-  inspector: ins.inspector || '', opinion: ins.opinion || '', followPlan: ins.followPlan || '', raDrafts: ins.raDrafts || [],
+  inspector: ins.inspector || '', opinion: ins.opinion || '', followPlan: ins.followPlan || '', raDrafts: ins.raDrafts || [], share: ins.share || { state: '미요청' },
   date: ins.date, state: ins.state, photoCount: ins.photoCount || 0, analyzed: ins.analyzed || 0, hazardCount: ins.hazardCount || 0,
   owner: ins.owner, ownerName: cachedUsers().find((x) => x.uid === ins.owner)?.name || '', mine: ins.owner === u.uid, canEdit: canEdit(u, ins),
   createdAt: ins.createdAt, updatedAt: ins.updatedAt, demo: !!ins.demo, ...extra,
@@ -160,6 +160,7 @@ async function annotated(ph, fmt = 'png') {
   const buf = await readWork(ph); const size = imageSize(buf) || { w: ph.width, h: ph.height };
   const svg = overlaySvg(buf, size, ph.hazards || [], { notes: ph.notes || [] });
   if (fmt === 'report') return { jpg: renderJpg(svg, 72, Math.min(size.w, 1000)), size };
+  if (fmt === 'clean') return { jpg: renderJpg(overlaySvg(buf, size, [], { notes: [] }), 72, Math.min(size.w, 1000)), size }; // 7-N 위험요인 찾기·교육용(표시 없음)
   if (fmt === 'small') return { jpg: renderJpg(svg, 64, Math.min(size.w, 760)), size }; // 7-L 개선요청서·여러 장 사진대지(그림이 작게 들어감) // 보고서용: 응답 크기를 줄이려 폭 1000px·JPEG
   return fmt === 'jpg' ? { jpg: renderJpg(svg), size } : { png: renderPng(svg), size };
 }

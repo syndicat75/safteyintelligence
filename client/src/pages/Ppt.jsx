@@ -12,7 +12,7 @@ import { PPT_STEPS, PPT_BLOCKS, PPT_STANDARD, BLOCK_LABEL, PPT_DESIGNS, PPT_RATI
 import { EDU_LEVELS, levelOf } from '@shared/eduScript.js';
 
 const CRUMB = '06. 안전보건 콘텐츠 제작 · 교육 PPT';
-const SRC_TYPES = ['law_change', 'law', 'incident', 'hazard', 'regdoc', 'ra', 'checklist', 'info', 'content'];
+const SRC_TYPES = ['law_change', 'law', 'incident', 'hazard', 'regdoc', 'ra', 'checklist', 'info', 'content', 'nearmiss', 'goodcase'];
 
 export function PptNav() {
   const { path } = useRoute();

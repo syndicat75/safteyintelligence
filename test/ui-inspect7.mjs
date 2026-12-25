@@ -2,6 +2,7 @@
 // Gemini는 로컬 모의 서버(모의시험 응답). 사진은 시험용으로 생성한 이미지(실제 현장 사진 아님).
 // 확인: 메뉴 → 새 점검 → 사진 선택·가림 그리기 → 등록 → 개인정보 확인 → 전송 미리보기·동의 → AI 분석(모의) → 위험부위 표시·목록 연동
 //       → 삭제·실행취소·위험부위 추가(드래그) → 저장·검토 완료 → 보고서 PDF/PPTX → 7종 해상도 → 사업장 계정(남의 비공개 점검 안 보임).
+// 5차: 교육·홍보자료 12종·공유 승인·위험요인 찾기·아차사고·양호사례·사례집
 // 4차: 근거 연결 → 위험성평가 초안(Excel) → 개선조치 등록·완료사진·완료 확인·관리대장 → 결과물(사진대지 레이아웃·종합의견·8종) → 개선조치 현황·기간 통계.
 // 사용: npm run build 후 에뮬레이터 실행 상태에서 node test/ui-inspect7.mjs [캡처 폴더]
 import { spawn, execFileSync } from 'node:child_process';
@@ -298,6 +299,49 @@ try {
     ok('개선조치 현황 메뉴 화면(2건)', (await tid('ins4-act-row').count()) === 2);
     await go('/inspect/library'); await tid('ins4-period').click();
     const st = await download(() => tid('ins4-period-stats-xlsx').click()); ok('기간 결과물: 위험유형별 통계 Excel', st.buf.subarray(0, 2).toString() === 'PK', st.name);
+    await go(workPath); await tid('ins-report-pdf').waitFor({ timeout: 20000 });
+  });
+
+  // 5차(7-N·7-O): 교육·홍보자료·공유 승인·위험요인 찾기·아차사고·양호사례
+  await step('5차 교육·위험요인 찾기·아차사고·양호사례', async () => {
+    const workPath = new URL(page.url()).pathname; const insId = workPath.split('/').pop();
+    await tid('ins5-edu').waitFor({ timeout: 20000 }); await tid('ins5-edu').click(); await tid('ins5-kind-worker').waitFor({ timeout: 10000 });
+    ok('교육·홍보자료 12종 선택지', (await page.locator('.modal .ins4-kind').count()) === 12);
+    const w = await download(() => tid('ins5-edu-run').click()); ok('근로자 교육 PPTX', w.buf.subarray(0, 2).toString() === 'PK', w.name);
+    await tid('ins5-kind-onepage').check(); await tid('ins5-edu-fmt').selectOption('pdf');
+    const o = await download(() => tid('ins5-edu-run').click()); ok('1페이지 교육자료 PDF', o.buf.subarray(0, 4).toString() === '%PDF', o.name);
+    ok('외부 공개본은 승인 전 선택 불가', await tid('ins5-edu-aud').locator('option[value="external"]').evaluate((o) => o.disabled));
+    await tid('ins5-share-request').click(); await tid('ins5-share-approve').waitFor({ timeout: 10000 }); await tid('ins5-share-approve').click();
+    await page.waitForFunction(() => /승인/.test(document.querySelector('[data-testid="ins5-share"]')?.innerText || '') && !document.querySelector('[data-testid="ins5-share-approve"]'), null, { timeout: 10000 });
+    await tid('ins5-edu-aud').selectOption('external');
+    const ex = await download(() => tid('ins5-edu-run').click()); ok('승인 후 외부 공개본', /외부공개본/.test(ex.name), ex.name);
+    await tid('ins5-kind-poster').check(); await tid('ins5-link-info').waitFor({ timeout: 5000 });
+    await shot('ins5-edu');
+    await tid('ins5-edu-link').click(); await page.waitForURL(/\/creative\/new\?/, { timeout: 10000 });
+    ok('포스터는 기존 홍보물 제작 화면으로', /kind=%ED%8F%AC%EC%8A%A4%ED%84%B0/.test(page.url()), page.url());
+    await go(`/inspect/${insId}/find`); await tid('ins5-board').waitFor({ timeout: 20000 }); await page.waitForTimeout(800);
+    await tid('ins5-find-reveal').click(); await tid('ins5-find-msg').waitFor({ timeout: 10000 }).catch(() => {});
+    const msg = (await tid('ins5-find-msg').count()) ? await tid('ins5-find-msg').innerText() : '';
+    const reviewed = !msg;
+    ok('검토 전 사진은 위험영역 비공개(또는 검토 완료 사진 공개)', reviewed ? (await tid('ins5-reveal-list').count()) === 1 : /검토를 마친 뒤/.test(msg), msg);
+    const b = await tid('ins5-board').boundingBox(); await page.mouse.click(b.x + b.width * 0.1, b.y + b.height * 0.1); await page.mouse.click(b.x + b.width * 0.9, b.y + b.height * 0.9);
+    await page.locator('.ins5-side input').first().fill('[시험] 바닥 미끄럼');
+    await tid('ins5-find-submit').click(); await tid('ins5-find-result').waitFor({ timeout: 10000 });
+    await tid('ins5-session').first().waitFor({ timeout: 10000 }); ok('참여 기록 저장(이름·점수 없음)', /추가 발견/.test(await tid('ins5-session').first().innerText()));
+    await shot('ins5-find');
+    await tid('ins5-promote').first().click(); await page.waitForTimeout(1500);
+    ok('추가 발견을 위험요인으로 반영', /위험요인 반영/.test(await tid('ins5-session').first().innerText()));
+    await go(workPath); await tid('ins5-case').waitFor({ timeout: 20000 }); await tid('ins5-case').click();
+    await tid('ins5-case-title').fill('[시험] 화면 아차사고'); await tid('ins5-case-save').click(); await page.waitForTimeout(800);
+    ok('상황 설명 없는 아차사고는 저장 안 됨', (await tid('ins5-case-done').count()) === 0);
+    await tid('ins5-case-situation').fill('[시험] 지게차가 보행자 옆을 빠르게 지나감'); await tid('ins5-case-save').click(); await tid('ins5-case-done').waitFor({ timeout: 10000 });
+    ok('아차사고 등록(검토 전)', /접수\(검토 전\)/.test(await tid('ins5-case-done').innerText()));
+    await page.keyboard.press('Escape'); await page.waitForTimeout(300);
+    await go('/inspect/cases'); await tid('ins5-cases-table').waitFor({ timeout: 20000 });
+    await tid('ins5-case-confirm').first().selectOption('담당자 확인'); await page.waitForTimeout(1200);
+    ok('담당자 확인 기록', /담당자 확인/.test(await tid('ins5-cases-table').innerText()));
+    const bk = await download(() => tid('ins5-book-nearmiss-pdf').click()); ok('아차사고 사례집 PDF', bk.buf.subarray(0, 4).toString() === '%PDF', bk.name);
+    await shot('ins5-cases');
     await go(workPath); await tid('ins-report-pdf').waitFor({ timeout: 20000 });
   });
 

@@ -43,6 +43,7 @@ import { registerEduRoutes } from './eduTools.js';
 import { registerCreativeRoutes, registerCreativePublic } from './creative.js';
 import { registerInspectRoutes } from './inspect.js';
 import { registerInspect4Routes } from './inspect4.js';
+import { registerInspect5Routes } from './inspect5.js';
 import { registerExecReportRoutes } from './execreport.js';
 import { registerDocReviewRoutes } from './docReview.js';
 import { registerBundleRoutes } from './bundle.js';
@@ -323,8 +324,15 @@ app.post('/api/records/check-duplicates', (req, res) => {
 // ───────── 레코드 CRUD ─────────
 const DUP_TYPES = new Set(['info', 'incident', 'law_change', 'doc']);
 // 유형별 저장 전 규칙(3단계): 모의심사 배점은 적용 심사기준 값으로만
-function preSave(type, data, before) {
+function preSave(type, data, before, uid) {
   if (type === 'mock') return normalizeMock(data, before);
+  // 7-O 아차사고·양호사례: 새로 등록하면 검토 전 상태로 시작, 상태를 바꾸면 확인자·확인일을 함께 기록(일반 편집 화면에서도)
+  if (type === 'nearmiss' || type === 'goodcase') {
+    const first = type === 'nearmiss' ? '접수(검토 전)' : '후보(검토 전)';
+    delete data.confirmedBy; delete data.confirmedAt;
+    if (!before) data.status = first;
+    else if ('status' in data && data.status !== before.data.status) { const done = data.status && data.status !== first; data.confirmedBy = done ? uid || '' : ''; data.confirmedAt = done ? kstToday() : ''; }
+  }
   return data;
 }
 
@@ -340,7 +348,7 @@ app.post('/api/records', requireEditor, wrap(async (req, res) => {
   if (type === 'ra' && Array.isArray(data?.sheetRows)) data.sheetRows = normalizeRows(data.sheetRows, data); // 5-H
   if (type === 'ra' && data?.raKind && !RA_KINDS.includes(data.raKind)) return res.status(400).json({ error: '정해진 평가 작업 유형(10종) 중에서 고르세요.' }); // 5.5-H
   if (type === 'obligation') { const g = oblGuard(null, { status: '적용 여부 검토 필요', ...(data || {}) }); if (g) return res.status(400).json({ error: g }); } // 5-F
-  const rec = await createRecord(type, preSave(type, data || {}), { userId: req.user.uid });
+  const rec = await createRecord(type, preSave(type, data || {}, null, req.user.uid), { userId: req.user.uid });
   for (const id of links) if (getRecord(id)) link(rec.id, id);
   if (type === 'task') autoLinkTask(getRecord(rec.id), req.user); // 5.5-G 적힌 관리번호·관련 사고사례 자동 연결
   await commit();
@@ -355,7 +363,7 @@ app.post('/api/records/bulk-create', requireEditor, wrap(async (req, res) => {
     const row = rows[i];
     if (skipDuplicates && DUP_TYPES.has(type) && findDuplicates(type, row).length) { skipped.push(i + 1); continue; }
     if (skipDuplicates && type === 'task' && findTaskDuplicates(row || {}).length) { skipped.push(i + 1); continue; } // 5.5-G
-    try { created.push((await createRecord(type, preSave(type, row), { userId: req.user.uid })).id); } catch (e) { errors.push(`${i + 1}행: ${e.message}`); }
+    try { created.push((await createRecord(type, preSave(type, row, null, req.user.uid), { userId: req.user.uid })).id); } catch (e) { errors.push(`${i + 1}행: ${e.message}`); }
   }
   await commit();
   res.json({ created: created.length, skipped, errors });
@@ -407,7 +415,7 @@ app.patch('/api/records/:id', requireEditor, wrap(async (req, res) => {
   if (finalLocked(before)) { const keys = Object.keys(req.body?.data || {}); if (keys.some((k) => k !== 'memo')) return res.status(409).json({ error: '확정된 보고서는 바꿀 수 없습니다(메모만 수정 가능). 고칠 때는 새 판을 만드세요.' }); }
   if (before?.type === 'execreport' && req.body?.data && 'status' in req.body.data && req.body.data.status === '확정') return res.status(400).json({ error: '확정은 보고서 화면의 확정 기능으로만 할 수 있습니다.' });
   const oldName = before?.data?.name;
-  const body = before ? preSave(before.type, { ...(req.body?.data || {}) }, before) : { ...(req.body?.data || {}) };
+  const body = before ? preSave(before.type, { ...(req.body?.data || {}) }, before, req.user.uid) : { ...(req.body?.data || {}) };
   // 사업장 이행 절차 중인 업무의 상태·최종 확인은 절차 API(/api/tasks/:id/flow)로만 바꾼다
   if (before?.type === 'task' && before.data.flow) { delete body.flow; delete body.finalBy; delete body.finalAt; }
   if (before?.type === 'ra' && Array.isArray(body.sheetRows)) body.sheetRows = normalizeRows(body.sheetRows, { ...before.data, ...body }); // 5-H 계산값은 입력한 빈도·강도로만
@@ -701,6 +709,7 @@ registerGuardiansRoutes(app, { wrap, requireEditor, requireAdmin });
 registerPptRoutes(app, { wrap, requireEditor, requireAdmin });
 registerEduRoutes(app, { wrap, requireEditor }); // 5.5-I 강사용 대본·내레이션·자막 초안·SRT 교정·문장 다듬기
 registerCreativeRoutes(app, { wrap, requireEditor, requireAdmin });
+registerInspect5Routes(app, { wrap }); // 7단계 5차(교육·위험요인 찾기·아차사고·양호사례) — '/api/inspect/cases' 고정 경로가 '/:id'보다 먼저
 registerInspect4Routes(app, { wrap }); // 7단계 4차(근거·위험성평가 초안·결과물·개선조치) — '/api/inspect/actions' 등 고정 경로가 '/:id'보다 먼저
 registerInspectRoutes(app, { wrap, requireAdmin }); // 7단계 AI 현장점검(작성자·공유 범위 권한은 모듈 안에서 확인)
 registerExecReportRoutes(app, { wrap, requireEditor, requireAdmin });

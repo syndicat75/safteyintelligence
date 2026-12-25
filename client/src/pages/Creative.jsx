@@ -16,7 +16,7 @@ import {
 } from '@shared/creative.js';
 
 const CRUMB = '06. 안전보건 콘텐츠 제작 · 홍보물';
-const SRC_TYPES = ['law_change', 'law', 'incident', 'hazard', 'regdoc', 'ra', 'checklist', 'info', 'content'];
+const SRC_TYPES = ['law_change', 'law', 'incident', 'hazard', 'regdoc', 'ra', 'checklist', 'info', 'content', 'nearmiss', 'goodcase'];
 const FMT_LABEL = { png: 'PNG', jpg: 'JPG', pdf: 'PDF', zip: 'ZIP(묶음)', docx: 'Word(DOCX)', html: 'HTML', txt: '텍스트', thumb: '썸네일(PNG)', srt: '자막 초안(SRT)' };
 const FMT_EXT = { thumb: 'png' };
 const ACCENTS = [['', '디자인 기본색'], ['#C8102E', '빨강'], ['#E8590C', '주황'], ['#1D4ED8', '파랑'], ['#047857', '초록'], ['#6D28D9', '보라'], ['#1B2B4B', '네이비']];

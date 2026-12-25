@@ -421,5 +421,103 @@ test('7단계 핵심 흐름: 사진 등록→개인정보 확인→AI 분석(모
   const st = (await raw('/api/inspect/outputs/stats?format=html', siteU)).buf.toString();
   assert.match(st, /적재물 전도 가능성/); assert.ok(!st.includes('배처플랜트 점검'), '사업장 계정 통계는 볼 수 있는 점검만');
   t.diagnostic(`결과물 크기(byte): ${JSON.stringify(sizes)}`);
+
+  // 18) 7단계 5차 — 7-N 현장사진 교육자료·위험요인 찾기·공유 승인 / 7-O 아차사고·양호사례
+  assert.equal((await call('PUT', `/api/inspect/photos/${p1.id}/refs`, { hid: hLoad.hid, refs: [accR.id] }, user)).status, 200);
+  const eduFmts = { worker: ['pptx'], manager: ['pptx'], special: ['pptx'], tbm: ['pptx', 'pdf'], onepage: ['pdf', 'html'], rules: ['pdf', 'html'], compare: ['html', 'xlsx'], quiz: ['html', 'xlsx'] };
+  const eduSizes = {};
+  for (const [kind, fs] of Object.entries(eduFmts)) for (const f of fs) {
+    const o = await raw(`/api/inspect/${ins4}/edu/${kind}?format=${f}`, user);
+    assert.equal(o.status, 200, `edu ${kind}.${f}`); assert.equal(o.buf.subarray(0, magic[f].length).toString().toLowerCase(), magic[f].toLowerCase(), `edu ${kind}.${f} 형식`);
+    assert.ok(o.buf.length < 4 * 1024 * 1024, `edu ${kind}.${f} 4MB 미만`); eduSizes[`${kind}.${f}`] = o.buf.length;
+    if (process.env.P7_OUT) (await import('node:fs')).writeFileSync(`${process.env.P7_OUT}/edu-${kind}.${f}`, o.buf);
+  }
+  t.diagnostic(`교육자료 크기(byte): ${JSON.stringify(eduSizes)}`);
+  assert.equal((await raw(`/api/inspect/${ins4}/edu/poster`, user)).status, 404, '포스터 등은 기존 홍보물 화면으로 연결');
+  assert.equal((await raw(`/api/inspect/${ins4}/edu/worker`, siteU)).status, 200, '자기 사업장 공유 점검');
+  assert.equal((await raw(`/api/inspect/${ins4}/edu/worker`, siteU2)).status, 404);
+  const onepage = (await raw(`/api/inspect/${ins4}/edu/onepage?format=html`, user)).buf.toString();
+  assert.match(onepage, /내부 교육용/); assert.match(onepage, /처리본만/); assert.match(onepage, /AI 초안/);
+  const cmp = (await raw(`/api/inspect/${ins4}/edu/compare?format=html`, user)).buf.toString();
+  assert.match(cmp, /출하장 적재물 깔림 사고/, '담당자가 연결한 사고사례'); assert.match(cmp, /공식 확인 전\(조사 중\)/, '원인 미확정은 확정처럼 쓰지 않음');
+  const quizH = (await raw(`/api/inspect/${ins4}/edu/quiz?format=html`, user)).buf.toString();
+  assert.match(quizH, /정답·해설/); assert.match(quizH, /안전하다고 판단해도 된다/);
+  { const { buildQuiz, matchPicks } = await import('../shared/inspect5.js');
+    const q = buildQuiz([{ no: 1, photoNo: 1, name: 'x', category: '통로 확보 상태' }], 'seed');
+    assert.equal(q[0].options.length, 4); assert.equal(q[0].options[q[0].answer - 1], '통로 확보 상태');
+    assert.deepEqual(buildQuiz([{ no: 1, photoNo: 1, name: 'x', category: '통로 확보 상태' }], 'seed'), q, '같은 점검이면 같은 문제');
+    const m = matchPicks([{ x: 110, y: 110 }, { x: 900, y: 900 }], [{ no: 1, box: { x: 100, y: 100, w: 50, h: 50 } }, { no: 2, box: null }]);
+    assert.deepEqual(m.found, [1]); assert.deepEqual(m.unmatched, [1]); assert.equal(m.located, 1); }
+
+  // 외부 공개용: 승인 전 409, 작성자만 요청, 관리자만 승인
+  assert.equal((await raw(`/api/inspect/${ins4}/edu/onepage?format=html&audience=external`, user)).status, 409);
+  assert.equal((await call('POST', `/api/inspect/${ins4}/share`, { action: 'request' }, siteU)).status, 403, '작성자만 요청');
+  assert.equal((await call('POST', `/api/inspect/${ins4}/share`, { action: 'request' }, viewer)).status, 403);
+  assert.equal((await call('POST', `/api/inspect/${ins4}/share`, { action: 'approve' }, user)).status, 403, '관리자만 승인');
+  assert.equal((await call('POST', `/api/inspect/${ins4}/share`, { action: 'approve' }, admin)).status, 409, '요청 전 승인 불가');
+  assert.equal((await call('POST', `/api/inspect/${ins4}/share`, { action: 'request', note: '[시험] 사내 게시판 공유' }, user)).status, 200);
+  assert.equal((await raw(`/api/inspect/${ins4}/edu/onepage?format=html&audience=external`, user)).status, 409, '요청만으로는 불가');
+  const appr = await call('POST', `/api/inspect/${ins4}/share`, { action: 'approve', note: '승인' }, admin);
+  assert.equal(appr.status, 200); assert.equal(appr.body.share.state, '승인');
+  assert.equal((await call('GET', `/api/inspect/${ins4}`, null, user)).body.inspection.share.state, '승인');
+  const ext = await raw(`/api/inspect/${ins4}/edu/onepage?format=html&audience=external`, user); assert.equal(ext.status, 200);
+  assert.match(ext.buf.toString(), /외부 공개 승인/); assert.ok(!ext.buf.toString().includes('가상 레미콘 사업장'), '외부 공개본은 사업장명 제외');
+
+  // 위험요인 찾기: 검토 전 사진은 공개 409(AI 초안을 정답처럼 보이지 않음)
+  assert.equal((await call('GET', `/api/inspect/photos/${p1.id}/find/reveal`, null, user)).status, 409);
+  const ns = await call('POST', `/api/inspect/photos/${p1.id}/find/sessions`, { picks: [{ x: 5, y: 5 }] }, siteU);
+  assert.equal(ns.status, 200); assert.equal(ns.body.result, null, '검토 전에는 맞춤 판정 안 함'); assert.equal(ns.body.session.extras.length, 1);
+  const cur = (await call('GET', `/api/inspect/${ins4}`, null, user)).body.photos.find((x) => x.id === p1.id);
+  assert.equal((await call('PUT', `/api/inspect/photos/${p1.id}/hazards`, { hazards: cur.hazards, complete: true }, user)).status, 200);
+  const rv = await call('GET', `/api/inspect/photos/${p1.id}/find/reveal`, null, siteU);
+  assert.equal(rv.status, 200); assert.match(rv.body.note, /이것만이 정답은 아니/);
+  assert.equal((await call('GET', `/api/inspect/photos/${p1.id}/find/reveal`, null, siteU2)).status, 404);
+  const tgt = rv.body.hazards.find((h) => h.box); const inside = { x: tgt.box.x + Math.round(tgt.box.w / 2), y: tgt.box.y + Math.round(tgt.box.h / 2) };
+  assert.equal((await call('POST', `/api/inspect/photos/${p1.id}/find/sessions`, { picks: [inside] }, viewer)).status, 403);
+  assert.equal((await call('POST', `/api/inspect/photos/${p1.id}/find/sessions`, { picks: [] }, siteU)).status, 400);
+  const far = rv.body.hazards.some((h) => h.box && h.box.x + h.box.w > 900 && h.box.y < 60) ? { x: 2, y: 998 } : { x: 999, y: 2 };
+  const fs1 = await call('POST', `/api/inspect/photos/${p1.id}/find/sessions`, { picks: [inside, { ...far, note: '[시험] 바닥 기름 자국' }] }, siteU);
+  assert.equal(fs1.status, 200); assert.ok(fs1.body.result.found.includes(tgt.no)); assert.equal(fs1.body.session.extras.length, 1, JSON.stringify(fs1.body.result));
+  assert.ok(!('name' in fs1.body.session) && !('participants' in fs1.body.session) && !('score' in fs1.body.session), '참여자 개인정보·점수 없음');
+  assert.equal((await call('GET', `/api/inspect/photos/${p1.id}/find/sessions`, null, user)).body.sessions.length, 2);
+  assert.equal((await call('GET', `/api/inspect/photos/${p1.id}/find/sessions`, null, siteU)).body.canPromote, false);
+  assert.equal((await call('POST', `/api/inspect/find-sessions/${fs1.body.session.id}/promote`, { idx: 0 }, siteU)).status, 403, '추가 발견 반영은 작성자');
+  const pr = await call('POST', `/api/inspect/find-sessions/${fs1.body.session.id}/promote`, { idx: 0 }, user);
+  assert.equal(pr.status, 200, JSON.stringify(pr.body)); assert.equal(pr.body.hazard.source, 'user'); assert.equal(pr.body.hazard.priority, 'check'); assert.equal(pr.body.hazard.name, '[시험] 바닥 기름 자국'); assert.equal(pr.body.reopened, true);
+  assert.equal((await call('POST', `/api/inspect/find-sessions/${fs1.body.session.id}/promote`, { idx: 0 }, user)).status, 409);
+  assert.equal((await call('GET', `/api/inspect/photos/${p1.id}/find/reveal`, null, user)).status, 409, '위험요인이 바뀌면 다시 검토 후 공개');
+
+  // 7-O 아차사고: 상황 설명 없이 등록 불가, 사업장 계정은 자기 사업장, 확인은 본사
+  assert.equal((await call('POST', '/api/inspect/cases', { kind: 'nearmiss', title: '[시험] 믹서트럭 후진 아차', photoId: p1.id }, siteU)).status, 400, '사진만으로 등록 안 됨');
+  const nm = await call('POST', '/api/inspect/cases', { kind: 'nearmiss', title: '[시험] 믹서트럭 후진 아차', photoId: p1.id, occurredAt: today, place: '출하장', situation: '[시험] 후진하던 믹서트럭과 보행자가 1m 거리로 스침', expectedDamage: '부딪힘' }, siteU);
+  assert.equal(nm.status, 200, JSON.stringify(nm.body)); assert.equal(nm.body.case.status, '접수(검토 전)'); assert.equal(Number(nm.body.case.site), siteId); assert.equal(nm.body.case.inspectPhoto, p1.id); assert.equal(nm.body.case.demo, true);
+  assert.equal((await call('POST', '/api/inspect/cases', { kind: 'nearmiss', title: 'x', situation: '상황 설명 열 글자 이상입니다' }, viewer)).status, 403);
+  assert.equal((await call('POST', '/api/inspect/cases', { kind: 'nearmiss', title: 'x', situation: '상황 설명 열 글자 이상입니다', photoId: p1.id }, siteU2)).status, 404);
+  assert.equal((await call('GET', '/api/inspect/cases', null, siteU2)).body.cases.length, 0, '다른 사업장 계정은 못 봄');
+  assert.equal((await call('GET', '/api/inspect/cases', null, siteU)).body.canConfirm, false);
+  assert.equal((await call('POST', `/api/inspect/cases/${nm.body.case.id}/confirm`, { status: '담당자 확인' }, siteU)).status, 403);
+  assert.equal((await call('POST', `/api/inspect/cases/${nm.body.case.id}/confirm`, { status: '확정 우수사례' }, user)).status, 400);
+  // 7-O 양호사례: 후보는 사례집 제외, 확정 후 사례집
+  const gc = await call('POST', '/api/inspect/cases', { kind: 'goodcase', title: '[시험] 출하장 보행통로 색상 구분', photoId: p1.id, hid: hRail.hid, category: '안전통로 구분', improvement: '[시험] 보행통로를 황색 도색으로 구분' }, user);
+  assert.equal(gc.status, 200); assert.equal(gc.body.case.status, '후보(검토 전)');
+  assert.equal((await raw('/api/inspect/cases/book?kind=goodcase&format=pdf', user)).status, 409, '확정 전 사례집 없음');
+  const cf = await call('POST', `/api/inspect/cases/${gc.body.case.id}/confirm`, { status: '확정 우수사례' }, user);
+  assert.equal(cf.status, 200); assert.equal(cf.body.case.confirmedAt, today); assert.ok(cf.body.case.confirmedByName);
+  assert.equal((await call('POST', `/api/inspect/cases/${nm.body.case.id}/confirm`, { status: '담당자 확인' }, user)).status, 200);
+  for (const kind of ['goodcase', 'nearmiss']) for (const f of ['pdf', 'pptx', 'html']) {
+    const o = await raw(`/api/inspect/cases/book?kind=${kind}&format=${f}`, user); assert.equal(o.status, 200, `${kind}.${f}`); assert.equal(o.buf.subarray(0, magic[f].length).toString().toLowerCase(), magic[f].toLowerCase());
+    if (process.env.P7_OUT) (await import('node:fs')).writeFileSync(`${process.env.P7_OUT}/book-${kind}.${f}`, o.buf);
+  }
+  assert.equal((await raw('/api/inspect/cases/book?kind=goodcase&format=pdf', siteU2)).status, 409, '다른 사업장 계정은 볼 사례 없음');
+  assert.equal((await raw('/api/inspect/cases/book?kind=nearmiss&format=pdf', siteU)).status, 200, '자기 사업장 사례집');
+  // 기존 교육 PPT·홍보물 제작으로 연결: 확정 사례와 담당자 연결 근거만 넘김
+  const ln = await call('GET', `/api/inspect/${ins4}/edu-links`, null, user);
+  assert.equal(ln.status, 200); assert.match(ln.body.links.poster, /^\/creative\/new\?kind=%ED%8F%AC%EC%8A%A4%ED%84%B0/); assert.match(ln.body.links.pptWizard, /^\/ppt\/new\?/);
+  const srcs = new URLSearchParams(ln.body.links.pptWizard.split('?')[1]).get('sources').split(',').map(Number);
+  assert.ok(srcs.includes(gc.body.case.id) && srcs.includes(nm.body.case.id) && srcs.includes(accR.id), JSON.stringify(srcs));
+  { const { sourceLines } = await import('../server/ppt.js');
+    const L = sourceLines([{ id: 1, type: 'nearmiss', data: { title: '아차', situation: '상황 설명', cause: '원인 확인', prevention: '대책', status: '접수(검토 전)' } }, { id: 2, type: 'goodcase', data: { title: '양호', improvement: '개선', status: '후보(검토 전)' } }]);
+    assert.ok(L.incident.some((x) => /아차사고/.test(x.text))); assert.equal(L.cause.length, 0, '확인 전 원인은 넣지 않음'); assert.equal(L.company.length, 0, '확정 전 양호사례는 넣지 않음');
+    const L2 = sourceLines([{ id: 2, type: 'goodcase', data: { title: '양호', improvement: '개선', status: '확정 우수사례' } }]); assert.ok(L2.company.some((x) => /양호사례/.test(x.text))); }
   }
 });

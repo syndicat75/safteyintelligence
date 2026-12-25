@@ -12,7 +12,7 @@ const CRUMB = '10. AI 현장점검';
 const EXT = { pdf: 'pdf', pptx: 'pptx', xlsx: 'xlsx', html: 'html' };
 const EV_PATH = { law: 'laws', law_change: 'changes', incident: 'incidents', info: 'info', content: 'contents', ra: 'ra', checklist: 'checklists', ppt: 'ppts' };
 const pLabel = (k) => PRIORITY[k]?.label || '판단 불가';
-const stateTone = (s) => (s === '완료' ? 'green' : s === '기한 초과' || s === '보완 필요' ? 'red' : s === '완료 확인 요청' ? 'blue' : s === '해당 없음' ? 'gray' : 'amber');
+const stateTone = (s) => (s === '완료' ? 'green' : s === '기한 초과' || s === '보완 필요' ? 'red' : s === '완료 확인 요청' ? 'blue' : s === '해당 없음' ? 'gray' : 'orange');
 
 // JPEG로 다시 그려 올린다(위치정보 등 메타데이터 제거, 4MB 제한 안으로)
 async function toJpeg(file, maxSide = 1600) {
@@ -45,7 +45,7 @@ function EvidenceRow({ e, action }) {
   return (
     <div className="ins4-ev" data-testid="ins4-ev">
       <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-        <Badge tone={e.basis === '법령' ? 'blue' : e.basis === '사고사례' ? 'red' : e.basis === '기술적 권고' ? 'amber' : 'gray'}>{e.kind}</Badge>
+        <Badge cls={e.basis === '법령' ? 'blue' : e.basis === '사고사례' ? 'red' : e.basis === '기술적 권고' ? 'orange' : 'gray'}>{e.kind}</Badge>
         <a href="#" onClick={(x) => { x.preventDefault(); window.open(`/${EV_PATH[e.type] || e.type}/${e.id}`, '_blank'); }}>{e.code} {e.title}</a>
         {action}
       </div>
@@ -118,10 +118,10 @@ function ActionRow({ a, onChanged, staff, site }) {
   const can = staff || site;
   return (
     <tr data-testid="ins4-act-row">
-      <td><a href={`/tasks/${a.id}`} onClick={(e) => { e.preventDefault(); navigate(`/tasks/${a.id}`); }}>{a.inspectNo}</a>{a.demo && <Badge tone="gray">DEMO</Badge>}</td>
+      <td><a href={`/tasks/${a.id}`} onClick={(e) => { e.preventDefault(); navigate(`/tasks/${a.id}`); }}>{a.inspectNo}</a>{a.demo && <Badge cls="gray">DEMO</Badge>}</td>
       <td>{a.title.replace(/^\[현장점검\]\s*/, '')}<div className="small muted">{a.siteName || '사업장 미지정'} · <a href={`/inspect/${a.inspectId}?photo=${a.inspectPhoto}`} onClick={(e) => { e.preventDefault(); navigate(`/inspect/${a.inspectId}?photo=${a.inspectPhoto}`); }}>원본 사진</a></div></td>
       <td>{a.assigneeName || '-'}<div className="small muted">{a.dueAt || '기한 미정'}</div></td>
-      <td><Badge tone={stateTone(a.state)}>{a.state}</Badge>{a.stale && <div className="small warn-text">{a.ageDays}일 변동 없음</div>}{a.finalAt && <div className="small muted">확인 {a.finalAt} {a.finalByName}</div>}</td>
+      <td><Badge cls={stateTone(a.state)}>{a.state}</Badge>{a.stale && <div className="small warn-text">{a.ageDays}일 변동 없음</div>}{a.finalAt && <div className="small muted">확인 {a.finalAt} {a.finalByName}</div>}</td>
       <td>
         {can ? <div className="ins4-act-edit">
           <select className="input sm" value={choices.includes(st) ? st : ''} onChange={(e) => setSt(e.target.value)} aria-label="처리상태" data-testid="ins4-act-state"><option value="" disabled>처리상태 선택</option>{choices.map((s) => <option key={s}>{s}</option>)}</select>

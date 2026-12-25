@@ -10,6 +10,7 @@ import { download } from '../util.js';
 import { PageHead, Badge, Empty, Modal, Spinner } from '../components/ui.jsx';
 import { PRIORITY, PRIORITY_KEYS, INSPECT_TYPES, INSPECT_MODES, SCOPES, INDUSTRIES, INDUSTRY_AREAS, REVIEW_STATES, HAZARD_ITEMS, NOTE_KINDS, DEFAULT_TEMPLATES } from '@shared/inspect.js';
 import { InspectUsePanel, PeriodOutputs } from './Inspect4.jsx';
+import { InspectEduPanel } from './Inspect5.jsx';
 import './Inspect.css';
 
 const CRUMB = '10. AI 현장점검';
@@ -395,6 +396,7 @@ export function InspectWork({ id }) {
         </div>;
       })()}
       {photos.length > 0 && <InspectUsePanel ins={ins} photos={photos} reload={load} />}
+      {photos.length > 0 && <InspectEduPanel ins={ins} photos={photos} reload={load} />}
       {!photos.length ? <Empty icon="📷">등록된 사진이 없습니다.</Empty> : (
         <div className="ins-layout">
           <aside className="ins-thumbs" aria-label="사진 목록">{photos.map((p, i) => <Thumb key={p.id} p={p} i={i} on={p.id === sel} onClick={() => setSel(p.id)} />)}</aside>
