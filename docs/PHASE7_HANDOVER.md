@@ -1,6 +1,8 @@
 # 7단계 인수인계
 
-갱신 2026-12-25
+갱신 2026-12-25(7차)
+
+문서 17종: [계획](PHASE7_PLAN.md) · [요구사항](PHASE7_REQUIREMENTS.md) · [진행](PHASE7_PROGRESS.md) · [문제](PHASE7_ISSUES.md) · [구조](PHASE7_ARCHITECTURE.md) · [AI 분석](PHASE7_AI_ANALYSIS_GUIDE.md) · [개인정보](PHASE7_PRIVACY_GUIDE.md) · [AI 품질](PHASE7_AI_QUALITY_REPORT.md) · [시험](PHASE7_TEST_REPORT.md) · [결과물 품질](PHASE7_OUTPUT_QUALITY_REPORT.md) · [비용](PHASE7_COST_REPORT.md)([기준](PHASE7_COST.md)) · [성능](PHASE7_PERFORMANCE_REPORT.md) · [보안](PHASE7_SECURITY_REPORT.md) · [운영](PHASE7_OPERATION_GUIDE.md) · [배포](PHASE7_DEPLOYMENT_GUIDE.md) · 인수인계(이 문서) · [최종 보고](PHASE7_FINAL_REPORT.md)
 
 | 항목 | 값 |
 |---|---|
@@ -8,18 +10,24 @@
 | 기준 커밋 | `2f146a2`(운영 main `285eb25` + 배포 기록 문서) |
 | 최신 커밋 | `git log -1 origin/feature/phase7-ai-inspection`로 확인 |
 | 미커밋 작업 | 이 문서 갱신 시점 기준 없음 |
-| 마지막 완료 기능 | 6차 사진 분석 사용량 한도(사용자별·월간·자동 분석 몫)·실행 전 예상·비용 추정·실패 기록·보존기간 정리·백업 범위·권한 전수(1~5차 포함) |
-| 현재 개발 기능 | 7차 준비(7-T 75개 시나리오·문서 17종·최종 보고). 1~6차 남은 항목은 TODO |
-| 다음 개발 기능 | [계획](PHASE7_PLAN.md) 5절 7차(7-T) — 7종 해상도·실제 휴대폰 대 에뮬레이션 구분·실제 AI 대 모의 구분, 결과물 렌더 확인 |
-| 다음 수정 대상 파일 | `test/`(시나리오 시험), `docs/PHASE7_*`(문서 17종), 필요 시 `server/inspect*.js`·`client/src/pages/Inspect*.jsx` |
+| 마지막 완료 기능 | 7차(7-T) 통합 검증 — 75개 시나리오·회귀 시험·결과물 렌더·문서 17종·최종 보고, 임시저장·네트워크 복구·영상 구간·비슷한 장면 건너뛰기 |
+| 현재 개발 기능 | 없음(7단계 개발 완료, 운영 배포 승인 대기) |
+| 다음 개발 기능 | 승인 시 main 병합·운영 배포([배포 안내](PHASE7_DEPLOYMENT_GUIDE.md)), 승인 시 실제 AI 표본 확인, 7.5단계 추천([최종 보고](PHASE7_FINAL_REPORT.md) 26절) |
+| 다음 수정 대상 파일 | 배포 기록: `PROJECT_STATUS.md`·`CHANGELOG.md`. 남은 기능은 [문제 목록](PHASE7_ISSUES.md)·`TODO.md` |
 | 실행 명령 | 새 에뮬레이터 → `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_STORAGE_EMULATOR_HOST=127.0.0.1:9199 GCLOUD_PROJECT=demo-safety node --test --test-concurrency=1 test/*.test.js` |
-| 시험 결과 | 전체 299/299(새 에뮬레이터), 화면 `node test/ui-inspect7.mjs <폴더>`(빌드 후, 포트 3368) 87항목, 대량 모의 `node test/perf-inspect7.mjs <폴더>`(포트 3369) 31항목, 버튼 전수 407·권한 19·사용성 15 통과 |
-| 미해결 오류 | 없음(7단계 기준) |
-| 실제 AI 검증 | 하지 않음(운영 키·실제 사진 미사용). 모의 Gemini 서버로만 기능 검증 |
+| 시험 결과 | 전체 299/299 + `phase7-scenarios` 1/1(새 에뮬레이터), 화면 `node test/ui-inspect7.mjs <폴더>`(빌드 후, 포트 3368) 96항목, 렌더 `node test/render-inspect7.mjs <같은 폴더>` 21/21, 대량 모의 `node test/perf-inspect7.mjs <폴더>`(포트 3369) 31/31(1~100장), 버튼 전수 407·권한 19·사용성 15, 화면 순회 609/609(87경로×7해상도). 75개 시나리오는 [시험 보고](PHASE7_TEST_REPORT.md) |
+| 미해결 오류 | 기능 오류 없음. 개발 서버 `MaxListenersExceededWarning` 경고(영향 낮음, I-11) |
+| 실제 AI 검증 | 하지 않음(운영 키·실제 사진 미사용). 모의 Gemini 서버로만 기능 검증. 실제 휴대폰도 미검증 |
 | 모의시험 범위 | 모의 Gemini(이미지 첨부 확인·응답 검증·혼잡 실패), 시험용 생성 이미지(실제 현장 사진 없음), 에뮬레이터 |
 | 필요한 환경설정 | 없음(기존 `GEMINI_API_KEY` 사용). 운영 사용 시 관리자 설정에서 '현장 사진 AI 분석' 허용 필요 |
 | 사용자 승인 필요 | main 병합·운영 배포, 실제 회사 사진의 외부 AI 전송, 대량 실사용 AI 시험 |
 | 보류 | 6단계·6.5단계(가디언스 연동) — 기존 코드·문서 보존 |
+
+## 7차 구조 메모(2026-12-25)
+- 임시저장은 브라우저 IndexedDB `si-inspect-drafts`(키 `key`, 색인 `insId`)에 가림 전 1600px JPEG와 이름·설명·가림 영역을 둔다. 서버와 무관하며 7일 경과분은 불러올 때 지운다.
+- 네트워크 복구: 업로드 실패 시 `navigator.onLine===false`면 `offline` 표시, `online` 이벤트에서 `uploadAllRef`로 다시 올린다.
+- 영상 `extractFrames(file,{every,max,start,end,dedupe})` — dedupe는 후보를 최대 장수의 3배까지 보고 16×16 밝기 평균 차 6 미만을 건너뛴다.
+- 시험: 보강 API는 `test/phase7-scenarios.test.js`(포트 3370), 결과물 렌더는 ui-inspect7 저장 폴더를 `render-inspect7.mjs`로.
 
 ## 6차 구조 메모(2026-12-25)
 - 사진 분석 사용량은 `server/inspectQuota.js`(`meta/inspect_usage`). `aiJson`(server/ai3.js)에 `beforeCall`을 추가해 저장 결과·처리 중 결과를 못 쓸 때만, 즉 실제 호출 직전에 예약한다. 상대 서버에 전달되지 않은 오류(`notSent`)만 예약을 돌려준다.

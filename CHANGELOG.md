@@ -1,5 +1,10 @@
 # CHANGELOG — 변경 이력
 
+## 2026-12-25 7단계 7차 — 통합 검증·문서 17종(작업 브랜치, 운영 미반영)
+- 화면: 이 기기 임시저장(`client/src/pages/inspectDraft.js`, IndexedDB 7일), 통신 끊김 시 사진 유지·다시 연결되면 자동 재전송, 영상 장면 구간 지정·비슷한 장면 건너뛰기(`Inspect.jsx`).
+- 시험: `test/phase7-scenarios.test.js`(보강 API), `test/render-inspect7.mjs`(결과물 렌더), `ui-inspect7` 7차 단계·서버 로그 점검·7종 해상도 캡처·결과물 저장.
+- 문서: `docs/PHASE7_` ISSUES·ARCHITECTURE·AI_ANALYSIS_GUIDE·PRIVACY_GUIDE·AI_QUALITY_REPORT·TEST_REPORT·OUTPUT_QUALITY_REPORT·COST_REPORT·PERFORMANCE_REPORT·SECURITY_REPORT·OPERATION_GUIDE·DEPLOYMENT_GUIDE·FINAL_REPORT 신규, README·ARCHITECTURE·요구사항·계획·인수인계 갱신.
+
 ## 2026-12-25 7단계 6차 — 사용량 한도·실행 전 예상·비용 추정·보존기간 정리(작업 브랜치, 운영 미반영)
 - 사진 분석 사용량 `server/inspectQuota.js`(`meta/inspect_usage`): 사용자별 하루 `userDaily`·월간 `monthlyMax`·자동 분석 몫 `autoReserve`, `aiJson`의 `beforeCall`(실제 호출 직전 예약)·전달 안 된 요청 반환. 한도 거부 시 사진은 이전 상태 유지.
 - `GET /api/inspect/estimate`(실행 전 예상), `GET /api/inspect/cost`(관리자, 규모별 추정·실제 기록), `GET /api/inspect/retention`·`POST /api/inspect/retention/run`(관리자, 보존기간 정리) — `server/inspect6.js`, 계산 `shared/inspect6.js`.

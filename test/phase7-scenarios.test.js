@@ -100,20 +100,21 @@ test('7-T 시나리오 보강: 대용량·흐린 사진·업종 관점·일부 �
 
   // 42 여러 장 중 일부 실패 → 실패 사진만 결과 없이 '분석 실패'(기록 남김) → 재시도 성공, 실패 기록 보존
   const p3 = []; for (let i = 0; i < 3; i++) p3.push(await ready(insA.id, makeJpeg(700, 500, { seed: 20 + i }), user, `일괄 ${i + 1}`));
-  failNext = 1; // 첫 요청만 상대 서버 혼잡(대체 모델로 다시 시도하지 않도록 순서대로 1장씩)
-  const r1 = await analyze(p3[0].id, user);
-  // 대체 모델 재시도로 성공할 수도 있어 둘 다 허용하되, 실패면 결과가 없어야 한다
+  failNext = 20; // 첫 사진: 상대 서버 혼잡(대체 모델 재시도까지 모두 실패)
+  const r1 = await analyze(p3[0].id, user); failNext = 0;
+  assert.notEqual(r1.status, 200, '첫 사진은 실패해야 함(시험 조건)');
   const st = [r1.status, (await analyze(p3[1].id, user)).status, (await analyze(p3[2].id, user)).status];
   let d = (await call('GET', `/api/inspect/${insA.id}`, null, user)).body;
+  t.diagnostic(`일부 실패 단계 응답: ${st.join(',')}`);
   const failed = d.photos.filter((x) => x.state === '분석 실패');
-  if (st[0] !== 200) {
+  {
     assert.equal(failed.length, 1); assert.equal(failed[0].analysis, null, '실패 사진에 임의 결과 없음'); assert.equal(failed[0].hazards.length, 0);
     const re = await analyze(failed[0].id, user); assert.equal(re.status, 200, '재시도 성공');
     d = (await call('GET', `/api/inspect/${insA.id}`, null, user)).body;
   }
   assert.equal(d.photos.filter((x) => x.state === '분석 완료').length, 4, JSON.stringify(d.photos.map((x) => x.state)));
   const q = (await call('GET', '/api/inspect/quality', null, user)).body;
-  if (st[0] !== 200) assert.ok(q.stats.failedEver >= 1 && q.failures.length >= 1, '재시도 후에도 실패 기록 보존');
+  assert.ok(q.stats.failedEver >= 1 && q.failures.length >= 1, '재시도 후에도 실패 기록 보존');
 
   // 70 같은 사진 동시 2회 요청 → 1회만 처리(다른 요청 409), 사용량 1건만 차감. 다시 요청하면 저장 결과(차감 없음)
   const pd = await ready(insA.id, makeJpeg(640, 480, { seed: 40 }), user, '중복 요청');
