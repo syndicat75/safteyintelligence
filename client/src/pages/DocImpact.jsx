@@ -7,7 +7,16 @@ import { OPT, fmtDate, kstToday, daysBetween, download, titleOf } from '../util.
 import RecordList from '../components/RecordList.jsx';
 import { PageHead, Badge, Link, Empty, DemoBadge, Modal } from '../components/ui.jsx';
 
+import { DOC_FORMATS, FORMAT_LIMIT_MB } from '@shared/docFormats.js';
+
 const CRUMB = '13. 사내 문서·규정 영향 분석';
+// 5-P 지원 형식 표(서버 추출 처리와 같은 목록)
+function FormatTable() {
+  return <details className="card card-b mb-12" data-testid="doc-formats"><summary><b>지원 문서 형식</b> <span className="small muted">— 파일당 최대 {FORMAT_LIMIT_MB}MB</span></summary>
+    <div className="table-wrap mt-8"><table className="tbl compact"><thead><tr><th>형식</th><th>처리</th><th>근거 위치 표시</th><th>제한·안내</th></tr></thead>
+      <tbody>{DOC_FORMATS.map((f) => <tr key={f.label}><td>{f.label}</td><td><Badge cls={f.status === '자동 추출' ? 'green' : 'orange'}>{f.status}</Badge></td><td>{f.where}</td><td className="small">{f.note || '-'}</td></tr>)}</tbody></table></div>
+    <p className="small muted">업로드한 문서 안의 문장은 지시로 실행하지 않고 자료로만 취급합니다. 원본 파일은 수정하지 않습니다.</p></details>;
+}
 const NEED = ['개정 필요 후보', '일부 변경 검토', '텍스트 추출 필요'];
 
 export function DocNav() {
@@ -134,6 +143,7 @@ export function ExtractPage() {
     <div>
       <PageHead crumb={CRUMB} title="텍스트 추출 현황" desc="PDF·DOCX·PPTX·XLSX·HWP·HWPX·TXT는 서버에서 텍스트를 추출합니다. 스캔 이미지(JPG·PNG, 텍스트 없는 PDF)는 'OCR 필요', 구형 DOC·PPT·XLS는 '변환 필요'로 표시됩니다(유료 OCR 미사용). 추출 본문은 별도 저장소에 보관되며 원본 파일은 바뀌지 않습니다." />
       <DocNav />
+      <FormatTable />
       <div className="card card-b table-wrap"><table className="tbl compact"><thead><tr><th>문서</th><th>현행 원본 파일</th><th>추출 상태</th><th>방식·분량</th><th /></tr></thead>
         <tbody>{docs.map((d) => { const f = fileOf(store, d); return <tr key={d.id}><td><Link to={`/regdocs/${d.id}`}>{d.data.title}</Link></td><td>{f ? f.original_name : <Badge cls="gray">원본 미등록</Badge>}</td><td>{f ? (f.extract ? <Badge v={f.extract.status} /> : <span className="muted small">미추출</span>) : '-'}</td><td className="small muted">{f?.extract ? `${f.extract.method || ''} · ${(f.extract.chars || 0).toLocaleString()}자 ${f.extract.note || ''}` : ''}</td><td>{f && store.canEdit && <button className="btn xs" disabled={busy === f.id} onClick={() => ext(f)}>{f.extract ? '다시 추출' : '추출'}</button>}</td></tr>; })}
           {!docs.length && <tr><td colSpan={5} className="muted">등록된 사내 문서가 없습니다.</td></tr>}</tbody></table></div>

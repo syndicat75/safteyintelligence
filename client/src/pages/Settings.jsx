@@ -5,6 +5,7 @@ import { changePassword, uploadTo, storageUrl, linkGoogle, signInProviders } fro
 import { ENTITIES, titleOf, fmtDateTime, download, kstToday, OPT, ROLE_LABEL } from '../util.js';
 import { PageHead, Tabs, Badge, Empty, DemoBadge, Modal } from '../components/ui.jsx';
 import RecordList from '../components/RecordList.jsx';
+import { settingsTabVisible } from '@shared/menuAccess.js';
 import UsagePanel from '../components/UsagePanel.jsx';
 import { MonitorSettings, EnvStatus, useCollectStatus } from './Monitor.jsx';
 
@@ -49,7 +50,7 @@ function CertRules() {
 // 3단계 기능별 AI 사용 한도(무료 등급 보호). 한도 초과 시 대기하며 유료로 전환하지 않음
 function Limits3() {
   const store = useStore();
-  const D = { aiDaily: 30, docDaily: 20, pptDaily: 10, imageDaily: 0, maxInputChars: 12000, autoAnalyze: true, warnPercent: 80, confirmLarge: true };
+  const D = { aiDaily: 30, docDaily: 20, pptDaily: 10, imageDaily: 0, aiMonthly: 0, maxInputChars: 12000, autoAnalyze: true, warnPercent: 80, confirmLarge: true };
   const [l, setL] = useState({ ...D, ...(store.settings.limits3 || {}) });
   const save = async () => { try { await api.put('/api/settings', { limits3: l }); await store.reload(); store.toast('저장되었습니다.'); } catch (e) { store.toast(e.message, 'error'); } };
   const num = (k, lbl) => <label className="small col" style={{ gap: 2 }}>{lbl}<input className="input" style={{ width: 110 }} type="number" min={0} value={l[k]} onChange={(e) => setL({ ...l, [k]: Number(e.target.value) })} /></label>;
@@ -57,7 +58,7 @@ function Limits3() {
     <div className="card card-b"><b>AI 기능별 사용 한도 (관리자)</b>
       <div className="help mb-8">무료 등급 보호용 일일 한도입니다. 한도에 도달하면 다음 날까지 대기하며 유료 모델로 전환하지 않습니다. 외부 이미지 생성은 기본 0(사용 안 함)입니다.</div>
       <div className="row" style={{ gap: 12, alignItems: 'flex-end' }}>
-        {num('aiDaily', '일반 AI 분석/일')}{num('docDaily', '문서 분석/일')}{num('pptDaily', 'PPT 생성/일')}{num('imageDaily', '이미지 생성/일')}{num('maxInputChars', '1회 최대 입력(자)')}{num('warnPercent', '경고 기준(%)')}
+        {num('aiDaily', '일반 AI 분석/일')}{num('docDaily', '문서 분석/일')}{num('pptDaily', 'PPT 생성/일')}{num('imageDaily', '이미지 생성/일')}{num('aiMonthly', '월간 AI 호출 한도(0=미설정)')}{num('maxInputChars', '1회 최대 입력(자)')}{num('warnPercent', '경고 기준(%)')}
       </div>
       <div className="row mt-8">
         <label className="check small"><input type="checkbox" checked={!!l.autoAnalyze} onChange={(e) => setL({ ...l, autoAnalyze: e.target.checked })} /> 자동 분석 허용</label>
@@ -116,6 +117,21 @@ function Taxonomy() {
         ))}
       </div>
     </div>
+  );
+}
+
+// 5.5-Q 권한 변경 이력: 펼칠 때만 읽는다
+function UserLog() {
+  const [rows, setRows] = useState(null); const [err, setErr] = useState('');
+  const load = (e) => { if (e.target.open) api.get('/api/users/log').then((r) => { setRows(r.log); setErr(''); }).catch((x) => setErr(x.message)); };
+  return (
+    <details className="mt" onToggle={load}>
+      <summary>계정 권한 변경 이력</summary>
+      {err ? <p className="muted">{err}</p> : !rows ? <p className="muted">불러오는 중…</p> : !rows.length ? <p className="muted">기록이 없습니다.</p> : (
+        <div className="table-wrap"><table className="tbl"><thead><tr><th>일시</th><th>대상</th><th>조치</th><th>내용</th><th>처리자</th></tr></thead>
+          <tbody>{rows.map((l, i) => <tr key={i}><td className="nowrap">{new Date(l.at).toLocaleString('ko-KR', { timeZone: 'Asia/Seoul' })}</td><td>{l.name}</td><td>{l.action}</td><td>{l.detail}</td><td>{l.byName}</td></tr>)}</tbody></table></div>
+      )}
+    </details>
   );
 }
 
@@ -178,6 +194,29 @@ function Users() {
           <SitePick value={scopeEdit.siteIds} onChange={(v) => setScopeEdit({ ...scopeEdit, siteIds: v })} />
         </Modal>
       )}
+      <UserLog />
+    </div>
+  );
+}
+
+// 4.5-Q 백업 대상·제외 안내, 보관 중인 백업 목록, 마지막 복원 결과
+function BackupInfo({ busy }) {
+  const [d, setD] = useState(null); const [err, setErr] = useState('');
+  useEffect(() => { api.get('/api/admin/backups').then(setD).catch((e) => setErr(e.message)); }, [busy]);
+  if (err) return <div className="card card-b"><p className="small muted">백업 목록을 불러오지 못했습니다: {err}</p></div>;
+  if (!d) return null;
+  const kb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
+  return (
+    <div className="card card-b" data-testid="backup-info"><h3>백업 범위와 보관 중인 백업</h3>
+      <div className="row" style={{ gap: 24, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        <div style={{ flex: 1, minWidth: 260 }}><b className="small">포함</b><ul className="small">{d.scope.included.map((x) => <li key={x}>{x}</li>)}</ul></div>
+        <div style={{ flex: 1, minWidth: 260 }}><b className="small">제외</b><ul className="small">{d.scope.excluded.map((x) => <li key={x}>{x}</li>)}</ul></div>
+      </div>
+      <ul className="small muted">{d.scope.notes.map((x) => <li key={x}>{x}</li>)}</ul>
+      <p className="small">마지막 백업: {d.lastBackupAt ? fmtDateTime(d.lastBackupAt) : '기록 없음'}{d.lastRestore && <> · 마지막 복원: {fmtDateTime(d.lastRestore.at)} (백업 생성 {String(d.lastRestore.exportedAt || '').slice(0, 10) || '알 수 없음'}, 반영 {Object.values(d.lastRestore.written || {}).reduce((a, b) => a + b, 0)}건, 정리 {d.lastRestore.deleted?.total ?? 0}건)</>}</p>
+      {d.list.length ? <div className="table-wrap"><table className="tbl"><thead><tr><th>생성 일시</th><th>크기</th><th>첨부</th></tr></thead>
+        <tbody>{d.list.slice(0, 10).map((f) => <tr key={f.path}><td className="nowrap">{f.createdAt ? fmtDateTime(f.createdAt) : '-'}</td><td>{kb(f.size)}</td><td>{f.withFiles ? '포함' : '-'}</td></tr>)}</tbody></table></div>
+        : <Empty>보관 중인 백업 파일이 없습니다.</Empty>}
     </div>
   );
 }
@@ -208,7 +247,11 @@ function DataMgmt() {
     try {
       const path = `backups/restore-${Date.now()}.json`;
       await uploadTo(path, new File([file], 'restore.json', { type: 'application/json' }));
-      const r = await api.post('/api/admin/restore', { path });
+      const p=await api.post('/api/admin/restore',{path,preview:true});
+      const d=p.diff||{};const cl=Object.entries(d.collections||{}).filter(([,c])=>c.added||c.removed||c.changed).map(([k,c])=>`${k}: 추가 ${c.added}·삭제 ${c.removed}·변경 ${c.changed}`).join(' / ');
+      const extra=`${d.exportedAt?`백업 생성 ${d.exportedAt.slice(0,16).replace('T',' ')}(UTC, ${d.ageDays}일 전). `:''}${cl?`컬렉션별 변화: ${cl}. `:''}${d.conflicts?`⚠ 백업 이후 수정된 문서 ${d.conflicts}건은 백업 시점 내용으로 되돌아갑니다. `:''}${d.settingsChanged?.length?`설정 변경 항목 ${d.settingsChanged.length}개(${d.settingsChanged.slice(0,6).join(', ')}${d.settingsChanged.length>6?' 등':''}). `:''}${p.policies==null?'이 백업에는 약관 버전이 없어 현재 약관은 유지됩니다. ':''}`;
+      if(!(await store.confirm(`${extra}백업 v${p.version} · 자료 ${p.records}건 · 번호 일치 ${p.overlap}건 · 현재 활성 자료 중 백업에 없는 ${p.removed}건 삭제 · 첨부 본문 ${p.bodies}/${p.files}개. ${p.version===2?'이전 버전은 손상 검증이 제한됩니다. ':''}직전 전체 백업을 확보했습니까? 부분 실패 시 사용을 중단하고 직전 백업으로 복구하세요.`,{danger:true,ok:'교체 실행'})))return;
+      const r = await api.post('/api/admin/restore', { path,checksum:p.checksum });
       await store.confirm(r.message); location.href = '/';
     } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
   }
@@ -220,9 +263,10 @@ function DataMgmt() {
     <div className="col gap-16" style={{ maxWidth: 820 }}>
       <div className="card card-b"><h3>예시(DEMO) 데이터</h3><p className="small muted">사용법 안내용 가상 자료 {demoCount}건이 있습니다. 실제 데이터와 별도로 표시·집계되며 일괄 삭제할 수 있습니다.</p>
         <div className="row"><button className="btn danger" disabled={!demoCount} onClick={delDemo}>예시 데이터만 일괄 삭제</button>{!demoCount && <button className="btn" onClick={addDemo}>예시 데이터 다시 만들기</button>}</div></div>
-      <div className="card card-b"><h3>백업 및 복원</h3><p className="small muted">전체 업무 데이터(자료·연결·이력·보고서·수집 기록·설정·사용자 목록)를 JSON 파일로 백업합니다. 백업 파일은 Firebase Storage에도 보관됩니다. '첨부파일 포함'은 파일 본문까지 포함하므로 용량이 커질 수 있습니다.</p>
+      <div className="card card-b"><h3>백업 및 복원</h3><p className="small muted">전체 업무 데이터(자료·연결·이력·보고서·수집 기록·설정·사용자 식별자와 이름, 로그인 자격·권한 및 별도 보관한 추출문·생성물 원본 제외)를 JSON 파일로 백업합니다. 백업 파일은 Firebase Storage에도 보관됩니다. '첨부파일 포함'은 파일 본문까지 포함하므로 용량이 커질 수 있습니다.</p>
         <div className="row"><button className="btn" disabled={busy} onClick={() => backup(false)}>백업 다운로드</button><button className="btn" disabled={busy} onClick={() => backup(true)}>백업 다운로드(첨부파일 포함)</button>
           <label className="btn danger">백업 파일로 복원<input type="file" accept=".json" hidden onChange={(e) => restore(e.target.files[0])} /></label></div></div>
+      <BackupInfo busy={busy} />
       <Reclassify />
       <div className="card card-b"><h3>전체 데이터 내보내기</h3><p className="small muted">자료 유형별 엑셀 파일로 모두 내보냅니다.</p><button className="btn" disabled={busy} onClick={exportAll}>전체 엑셀 내보내기</button></div>
     </div>
@@ -317,7 +361,7 @@ function Integrations() {
           <tr><td>Google 로그인</td><td>{!authSt ? '확인 중' : authSt.googleSignIn ? <Badge cls="green">사용 중</Badge> : <><Badge cls="gray">꺼짐</Badge> <span className="small muted">Firebase 콘솔 → Authentication → 로그인 방법 → Google → 사용 설정</span></>}</td></tr>
           <tr><td>Storage (첨부파일·백업)</td><td>{ok(health.checks.storage)} <span className="small muted">{health.firebase.bucket}</span></td></tr>
           <tr><td>Authentication (로그인)</td><td>{health.firebase.webConfigComplete ? <Badge cls="green">웹 설정 확인</Badge> : <Badge cls="red">웹 설정 누락</Badge>}</td></tr>
-          <tr><td>정기 작업 (Vercel Cron)</td><td>{health.cron.secretConfigured ? <Badge cls="green">CRON_SECRET 설정됨 · 매일 06:10(KST)</Badge> : <Badge cls="orange">CRON_SECRET 미설정 — Vercel Cron 요청만 하루 1회 허용</Badge>}</td></tr>
+          <tr><td>정기 작업 (Vercel Cron)</td><td>{health.cron.secretConfigured ? <Badge cls="green">CRON_SECRET 설정됨 · 수집 06:10 · 분석 07:30, 11:30, 16:30(KST)</Badge> : <Badge cls="orange">CRON_SECRET 미설정 — 정기 AI 분석 불가</Badge>}</td></tr>
         </tbody></table>}
         {store.isAdmin && <div className="mt-8"><button className="btn sm" onClick={deployRules} disabled={rules?.busy}>보안 규칙 다시 배포</button> {rules && !rules.busy && <span className="small">{rules.error || `Firestore: ${rules.firestore || rules.skipped || '-'} / Storage: ${rules.storage || rules.skipped || '-'}`}</span>}
           <div className="help">사용자별 접근 권한(Firestore·Storage 보안 규칙)을 서버의 서비스 계정으로 배포합니다. 최초 설정 시 자동으로 한 번 실행됩니다.</div></div>}
@@ -333,7 +377,7 @@ function Integrations() {
       </div>
       <div className="card card-b">
         <div className="row between"><h3>자동 정보 모니터링 (수집 API 인증값)</h3>{store.settings.collectorEnabled ? <Badge cls="green">정기 수집 사용</Badge> : <Badge cls="gray">정기 수집 사용 안 함</Badge>}</div>
-        <p className="small">Vercel Cron이 매일 1회(06:10 KST 목표) 공식 RSS·Open API·공개 조회로 정보를 수집해 자동 정보 수집함에 저장하고, 남은 시간에 무료 AI 분석 대기열을 처리합니다(Vercel Hobby 요금제는 하루 1회). 기관 사이트를 로그인·접근제한 우회 방식으로 수집하지 않습니다.</p>
+        <p className="small">한국 시간 06:10에 정보를 수집합니다. 분석은 07:30, 11:30, 16:30에 따로 실행하며 신규 중요자료와 누적 자료를 함께 처리합니다. 실행 시각은 지연될 수 있습니다. 하루 자동 한도(최대 15회)와 전체 AI 월간 한도는 모든 시간대가 공유합니다. 기관 사이트의 로그인·접근 제한은 우회하지 않습니다.</p>
         <CollectEnv />
       </div>
       <div className="card card-b"><h3>외부 발송·게시</h3><p className="small">이 시스템은 이메일·문자 발송, 외부 홈페이지 게시, 외부 시스템 데이터 변경을 수행하지 않습니다. 콘텐츠의 '게시 URL'은 사용자가 직접 게시한 결과를 기록하는 용도입니다.</p></div>
@@ -383,18 +427,21 @@ function Account() {
 export default function SettingsPage() {
   const store = useStore();
   const { query } = useRoute();
-  const tab = query.tab || 'general';
+  const asked = query.tab || 'general';
   const tabs = [
     { key: 'general', label: '일반' }, { key: 'alerts', label: '알림·자동화' }, { key: 'monitor', label: '자동 모니터링(키워드·AI)' }, { key: 'taxonomy', label: '업종 공정·설비 분류' }, { key: 'sites', label: '사업장' },
     ...(store.isAdmin ? [{ key: 'users', label: '사용자·권한' }, { key: 'usage', label: '사용량·비용(추정)' }, { key: 'data', label: '데이터·백업' }] : []),
     { key: 'trash', label: '휴지통' }, { key: 'integrations', label: '외부 연동 상태' }, { key: 'account', label: '내 계정' },
-  ];
+  ].filter((t) => settingsTabVisible(t.key, store.user.role)); // 5.5-B 사업장 계정은 휴지통 탭 숨김(서버 403)
+  // 5.5-B 권한 밖 탭 주소를 직접 열면 빈 화면 대신 안내 후 일반 탭
+  const tab = tabs.some((t) => t.key === asked) ? asked : 'general';
   return (
     <div>
       <PageHead crumb="13" title="환경설정" />
       <div className="card">
         <Tabs tabs={tabs} value={tab} onChange={(t) => setQuery({ tab: t })} />
         <div className="card-b">
+          {asked !== tab && <div className="notice warn mb-12" role="alert">요청한 설정 화면은 관리자 전용이거나 이 계정으로 볼 수 없습니다. 일반 설정을 표시합니다.</div>}
           {tab === 'general' && <General />}
           {tab === 'alerts' && <Alerts />}
           {tab === 'monitor' && <MonitorSettings />}
@@ -403,7 +450,7 @@ export default function SettingsPage() {
           {tab === 'users' && store.isAdmin && <Users />}
           {tab === 'usage' && store.isAdmin && <UsagePanel />}
           {tab === 'data' && store.isAdmin && <DataMgmt />}
-          {tab === 'trash' && <Trash />}
+          {tab === 'trash' && settingsTabVisible('trash', store.user.role) && <Trash />}
           {tab === 'integrations' && <Integrations />}
           {tab === 'account' && <Account />}
         </div>

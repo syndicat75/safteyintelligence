@@ -18,6 +18,17 @@ export function Icon({ name, size = 16 }) {
     ext: 'M14 4h6v6m0-6L10 14M19 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h5',
     side: 'M4 4h16v16H4zM9 4v16',
     install: 'M12 3v12m0 0-4-4m4 4 4-4M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2',
+    home: 'M3 11 12 4l9 7M5 10v10h5v-6h4v6h5V10',
+    info: 'M5 4h11l3 3v13H5zM8 9h8M8 13h8M8 17h5',
+    ai: 'M12 3l1.8 4.6L18 9.4l-4.2 1.8L12 16l-1.8-4.8L6 9.4l4.2-1.8zM18 15l.9 2.1L21 18l-2.1.9L18 21l-.9-2.1L15 18l2.1-.9z',
+    task: 'M9 11l2 2 4-4M5 4h14v16H5z',
+    site: 'M3 21V9l6-4v4l6-4v4l6-4v16zM7 17h2M12 17h2M17 17h1',
+    law: 'M12 4v16M5 20h14M7 8h10M7 8l-3 6a3 3 0 0 0 6 0zM17 8l-3 6a3 3 0 0 0 6 0z',
+    edu: 'M2 9l10-5 10 5-10 5zM6 11v5c3 2 9 2 12 0v-5',
+    report: 'M4 20h16M7 16V10M12 16V6M17 16v-4',
+    admin: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM19.4 13a7.6 7.6 0 0 0 0-2l2-1.5-2-3.4-2.3.9a7 7 0 0 0-1.8-1L15 3h-4l-.4 2.4a7 7 0 0 0-1.8 1l-2.3-.9-2 3.4 2 1.5a7.6 7.6 0 0 0 0 2l-2 1.5 2 3.4 2.3-.9a7 7 0 0 0 1.8 1L11 21h4l.4-2.4a7 7 0 0 0 1.8-1l2.3.9 2-3.4z',
+    sliders: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M16 4v4M10 10v4M18 16v4',
+    folder: 'M3 6h6l2 2h10v11H3z',
   }[name];
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill={name === 'star-fill' ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="ico">
@@ -132,8 +143,9 @@ export function Pager({ page, total, size, onPage, onSize }) {
   );
 }
 
-export function Link({ to, children, className, title }) {
-  return <a href={to} className={className} title={title} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate(to); }}>{children}</a>;
+export function Link({ to, children, className, title, ...rest }) {
+  // data-testid·aria-* 등 나머지 속성도 전달(이전에는 버려져 화면 점검이 바로가기를 찾지 못함)
+  return <a {...rest} href={to} className={className} title={title} onClick={(e) => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate(to); }}>{children}</a>;
 }
 
 export function MultiPick({ options, value = [], onChange }) {

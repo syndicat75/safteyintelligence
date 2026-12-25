@@ -1,5 +1,6 @@
 // 공통 데이터 스키마 — 서버(검증·내보내기)와 클라이언트(폼·목록·필터)가 함께 사용한다.
 // 새 항목을 추가하려면 ENTITIES의 fields 배열에 필드를 추가하면 폼·상세·목록·내보내기에 자동 반영된다.
+import { RA_COLS } from './raSheet.js'; // 5-H 위험성평가 작업표 열
 
 export const OPT = {
   priority: ['긴급', '중요', '일반', '참고'],
@@ -19,6 +20,7 @@ export const OPT = {
   contentTypes: [
     '정기 안전보건교육', '채용 시 안전보건교육', '작업내용 변경 시 교육', '특별안전보건교육',
     '안전보건 웹툰', '안전보건 포스터', 'TBM 자료', '카드뉴스', '전자책', '홈페이지 게시용 콘텐츠',
+    '사고사례 만화', '사내 게시물', '교육영상 스토리보드', // 5.5-J
   ],
   contentStatus: ['주제 발굴', '제작 예정', '자료 수집 중', '기획 중', '제작 중', '검토 중', '수정 중', '제작 완료', '배포 완료', '보류'],
   contentNeedStatus: ['해당 없음', '제작 필요', '제작 과제 등록', '제작 완료'],
@@ -26,7 +28,8 @@ export const OPT = {
     '법령 적용 검토', '사내 기준 개정', '안전보건 서식 개정', '위험성평가 반영', '재인정심사 준비',
     '사업장 안내', '교육자료 제작', '안전보건 콘텐츠 제작', '현장 적용 검토', '추가 정보 조사', '지속 모니터링',
   ],
-  taskStatus: ['미착수', '진행 중', '검토 중', '완료', '보류'],
+  // 5-B 검토 요청·재검토 추가, 5.5-G 검토 예정·보완 필요·승인 대기·해당 없음 추가(기존 값 유지 — 후속관리 화면은 미착수=신규, 검토 중=승인 대기로 묶고 '기한 초과'는 날짜로 계산)
+  taskStatus: ['미착수', '검토 예정', '진행 중', '검토 요청', '보완 필요', '검토 중', '승인 대기', '재검토', '완료', '보류', '해당 없음'],
   lawKinds: ['법률', '시행령', '시행규칙', '고시', '훈령·예규', '지침', 'KOSHA GUIDE', '행정해석', '기타'],
   changeTypes: ['제정', '일부개정', '전부개정', '타법개정', '폐지', '고시·지침 개정', '기타'],
   accidentTypes: ['떨어짐', '끼임', '부딪힘', '깔림·뒤집힘', '맞음', '무너짐', '화재', '폭발', '질식', '감전', '넘어짐', '절단·베임', '이상온도 접촉', '기타', '미확인'],
@@ -62,7 +65,9 @@ export const OPT = {
   eventKinds: [
     '법령 공포일', '법령 시행일', '신규 제도 적용일', '정기위험성평가', '수시위험성평가', '인정·재인정심사',
     '인정 유효기간 만료', '후속조치 완료 예정', '콘텐츠 제작', '정기교육 자료 제작', '월간 보고서 작성', '기타 안전보건 일정',
+    '안전보건교육', '안전검사', '사업장 점검', '업무보고', '개인 일정', // 4.5-M 추가(기존 값 유지)
   ],
+  eventRepeats: ['반복 안 함', '매주', '매월', '분기', '매년'],
   sourceCategories: [
     '국가법령정보센터', '고용노동부', '한국산업안전보건공단', '산업안전보건연구원', '위험성평가 지원시스템(KRAS)',
     'KS 관련 기관', '학회·협회', '지방고용노동관서', '관련 공공기관', '전문 언론', '업종 관련 기관·협회', '기타',
@@ -80,6 +85,12 @@ export const OPT = {
     '업종별 안전보건정보', '안전보건교육 자료', '산업재해 사례집', '사내 업무 참고자료', '안전보건 콘텐츠 결과물',
   ],
   inboxStatus: ['검토 대기', '검토 완료', '정식 등록', '제외'],
+  oblStatus: ['적용 여부 검토 필요', '자료 확인 필요', '적용 대상', '해당 없음', '이행 예정', '진행 중', '이행 확인 요청', '이행 확인 완료', '재검토 필요'], // 5-F
+  raMethods: ['빈도·강도법', '3단계 판단법', '체크리스트법', '사용자 정의'], // 5-H
+  raKinds: ['정기 위험성평가', '수시 위험성평가', '비정형작업', '유지보수작업', '설비 변경작업', '외주공사', '도급 및 협력업체 작업', '사고 발생 후 재검토', '폭염 및 한랭작업', '화학물질 취급작업'], // 5.5-H (shared/raSheet.js RA_KINDS와 같음)
+  oblOrigin: ['담당자 등록', '법령 변경에서 초안'],
+  oblCycle: ['1회', '수시', '매월', '분기', '반기', '매년', '기타'],
+  trackStatus: ['신규', '확인 중', '대응 필요', '대응 중', '후속 확인', '종결', '관련 없음'], // 5-E 모니터링 추적
   aiStatus: ['검토 대기', '확정', '폐기'],
   // ───── 2단계: 당사 안전보건 기준정보 ─────
   siteIndustries: ['레미콘', '석산', '아스콘', '본사', '기타'],
@@ -100,15 +111,18 @@ export const OPT = {
   docJudgement: ['일치(조치 불필요 후보)', '수정 필요 후보', '누락 후보', '사내 강화기준(유지)', '판단 불가'],
   docDecision: ['', '반영', '반영 안 함', '추가 확인'],
   docDraftKinds: ['신구조문 대비표', '개정 사유서', '개정안', '검토요청서', '사업장 안내문', '요약본', '교육 반영사항'],
+  docReviewKinds: ['위험성평가서', '위험성평가 개요', '안전보건관리규정', '안전보건교육 PPT', '점검 체크리스트', '업무보고서', '실시계획서', '근로자 참여기록표', '인정심사 준비서류', '안전보건 홍보물', '교육영상 자막', '기타'],
+  docReviewStatus: ['검토 전', '검토 결과 확인 중', '수정본 생성', '검토 완료'],
   docDraftStatus: ['초안(검토 전)', '검토 중', '승인', '반려', '폐기'],
+  eduLevels: ['기초', '일반', '심화'], // 5.5-I 교육자료 난이도(교육 대상에 따라 자동, 바꿀 수 있음)
   pptTargets: ['근로자 정기교육', '관리감독자 정기교육', '채용 시 교육', '작업내용 변경 시 교육', '특별교육(유해·위험작업)', 'TBM(작업 전 안전점검회의)', '협력업체 근로자 교육', '외국인 근로자 교육', '장비 운전원 교육', '사무직 근로자 교육', '경영진·관리자 보고형 교육', '안전보건 담당자 직무교육'],
   pptStatus: ['초안(검토 전)', '검토 중', '검토 완료', '자료실 등록', '폐기'],
   pptRatios: ['16:9', '4:3'],
   pptDesigns: ['화이트 기본', '네이비 강조', '블루 라인'],
-  creativeKinds: ['포스터', '카드뉴스', '웹툰', 'TBM 자료', '홈페이지 게시글'],
+  creativeKinds: ['포스터', '카드뉴스', '웹툰', 'TBM 자료', '홈페이지 게시글', '사내 게시물', '전자책', '교육영상 스토리보드'],
   creativeStatus: ['초안(검토 전)', '검토 중', '검토 완료', '자료실 등록', '폐기'],
-  execKinds: ['월간 업무보고', '주간 업무보고', '분기 업무보고', '반기 업무보고', '연간 업무보고', '법령 개정 대응 보고', '재해사례 동향 보고', '위험성평가·인정심사 현황 보고', '사업장 이행 현황 보고', '교육·홍보 실적 보고', '수시 보고(특정 주제)'],
-  execStatus: ['작성 중', '검토 완료', '확정'],
+  execKinds: ['월간 업무보고', '주간 업무보고', '분기 업무보고', '반기 업무보고', '연간 업무보고', '법령 개정 대응 보고', '재해사례 동향 보고', '위험성평가·인정심사 현황 보고', '사업장 이행 현황 보고', '교육·홍보 실적 보고', '법규 이행 현황 보고', '수시 보고(특정 주제)', '일일 업무보고', '중대재해 특별보고', '업무 추진현황 보고', '경영진 1페이지 요약'],
+  execStatus: ['작성 중', '검토 중', '검토 완료', '확정'], // 4.5-K '검토 중' 추가(기존 값 유지). 개정은 새 판(version·prevId)으로 표시
   legalItems: [
     '안전보건관리책임자', '안전관리자', '보건관리자', '안전보건관리담당자', '산업안전보건위원회', '안전보건관리규정', '위험성평가',
     '정기 안전보건교육', '특별안전보건교육', '안전검사', '작업환경측정', '특수건강진단', '근골격계 유해요인조사', '밀폐공간 작업 프로그램',
@@ -265,6 +279,8 @@ export const ENTITIES = {
       F('legalNature', '법적 성격', 'select', { options: 'legalNature', group: '적용 검토', filter: true, tab: 'analysis' }),
       F('applicability', '당사 적용 여부', 'select', { options: 'applicability', group: '적용 검토', list: true, filter: true, default: '추가 검토 필요', tab: 'analysis' }),
       F('reviewStatus', '검토상태', 'select', { options: 'reviewStatus', group: '검토정보', list: true, filter: true, default: '신규 등록' }),
+      F('track', '모니터링 상태', 'select', { options: 'trackStatus', group: '검토정보', filter: true }), // 5-E
+      F('trackNote', '후속 확인 메모', 'textarea', { group: '검토정보', wide: true }),
       F('reviewedAt', '검토일', 'date', { group: '검토정보' }),
       F('reviewResult', '검토 결과', 'textarea', { group: '검토정보', wide: true, tab: 'analysis' }),
       F('followupNeeded', '후속조치 필요', 'bool', { group: '후속관리' }),
@@ -358,10 +374,12 @@ export const ENTITIES = {
       F('draftState', '등록 구분', 'select', { options: 'draftStates', group: '기본정보', list: true, filter: true, default: '정식 등록(담당자 확인)' }),
       F('sourceStale', '원문 변경 — 재확인 필요', 'bool', { group: '기본정보', filter: true }),
       F('occurredAt', '발생일', 'date', { group: '기본정보', list: true }),
+      F('occurredMonth', '발생 연·월(일자 미상)', 'text', { group: '기본정보', help: '원문에 연·월만 있을 때(YYYY-MM). 일자를 추정해 넣지 않습니다.' }),
       F('disclosedAt', '자료 게시일', 'date', { group: '기본정보' }),
       F('place', '발생 장소', 'text', { group: '기본정보' }),
       F('parentIncident', '동일 사고 선행 자료', 'ref', { refType: 'incident', group: '기본정보', help: '같은 사고의 이전 보도·자료가 있으면 연결(후속 자료 이력으로 표시)' }),
       F('accidentType', '재해 유형', 'select', { options: 'accidentTypes', group: '기본정보', list: true, filter: true }),
+      F('accidentTypeHint', '재해 유형 후보(원문 표현)', 'text', { group: '기본정보', help: '원문에 여러 유형 표현이 있어 자동으로 정하지 않은 경우의 후보입니다. 담당자가 재해 유형을 선택하세요.' }),
       F('priority', '중요도', 'select', { options: 'priority', group: '기본정보', filter: true, default: '일반' }),
       F('industries', '발생 업종', 'multi', { options: 'industries', group: '분류', list: true, filter: true }),
       F('industryText', '발생 업종(원문 표기)', 'text', { group: '분류' }),
@@ -403,12 +421,14 @@ export const ENTITIES = {
       F('workKind', '업무 구분', 'select', { options: 'workKinds', group: '기본정보', filter: true }),
       F('priority', '중요도', 'select', { options: 'priority', group: '기본정보', list: true, filter: true, default: '일반' }),
       F('urgency', '긴급도', 'select', { options: 'urgency', group: '기본정보', filter: true }),
-      F('cause', '업무 발생 원인', 'text', { group: '기본정보', wide: true }),
+      F('cause', '발생 근거(업무 발생 원인)', 'text', { group: '기본정보', wide: true, help: '법령 개정, 사고사례, 점검 지적 등 — 관리번호(예: 산업재해 사례 ACC-2026-0001)를 적으면 해당 자료와 자동 연결' }),
+      F('foundAt', '최초 발굴일', 'date', { group: '기본정보', help: '비워 두면 등록일을 최초 발굴일로 봅니다' }),
       F('assignee', '업무 담당자', 'user', { group: '기본정보', list: true, filter: true }),
       F('reqDept', '요청부서', 'text', { group: '요청·담당' }),
       F('requester', '요청자', 'user', { group: '요청·담당' }),
       F('ownerDept', '담당부서', 'text', { group: '요청·담당' }),
       F('relatedLaw', '관련 법령', 'text', { group: '분류' }),
+      F('incidentRefs', '관련 사고사례', 'mref', { refType: 'incident', group: '분류', help: '선택한 사고사례는 업무와 자동 연결됩니다' }),
       F('industries', '관련 업종', 'multi', { options: 'industries', group: '분류', filter: true }),
       F('site', '관련 사업장', 'site', { group: '분류', filter: true }),
       F('processes', '관련 공정', 'mref', { refType: 'process', group: '분류' }),
@@ -430,7 +450,16 @@ export const ENTITIES = {
       F('reviewNote', '본사 검토 의견', 'textarea', { group: '본사 확인', wide: true }),
       F('finalBy', '최종 확인자', 'user', { group: '본사 확인' }),
       F('finalAt', '최종 확인일', 'date', { group: '본사 확인' }),
+      // 5.5-G 완료 후 효과 확인(담당자 입력 — 시스템이 결과를 만들지 않음)
+      F('followupAt', '후속 확인일(효과 확인)', 'date', { group: '본사 확인', help: '완료 후 조치 효과를 다시 확인할 날짜' }),
+      F('followupResult', '효과 확인 결과', 'textarea', { group: '본사 확인', wide: true }),
       F('memo', '메모', 'textarea', { group: '진행', wide: true }),
+      // 5-B 업무총괄센터용 필드(선택 입력, 비워 두면 표시만 생략)
+      F('estHours', '예상 소요(시간)', 'number', { group: '계획', min: 0, max: 1000 }),
+      F('procedure', '처리 절차', 'textarea', { group: '계획', wide: true, help: '한 줄에 한 단계' }),
+      F('deliverable', '결과물', 'text', { group: '계획', wide: true, help: '예: 점검표, 교육 결과 보고서' }),
+      F('repeat', '반복', 'select', { options: 'eventRepeats', group: '계획', default: '반복 안 함', help: '완료 후 다음 회차 업무를 만들 수 있습니다(자동 생성 아님)' }),
+      F('repeatUntil', '반복 종료일', 'date', { group: '계획' }),
     ],
   },
   content: {
@@ -472,6 +501,19 @@ export const ENTITIES = {
       F('reviewFlag', '검토 필요(기준 변경)', 'bool', { group: '내용' }),
       F('url', '참고 URL', 'url', { group: '내용' }),
       F('memo', '메모', 'textarea', { group: '내용', wide: true }),
+      // 5-H 위험성평가 작업표(선택): 방법·척도·사내 등급 기준·참여 기록·평가 행
+      F('raKind', '평가 작업 유형', 'select', { options: 'raKinds', group: '평가표', filter: true }), // 5.5-H
+      F('raMethod', '평가 방법', 'select', { options: 'raMethods', group: '평가표' }),
+      F('freqMax', '빈도 척도 최대', 'number', { group: '평가표', min: 2, max: 10 }),
+      F('sevMax', '강도 척도 최대', 'number', { group: '평가표', min: 2, max: 10 }),
+      F('bands', '사내 위험성 등급 기준', 'text', { group: '평가표', wide: true, help: '예: 1-4:허용 가능, 5-9:개선 필요, 10-20:즉시 개선 — 사내 기준이 없으면 비워 두세요(등급 표시 안 함)' }),
+      F('participants', '근로자 참여 기록', 'textarea', { group: '평가표', wide: true, help: '실제 참여한 근로자·일시·방법(시스템이 작성하지 않음)' }),
+      F('evalDate', '평가일', 'date', { group: '평가표' }),
+      // 5.5-H 평가결과 공유·관련 법령/기술지침·증빙 확인 기록(실제 한 것만 담당자가 작성 — 시스템·AI가 채우지 않음)
+      F('shareMethod', '평가결과 공유 방법', 'textarea', { group: '평가표', wide: true, help: '실제 공유한 방법·일시·대상(예: TBM, 게시, 교육) — 담당자 작성' }),
+      F('refs', '관련 법령·기술지침 확인', 'textarea', { group: '평가표', wide: true, help: '실제 확인한 법령·지침 이름(조문은 원문 확인 후 기재). 관련 자료를 연결해도 됩니다.' }),
+      F('evidence', '증빙자료 확인', 'textarea', { group: '평가표', wide: true, help: '조치 완료를 확인한 증빙(사진·점검표 등)과 보관 위치 — 담당자 작성' }),
+      F('sheetRows', '평가표 행', 'rows', { group: '평가표', wide: true, hidden: true, cols: RA_COLS }),
     ],
   },
   cert: {
@@ -580,6 +622,10 @@ export const ENTITIES = {
       F('kind', '일정 유형', 'select', { options: 'eventKinds', list: true, filter: true }),
       F('date', '일자', 'date', { required: true, list: true }),
       F('endDate', '종료일', 'date'),
+      F('repeat', '반복', 'select', { options: 'eventRepeats', default: '반복 안 함' }),
+      F('repeatUntil', '반복 종료일', 'date', { help: '비워 두면 캘린더에 보이는 기간까지 반복' }),
+      F('priority', '중요도', 'select', { options: 'priority', list: true, filter: true }),
+      F('done', '완료', 'bool', { list: true, filter: true }),
       F('memo', '메모', 'textarea', { wide: true }),
     ],
   },
@@ -753,6 +799,29 @@ export const ENTITIES = {
       F('active', '사용', 'bool', { default: true, filter: true }),
     ],
   },
+  // 5-F 법규 이행관리: 법령 근거가 있는 의무만, 사업장별로 적용 여부·이행·증빙을 관리. '이행 확인 완료'는 관리자 확인 API로만.
+  obligation: {
+    label: '법규 이행 항목', prefix: 'OBL', titleKey: 'title', path: 'obligations',
+    fields: [
+      F('title', '의무 내용', 'text', { required: true, wide: true, group: '기본정보' }),
+      F('status', '이행 상태', 'select', { options: 'oblStatus', group: '기본정보', list: true, filter: true, default: '적용 여부 검토 필요' }),
+      F('site', '대상 사업장', 'site', { group: '기본정보', list: true, filter: true, help: '사업장이 없으면 적용 대상·해당 없음을 확정할 수 없습니다.' }),
+      F('lawName', '근거 법령', 'text', { group: '근거', list: true, required: true }),
+      F('article', '근거 조문', 'text', { group: '근거', help: '원문에서 확인한 조문만 입력(모르면 비워 두고 자료 확인 필요)' }),
+      F('basisText', '근거 원문 발췌', 'textarea', { group: '근거', wide: true }),
+      F('sourceUrl', '원문 링크', 'url', { group: '근거' }),
+      F('lawChange', '관련 법령 변경', 'ref', { refType: 'law_change', group: '근거' }),
+      F('effectiveAt', '시행일', 'date', { group: '일정', list: true }),
+      F('cycle', '이행 주기', 'select', { options: 'oblCycle', group: '일정' }),
+      F('legalDue', '법정기한', 'date', { group: '일정', help: '법령 원문에 기한이 있는 경우만' }),
+      F('dueAt', '내부 목표일', 'date', { group: '일정', list: true }),
+      F('owner', '담당자', 'user', { group: '이행', list: true, filter: true }),
+      F('action', '이행 방법·조치 내용', 'textarea', { group: '이행', wide: true }),
+      F('evidence', '증빙 설명', 'textarea', { group: '이행', wide: true, help: '증빙 파일은 첨부자료 탭에 등록' }),
+      F('reviewNote', '검토 의견', 'textarea', { group: '이행', wide: true }),
+      F('origin', '작성 구분', 'select', { options: 'oblOrigin', group: '기본정보', default: '담당자 등록' }),
+    ],
+  },
   regdoc: {
     label: '사내 규정·관리문서', prefix: 'RDC', titleKey: 'title', path: 'regdocs',
     fields: [
@@ -815,6 +884,22 @@ export const ENTITIES = {
       F('memo', '메모', 'textarea', { group: '승인', wide: true, help: '승인해도 현행 원본 문서는 자동으로 바뀌지 않습니다. 개정본 파일을 사내 문서에 새 버전으로 등록하세요.' }),
     ],
   },
+  docreview: {
+    label: 'AI 문서 검토', prefix: 'DRV', titleKey: 'title', path: 'docreviews',
+    fields: [
+      F('title', '검토명', 'text', { required: true, wide: true, group: '기본정보' }),
+      F('docKind', '문서 종류', 'select', { options: 'docReviewKinds', group: '기본정보', list: true, filter: true, default: '기타', help: '종류에 따라 필수항목 점검 목록이 달라집니다.' }),
+      F('site', '사업장', 'site', { group: '기본정보', list: true, filter: true }),
+      F('docDate', '문서 기준일', 'date', { group: '기본정보', list: true, help: '법령 변경 자료와 비교할 때 사용합니다. 비우면 비교하지 않고 안내만 합니다.' }),
+      F('security', '보안 등급', 'select', { options: 'docSecurity', group: '기본정보', default: '사내 한정', help: '"민감" 문서는 AI로 보내지 않습니다(규칙 검사만).' }),
+      F('status', '상태', 'select', { options: 'docReviewStatus', group: '기본정보', list: true, filter: true, default: '검토 전' }),
+      F('fileName', '검토한 파일', 'text', { group: '결과' }),
+      F('found', '발견 건수', 'number', { group: '결과', list: true }),
+      F('reviewedAt', '검토 일시', 'text', { group: '결과' }),
+      F('revisedFile', '최근 수정본', 'text', { group: '결과' }),
+      F('memo', '메모', 'textarea', { group: '결과', wide: true }),
+    ],
+  },
   ppt: {
     label: '교육 PPT', prefix: 'PPT', titleKey: 'title', path: 'ppts', noCreate: '/ppt/new',
     fields: [
@@ -823,11 +908,13 @@ export const ENTITIES = {
       F('status', '상태', 'select', { options: 'pptStatus', group: '기본정보', list: true, filter: true, default: '초안(검토 전)' }),
       F('purpose', '교육 목적', 'textarea', { group: '기본정보', wide: true }),
       F('audience', '교육 대상자', 'text', { group: '기본정보' }),
+      F('level', '난이도', 'select', { options: 'eduLevels', group: '기본정보', help: '슬라이드당 항목 수·기본 글자 크기·AI 문장 길이에 반영(교육 대상에 따라 자동).' }),
       F('industries', '업종', 'multi', { options: 'industries', group: '기본정보', filter: true }),
       F('durationMin', '교육시간(분)', 'number', { group: '기본정보', help: '법정 교육시간 충족 여부는 담당자가 확인합니다.' }),
       F('ratio', '화면 비율', 'select', { options: 'pptRatios', group: '디자인', default: '16:9' }),
       F('design', '디자인', 'select', { options: 'pptDesigns', group: '디자인', default: '화이트 기본' }),
       F('orgName', '표지 기관명', 'text', { group: '디자인' }),
+      F('fontFace', '글꼴(PPTX)', 'text', { group: '디자인', help: '비우면 Noto Sans KR. PDF·미리보기는 Noto Sans KR 기준.' }),
       F('logoFileId', '로고 파일', 'number', { hidden: true }),
       F('characterFileId', '캐릭터 파일', 'number', { hidden: true }),
       F('sourceIds', '근거 자료', 'tags', { hidden: true }),
@@ -857,6 +944,11 @@ export const ENTITIES = {
       F('aiUsed', 'AI 문장 초안 포함', 'bool', { group: '제작 정보' }),
       F('lastRender', '최근 출력 검증', 'text', { group: '제작 정보' }),
       F('specSavedAt', '내용 저장일시', 'text', { hidden: true }),
+      // 5.5-J 웹툰 시리즈·후속편, 스토리보드 원본 PPT(내용은 화면 편집기에서만 고친다)
+      F('series', '웹툰 시리즈', 'text', { hidden: true }),
+      F('episode', '회차', 'number', { hidden: true }),
+      F('prevId', '이전 편', 'ref', { refType: 'creative', hidden: true }),
+      F('pptId', '원본 교육 PPT', 'ref', { refType: 'ppt', hidden: true }),
       F('docId', '자료실 등록 자료', 'ref', { refType: 'doc', group: '제작 정보' }),
       F('memo', '메모', 'textarea', { group: '제작 정보', wide: true, help: '외부 홈페이지·SNS 게시는 자동으로 하지 않습니다. 담당자가 확인 후 직접 게시하세요.' }),
     ],
@@ -871,6 +963,7 @@ export const ENTITIES = {
       F('periodTo', '보고 기간 끝', 'date', { group: '기본정보' }),
       F('version', '판', 'number', { group: '기본정보' }),
       F('prevId', '이전 판', 'ref', { refType: 'execreport', group: '기본정보' }),
+      F('revisionReason', '개정 사유', 'text', { group: '기본정보', wide: true }),
       F('generatedAt', '집계 시각', 'text', { hidden: true }),
       F('finalizedAt', '확정 일시', 'text', { group: '확정 정보' }),
       F('finalizedBy', '확정자', 'text', { group: '확정 정보' }),
@@ -936,7 +1029,22 @@ export const ENTITIES = {
       F('important', '중요 후보', 'bool', { list: true }),
       F('changed', '변경 감지', 'bool'),
       F('favorite', '즐겨찾기', 'bool'),
+      F('track', '모니터링 상태', 'select', { options: 'trackStatus', filter: true }), // 5-E(비어 있으면 검토 상태로 표시)
+      F('trackNote', '후속 확인 메모', 'textarea', { wide: true }),
       F('memo', '검토 메모', 'textarea', { wide: true }),
+    ],
+  },
+  // 4단계 공개 콘텐츠(일반회원 자료실: 교육자료·서식·공지). 공개 승인·중지는 /api/pubadmin 에서만 처리
+  pub: {
+    label: '공개 콘텐츠', prefix: 'PUB', titleKey: 'title', path: 'pubadmin', hiddenType: true,
+    fields: [
+      F('title', '자료명', 'text', { required: true, wide: true }),
+      F('kind', '자료 종류', 'text', { list: true }),
+      F('category', '카테고리', 'text', { list: true }),
+      F('state', '공개 상태', 'text', { list: true }),
+      F('audience', '공개 대상', 'text'),
+      F('version', '버전', 'text'),
+      F('description', '자료 설명', 'textarea', { wide: true }),
     ],
   },
   ai: {
@@ -982,12 +1090,13 @@ export function taskProgress(d = {}) {
 }
 
 // 한국 표준시 기준 날짜 유틸
+const kstFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' });
 export function kstToday() {
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+  return kstFormat.format(new Date());
 }
 export function kstDateOf(iso) {
   if (!iso) return '';
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date(iso));
+  return kstFormat.format(new Date(iso));
 }
 export function daysBetween(a, b) {
   // a, b: YYYY-MM-DD → b - a (일)
@@ -1000,7 +1109,7 @@ export function isOverdue(rec, today = kstToday()) {
   const d = rec.data;
   if (!d.dueAt || d.dueAt >= today) return false;
   if (d.flow) return !FLOW_CLOSED.includes(d.flow) && d.flow !== '초안';
-  return d.status !== '완료' && d.status !== '보류';
+  return !['완료', '보류', '해당 없음'].includes(d.status); // 5.5-G 해당 없음도 종료로 본다
 }
 // 사업장 이행 상태 중 종료(기한 초과 판단 제외) 상태
 export const ROLE_LABEL = { admin: '최고관리자', user: '본사 안전보건 담당자', site: '사업장 담당자', viewer: '일반 열람자' };
@@ -1064,6 +1173,8 @@ function cleanRow(r = {}, cols = []) {
     else if (t === 'bool') o[k] = v === true || v === 'true' || v === 1 || v === '1' || v === 'Y' || v === '예';
     else if (t === 'date') o[k] = /^\d{4}-\d{2}-\d{2}$/.test(String(v || '').slice(0, 10)) ? String(v).slice(0, 10) : '';
     else if (t === 'list') o[k] = Array.isArray(v) ? v.map((x) => (typeof x === 'number' ? x : String(x))).slice(0, 50) : [];
+    else if (t === 'opt') { const x = v == null ? '' : String(v).trim(); if (x) o[k] = x.slice(0, 4000); } // 5.5-H 빈 값은 저장하지 않는 선택 열
+    else if (t === 'flag') { if (v === true || v === 'true' || v === 1 || v === '1') o[k] = true; } // 5.5-H 참일 때만 저장
     else o[k] = v == null ? '' : String(v).slice(0, 4000);
   }
   if (!o.id && cols.some(([k]) => k === 'id')) o.id = Math.random().toString(36).slice(2, 10);
@@ -1094,111 +1205,126 @@ export function validate(type, data) {
 }
 
 // 사이드바 메뉴 정의 (클라이언트 라우팅과 공유)
+// 4.1-C 메뉴 9그룹(2026-12 개편). 주소(path)는 기존과 같아 즐겨찾기·내부 연결·북마크가 그대로 동작한다.
+// 기존 메뉴 → 새 위치 매핑은 docs/PHASE4_MENU_MAP.md. 기능 삭제 없음(기존 17개 그룹의 하위 메뉴를 모두 재배치).
+const enc = encodeURIComponent;
 export const MENU = [
-  { no: '01', label: '통합 대시보드', path: '/', children: [{ label: '통합 대시보드', path: '/' }, { label: '중요 정보 브리핑', path: '/briefing' }, { label: 'AI 업무 추천 및 대응전략', path: '/recs' }] },
-  {
-    no: '02', label: '산업안전보건 정보 모니터링', path: '/info', children: [
-      { label: '전체 정보', path: '/info' },
-      ...OPT.infoTypes.map((t) => ({ label: t === '위험성평가' ? '위험성평가 관련 정보' : t, path: t === '중대재해 및 산업재해 사례' ? '/incidents' : `/info?infoTypes=${encodeURIComponent(t)}` })),
-      { label: '자동 정보 수집함', path: '/inbox' },
-    ],
-  },
-  {
-    no: '03', label: '위험성평가', path: '/ra', children: [
-      ...OPT.raSections.map((s) => ({ label: s, path: `/ra?section=${encodeURIComponent(s)}` })),
-      { label: '인정·재인정 종합현황', path: '/certs/hub' },
-      { label: '사업장별 인정현황', path: '/certs' },
-      { label: '최신 심사기준 관리', path: '/criteria' },
-      { label: '심사기준 변경사항', path: '/criteria/changes' },
-      { label: '자체 모의심사', path: '/mocks' },
-      { label: '심사 준비서류', path: '/certdocs' },
-      { label: '미흡사항 및 개선관리', path: '/certs/improve' },
-      { label: '심사 일정 관리', path: '/certs/schedule' },
-      { label: '과거 심사결과 및 이력', path: '/certs/history' },
-      { label: '인정·재인정 관련 자료실', path: '/library?category=' + encodeURIComponent('인정·재인정심사 참고자료') },
-      { label: '재인정심사 대비 체크리스트', path: '/checklists?ctype=' + encodeURIComponent('우수사업장 재인정심사 대비') },
-    ],
-  },
-  { no: '04', label: '업종별 안전보건 정보', path: '/industry/레미콘', children: OPT.industries.map((i) => ({ label: i === '공통' ? '공통 산업안전보건' : i, path: `/industry/${i}` })) },
-  {
-    no: '05', label: '법령·제도 변경사항 분석', path: '/changes', children: [
-      { label: '변경사항 목록', path: '/changes' },
-      { label: '개정 전후 비교', path: '/changes/compare' },
-      { label: '시행 예정 사항', path: '/changes?view=upcoming' },
-      { label: '사내 적용 검토', path: '/changes?view=review' },
-      { label: '대응 필요 사항', path: '/changes?view=response' },
-      { label: '법령·지침 마스터', path: '/laws' },
-    ],
-  },
-  {
-    no: '06', label: '안전보건 콘텐츠 제작', path: '/contents', children: [
-      { label: '콘텐츠 제작 주제', path: '/contents?status=' + encodeURIComponent('주제 발굴') },
-      { label: '교육 PPT 만들기', path: '/ppt/new' },
-      { label: '교육 PPT 목록', path: '/ppts' },
-      { label: '교육 주제 추천', path: '/ppt/topics' },
-      { label: '홍보물 만들기(포스터·웹툰 등)', path: '/creative/new' },
-      { label: '홍보물 목록', path: '/creatives' },
-      { label: '그림 라이브러리', path: '/creative/images' },
-      ...OPT.contentTypes.map((t) => ({ label: t, path: `/contents?contentType=${encodeURIComponent(t)}` })),
-      { label: '정기교육 연간계획', path: '/contents/plan' },
-    ],
-  },
-  { no: '07', label: '업무 및 후속조치 관리', path: '/tasks' },
-  { no: '08', label: '안전보건 캘린더', path: '/calendar' },
-  { no: '09', label: '체크리스트', path: '/checklists' },
-  {
-    no: '10', label: '업무 보고', path: '/execreports', children: [
-      { label: '경영진 업무보고 만들기', path: '/execreport/new' },
-      { label: '경영진 업무보고 목록', path: '/execreports' },
-      { label: '월간 업무 보고서(기존)', path: '/reports' },
-      { label: '보고 항목 설정(관리자)', path: '/execreport/items' },
-    ],
-  },
-  { no: '11', label: '자료실', path: '/library' },
-  {
-    no: '12', label: '당사 안전보건 기준정보', path: '/base', children: [
-      { label: '기준정보 현황', path: '/base' },
-      { label: '회사 기본정보', path: '/base/company' },
-      { label: '사업장 관리', path: '/sites' },
-      { label: '업종 및 공정 관리', path: '/processes' },
-      { label: '기계·기구 및 설비 관리', path: '/equipment' },
-      { label: '유해·위험요인 관리', path: '/hazards' },
-      { label: '화학물질 관리', path: '/chemicals' },
-      { label: '법정 안전보건관리 대상', path: '/base/legal' },
-      { label: '도급 및 협력업체 관리', path: '/contractors' },
-      { label: '위험성평가 및 인정 현황', path: '/base/cert' },
-      { label: '담당부서 및 담당자 관리', path: '/depts' },
-      { label: '사내 규정 및 관리문서 목록', path: '/regdocs' },
-    ],
-  },
-  {
-    no: '13', label: '사내 문서·규정 영향 분석', path: '/docs/hub', children: [
-      { label: '문서 영향 현황', path: '/docs/hub' },
-      { label: '사내 문서 목록·버전', path: '/regdocs' },
-      { label: '법령 변경 → 문서 대조', path: '/docs/run' },
-      { label: '영향 검토 목록', path: '/docimpacts' },
-      { label: '개정 필요 후보', path: '/docimpacts?status=' + encodeURIComponent('개정 필요 후보') },
-      { label: '개정 초안·승인', path: '/docdrafts' },
-      { label: '사내 강화기준', path: '/docs/stricter' },
-      { label: '텍스트 추출 현황', path: '/docs/extract' },
-    ],
-  },
-  {
-    no: '14', label: '세이프티 가디언스 연동', path: '/guardians', children: [
-      { label: '연동 현황', path: '/guardians' },
-      { label: '연동 설정·연결 시험', path: '/guardians/settings' },
-      { label: '사업장 매핑', path: '/guardians/sites' },
-      { label: '자료 ID 매핑', path: '/guardians/map' },
-      { label: '전송 승인 대기', path: '/guardians/outbox?status=' + encodeURIComponent('승인 대기') },
-      { label: '전송 이력', path: '/guardians/outbox' },
-      { label: '수신 자료 검토', path: '/guardians/inbox' },
-      { label: '충돌 검토', path: '/guardians/inbox?status=' + encodeURIComponent('충돌 검토') },
-      { label: '오류·재시도', path: '/guardians/outbox?status=' + encodeURIComponent('전송 실패') },
-      { label: '파일 내보내기·가져오기', path: '/guardians/files' },
-      { label: '연동 기록·상대측 준비사항', path: '/guardians/log' },
-    ],
-  },
-  { no: '15', label: '안전보건 AI 업무비서', path: '/assistant', children: [{ label: '질문하기', path: '/assistant' }, { label: '즐겨찾기', path: '/assistant/favorites' }] },
-  { no: '16', label: '정보 수집처 관리', path: '/sources' },
-  { no: '17', label: '환경설정', path: '/settings' },
+  { no: '01', label: '홈', icon: 'home', path: '/', children: [
+    { label: '메인 대시보드', path: '/' },
+    { label: 'AI 업무총괄센터', path: '/today' },
+    { label: '오늘의 브리핑(중요 정보)', path: '/briefing' },
+    { label: '알림센터', path: '/notifications' },
+  ] },
+  { no: '02', label: '안전보건 정보', icon: 'info', path: '/info', children: [
+    { label: '전체 정보', path: '/info' },
+    ...OPT.infoTypes.map((t) => ({ label: t === '위험성평가' ? '위험성평가 관련 정보' : t === '중대재해 및 산업재해 사례' ? '산업재해 및 중대재해' : t, path: t === '중대재해 및 산업재해 사례' ? '/incidents' : `/info?infoTypes=${enc(t)}` })),
+    ...OPT.industries.map((i) => ({ label: `업종별 — ${i === '공통' ? '공통 산업안전보건' : i}`, path: `/industry/${i}` })),
+    { label: '사고 동향 분석', path: '/incidents/trends' },
+    { label: '안전보건 자료실', path: '/library' },
+    { label: '자동 정보 수집함', path: '/inbox' },
+  ] },
+  { no: '03', label: 'AI 분석센터', icon: 'ai', path: '/assistant', children: [
+    { label: 'AI 업무비서', path: '/assistant' },
+    { label: 'AI 업무비서 즐겨찾기', path: '/assistant/favorites' },
+    { label: 'AI 업무 대응센터(추천 업무)', path: '/recs' },
+    { label: 'AI 분석 결과', path: '/ai' },
+    { label: 'AI 자동 분석 관리센터', path: '/ai-center', adminOnly: true },
+  ] },
+  { no: '04', label: '업무관리', icon: 'task', path: '/tasks', children: [
+    { label: '업무 및 후속조치 관리', path: '/tasks' },
+    { label: '업무 후속관리(분류·이월·효과 확인)', path: '/tasks/followup' },
+    { label: '안전보건 캘린더', path: '/calendar' },
+    { label: '체크리스트', path: '/checklists' },
+  ] },
+  { no: '05', label: '사업장 관리', icon: 'site', path: '/base', children: [
+    { label: '기준정보 현황', path: '/base' },
+    { label: '회사 기본정보', path: '/base/company' },
+    { label: '사업장 관리', path: '/sites' },
+    { label: '업종 및 공정 관리', path: '/processes' },
+    { label: '기계·기구 및 설비 관리', path: '/equipment' },
+    { label: '유해·위험요인 관리', path: '/hazards' },
+    { label: '화학물질 관리', path: '/chemicals' },
+    { label: '법정 안전보건관리 대상', path: '/base/legal' },
+    { label: '도급 및 협력업체 관리', path: '/contractors' },
+    { label: '위험성평가 및 인정 현황', path: '/base/cert' },
+    { label: '담당부서 및 담당자 관리', path: '/depts' },
+  ] },
+  { no: '06', label: '법규 및 심사관리', icon: 'law', path: '/changes', children: [
+    { label: '법령·제도 변경사항', path: '/changes' },
+    { label: '개정 전후 비교', path: '/changes/compare' },
+    { label: '시행 예정 사항', path: '/changes?view=upcoming' },
+    { label: '사내 적용 검토', path: '/changes?view=review' },
+    { label: '법규 이행관리', path: '/obligations' },
+    { label: '대응 필요 사항', path: '/changes?view=response' },
+    { label: '법령·지침 마스터', path: '/laws' },
+    { label: '사내 규정 및 관리문서 목록', path: '/regdocs' },
+    { label: '문서 영향 현황', path: '/docs/hub' },
+    { label: '법령 변경 → 문서 대조', path: '/docs/run' },
+    { label: '영향 검토 목록', path: '/docimpacts' },
+    { label: '개정 필요 후보', path: '/docimpacts?status=' + enc('개정 필요 후보') },
+    { label: '개정 초안·승인', path: '/docdrafts' },
+    { label: '사내 강화기준', path: '/docs/stricter' },
+    { label: '텍스트 추출 현황', path: '/docs/extract' },
+    { label: 'AI 문서 검토·교정', path: '/docreviews' },
+    { label: '위험성평가 전체', path: '/ra' },
+    ...OPT.raSections.map((x) => ({ label: `위험성평가 — ${x}`, path: `/ra?section=${enc(x)}` })),
+    { label: '인정·재인정 종합현황', path: '/certs/hub' },
+    { label: '사업장별 인정현황', path: '/certs' },
+    { label: '최신 심사기준 관리', path: '/criteria' },
+    { label: '심사기준 변경사항', path: '/criteria/changes' },
+    { label: '자체 모의심사', path: '/mocks' },
+    { label: '심사 준비서류(증빙)', path: '/certdocs' },
+    { label: '미흡사항 및 개선관리', path: '/certs/improve' },
+    { label: '심사 일정 관리', path: '/certs/schedule' },
+    { label: '과거 심사결과 및 이력', path: '/certs/history' },
+    { label: '인정·재인정 관련 자료실', path: '/library?category=' + enc('인정·재인정심사 참고자료') },
+    { label: '재인정심사 대비 체크리스트', path: '/checklists?ctype=' + enc('우수사업장 재인정심사 대비') },
+  ] },
+  { no: '07', label: '교육 및 콘텐츠', icon: 'edu', path: '/contents', children: [
+    { label: '안전보건 콘텐츠 전체', path: '/contents' },
+    { label: '콘텐츠 제작 주제', path: '/contents?status=' + enc('주제 발굴') },
+    { label: '교육 PPT 만들기', path: '/ppt/new' },
+    { label: '교육 PPT 목록', path: '/ppts' },
+    { label: '교육 주제 추천', path: '/ppt/topics' },
+    { label: '자막(SRT) 검사·교정', path: '/ppt/srt' },
+    { label: '홍보물 만들기(웹툰·포스터·카드뉴스·TBM)', path: '/creative/new' },
+    { label: '홍보물 목록(제작 이력)', path: '/creatives' },
+    { label: '그림 라이브러리', path: '/creative/images' },
+    ...OPT.contentTypes.map((t) => ({ label: t, path: `/contents?contentType=${enc(t)}` })),
+    { label: '정기교육 연간계획', path: '/contents/plan' },
+    { label: '공개 콘텐츠 관리', path: '/pubadmin' },
+  ] },
+  { no: '08', label: '보고서 및 통계', icon: 'report', path: '/execreports', children: [
+    { label: '경영진 업무보고 만들기', path: '/execreport/new' },
+    { label: '경영진 업무보고 목록', path: '/execreports' },
+    { label: '월간 업무 보고서', path: '/reports' },
+    { label: '보고 항목 설정(관리자)', path: '/execreport/items' },
+  ] },
+  { no: '09', label: '관리센터', icon: 'admin', path: '/settings', children: [
+    { label: '회원 관리센터', path: '/members-admin', adminOnly: true },
+    { label: '회원 화면 미리보기', path: '/member-preview', adminOnly: true },
+    { label: '사용자 및 권한관리', path: '/settings?tab=users', adminOnly: true },
+    { label: '정보 수집처 관리', path: '/sources' },
+    { label: '공개자료 관리', path: '/pubadmin' },
+    { label: '시스템 상태 진단', path: '/system', adminOnly: true },
+    { label: '사용자 지정 자동화', path: '/automations', adminOnly: true },
+    { label: '초기 설정 도우미', path: '/system?tab=setup', adminOnly: true },
+    { label: '비용 및 사용량', path: '/settings?tab=usage', adminOnly: true },
+    { label: 'AI·자동 모니터링 설정', path: '/settings?tab=monitor' },
+    { label: '환경설정', path: '/settings' },
+    { label: '세이프티 가디언스 연동 현황', path: '/guardians' },
+    { label: '가디언스 연동 설정·연결 시험', path: '/guardians/settings', adminOnly: true },
+    { label: '가디언스 사업장 매핑', path: '/guardians/sites' },
+    { label: '가디언스 자료 ID 매핑', path: '/guardians/map' },
+    { label: '가디언스 전송 승인 대기', path: '/guardians/outbox?status=' + enc('승인 대기') },
+    { label: '가디언스 전송 이력', path: '/guardians/outbox' },
+    { label: '가디언스 수신 자료 검토', path: '/guardians/inbox' },
+    { label: '가디언스 충돌 검토', path: '/guardians/inbox?status=' + enc('충돌 검토') },
+    { label: '가디언스 오류·재시도', path: '/guardians/outbox?status=' + enc('전송 실패') },
+    { label: '가디언스 파일 내보내기·가져오기', path: '/guardians/files', adminOnly: true },
+    { label: '가디언스 연동 기록·상대측 준비사항', path: '/guardians/log', adminOnly: true },
+    { label: '외부 연동 상태', path: '/settings?tab=integrations' },
+    { label: '데이터 관리·백업 및 복원', path: '/settings?tab=data', adminOnly: true },
+    { label: '휴지통', path: '/settings?tab=trash' },
+  ] },
 ];

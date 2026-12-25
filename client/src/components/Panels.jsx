@@ -5,6 +5,8 @@ import { api } from '../api.js';
 import { uploadTo, storageUrl } from '../firebase.js';
 import { Badge, DemoBadge, Empty, Modal, Spinner } from './ui.jsx';
 import { Markdown, markdownToPlain } from './Markdown.jsx';
+import { relatedBundle, BUNDLE_GROUPS } from '@shared/knowledge.js';
+import { TRACK_STATUS, trackOf, followThread } from '@shared/infoTrack.js';
 
 // ───────── 첨부파일 ─────────
 async function sha256(file) {
@@ -28,19 +30,22 @@ export function Attachments({ rec }) {
       const hashes = [];
       for (let i = 0; i < arr.length; i++) { setProgress(`${i + 1}/${arr.length} 중복 확인 중`); hashes.push(await sha256(arr[i])); }
       const prep = await api.post('/api/files/prepare', { recordId: rec.id, files: arr.map((f, i) => ({ name: f.name, size: f.size, mime: f.type, hash: hashes[i] })) });
-      const ok = []; const rejected = [];
+      const ok = []; const rejected = []; const failed = []; let failMsg = '';
       const dups = prep.files.filter((p) => p.duplicate && !p.rejected);
       const skipDup = dups.length > 0 && !(await store.confirm(`같은 내용의 파일이 이미 등록되어 있습니다.\n${dups.map((p) => `· ${p.name} → ${p.duplicate.sameRecord ? '이 자료' : p.duplicate.code || '다른 자료'}의 '${p.duplicate.name}'`).join('\n')}\n\n그래도 업로드할까요? (취소하면 중복 파일만 건너뜁니다)`, { ok: '그래도 업로드', cancel: '중복 건너뛰기' }));
       for (let i = 0; i < prep.files.length; i++) {
         const p = prep.files[i]; const file = arr[i];
         if (p.rejected) { rejected.push(`${p.name}(${p.rejected})`); continue; }
         if (p.duplicate && skipDup) { rejected.push(`${p.name}(중복 건너뜀)`); continue; }
-        await uploadTo(p.path, file, (x) => setProgress(`${i + 1}/${arr.length} 업로드 중 ${Math.round(x * 100)}%`));
+        // 5.5-R 한 파일이 실패해도 앞서 올라간 파일은 등록하고, 실패한 파일만 다시 올리도록 알린다
+        try { await uploadTo(p.path, file, (x) => setProgress(`${i + 1}/${arr.length} 업로드 중 ${Math.round(x * 100)}%`)); }
+        catch (e) { failed.push(p.name); failMsg = e.message; continue; }
         ok.push({ id: p.id, path: p.path, name: file.name, mime: file.type, hash: hashes[i] });
       }
       const r = ok.length ? await api.post('/api/files/commit', { recordId: rec.id, files: ok }) : { ids: [] };
       for (const x of r.rejected || []) rejected.push(`${x.name}(${x.reason})`);
-      store.toast(`${r.ids.length}개 파일이 업로드되었습니다.${rejected.length ? ` (제외: ${rejected.join(', ')})` : ''}`, rejected.length ? 'warn' : 'ok');
+      if (failed.length) store.toast(`업로드 실패 ${failed.length}개(${failed.join(', ')}): ${failMsg}${r.ids.length ? ` 다른 ${r.ids.length}개는 등록되었습니다.` : ''}`, 'error');
+      else store.toast(`${r.ids.length}개 파일이 업로드되었습니다.${rejected.length ? ` (제외: ${rejected.join(', ')})` : ''}`, rejected.length ? 'warn' : 'ok');
       await store.sync();
     } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); setProgress(''); }
   }
@@ -126,6 +131,65 @@ export function LinkPicker({ rec, onClose, types }) {
       {!cand.length && <Empty>검색 결과가 없습니다.</Empty>}
     </Modal>
   );
+}
+
+// 5-E 모니터링 추적: 상태(담당자 변경), 원문 변경 부분만, 같은 주제 후속 정보
+export function TrackPanel({ rec }) {
+  const store = useStore(); const t = trackOf(rec); const [busy, setBusy] = useState(false);
+  const thread = useMemo(() => followThread(rec, [...store.scoped('inbox'), ...store.scoped('info')]), [rec, store.records]); // eslint-disable-line react-hooks/exhaustive-deps
+  const setTrack = async (v) => { setBusy(true); try { const r = await api.patch(`/api/records/${rec.id}`, { data: { track: v } }); store.patchRecord(r.record); } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); } };
+  const diff = rec.data.lastDiff;
+  return <div className="card card-b mb-12" data-testid="track-panel">
+    <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><b>모니터링 추적</b>
+      <Badge cls={t.status === '대응 필요' ? 'red' : ['종결', '관련 없음'].includes(t.status) ? '' : 'blue'}>{t.status}</Badge>
+      {t.derived && <span className="small muted">(검토 상태 기준 표시 — 아직 지정 안 함)</span>}
+      {store.canEdit && <select className="input sm" aria-label="모니터링 상태" disabled={busy} value={rec.data.track || ''} onChange={(e) => setTrack(e.target.value)}>
+        <option value="">상태 지정…</option>{TRACK_STATUS.map((x) => <option key={x}>{x}</option>)}</select>}
+    </div>
+    <RelationNote rec={rec} />
+    {rec.data.changeCount > 0 && <div className="mt-8 small" data-testid="track-diff"><b>원문 변경 {rec.data.changeCount}회</b>{rec.data.lastChangedAt && ` · 마지막 ${fmtDateTime(rec.data.lastChangedAt)}`}
+      {rec.data.changeImportant && <span className="ml-4"><Badge cls="red">중요 변경</Badge></span>}{rec.data.changeNote && <div className="mt-4">{rec.data.changeNote}</div>}
+      {rec.data.lastAttAdded?.length > 0 && <div className="mt-4">신규 첨부: {rec.data.lastAttAdded.join(', ')}</div>}
+      {diff && (diff.added?.length || diff.removed?.length) ? <ul className="plain mt-4">{(diff.added || []).map((x, i) => <li key={`a${i}`} style={{ color: 'var(--ok, #157347)' }}>+ {x}</li>)}{(diff.removed || []).map((x, i) => <li key={`r${i}`} className="muted" style={{ textDecoration: 'line-through' }}>− {x}</li>)}</ul>
+        : <div className="muted">요약 문장 차이는 기록되지 않았습니다(첨부·수정일 등 다른 부분 변경이거나 5단계 이전 변경). 전체 내역은 변경이력 탭에서 확인하세요.</div>}</div>}
+    <div className="mt-8 small"><b>같은 주제 정보 흐름</b> <span className="muted">(제목 공통어 기준, 날짜순)</span>
+      {thread.length ? <ul className="plain mt-4">{thread.map((x) => <li key={x.rec.id}>{x.date} <a href={entityPath(x.rec)} onClick={(e) => { e.preventDefault(); navigate(entityPath(x.rec)); }}>{x.rec.code} {titleOf(x.rec)}</a>{x.after && <Badge cls="orange">후속</Badge>} <span className="muted">공통어 {x.common.join(', ')}</span></li>)}</ul>
+        : <div className="muted">같은 주제로 보이는 다른 수집 정보가 없습니다.</div>}</div>
+  </div>;
+}
+
+// 5.5-E 수집 시 정정·후속·다른 수집처 중복 후보(제목 규칙 판정 — 후보일 뿐 원래 자료는 바꾸지 않음)
+const REL_TEXT = { correction: ['red', '정정 보도', '이전 보도를 바로잡는 자료로 보입니다. 원래 자료'], followup: ['blue', '후속 보도', '같은 사안의 후속 자료로 보입니다. 선행 자료'], duplicate: ['orange', '중복 후보', '다른 수집처의 같은 내용 자료로 보입니다. 먼저 수집된 자료'] };
+export function RelationNote({ rec }) {
+  const store = useStore(); const d = rec.data;
+  const go = (id) => (e) => { e.preventDefault(); const r = store.get(id); navigate(r ? entityPath(r) : `/inbox/${id}`); };
+  const rel = d.relKind && REL_TEXT[d.relKind];
+  const fixed = d.correctedBy ? store.get(d.correctedBy) : null;
+  if (!rel && !d.correctedBy) return null;
+  return <div className="mt-8 small" data-testid="relation-note">
+    {rel && <div><Badge cls={rel[0]}>{rel[1]}</Badge> {rel[2]}{d.relTo ? <>: <a href={`/inbox/${d.relTo}`} onClick={go(d.relTo)}>{store.get(d.relTo) ? `${store.get(d.relTo).code} ${titleOf(store.get(d.relTo))}` : `#${d.relTo}`}</a></> : ' — 대상 자료를 찾지 못했습니다(원문 확인).'} <span className="muted">(제목 비교 규칙 판정)</span></div>}
+    {d.correctedBy && <div className="mt-4"><Badge cls="red">정정 보도 있음</Badge> 이 자료를 바로잡는 정정 자료가 수집됐습니다: <a href={`/inbox/${d.correctedBy}`} onClick={go(d.correctedBy)}>{fixed ? `${fixed.code} ${titleOf(fixed)}` : `#${d.correctedBy}`}</a></div>}
+  </div>;
+}
+
+// 5-D 관련 자료 제안(규칙 기반, 이유 표시). 연결은 담당자가 눌러야 하고, 관리자는 제안을 숨길 수 있다.
+export function RelatedSuggest({ rec }) {
+  const store = useStore(); const [busy, setBusy] = useState(false);
+  const linked = new Set(store.linked(rec.id).map((r) => r.id));
+  const pool = useMemo(() => BUNDLE_GROUPS.flatMap(([, , ts]) => ts).flatMap((t) => store.scoped(t)), [store.records]); // eslint-disable-line react-hooks/exhaustive-deps
+  const b = useMemo(() => relatedBundle(rec, pool, linked), [rec, pool, linked.size]); // eslint-disable-line react-hooks/exhaustive-deps
+  const doLink = async (r) => { setBusy(true); try { await api.post('/api/links', { a: rec.id, b: r.id }); await store.sync([rec.id, r.id]); store.toast('연결했습니다.'); } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); } };
+  const hide = async (r, show = false) => { setBusy(true); try { await api.post(`/api/records/${rec.id}/related-hide`, { targetId: r.id, show }); await store.sync([rec.id]); } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); } };
+  return <div className="mt-16" data-testid="related-suggest">
+    <div className="row" style={{ gap: 6, alignItems: 'center' }}><b>관련 자료 제안</b><Badge>{b.total}</Badge><span className="small muted">같은 법령·제목 공통어·같은 공정/설비·같은 사업장 규칙으로 찾은 후보입니다(자동 연결 안 함, AI 호출 없음).</span></div>
+    {!b.total ? <p className="small muted">제안할 자료가 없습니다.</p> : b.groups.map((g) => <div key={g.key} className="mt-8"><div className="small"><b>{g.label}</b></div>
+      <ul className="plain">{g.items.map(({ rec: r, reasons }) => <li key={r.id} className="small mb-4">
+        <a href={entityPath(r)} onClick={(e) => { e.preventDefault(); navigate(entityPath(r)); }}>{r.code} {titleOf(r)}</a> <span className="muted">— {reasons.join(' · ')}</span>
+        {store.canEdit && <button className="btn xs ml-4" disabled={busy} onClick={() => doLink(r)}>연결</button>}
+        {store.isAdmin && <button className="btn xs ghost ml-4" disabled={busy} onClick={() => hide(r)} title="이 자료에서 이 제안을 다시 보이지 않게 합니다(관리자, 이력 기록)">제안 숨김</button>}
+      </li>)}</ul></div>)}
+    {store.isAdmin && b.hiddenCount > 0 && <p className="small muted">숨긴 제안 {b.hiddenCount}건 — <button className="btn xs ghost" disabled={busy} onClick={async () => { for (const id of rec.data.relatedHidden || []) { const r = store.get(id); if (r) await hide(r, true); } }}>모두 다시 표시</button></p>}
+  </div>;
 }
 
 export function LinkedList({ rec, type, emptyText, compact }) {

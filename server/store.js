@@ -5,6 +5,7 @@
 import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { FieldPath } from 'firebase-admin/firestore';
 import { fdb } from './firebase.js';
 import { countFullLoad } from './usage.js';
 import { ENTITIES, sanitize, validate } from '../shared/schema.js';
@@ -26,11 +27,15 @@ export const DEFAULT_SETTINGS = {
   excludeKeywords: [],
   aiAutoEnabled: true, // 자동 수집 자료 Gemini 자동 분석
   aiDailyLimit: 15, // 하루 최대 자동 분석 건수 (Gemini 무료 등급 기준)
+  aiSlotPlan: null, // 4.5-C 시간대별 배분 비율 {morning, midday, afternoon, urgent}. null이면 7·4·3·1
+  aiInterest: null, // 4.5-B 우선순위 관심 업종. null이면 레미콘·석산·아스콘
   impactDailyLimit: 5, // 하루 최대 당사 영향 분석(자동) 건수 — 전체 자동 분석 한도 안에서 사용
   // 비용 추정용 단가·경고 기준(관리자 입력). 비어 있으면 비용·한도를 추정하지 않는다(임의 단가·한도 사용 금지)
   certRules: { validYears: '', minusOneDay: false, applyWindowDays: '', note: '' }, // 인정 유효기간·신청가능기간: 공식 기준을 관리자가 입력(빈 값이면 계산 안 함)
   limits3: {},
   costConfig: { currency: 'USD', fsReadPer100k: '', fsWritePer100k: '', fsReadDailyWarn: '', fsWriteDailyWarn: '', aiInPer1M: '', aiOutPer1M: '', aiDailyCallWarn: '', monthlyBudget: '', storagePerGB: '' },
+  memberService: null, // 4단계 일반회원 서비스 설정(가입 허용·비회원 공개·회원 AI 한도). null이면 server/members.js 기본값
+  raDefaults: null, // 5.5-H 사내 위험성평가 기본 기준 {method, freqMax, sevMax, bands, note} — 새 평가표에서 '사내 기본 기준 불러오기'로 사용
   aiAllowedModels: ['flash', 'flash-lite'], // 자동 분석 허용 모델 계열(무료 등급). Pro 등 유료 위주 모델은 사용하지 않음
 };
 
@@ -252,7 +257,10 @@ export async function allocId() {
 // ───────── settings ─────────
 export function getSettings() { return { ...DEFAULT_SETTINGS, ...(C.settings || {}) }; }
 export async function setSettings(patch) {
-  await fdb().doc('settings/app').set(patch, { merge: true });
+  // 5.5 최상위 항목 단위로 바꿔 쓴다(아래 메모리 캐시와 같은 방식). merge:true는 하위 항목까지 깊게 합쳐서,
+  // 지운 하위 값(예: limits3.aiDaily)이 저장소에는 남아 새 인스턴스가 시작될 때 되살아났다.
+  const fields = Object.keys(patch).filter((k) => patch[k] !== undefined).map((k) => new FieldPath(k));
+  if (fields.length) await fdb().doc('settings/app').set(patch, { mergeFields: fields });
   await bumpState('settingsRev');
   C.settings = { ...getSettings(), ...patch };
 }
@@ -322,6 +330,14 @@ export function updateRecord(id, patch, { userId = null, action = 'update', extr
   const updated = { ...rec, data: next, updatedAt: now(), updatedBy: userId };
   C.records.set(rec.id, updated);
   uow().records.add(rec.id); uncommitted.set(`r:${rec.id}`, Date.now());
+  // 재분석 전의 초안·검토 표시를 같은 이력 쓰기에 보존한다.
+  if(['ai-manual','ai-auto'].includes(action)){
+    for(const k of ['ai','lawAi'])if(extra?.[k]&&rec.data[k]){
+      const old=rec.data[k];
+      changes.push({field:'_aiPrevious',from:JSON.stringify({analysis:old,suggestions:rec.data.aiSuggestions||[]}),
+        to:old.contentHash!==extra[k].contentHash?'원문 변경':'재분석'});
+    }
+  }
   if (!noHistory) addHistory(rec.id, userId, action, changes);
   return updated;
 }

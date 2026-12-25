@@ -11,6 +11,7 @@ import { allRecords, getRecord, createRecord, updateRecord, link, commit, now, g
 import { OPT, DEFAULT_TAXONOMY, sanitize } from '../../shared/schema.js';
 import { aiStatus } from '../ai.js';
 import { industriesFromText } from './keywords.js';
+import { accidentTypeFromText, accidentTypeFromTitle, accidentTypeHint, occurredFromText, occurredFromTitleCode } from '../../shared/incidentFill.js';
 
 export const AUTO_DRAFT = '자동 반영(검토 전 초안)';
 export const CONFIRMED = '정식 등록(담당자 확인)';
@@ -128,16 +129,8 @@ export function infoDataOf(inb, ai = currentAi(inb)) {
 }
 
 // ───────── 재해사례 구조화 ─────────
-const ACC_RULES = [
-  ['떨어짐', /추락|떨어짐|떨어져|떨어지/], ['끼임', /끼임|끼여|끼어|협착|말려/], ['부딪힘', /부딪힘|부딪혀|충돌|치여|치임/], ['깔림·뒤집힘', /깔림|깔려|뒤집힘|전도|넘어진\s*(장비|차량)/],
-  ['맞음', /맞음|맞아|낙하물|비래/], ['무너짐', /무너짐|무너져|붕괴/], ['화재', /화재/], ['폭발', /폭발/], ['질식', /질식/], ['감전', /감전/],
-  ['넘어짐', /넘어짐|미끄러/], ['절단·베임', /절단|베임/], ['이상온도 접촉', /화상|고온물|이상온도/],
-];
-
-export function accidentTypeFromText(text) {
-  const hits = ACC_RULES.filter(([, re]) => re.test(text)).map(([t]) => t);
-  return hits.length === 1 ? hits[0] : ''; // 여러 유형이 섞이면 단정하지 않음
-}
+// 재해 유형·발생 시점 규칙은 shared/incidentFill.js(화면·소급 보완과 같은 규칙)
+export { accidentTypeFromText };
 
 export function incidentDataOf(inb, ai = currentAi(inb)) {
   const d = inb.data;
@@ -150,11 +143,17 @@ export function incidentDataOf(inb, ai = currentAi(inb)) {
   const accAi = OPT.accidentTypes.includes(x.accidentType) && x.accidentType !== '기타' ? x.accidentType : '';
   const causes = clean(x.causes);
   const review = (v) => (v === true ? '검토 필요' : v === false ? '불필요' : U);
-  const occurred = isDate(x.occurredAt) ? x.occurredAt : isDate(d.occurredAt) ? d.occurredAt : '';
+  const notAfter = String(d.publishedAt || d.collectedAt || '').slice(0, 10);
+  const fromText = occurredFromText(text, { notAfter });
+  if (!fromText.date && !fromText.month) fromText.month = occurredFromTitleCode(d.title, { notAfter });
+  const occurred = isDate(x.occurredAt) ? x.occurredAt : isDate(d.occurredAt) ? d.occurredAt : fromText.date;
+  const accType = accAi || accidentTypeFromText(text) || accidentTypeFromTitle(d.title, text) || U;
+  const hint = accType === U ? accidentTypeHint(text) : '';
   const proc = [raw.sifLclsfNm, raw.sifMclsfNm, raw.sifSclsfNm].map(clean).filter(Boolean).join(' > ');
   return {
     title: d.title, occurredAt: occurred, disclosedAt: d.publishedAt || '',
-    accidentType: accAi || accidentTypeFromText(text) || U,
+    ...(!occurred && fromText.month ? { occurredMonth: fromText.month } : {}), // 값이 있을 때만 넣어 기존 초안의 변경 판정(해시)을 유지
+    accidentType: accType, ...(hint ? { accidentTypeHint: hint } : {}),
     priority: ai?.importance && OPT.priority.includes(ai.importance) ? ai.importance : d.priority || '일반',
     industries, industryText: clean(x.industry) || clean(raw.business) || clean(raw.cateSeNm) || U,
     process: clean(x.process) || proc || U, work: clean(x.work) || clean(raw.situation) || U,
@@ -174,8 +173,8 @@ export function incidentDataOf(inb, ai = currentAi(inb)) {
 // ───────── 반영 ─────────
 const normUrl = (u) => String(u || '').trim().replace(/#.*$/, '').replace(/\/$/, '').toLowerCase();
 const normTitle = (t) => String(t || '').replace(/\s+/g, '').replace(/^\[[^\]]*\]/, '').toLowerCase();
-const stable = (type, data) => crypto.createHash('md5').update(JSON.stringify(Object.entries(sanitize(type, data)).sort(([a], [b]) => a.localeCompare(b)))).digest('hex');
-const pick = (obj, keys) => Object.fromEntries(keys.map((k) => [k, obj[k]]));
+export const stable = (type, data) => crypto.createHash('md5').update(JSON.stringify(Object.entries(sanitize(type, data)).sort(([a], [b]) => a.localeCompare(b)))).digest('hex');
+export const pick = (obj, keys) => Object.fromEntries(keys.map((k) => [k, obj[k]]));
 
 // 같은 자료 판단: 제목이 같거나, 원문 URL이 같고 그 URL이 여러 수집 자료가 함께 쓰는 공통 주소(법령 본문 페이지·게시판 목록 등)가 아닐 때
 function findExisting(type, data, inbId) {

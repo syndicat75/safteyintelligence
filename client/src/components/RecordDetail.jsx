@@ -3,25 +3,33 @@ import React, { useEffect, useState } from 'react';
 import ImpactPanel from './ImpactPanel.jsx';
 import { LawReviewPanel, IncidentUsePanel } from './ReviewPanels.jsx';
 import TaskFlow from './TaskFlow.jsx';
+import TaskFollowPanel from './TaskFollowPanel.jsx';
 import { ENTITIES, OPT, titleOf, fmtDate, fmtDateTime, isOverdue, taskProgress, checklistRate, kstToday, dday, entityPath } from '../util.js';
 import { useStore, navigate, useRoute, setQuery } from '../store.jsx';
 import { api } from '../api.js';
 import { Badge, DemoBadge, Empty, Modal, Progress, Star, Tabs, Link } from './ui.jsx';
 import { CellValue } from './RecordList.jsx';
-import { Attachments, HistoryPanel, LinkPicker, LinkedList, DiffView, AiPanel, AiResult } from './Panels.jsx';
+import { Attachments, HistoryPanel, LinkPicker, LinkedList, RelatedSuggest, TrackPanel, DiffView, AiPanel, AiResult } from './Panels.jsx';
+import { ObligationPanel, LawToObligation } from '../pages/Obligations.jsx';
+import { RaSheetPanel } from '../pages/RaSheet.jsx';
 import ChecklistRunner from './ChecklistRunner.jsx';
 import { Markdown } from './Markdown.jsx';
 import { SubtaskEditor } from './RecordForm.jsx';
 import { methodType, AutomationBadge } from './sourceMeta.jsx';
+import { sourceHealth } from '@shared/sourceHealth.js';
 import { CertPanel, CriteriaPanel, MockPanel, CertDocPanel } from '../pages/Cert.jsx';
 import { RegdocPanel, DocImpactPanel, DocDraftPanel, LawDocLink } from '../pages/DocImpact.jsx';
 import { GxSendPanel } from '../pages/Guardians.jsx';
 import { PptPanel } from '../pages/Ppt.jsx';
+import { DocReviewPanel } from '../pages/DocReview.jsx';
+import { listUrl, rememberDoc } from '../ux.js';
+import { TaskBundle } from '../pages/TaskBundle.jsx';
 import { CreativePanel } from '../pages/Creative.jsx';
 import { ExecPanel } from '../pages/ExecReport.jsx';
 import { KIND_OF_CONTENT_TYPE } from '@shared/creative.js';
 import { statusBadges, STATUS_CLS, STATUS_HELP } from '@shared/status.js';
 import { ReportNoteModal } from '../pages/Assistant.jsx';
+import { incidentFlow, FLOW_STATE, FLOW_TASKS } from '@shared/incidentFlow.js';
 
 const AI_TASKS_BY_TYPE = {
   info: ['summarize', 'legal', 'applicability', 'tasks', 'ra', 'edu', 'creative', 'similar'],
@@ -106,13 +114,14 @@ function SourcePanel({ rec }) {
     <div className="card mb-16">
       <div className="card-h"><h2>수집 상태</h2>{store.canEdit && <button className="btn sm primary" disabled={busy || !rec.data.feedUrl} onClick={run}>{busy ? '수집 중…' : '지금 수집'}</button>}</div>
       <div className="card-b">
+        {(() => { const h = sourceHealth(rec, st, { collectorEnabled: store.settings?.collectorEnabled }); return <div className={`notice ${['ok', 'empty', 'manual'].includes(h.code) ? 'info' : ['waiting', 'running', 'off'].includes(h.code) ? 'info' : 'warn'} mb-8`} data-testid="src-health-detail"><div><b>현재 상태: {h.label}</b>{h.cause ? <> — {String(h.cause).slice(0, 300)}</> : null}<div className="small">해결 방법: {h.fix}</div></div></div>; })()}
         <div className="row mb-8" style={{ gap: 8, flexWrap: 'wrap' }}><Badge cls={methodType(rec.data.method).cls}>{methodType(rec.data.method).label}</Badge><AutomationBadge src={rec} />{st.structureAlert && <Badge cls="red">구조 변경 의심</Badge>}</div>
         {!auto && <div className="notice warn mb-8">자동 수집이 실행되지 않는 수집처입니다{rec.data.automationNote ? '' : '. 기관이 공식 제공하는 RSS·Open API 또는 수집이 허용된 공개 게시판이 확인되면 수집 방식과 수집 주소를 설정하세요'}. 기관 홈페이지에서 직접 확인한 후 [정보 등록]으로 수동 등록하세요.</div>}
         {rec.data.automationNote && <div className="notice info mb-8"><div><b>자동화 검증 내용</b> — {rec.data.automationNote}</div></div>}
         {st.structureAlert && <div className="notice danger mb-8">사이트 구조 변경 의심: {st.structureAlert}{st.structureAlertAt ? ` (${fmtDateTime(st.structureAlertAt)})` : ''}</div>}
-        <div className="stat-strip"><span>마지막 수집 성공<b>{st.lastSuccessAt ? fmtDateTime(st.lastSuccessAt) : '없음'}</b></span><span>마지막 시도<b>{st.lastAttemptAt ? fmtDateTime(st.lastAttemptAt) : '없음'}</b></span><span>결과<b>{st.lastOk == null ? '-' : st.lastOk ? '성공' : '실패'}</b></span><span>최근 신규·변경<b>{st.lastOk ? `${st.lastNew ?? 0} · ${st.lastChanged ?? 0}` : '-'}</b></span>{st.lastTotal != null && <span>출처 전체 건수<b>{st.lastTotal}</b></span>}</div>
+        <div className="stat-strip"><span>마지막 수집 성공<b>{st.lastSuccessAt ? fmtDateTime(st.lastSuccessAt) : '없음'}</b></span><span>마지막 시도<b>{st.lastAttemptAt ? fmtDateTime(st.lastAttemptAt) : '없음'}</b></span><span>결과<b>{st.lastOk == null ? '-' : st.lastOk ? '성공' : '실패'}</b></span><span>최근 신규·변경<b>{st.lastOk ? `${st.lastNew ?? 0} · ${st.lastChanged ?? 0}` : '-'}</b></span><span>중복 제외<b>{st.lastOk && st.lastSkipped != null ? st.lastSkipped : '-'}</b></span><span>연속 실패<b>{st.failCount || 0}회</b></span><span>다음 실행 예정<b>{st.nextRunAt ? fmtDateTime(st.nextRunAt) : '-'}</b></span>{st.lastTotal != null && <span>출처 전체 건수<b>{st.lastTotal}</b></span>}</div>
         {st.lastOk === false && st.lastMessage && <div className="notice danger mt-8">최근 오류: {st.lastMessage}</div>}
-        {logs.length > 0 && <table className="tbl compact mt-16"><thead><tr><th>일시</th><th>결과</th><th>신규</th><th>변경</th><th>메시지</th></tr></thead><tbody>{logs.slice(0, 20).map((l) => <tr key={l.id}><td className="nowrap small">{fmtDateTime(l.at)}</td><td>{l.ok ? <Badge cls="green">성공</Badge> : <Badge cls="red">실패</Badge>}</td><td>{l.new_count}</td><td>{l.changed_count}</td><td className="small">{l.message}</td></tr>)}</tbody></table>}
+        {logs.length > 0 && <table className="tbl compact mt-16"><thead><tr><th>일시</th><th>결과</th><th>신규</th><th>변경</th><th>중복 제외</th><th>메시지</th></tr></thead><tbody>{logs.slice(0, 20).map((l) => <tr key={l.id}><td className="nowrap small">{fmtDateTime(l.at)}</td><td>{l.ok ? <Badge cls="green">성공</Badge> : <Badge cls="red">실패</Badge>}</td><td>{l.new_count}</td><td>{l.changed_count}</td><td>{l.skip_count ?? '-'}</td><td className="small">{l.message}</td></tr>)}</tbody></table>}
       </div>
     </div>
   );
@@ -139,7 +148,7 @@ function DraftPanel({ rec }) {
         {store.canEdit && <button className="btn sm primary" onClick={confirm}>검토 완료 — 정식 등록</button>}
       </div>}
       {rec.data.sourceStale && <div className="notice danger mb-16 row" style={{ gap: 12 }}>
-        <div className="grow"><b>원문 변경 — 재확인 필요</b> — 이 자료를 등록·수정한 뒤 원문이 바뀌었습니다. 담당자가 수정한 내용은 덮어쓰지 않았습니다.{rec.data.autoFrom ? <> 변경 내용: <Link to={`/inbox/${rec.data.autoFrom}?tab=history`}>수집 자료 변경이력</Link></> : null}</div>
+        <div className="grow"><b>원문 변경 — 재확인 필요</b> — 이 자료를 등록·수정한 뒤 원문이 바뀌었습니다. 담당자가 수정한 내용은 덮어쓰지 않았습니다.{rec.data.autoFrom && store.canGo('/inbox') ? <> 변경 내용: <Link to={`/inbox/${rec.data.autoFrom}?tab=history`}>수집 자료 변경이력</Link></> : null}</div>
         {store.canEdit && <button className="btn sm" onClick={clearStale}>재확인 완료</button>}
       </div>}
     </>
@@ -184,7 +193,10 @@ function LawChangeAiBar({ rec }) {
       <b>AI 분석</b><Badge cls={rec.data.aiStatus === '완료' ? 'green' : rec.data.aiStatus === '실패' ? 'red' : 'gray'}>{rec.data.aiStatus === '완료' ? `완료(검토 전 초안)${rec.data.lawAi?.at ? ` ${fmtDate(rec.data.lawAi.at)}` : ''}` : rec.data.aiStatus || '미대상'}</Badge>
       {rec.data.aiError && rec.data.aiStatus !== '완료' && <span className="small muted">최근 오류: {rec.data.aiError}</span>}
       <div className="grow" />
-      {store.canEdit && <button className="btn sm" disabled={busy} onClick={run}>{busy ? '분석 중…' : rec.data.aiStatus === '완료' ? 'AI 분석 다시 실행' : 'AI 분석 실행'}</button>}
+      {/* 5.5-B AI 미연동이면 누르면 실패하는 버튼 대신 사유를 표시 */}
+      {store.canEdit && (store.boot?.ai?.enabled
+        ? <button className="btn sm" disabled={busy} onClick={run}>{busy ? '분석 중…' : rec.data.aiStatus === '완료' ? 'AI 분석 다시 실행' : 'AI 분석 실행'}</button>
+        : <span className="small muted" title="GEMINI_API_KEY가 설정되지 않아 AI 분석을 실행할 수 없습니다.">AI 미연동 — 분석 실행 불가</span>)}
     </div>
   );
 }
@@ -256,11 +268,21 @@ export default function RecordDetail({ id }) {
   const { query } = useRoute();
   const rec = store.get(id);
   const [modal, setModal] = useState(null);
-  const tab = query.tab || 'basic';
+  const askedTab = query.tab || 'basic';
   const setTab = (t) => setQuery({ tab: t === 'basic' ? '' : t });
+  // 5.5-B 다른 사용자(사업장 담당자 등)가 방금 바꾼 자료: 상세를 열 때 직전 동기화가 5초 넘었으면 서버와 한 번 맞춘다
+  // (30초 주기 동기화를 기다리지 않음). 화면에 아직 없는 자료는 App 라우터의 MissingRecord가 먼저 확인한다.
+  useEffect(() => { store.freshen?.(5000)?.catch?.(() => {}); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (rec) rememberDoc(store.user.id, rec.id); }, [rec?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!rec) return <div className="card"><Empty icon="🔍">자료를 찾을 수 없습니다. 삭제되었거나 권한이 없을 수 있습니다. <div className="mt-8"><button className="btn" onClick={() => history.back()}>뒤로</button></div></Empty></div>;
   const ent = ENTITIES[rec.type];
+  // 5.5-B 목록 화면이 없는 숨은 종류(회사·업종·영향 분석)는 실제로 열리는 상위 화면으로 연결(없는 경로 방지)
+  const impTarget = rec.type === 'impact' && rec.data.targetId ? store.get(rec.data.targetId) : null;
+  const listPath = rec.type === 'company' ? '/base/company'
+    : rec.type === 'industry' ? (rec.data.industry ? `/industry/${encodeURIComponent(rec.data.industry)}` : '/base')
+      : rec.type === 'impact' ? (impTarget ? `/${ENTITIES[impTarget.type].path}/${impTarget.id}` : '/recs')
+        : `/${ent.path}`;
   const fields = ent.fields.filter((f) => !f.hidden && (!f.showIf || Object.entries(f.showIf).every(([k, v]) => rec.data[k] === v)));
   const basicFields = fields.filter((f) => f.tab !== 'analysis');
   const analysisFields = fields.filter((f) => f.tab === 'analysis');
@@ -275,25 +297,29 @@ export default function RecordDetail({ id }) {
     { key: 'basic', label: rec.type === 'checklist' ? '점검 항목' : '기본정보' },
     ...(rec.type === 'checklist' ? [{ key: 'info', label: '기본정보' }] : []),
     ...(hasAnalysis ? [{ key: 'analysis', label: rec.type === 'law_change' ? '개정 비교·분석' : '분석내용' }] : []),
-    ...(['info', 'law_change', 'incident'].includes(rec.type) ? [{ key: 'impact', label: '당사 영향 분석' }] : []),
+    // 5.5-B 당사 영향 분석은 본사 내부 자료(사업장 계정 API 403) — 사업장 계정에는 탭을 두지 않는다
+    ...(['info', 'law_change', 'incident'].includes(rec.type) && !store.isSiteUser ? [{ key: 'impact', label: '당사 영향 분석' }] : []),
     ...(rec.type === 'law_change' ? [{ key: 'apply', label: '당사 적용 검토' }] : []),
     ...(rec.type === 'incident' ? [{ key: 'use', label: '유사사고·활용' }] : []),
     ...(['law_change', 'law'].includes(rec.type) ? [{ key: 'versions', label: '버전 이력' }] : []),
     ...(rec.type === 'site' ? [{ key: 'holdings', label: '보유설비·공정' }, { key: 'legal', label: '법정관리 대상' }, { key: 'laws', label: '관련 법령' }, { key: 'incidents', label: '관련 사고사례' }, { key: 'review', label: '검토 필요사항' }, { key: 'impacts', label: '영향 분석 이력' }] : []),
     ...(rec.type !== 'task' ? [{ key: 'tasks', label: '관련 업무', count: tasks.length }] : []),
     ...(rec.type !== 'content' ? [{ key: 'contents', label: '콘텐츠', count: contents.length }] : []),
+    ...(rec.type === 'task' ? [{ key: 'bundle', label: '자료함' }] : []),
     { key: 'links', label: '연결 자료', count: all.length },
     { key: 'files', label: '첨부자료', count: files.length },
     { key: 'history', label: '변경이력' },
     ...(aiTasks ? [{ key: 'ai', label: 'AI 분석', count: store.linked(rec.id, 'ai').length || undefined }] : []),
   ];
+  // 5.5-B 주소의 탭이 이 자료·권한에 없으면 빈 본문 대신 기본정보
+  const tab = tabs.some((t) => t.key === askedTab) ? askedTab : 'basic';
 
   async function patch(data, msg = '변경되었습니다.') {
     try { const r = await api.patch(`/api/records/${rec.id}`, { data }); store.patchRecord(r.record); store.toast(msg); } catch (e) { store.toast(e.message, 'error'); }
   }
   async function remove() {
     if (!(await store.confirm(`'${titleOf(rec)}'을(를) 삭제하시겠습니까?\n삭제된 자료는 환경설정 > 휴지통에서 복구할 수 있습니다.`, { danger: true, ok: '삭제' }))) return;
-    try { await api.del(`/api/records/${rec.id}`); store.toast('삭제되었습니다.'); await store.sync([rec.id]); navigate(`/${ent.path}`); } catch (e) { store.toast(e.message, 'error'); }
+    try { await api.del(`/api/records/${rec.id}`); store.toast('삭제되었습니다.'); await store.sync([rec.id]); navigate(listPath); } catch (e) { store.toast(e.message, 'error'); }
   }
   async function duplicate() {
     try { const r = await api.post(`/api/records/${rec.id}/duplicate`, {}); store.patchRecord(r.record); await store.sync([r.record.id, rec.id]); store.toast('복제되었습니다.'); navigate(`/${ent.path}/${r.record.id}`); } catch (e) { store.toast(e.message, 'error'); }
@@ -312,7 +338,7 @@ export default function RecordDetail({ id }) {
     <div>
       <div className="page-head">
         <div className="grow">
-          <div className="crumb"><Link to={`/${ent.path}`}>{ent.label}</Link> › {rec.code}</div>
+          <div className="crumb"><Link to={listUrl(listPath)}>{ent.label}</Link> › {rec.code}</div>
           <h1 className="row" style={{ gap: 8 }}><DemoBadge rec={rec} />{titleOf(rec)}</h1>
           <div className="row mt-8" style={{ gap: 6 }}>
             {rec.data.priority && <Badge v={rec.data.priority} />}
@@ -375,9 +401,14 @@ export default function RecordDetail({ id }) {
         <button className="btn sm" onClick={() => navigate(`/ppt/new?sources=${rec.id}`)}>교육 PPT 제작</button>
         <button className="btn sm" onClick={() => navigate(`/creative/new?kind=${encodeURIComponent('포스터')}&posterType=${encodeURIComponent('재해사례 경고')}&title=${encodeURIComponent(`[사고사례 전파] ${titleOf(rec).replace(/^\[DEMO\]\s*/, '')}`.slice(0, 80))}&sources=${rec.id}`)}>사고사례 전파자료 작성</button>
       </div><div className="small muted mt-8">만든 자료는 모두 '초안(검토 전)'으로 저장되며 담당자 검토 후 사용합니다. 업무 등록은 입력 화면에서 확인 후 저장됩니다(자동 배정 없음).</div></div>}
+      {rec.type === 'incident' && <IncidentFlowPanel rec={rec} />}
       <DraftPanel rec={rec} />
+      {(rec.type === 'inbox' || rec.type === 'info') && <TrackPanel rec={rec} />}
       {rec.type === 'inbox' && <InboxReflect rec={rec} />}
       {rec.type === 'law_change' && <LawChangeAiBar rec={rec} />}
+      {rec.type === 'law_change' && <div className="row mb-12"><LawToObligation rec={rec} /></div>}
+      {rec.type === 'obligation' && <ObligationPanel rec={rec} />}
+      {rec.type === 'ra' && <RaSheetPanel rec={rec} />}
       <SuggestionsPanel rec={rec} />
       {rec.type === 'cert' && <CertPanel rec={rec} />}
       {rec.type === 'criteria' && <CriteriaPanel key={rec.updatedAt} rec={rec} />}
@@ -387,6 +418,7 @@ export default function RecordDetail({ id }) {
       {rec.type === 'docimpact' && <DocImpactPanel rec={rec} />}
       {rec.type === 'docdraft' && <DocDraftPanel rec={rec} />}
       {rec.type === 'law_change' && <LawDocLink rec={rec} />}
+      {rec.type === 'docreview' && <DocReviewPanel key={rec.id} rec={rec} />}
       {rec.type === 'ppt' && <PptPanel key={rec.id} rec={rec} />}
       {rec.type === 'execreport' && <ExecPanel key={`${rec.id}-${rec.data.status}`} rec={rec} />}
       {rec.type === 'creative' && <CreativePanel key={rec.id} rec={rec} />}
@@ -403,6 +435,7 @@ export default function RecordDetail({ id }) {
         </div>
       )}
       {rec.type === 'task' && <TaskFlow rec={rec} />}
+      {rec.type === 'task' && <TaskFollowPanel rec={rec} />}
       {rec.type === 'ai' && <AiResult rec={rec} target={store.get(rec.data.targetId)} />}
 
       <div className="card">
@@ -428,8 +461,9 @@ export default function RecordDetail({ id }) {
           {tab === 'impacts' && <SiteImpacts site={rec} />}
           {tab === 'tasks' && <>{store.canEdit && <div className="row mb-8"><button className="btn sm primary" onClick={newTask}>+ 후속조치 업무 등록</button><button className="btn sm" onClick={() => setModal('link-task')}>기존 업무 연결</button></div>}<LinkedList rec={rec} type="task" emptyText="연결된 업무·후속조치가 없습니다." /></>}
           {tab === 'contents' && <>{store.canEdit && <div className="row mb-8"><button className="btn sm primary" onClick={newContent}>+ 콘텐츠 제작 과제 등록</button><button className="btn sm" onClick={() => setModal('link-content')}>기존 콘텐츠 연결</button></div>}<LinkedList rec={rec} type="content" emptyText="연결된 콘텐츠 제작 과제가 없습니다. 하나의 정보로 교육자료·포스터·웹툰·TBM 등 여러 콘텐츠를 만들 수 있습니다." /></>}
-          {tab === 'links' && <>{store.canEdit && <div className="row mb-8"><button className="btn sm" onClick={() => setModal('link')}>+ 관련 자료 연결</button></div>}<LinkedList rec={rec} /></>}
+          {tab === 'links' && <>{store.canEdit && <div className="row mb-8"><button className="btn sm" onClick={() => setModal('link')}>+ 관련 자료 연결</button></div>}<LinkedList rec={rec} /><RelatedSuggest rec={rec} /></>}
           {tab === 'files' && <Attachments rec={rec} />}
+          {tab === 'bundle' && <TaskBundle rec={rec} onLink={() => setModal('link')} />}
           {tab === 'history' && <HistoryPanel rec={rec} />}
           {tab === 'ai' && <AiPanel rec={rec} tasks={aiTasks} />}
         </div>
@@ -445,3 +479,49 @@ export default function RecordDetail({ id }) {
 }
 
 export { entityPath };
+
+// 4.5-H 사고사례 업무 흐름: 15단계별 원문·추정·생성 자료 구분, 필요한 업무만 골라 한 번에 등록(규칙 기반, AI 호출 없음)
+function IncidentFlowPanel({ rec }) {
+  const store = useStore();
+  const steps = incidentFlow(rec, { linked: (id) => store.linked(id), list: (t) => store.list(t) });
+  const [pick, setPick] = useState(() => new Set());
+  const [busy, setBusy] = useState(false);
+  const state = Object.fromEntries(steps.map((s) => [s.key, s.state]));
+  const make = async () => {
+    const chosen = FLOW_TASKS.filter((t) => pick.has(t.key) && state[t.key] !== 'made');
+    if (!chosen.length) return;
+    if (!(await store.confirm(`선택한 업무 ${chosen.length}건을 '미착수'로 등록하고 이 사고사례와 연결합니다. 담당자는 등록 후 지정합니다. 계속할까요?`, { ok: '등록' }))) return;
+    setBusy(true);
+    try {
+      const base = titleOf(rec).replace(/^\[DEMO\]\s*/, '');
+      let made = 0; let dup = 0; // 5.5-G 같은 업무가 처리 중이면(409) 건너뛰고 나머지는 계속 등록
+      for (const t of chosen) {
+        try { await api.post('/api/records', { type: 'task', links: [rec.id], data: { title: `${t.title} ${base}`.slice(0, 200), taskType: t.taskType, industries: rec.data.industries || [], status: '미착수', startAt: kstToday(), priority: rec.data.priority || '일반', memo: `${t.memo}\n근거: ${rec.code} ${base}` } }); made++; } catch (e) { if (e.status === 409) { dup++; continue; } throw e; }
+      }
+      await store.sync(); setPick(new Set()); store.toast(`업무 ${made}건을 등록했습니다.${dup ? ` 같은 업무가 처리 중인 ${dup}건은 건너뛰었습니다.` : ''}`);
+    } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); }
+  };
+  // 5.5-C 시나리오 2: 수시위험성평가·특별점검표를 이 화면에서 바로 작성(목록으로 이동해 새로 만들고 다시 연결하던 이동 제거)
+  // 빈도·강도·점검 결과는 담당자가 입력한다(사고 자료로 점수를 만들지 않음).
+  const base0 = titleOf(rec).replace(/^\[DEMO\]\s*/, '');
+  const openStep = {
+    ra: () => store.openForm({ type: 'ra', links: [rec.id], defaults: { title: `[수시위험성평가] ${base0}`.slice(0, 200), section: '수시위험성평가', industries: rec.data.industries || [], reviewFlag: true } }),
+    checklist: () => store.openForm({ type: 'checklist', links: [rec.id], defaults: { title: `[특별점검] ${base0}`.slice(0, 200) } }),
+  };
+  return (
+    <div className="card card-b mb-16" data-testid="incident-flow">
+      <h3>사고사례 대응 흐름</h3>
+      <p className="small muted">원문·공식 값, 추정(검토 전), 생성된 자료를 구분합니다. 이미 만든 자료는 다시 만들지 않고 연결된 자료를 보여 줍니다. 각 결과물은 기존 제작 기능(PPT·홍보물·보고서)이 같은 근거 자료를 재사용합니다.</p>
+      <div className="table-wrap"><table className="tbl compact"><thead><tr><th>#</th><th>단계</th><th>상태</th><th>내용·자료</th></tr></thead><tbody>
+        {steps.map((s) => { const [lbl, cls] = FLOW_STATE[s.state]; return (
+          <tr key={s.key} data-testid={`flow-${s.key}`}><td>{s.no}</td><td>{s.label}</td><td><Badge cls={cls}>{lbl}</Badge></td>
+            <td className="small">{s.note}{s.items.map((x) => <div key={x.id}><Link to={entityPath(x)}>{x.code} {titleOf(x)}</Link> <span className="muted">{x.data.status || ''}</span></div>)}
+              {store.canEdit && s.go && s.state !== 'made' && <button className="btn xs ml-8" onClick={() => navigate(s.go)}>만들기</button>}
+              {store.canEdit && openStep[s.key] && s.state !== 'made' && <button className="btn xs ml-8" onClick={openStep[s.key]} data-testid={`flow-form-${s.key}`}>바로 작성</button>}
+              {store.canEdit && FLOW_TASKS.some((t) => t.key === s.key) && s.state !== 'made' && <label className="check small ml-8"><input type="checkbox" checked={pick.has(s.key)} onChange={(e) => setPick((p) => { const n = new Set(p); e.target.checked ? n.add(s.key) : n.delete(s.key); return n; })} /> 업무로 등록</label>}
+            </td></tr>); })}
+      </tbody></table></div>
+      {store.canEdit && <button className="btn primary sm mt-8" disabled={busy || !pick.size} onClick={make} data-testid="flow-make">선택한 업무 등록({pick.size})</button>}
+    </div>
+  );
+}
