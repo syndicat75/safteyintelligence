@@ -10,7 +10,7 @@ import { maskKnown } from './privacy.js';
 import { aiStatus, singleAutoAttempt, runGeminiJson, recordAiUsage, recordAiReuse, maskPII } from './ai.js';
 import { allowFor, aiUsage, trackedQueue } from './collect/analyze.js';
 import { limitOf } from './collect/plan.js';
-import { monthLeft, reserveGeneration } from './aiQuota.js';
+import { monthLeft, reserveGeneration, releaseGeneration } from './aiQuota.js';
 
 export const DEFAULT_IMPACT_DAILY = 5;
 const MASTER = ['process', 'equipment', 'hazard'];
@@ -163,6 +163,7 @@ export async function runImpact(target, { kind = 'auto', budgetMs = 90000, userI
       return { impact: imp, error: e };
     }
     await recordAiUsage({ ok: false, kind, impact: true, quota: !!e.quota });
+    if (kind === 'auto' && e.status === 503) await releaseGeneration(['impact']).catch(() => {}); // 혼잡으로 처리되지 않은 요청은 한도에서 돌려줌
     const tries = (imp.data.aiTries || 0) + 1;
     imp = updateRecord(imp.id, { status: e.quota || e.status === 429 ? '분석 대기' : tries >= 3 ? '실패' : '분석 대기' }, { userId, action: 'impact-ai-fail', extra: { aiTries: tries, aiError: String(e.message).slice(0, 300) } });
     return { impact: imp, error: e };

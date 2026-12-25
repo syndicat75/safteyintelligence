@@ -126,13 +126,17 @@ async function runGemini(system, userText, opts = {}) {
   if (isExhausted(primary)) { const fb = await fallbacks(); if (fb.length) order = fb; }
   let fbAdded = order[0] !== primary;
   let r = null; let model = primary; let lastErr = null;
+  // 자동 분석(autoAttempt): 사용량 한도(429)는 대체하지 않는다. 서버 혼잡(500·503)일 때만 허용 목록(무료 Flash 계열)의
+  // 다른 모델로 1회 더 요청한다(유료·Pro·실험 모델 제외는 opts.allow가 담당). 같은 모델 재시도는 하지 않는다.
+  const auto = !!autoAttempt.getStore(); let autoFallback = false;
   for (let i = 0; i < order.length && i < 3; i++) {
     model = order[i];
     try { r = await generateWith(model, system, userText, started, opts.json); lastErr = null; break; } catch (e) {
       lastErr = e;
       const quota = e.apiStatus === 429; const busy = e.apiStatus === 503 || e.apiStatus === 500;
       if (quota && /quota|per day/i.test(e.message)) exhausted.set(model, Date.now() + 3 * 3600 * 1000);
-      if (autoAttempt.getStore() || !(quota || busy) || AI_BUDGET_MS - (Date.now() - started) < 30000) break;
+      if (!(quota || busy) || AI_BUDGET_MS - (Date.now() - started) < 30000) break;
+      if (auto) { if (!busy || autoFallback) break; autoFallback = true; }
       if (!fbAdded && i === order.length - 1) { fbAdded = true; order.push(...(await fallbacks()).filter((m) => !order.includes(m))); }
     }
   }

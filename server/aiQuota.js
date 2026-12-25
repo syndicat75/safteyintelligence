@@ -35,6 +35,21 @@ export async function reserveGeneration(lanes = [], limit = 15, queueIds = []) {
   });
 }
 
+// 서버 혼잡(503)으로 상대 서버가 처리하지 않은 자동 분석 요청의 예약분을 돌려준다(하루·월간 한도에서 차감 취소).
+// 실패 건수(fail)는 그대로 기록되고, 503이 난 실행은 첫 묶음에서 멈추므로 같은 실행 안에서 반복 요청되지 않는다.
+export async function releaseGeneration(lanes = []) {
+  if (!lanes.length) return;
+  const db = fdb(), ref = db.doc('meta/ai_usage');
+  await db.runTransaction(async tx => {
+    const data = (await tx.get(ref)).data() || {};
+    const day = kstToday(), key = day.slice(0, 7), today = data.days?.[day] || {}, month = data.months?.[key] || {};
+    const slots = { ...today.slots };
+    for (const lane of lanes) slots[lane] = Math.max(0, (slots[lane] || 0) - 1);
+    tx.set(ref, { months: { [key]: { calls: Math.max(0, (month.calls || 0) - lanes.length) } },
+      days: { [day]: { auto: Math.max(0, (today.auto || 0) - lanes.length), slots, busyReleased: (today.busyReleased || 0) + lanes.length } } }, { merge: true });
+  });
+}
+
 export async function reserveManual() {
   const reason = await reserveGeneration();
   if (reason) throw Object.assign(new Error(reason), { status: 429, expose: true, notSent: true });

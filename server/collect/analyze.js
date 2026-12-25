@@ -6,7 +6,7 @@
 // - 분석 결과는 '검토 전 AI 초안'으로만 저장한다(법적 의무·확정 사실로 처리하지 않음).
 import { sealTags } from '../../shared/fence.js';
 import { fdb } from '../firebase.js';
-import { monthLeft, reserveGeneration } from '../aiQuota.js';
+import { monthLeft, reserveGeneration, releaseGeneration } from '../aiQuota.js';
 import { allRecords, getRecord, updateRecord, getSettings, commit, now } from '../store.js';
 import { aiStatus, singleAutoAttempt, runGeminiJson, recordAiUsage, recordAiReuse, maskPII } from '../ai.js';
 import { getBody } from './runner.js';
@@ -385,6 +385,7 @@ async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=
     if (result.stoppedBy) break;
     result.calls = (result.calls || 0) + batch.length;
     remaining-=batch.length;
+    const busyLanes=[];
     const responses=await Promise.allSettled(batch.map(({rec,lane,other})=>
       singleAutoAttempt(() => other?analyzePair(rec,other,callMs):(lane==='law'?analyzeLawChange:analyzeInbox)(rec,{budgetMs:callMs}))));
     for (const [k,{rec,lane,key,other}] of batch.entries()) {
@@ -405,11 +406,12 @@ async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=
         await recordAiUsage({ok:false,kind:'auto',quota});
         result.failed++;
         if (quota) { result.stoppedBy='무료 사용량 초과 — 대기열 보존'; continue; }
-        if (e.status===503) { result.stoppedBy ||= 'Gemini 혼잡 또는 허용 모델 확인 필요'; continue; }
+        if (e.status===503) { result.stoppedBy ||= 'Gemini 혼잡 또는 허용 모델 확인 필요'; busyLanes.push(lane); continue; } // 예약은 묶음 항목(짝 분석 포함) 1건당 1회
         const tries=(rec.data.aiTries||0)+1;
         updateRecord(rec.id,tries>=3?{aiStatus:'실패'}:{},{action:'ai-auto',extra:{aiTries:tries,aiError:'분석 요청 실패 — 원문과 연결 상태 확인'}});
       }
     }
+    if (busyLanes.length) { await releaseGeneration(busyLanes); result.busyReleased=(result.busyReleased||0)+busyLanes.length; }
     await commit();
     (result.confirmedIds ||= []).push(...ids);
   }
