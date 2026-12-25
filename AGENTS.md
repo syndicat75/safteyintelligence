@@ -1,5 +1,7 @@
 # AGENTS.md — Codex(및 기타 AI 에이전트) 작업 지침
 
+> 2026-12-25 · 5.5단계 완료: A~S 운영 배포(main `584ebbc`), 55-T 통합 시험·문서 마감 — [최종 보고](docs/PHASE55_FINAL_REPORT.md), [인수인계](docs/PHASE55_HANDOVER.md). 다음 단계도 별도 승인 전 main 병합·운영 배포·운영 규칙 배포 금지.
+
 > 2026-12-24 · 5.5단계 인계는 `feature/phase5.5-quality`에서 [인수인계](docs/PHASE55_HANDOVER.md)와 [진행 기록](docs/PHASE55_PROGRESS.md)을 먼저 읽는다. 별도 승인 전 main 병합·운영 배포·운영 규칙 배포 금지. 아래 5단계 안내는 과거 기록이다.
 
 > 2026-12-23 · 5단계 인계는 `feature/phase5-ai-platform`에서 [인수인계](docs/PHASE5_HANDOVER.md)와 [진행 기록](docs/PHASE5_PROGRESS.md)을 먼저 읽는다. 별도 승인 전 main 병합·운영 배포·운영 자동화 켜기 금지. 아래 4.5단계 안내는 과거 기록이다.
@@ -75,6 +77,7 @@ npm run build
 node --no-experimental-detect-module -e "import('./server/app.js').then(()=>{console.log('INIT OK');process.exit(0)}).catch(e=>{console.error(e);process.exit(1)})"
 ```
 - `npm test` = `node --test test/*.test.js` (에뮬레이터 필요). 2026-12-20 기준 103/103 통과(3.5단계 99건 + 수집·분석 분리 4건). **전체 실행 전 에뮬레이터를 새로 시작**(부분 실행 자료가 남으면 실패).
+- 2026-12-25 5.5단계 7차 55-T 후 297/297 통과(새 에뮬레이터, 보고서 16종 `test/phase55-t.test.js` 포함). 화면 17종·렌더 2종 전부 통과 — [시험 보고](docs/PHASE55_TEST_REPORT.md).
 - 2026-12-25 5.5단계 6차 55-S 후 296/296 통과(새 에뮬레이터, 가디언스 10개 상황 `test/phase55-guardians.test.js` 포함).
 - 2026-12-25 5.5단계 5차 55-R 후 294/294 통과(새 에뮬레이터). 장애·복구 화면 `node test/ui-recovery55.mjs <폴더>`(빌드 후, 포트 3362).
 - 2026-12-25 5.5단계 5차 55-Q 후 292/292 통과(새 에뮬레이터, 역할 접근 전수 `test/phase55-security.test.js` 포함).

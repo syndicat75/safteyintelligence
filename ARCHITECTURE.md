@@ -1,6 +1,12 @@
 # ARCHITECTURE — 시스템 구조
 
-## 5.5단계 추가 구조(2026-12-24, feature/phase5.5-quality, 운영 미반영)
+- 55-N 사용성: `client/src/ux.js`(저장 전 경고·목록 조건/스크롤 복귀·최근 본 자료, 브라우저 저장), `components/ScreenHelp.jsx`(화면 도움말·처음 안내).
+- 55-O 일반회원: `shared/personal.js`(피드 거르기·새 자료 1일·추천 키워드·AI 남은 횟수), `server/members.js`의 맞춤정보·읽지 않은 자료 조건을 서버에서 적용(I-47).
+- 55-P 비용·성능: `server/ai3.js` 같은 AI 요청 동시 처리 1회(진행 중 요청 공유), `shared/automation.js`·`server/automation.js` 자동화 하루 실행 상한 `maxRunsPerDay`(기본 5, 최대 24, 넘으면 429), `server/app.js` `sendLarge`(100KB 넘는 JSON을 gzip, `/api/bootstrap`).
+- 55-Q 보안: `server/users.js` 사내 계정 권한 변경 이력(`user_admin_log`, 비밀번호 값 없음) + `GET /api/users/log`(관리자). 역할별 접근 전수 시험 `test/phase55-security.test.js`.
+- 55-R 장애·복구: `shared/incidents.js`(실패 묶음·연속 3회 경고), `server/diag.js` `GET /api/system/incidents`(관리자). 복원 직전 자동 백업(`before-restore-`, 실패 시 복원 중단), 백업에 자동화 규칙 포함(복원 시 꺼짐). 화면: 업로드 끊김 즉시 안내·1분 재시도 한도(`client/src/firebase.js`), 여러 파일 중 일부 실패 시 성공분 등록(`Panels.jsx`), 닫기 직전 임시 저장(`RecordForm.jsx`).
+- 55-S 가디언스: `shared/guardians.js` `GX_REQUIRED`·`missingRequired`(유형별 필수 항목), `server/guardians.js` 보내기 직전 사업장 매핑 재확인(미매핑이면 보내지 않음)·연결 실패/시간 초과 한국어 원인. 규격은 `docs/PHASE6_GUARDIANS_REQUIREMENTS.md`.
+## 5.5단계 추가 구조(2026-12-25 운영 반영, main `584ebbc`)
 - 규칙 모듈(`shared/`, AI 호출 없음):
   - `menuAccess`(권한별 메뉴·화면 안 링크 노출 기준, 1차), `evidence`(문장별 근거 상태 7종·법령 표시 항목, 55-D), `aiAvailable`(AI 한도 막힘 시 다음 사용 가능 시각, 한국시간)
   - `collectDiag`(수집처별 진단 12개 항목·누락 가능성·중복률·중점 기관, 55-E)
