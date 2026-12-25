@@ -28,6 +28,7 @@ export const inspectSettings = () => ({ ...DEFAULT_INSPECT, ...(getSettings().in
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 4 * 1024 * 1024, files: 2 } });
 const INS = () => fdb().collection('inspections');
 const PH = () => fdb().collection('inspect_photos');
+export const REPORT_PART = 20; // 보고서 한 부에 넣는 사진 수
 const err = (status, msg) => Object.assign(new Error(msg), { status, expose: true });
 const newId = () => `${Date.now().toString(36)}${crypto.randomBytes(5).toString('hex')}`;
 const testEnv = () => !!process.env.GEMINI_BASE_URL; // 모의 AI 서버 사용 중(시험 환경) — 결과에 '모의시험'으로 표시
@@ -105,6 +106,7 @@ const photoOut = (ph) => ({
   id: ph.id, inspectionId: ph.inspectionId, order: ph.order || 0, name: ph.name, note: ph.note || '', state: ph.state, width: ph.width, height: ph.height,
   quality: ph.quality || null, qualityFlags: ph.qualityFlags || [], masks: ph.masks || [], masked: !!ph.masked, exifRemoved: !!ph.exifRemoved,
   analysis: ph.analysis || null, hazards: ph.hazards || [], notes: ph.notes || [], aiOriginal: ph.aiOriginal || null, review: ph.review || '미검토', error: ph.error || '',
+  source: ph.source || 'photo', videoName: ph.videoName || '', timeSec: Number.isFinite(ph.timeSec) ? ph.timeSec : null,
   history: (ph.history || []).slice(-30), createdAt: ph.createdAt, updatedAt: ph.updatedAt,
 });
 
@@ -148,14 +150,15 @@ export function overlaySvg(jpegBuf, size, hazards, { masks = [], notes = [] } = 
 }
 const resvgOf = (svg) => new (libs().Resvg)(svg, { font: { fontFiles: fontFiles(), loadSystemFonts: false, defaultFontFamily: 'Noto Sans KR' } });
 export function renderPng(svg) { return Buffer.from(resvgOf(svg).render().asPng()); }
-export function renderJpg(svg, q = 88) {
-  const img = resvgOf(svg).render();
+export function renderJpg(svg, q = 88, width = 0) {
+  const img = (width ? new (libs().Resvg)(svg, { fitTo: { mode: 'width', value: width }, font: { fontFiles: fontFiles(), loadSystemFonts: false, defaultFontFamily: 'Noto Sans KR' } }) : resvgOf(svg)).render();
   return Buffer.from(libs().jpeg.encode({ data: Buffer.from(img.pixels), width: img.width, height: img.height }, q).data);
 }
 async function readWork(ph) { const [buf] = await fbucket().file(ph.workPath).download(); return buf; }
 async function annotated(ph, fmt = 'png') {
   const buf = await readWork(ph); const size = imageSize(buf) || { w: ph.width, h: ph.height };
   const svg = overlaySvg(buf, size, ph.hazards || [], { notes: ph.notes || [] });
+  if (fmt === 'report') return { jpg: renderJpg(svg, 72, Math.min(size.w, 1000)), size }; // 보고서용: 응답 크기를 줄이려 폭 1000px·JPEG
   return fmt === 'jpg' ? { jpg: renderJpg(svg), size } : { png: renderPng(svg), size };
 }
 
@@ -177,6 +180,7 @@ export async function buildReportPdf(ins, photos, images) {
   page.drawRectangle({ x: 0, y: A4[1] - 70, width: A4[0], height: 70, color: rgb(0.06, 0.16, 0.36) });
   drawLine(page, '현장 점검결과 보고서', M, A4[1] - 45, 20, bold, rgb(1, 1, 1)); y = A4[1] - 90;
   line(`점검명: ${ins.title}`, { f: bold, size: 12 });
+  if (ins.partLabel) line(`분할 보고서: ${ins.partLabel}`, { size: 10 });
   line(`점검일: ${ins.date} · 유형: ${ins.type} · 방식: ${INSPECT_MODES[ins.mode] || ins.mode}`);
   line(`사업장: ${ins.site ? getRecord(ins.site)?.data?.name || '-' : '미지정(개인 점검)'} · 업종: ${ins.industry || '-'} · 장소·설비: ${[ins.area, ins.equipment].filter(Boolean).join(' / ') || '-'} · 작업: ${ins.work || '-'}`);
   const total = photos.reduce((a, p) => a + (p.hazards || []).length, 0);
@@ -190,7 +194,7 @@ export async function buildReportPdf(ins, photos, images) {
     line(`사진 ${i + 1}. ${ph.name}${ph.note ? ` — ${ph.note}` : ''}`, { f: bold, size: 11 });
     line(`결과 구분: ${SRC_LABEL(ph)} · 검토 상태: ${ph.review || '미검토'}${(ph.qualityFlags || []).length ? ` · 사진 품질: ${ph.qualityFlags.join(', ')}(추가 확인 필요)` : ''}`, { size: 8.5, color: rgb(0.35, 0.38, 0.45) });
     if (img) {
-      const em = await pdf.embedPng(img.png); const maxW = A4[0] - 2 * M, maxH = 300; const r = Math.min(maxW / img.size.w, maxH / img.size.h);
+      const em = img.jpg ? await pdf.embedJpg(img.jpg) : await pdf.embedPng(img.png); const maxW = A4[0] - 2 * M, maxH = 300; const r = Math.min(maxW / img.size.w, maxH / img.size.h);
       const w = img.size.w * r, h = img.size.h * r; if (y - h < M + 20) newPage();
       page.drawImage(em, { x: M + (maxW - w) / 2, y: y - h, width: w, height: h }); y -= h + 8;
     }
@@ -220,14 +224,14 @@ export async function buildReportPptx(ins, photos, images) {
   const F = 'Noto Sans KR';
   let s = p.addSlide(); s.background = { color: '0F2A5C' };
   s.addText('현장 점검결과 보고서', { x: 0.6, y: 1.6, w: 8.8, h: 0.8, fontFace: F, fontSize: 32, bold: true, color: 'FFFFFF' });
-  s.addText(`${ins.title}\n${ins.date} · ${ins.type} · 사진 ${photos.length}장`, { x: 0.6, y: 2.5, w: 8.8, h: 1, fontFace: F, fontSize: 16, color: 'DCE6F5' });
+  s.addText(`${ins.title}\n${ins.date} · ${ins.type} · 사진 ${photos.length}장${ins.partLabel ? ` (${ins.partLabel})` : ''}`, { x: 0.6, y: 2.5, w: 8.8, h: 1, fontFace: F, fontSize: 16, color: 'DCE6F5' });
   s.addText('AI 초안 — 담당자 검토 전 · 위험 수준은 점검 우선순위(위험성평가 점수 아님)', { x: 0.6, y: 4.8, w: 8.8, h: 0.4, fontFace: F, fontSize: 10, color: 'F5C26B' });
   photos.forEach((ph, i) => {
     s = p.addSlide();
     s.addText(`사진 ${i + 1}. ${ph.name}`, { x: 0.3, y: 0.15, w: 9.4, h: 0.45, fontFace: F, fontSize: 16, bold: true, color: '0F2A5C' });
     s.addText(`${SRC_LABEL(ph)} · ${ph.review || '미검토'}`, { x: 0.3, y: 0.55, w: 9.4, h: 0.3, fontFace: F, fontSize: 9, color: '667085' });
     const img = images[i];
-    if (img) { const maxW = 5.4, maxH = 4.4; const r = Math.min(maxW / img.size.w, maxH / img.size.h); s.addImage({ data: `image/png;base64,${img.png.toString('base64')}`, x: 0.3 + (maxW - img.size.w * r) / 2, y: 0.95, w: img.size.w * r, h: img.size.h * r }); }
+    if (img) { const maxW = 5.4, maxH = 4.4; const r = Math.min(maxW / img.size.w, maxH / img.size.h); s.addImage({ data: img.jpg ? `image/jpeg;base64,${img.jpg.toString('base64')}` : `image/png;base64,${img.png.toString('base64')}`, x: 0.3 + (maxW - img.size.w * r) / 2, y: 0.95, w: img.size.w * r, h: img.size.h * r }); }
     const hz = ph.hazards || [];
     const rows = hz.length ? hz.slice(0, 8).map((h) => ({ text: `${h.no}. [${PRIORITY[h.priority]?.label || '판단 불가'}] ${h.name}${h.located ? '' : '(위치 미확정)'}\n${h.improvement ? `개선 검토: ${h.improvement}` : h.fact || ''}`, options: { breakLine: true, paraSpaceAfter: 4 } }))
       : [{ text: '등록된 위험요인 없음 — 안전 판정 아님, 현장 확인 필요' }];
@@ -276,6 +280,40 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
   }));
 
   // 대시보드: 볼 수 있는 점검만 실제 집계(관리자도 남의 비공개 점검은 건수만)
+  // 7-P 사진 자료실: 볼 수 있는 점검의 사진을 위험요인·우선순위·상태·업종·기간·출처로 찾는다(삭제·제외 사진 기본 숨김)
+  app.get('/api/inspect/library', wrap(async (req, res) => {
+    const qy = req.query || {};
+    const insAll = (await INS().get()).docs.map((d) => ({ id: d.id, ...d.data() })).filter((x) => !x.deletedAt && canSeeInspection(req.user, x));
+    const insMap = new Map(insAll.map((x) => [x.id, x]));
+    let photos = (await PH().get()).docs.map((d) => ({ id: d.id, ...d.data() })).filter((p) => !p.deletedAt && insMap.has(p.inspectionId));
+    const q = String(qy.q || '').trim().toLowerCase();
+    const day = (v) => (v ? String(v).slice(0, 10) : '');
+    photos = photos.filter((p) => {
+      const ins = insMap.get(p.inspectionId); const hz = p.hazards || [];
+      if (qy.excluded !== '1' && p.state === '분석 제외') return false;
+      if (qy.category && !hz.some((h) => h.category === qy.category)) return false;
+      if (qy.priority && !hz.some((h) => h.priority === qy.priority)) return false;
+      if (qy.state && p.state !== qy.state) return false;
+      if (qy.industry && ins.industry !== qy.industry) return false;
+      if (qy.type && ins.type !== qy.type) return false;
+      if (qy.source && (p.source || 'photo') !== qy.source) return false;
+      if (qy.hazard === '1' && !hz.length) return false;
+      if (qy.hazard === '0' && hz.length) return false;
+      if (qy.from && day(ins.date || p.createdAt) < qy.from) return false;
+      if (qy.to && day(ins.date || p.createdAt) > qy.to) return false;
+      if (q && ![p.name, p.note, p.videoName, ins.title, ins.area, ins.equipment, ...hz.map((h) => h.name)].some((t) => String(t || '').toLowerCase().includes(q))) return false;
+      return true;
+    }).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    const size = 48; const page = Math.max(1, Number(qy.page) || 1);
+    const items = photos.slice((page - 1) * size, page * size).map((p) => {
+      const ins = insMap.get(p.inspectionId);
+      return { id: p.id, name: p.name, state: p.state, source: p.source || 'photo', videoName: p.videoName || '', timeSec: Number.isFinite(p.timeSec) ? p.timeSec : null, createdAt: p.createdAt,
+        hazardCount: (p.hazards || []).length, top: ['urgent', 'high', 'check', 'unknown'].find((k) => (p.hazards || []).some((h) => h.priority === k)) || null, categories: [...new Set((p.hazards || []).map((h) => h.category))].slice(0, 4),
+        mock: !!p.analysis?.mock, inspection: { id: ins.id, title: ins.title, date: ins.date, type: ins.type, industry: ins.industry || '', siteName: ins.site ? (getRecord(ins.site)?.data?.name || '') : '', mine: ins.owner === req.user.uid } };
+    });
+    res.json({ total: photos.length, page, size, items });
+  }));
+
   app.get('/api/inspect/summary', wrap(async (req, res) => {
     const all = (await INS().get()).docs.map((d) => ({ id: d.id, ...d.data() })).filter((x) => !x.deletedAt);
     const vis = all.filter((x) => canSeeInspection(req.user, x));
@@ -365,6 +403,9 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
       inspectionId: ins.id, owner: ins.owner, order: Number(req.body?.order) || (ins.photoCount || 0) + 1, name: str(req.body?.name, 120) || `사진 ${(ins.photoCount || 0) + 1}`, note: str(req.body?.note, 500),
       workPath: `${base}/work.jpg`, thumbPath: cleanThumb ? `${base}/thumb.jpg` : null, hash, bytes: clean.length, width: q.width, height: q.height,
       quality: q, qualityFlags: qualityFlags(q), masks, masked: masks.length > 0, exifRemoved: true, hadExif: hasExif(work),
+      // 7-G 영상 장면: 영상 파일은 서버로 보내지 않고 브라우저에서 뽑은 장면(JPEG)과 영상 이름·시각만 기록
+      source: req.body?.source === 'video' ? 'video' : 'photo', videoName: req.body?.source === 'video' ? str(req.body?.videoName, 120) : '',
+      timeSec: req.body?.source === 'video' && Number.isFinite(Number(req.body?.timeSec)) ? Math.max(0, Math.min(86400, Math.round(Number(req.body.timeSec) * 10) / 10)) : null,
       state: masks.length ? '분석 대기' : '개인정보 검토', hazards: [], analysis: null, aiOriginal: null, review: '미검토', history: [{ at: now(), by: req.user.uid, act: '사진 등록' }], createdAt: now(), updatedAt: now(),
     };
     await PH().doc(id).set(ph);
@@ -398,7 +439,16 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
   }));
 
   // AI 분석: 조직 허용 + 사용자 동의(consent) + 개인정보 검토 확인 후. 실패하면 결과를 만들지 않고 '분석 실패'로 남긴다.
-  app.post('/api/inspect/photos/:pid/analyze', writer, wrap(async (req, res) => {
+  // 7-H 일괄 분석 보호: 사용자별 동시 분석 최대 2장(서버 인스턴스 단위), 같은 사진 동시 요청 거부
+  const running = new Map(); const busyPhoto = new Set(); const MAX_PARALLEL = 2;
+  app.post('/api/inspect/photos/:pid/analyze', writer, wrap(async (req, res, next) => {
+    const uid = req.user.uid; const pid = req.params.pid;
+    if (busyPhoto.has(pid)) throw err(409, '이 사진은 이미 분석 중입니다.');
+    if ((running.get(uid) || 0) >= MAX_PARALLEL) throw err(429, `동시에 분석할 수 있는 사진은 ${MAX_PARALLEL}장까지입니다. 잠시 후 다시 시도하세요.`);
+    running.set(uid, (running.get(uid) || 0) + 1); busyPhoto.add(pid);
+    try { await analyzeOne(req, res); } finally { busyPhoto.delete(pid); const n = (running.get(uid) || 1) - 1; if (n > 0) running.set(uid, n); else running.delete(uid); }
+  }));
+  async function analyzeOne(req, res) {
     const { ph, ins } = await loadPhoto(req.user, req.params.pid, { edit: true });
     const s = inspectSettings();
     if (!s.aiEnabled) throw err(403, '관리자 설정에서 현장 사진 AI 분석이 꺼져 있습니다.');
@@ -425,7 +475,7 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
     await PH().doc(ph.id).set(patch, { merge: true });
     await refreshCounts(ins.id);
     res.json({ photo: photoOut({ ...ph, ...patch }), cached: !!r.cached });
-  }));
+  }
 
   // 위험요인 수정(사람): 목록 전체를 받아 검증 후 저장. AI 최초 결과(aiOriginal)는 바꾸지 않는다.
   app.put('/api/inspect/photos/:pid/hazards', writer, wrap(async (req, res) => {
@@ -473,10 +523,15 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
     const ins = await loadIns(req.user, req.params.id);
     const photos = (await PH().where('inspectionId', '==', ins.id).get()).docs.map((d) => ({ id: d.id, ...d.data() })).filter((p) => !p.deletedAt && p.state !== '분석 제외').sort((a, b) => (a.order || 0) - (b.order || 0));
     if (!photos.length) throw err(409, '보고서에 넣을 사진이 없습니다.');
-    const images = []; for (const ph of photos) images.push(await annotated(ph).catch(() => null));
+    // 7-H 사진이 많으면 나눠 만든다(서버 응답 크기·처리 시간 제한 대비). part=1부터
+    const parts = Math.ceil(photos.length / REPORT_PART); const part = Math.min(parts, Math.max(1, Number(req.query.part) || 1));
+    const first = (part - 1) * REPORT_PART;
+    if (parts > 1) { photos.splice(0, first); photos.splice(REPORT_PART); ins.partLabel = `${part}/${parts}부 · 사진 ${first + 1}~${first + photos.length}번`; }
+    res.set({ 'X-Report-Parts': String(parts), 'X-Report-Part': String(part), 'Access-Control-Expose-Headers': 'X-Report-Parts, X-Report-Part' });
+    const images = []; for (const ph of photos) images.push(await annotated(ph, 'report').catch(() => null));
     const fmt = req.query.format === 'pptx' ? 'pptx' : 'pdf';
     const buf = fmt === 'pptx' ? await buildReportPptx(ins, photos, images) : await buildReportPdf(ins, photos, images);
-    res.set({ 'Content-Type': fmt === 'pptx' ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation' : 'application/pdf', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${ins.title}-점검결과보고서.${fmt}`)}` });
+    res.set({ 'Content-Type': fmt === 'pptx' ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation' : 'application/pdf', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${ins.title}-점검결과보고서${parts > 1 ? `-${part}of${parts}` : ''}.${fmt}`)}` });
     res.send(buf);
   }));
 }

@@ -61,3 +61,14 @@
 .ins-tpl-table { width: 100%; border-collapse: collapse; }
 .ins-tpl-table td, .ins-tpl-table th { border-top: 1px solid var(--line, #e4e7ec); padding: 6px; vertical-align: top; text-align: left; }
 @media (max-width: 640px) { .ins-zoom { max-height: none; } }
+
+/* 7단계 3차: 일괄 분석 미리보기, 사진 자료실 */
+.ins-batch-thumbs { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; align-items: center; }
+.ins-batch-thumbs img, .ins-batch-thumbs .ins-thumb-ph { width: 64px; height: 48px; object-fit: cover; border-radius: 4px; }
+.warn-text { color: #b54708; }
+.ins-lib { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 10px; }
+.ins-lib-card { display: grid; gap: 4px; text-align: left; padding: 6px; border: 1px solid var(--line, #e4e7ec); border-radius: 8px; background: var(--card, #fff); cursor: pointer; min-width: 0; }
+.ins-lib-card:hover { border-color: var(--primary, #2563eb); }
+.ins-lib-card img, .ins-lib-card .ins-thumb-ph { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; background: #000; }
+.ins-lib-card .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 640px) { .ins-lib { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

@@ -1331,5 +1331,6 @@ export const MENU = [
     { label: 'AI 현장점검 대시보드', path: '/inspect' },
     { label: '새 현장점검(사진 등록·AI 분석)', path: '/inspect/new' },
     { label: '내 점검 목록', path: '/inspect?mine=1' },
+    { label: '사진 자료실', path: '/inspect/library' },
   ] },
 ];

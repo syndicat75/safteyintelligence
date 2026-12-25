@@ -58,6 +58,29 @@ const toBlob = (c, q = 0.85) => new Promise((res) => c.toBlob((b) => res(b), 'im
 async function sha256(blob) { const d = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()); return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, '0')).join(''); }
 
 // 업로드(진행률·취소): XHR 사용
+// 7-G 영상 장면 추출: 브라우저에서만 재생·캡처(영상 파일은 서버·AI로 보내지 않음). 반환: [{ canvas, t }]
+const VIDEO_TYPES = 'video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm';
+async function extractFrames(file, { every = 2, max = 10, onProgress, signal } = {}) {
+  const url = URL.createObjectURL(file); const v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+  try {
+    await new Promise((ok, no) => { v.onloadedmetadata = ok; v.onerror = () => no(new Error('이 브라우저에서 열 수 없는 영상 형식입니다. MP4(H.264)·WEBM으로 저장해 다시 시도하세요.')); setTimeout(() => no(new Error('영상 정보를 읽지 못했습니다(시간 초과).')), 20000); });
+    const dur = Number.isFinite(v.duration) ? v.duration : 0;
+    if (!dur || !v.videoWidth) throw new Error('영상 길이나 화면 크기를 읽지 못했습니다.');
+    const times = []; for (let t = Math.min(0.5, dur / 2); t < dur && times.length < max; t += every) times.push(Math.round(t * 10) / 10);
+    const out = [];
+    for (const t of times) {
+      if (signal?.aborted) break;
+      await new Promise((ok, no) => { v.onseeked = ok; v.onerror = () => no(new Error('장면을 읽지 못했습니다.')); v.currentTime = t; setTimeout(ok, 8000); });
+      const r = Math.min(1, MAX_SIDE / Math.max(v.videoWidth, v.videoHeight));
+      const c = document.createElement('canvas'); c.width = Math.round(v.videoWidth * r); c.height = Math.round(v.videoHeight * r);
+      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); out.push({ canvas: c, t }); onProgress?.(out.length, times.length);
+    }
+    return { frames: out, duration: dur };
+  } finally { URL.revokeObjectURL(url); v.removeAttribute('src'); v.load(); }
+}
+const mmss = (t) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}${t % 1 ? `.${Math.round((t % 1) * 10)}` : ''}`;
+
 function uploadXhr(url, form, onProgress, signal) {
   return new Promise(async (resolve, reject) => {
     const xhr = new XMLHttpRequest(); xhr.open('POST', url);
@@ -279,7 +302,38 @@ export function InspectWork({ id }) {
   const [sel, setSel] = useState(null); const [prep, setPrep] = useState([]); const [busy, setBusy] = useState('');
   const load = () => Promise.all([api.get(`/api/inspect/${id}`), api.get('/api/inspect/meta')]).then(([d, m]) => { setData(d); setMeta(m); setSel((s) => s && d.photos.some((p) => p.id === s) ? s : d.photos[0]?.id || null); }).catch((e) => setErr(e.message));
   useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
-  const fileRef = useRef(null); const camRef = useRef(null);
+  const fileRef = useRef(null); const camRef = useRef(null); const vidRef = useRef(null);
+  const [vid, setVid] = useState(null); // 영상 장면 추출 창 상태
+  const [part, setPart] = useState(1); // 사진이 많을 때 보고서 나눔(20장씩)
+  const [batch, setBatch] = useState(null); // 일괄 분석 창 상태
+  const initPhoto = useMemo(() => new URLSearchParams(window.location.search).get('photo'), []);
+  useEffect(() => { if (initPhoto && data?.photos.some((p) => p.id === initPhoto)) setSel(initPhoto); }, [data && data.inspection.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const runExtract = async () => {
+    const ctl = new AbortController(); setVid({ ...vid, busy: true, done: 0, total: 0, ctl, error: '' });
+    try {
+      const { frames, duration } = await extractFrames(vid.file, { every: Number(vid.every), max: Number(vid.max), signal: ctl.signal, onProgress: (d, t) => setVid((v) => v && { ...v, done: d, total: t }) });
+      const base = vid.file.name.replace(/\.[^.]+$/, '').slice(0, 60);
+      setPrep((p) => [...p, ...frames.map(({ canvas, t }) => ({ key: `v-${t}-${Math.random()}`, img: canvas, name: `${base} ${mmss(t)}`, note: `영상 '${vid.file.name}' ${mmss(t)} 장면`, masks: [], w: canvas.width, h: canvas.height, preview: drawPrepared(canvas, [], 900).toDataURL('image/jpeg', 0.8), status: 'ready', progress: 0, source: 'video', videoName: vid.file.name.slice(0, 120), timeSec: t }))]);
+      setVid(null);
+      if (!frames.length) alert(`장면을 뽑지 못했습니다(영상 길이 ${Math.round(duration)}초).`);
+    } catch (e) { setVid((v) => v && { ...v, busy: false, error: e.message }); }
+  };
+  // 7-H 일괄 분석: 동시 2장, 한도·권한 오류면 멈춤, 취소 가능. 사진마다 기존 분석 API(같은 검증·동의 조건)를 쓴다
+  const runBatch = async (targets) => {
+    const st = { stop: false }; let i = 0; const res = { ok: 0, cached: 0, fail: 0, skipped: 0, errors: [] };
+    setBatch((b) => ({ ...b, running: true, st, done: 0, total: targets.length, res }));
+    const worker = async () => {
+      while (!st.stop && i < targets.length) {
+        const p = targets[i++];
+        try { const r = await api.post(`/api/inspect/photos/${p.id}/analyze`, { consent: true }); if (r.cached) res.cached++; else res.ok++; }
+        catch (e) { res.fail++; res.errors.push(`${p.name}: ${e.message}`); if (e.status === 403 || (e.status === 429 && !/동시에/.test(e.message))) { st.stop = true; res.stopReason = e.message; } }
+        setBatch((b) => b && { ...b, done: res.ok + res.cached + res.fail, res: { ...res } });
+      }
+    };
+    await Promise.all([worker(), worker()]);
+    res.skipped = targets.length - (res.ok + res.cached + res.fail);
+    setBatch((b) => b && { ...b, running: false, finished: true, res: { ...res } }); load();
+  };
 
   const addFiles = async (files) => {
     const items = [];
@@ -296,6 +350,7 @@ export function InspectWork({ id }) {
     try {
       const work = await toBlob(drawPrepared(it.img, it.masks, MAX_SIDE)); const thumb = await toBlob(drawPrepared(it.img, it.masks, 320), 0.75);
       const fd = new FormData(); fd.append('work', work, 'work.jpg'); fd.append('thumb', thumb, 'thumb.jpg'); fd.append('name', it.name); fd.append('note', it.note); fd.append('masks', JSON.stringify(it.masks));
+      if (it.source === 'video') { fd.append('source', 'video'); fd.append('videoName', it.videoName); fd.append('timeSec', String(it.timeSec)); }
       fd.append('hash', await sha256(work));
       await uploadXhr(`/api/inspect/${id}/photos`, fd, (n) => upd({ progress: n }), abort.signal);
       upd({ status: 'done' });
@@ -306,11 +361,13 @@ export function InspectWork({ id }) {
   if (err) return <div className="notice warn">{err}</div>;
   if (!data) return <Spinner />;
   const ins = data.inspection; const photos = data.photos; const cur = photos.find((p) => p.id === sel);
-  const reportDl = async (fmt) => { setBusy(fmt); try { download(await api.blob('GET', `/api/inspect/${id}/report?format=${fmt}`), `${ins.title}-점검결과보고서.${fmt}`); } catch (e) { alert(e.message); } setBusy(''); };
+  const parts = Math.max(1, Math.ceil(photos.filter((p) => p.state !== '분석 제외').length / 20));
+  const reportDl = async (fmt) => { setBusy(fmt); const pt = Math.min(part, parts); try { download(await api.blob('GET', `/api/inspect/${id}/report?format=${fmt}&part=${pt}`), `${ins.title}-점검결과보고서${parts > 1 ? `-${pt}of${parts}` : ''}.${fmt}`); } catch (e) { alert(e.message); } setBusy(''); };
   return (
     <div className="ins-work">
       <PageHead title={ins.title} crumb={`${CRUMB} · 점검 작업`} desc={`${ins.date} · ${ins.type} · ${INSPECT_MODES[ins.mode]} · ${ins.siteName || '사업장 미지정'} · 공유: ${SCOPES[ins.scope]}`}>
         <button className="btn sm" onClick={() => navigate('/inspect')}>목록</button>
+        {parts > 1 && <select className="input sm" style={{ width: 150 }} value={Math.min(part, parts)} onChange={(e) => setPart(Number(e.target.value))} aria-label="보고서 나눔" data-testid="ins-report-part">{Array.from({ length: parts }, (_, i) => <option key={i} value={i + 1}>{i + 1}/{parts}부 (사진 {i * 20 + 1}~)</option>)}</select>}
         <button className="btn sm" disabled={!photos.length || !!busy} onClick={() => reportDl('pdf')} data-testid="ins-report-pdf">{busy === 'pdf' ? '만드는 중…' : '점검결과보고서 PDF'}</button>
         <button className="btn sm" disabled={!photos.length || !!busy} onClick={() => reportDl('pptx')} data-testid="ins-report-pptx">{busy === 'pptx' ? '만드는 중…' : 'PPTX'}</button>
       </PageHead>
@@ -320,17 +377,58 @@ export function InspectWork({ id }) {
           <button className="btn sm" onClick={() => fileRef.current.click()} data-testid="ins-gallery">사진 선택(여러 장)</button>
           <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
           <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" multiple hidden data-testid="ins-file" onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
+          <button className="btn sm" onClick={() => vidRef.current.click()} data-testid="ins-video">영상에서 장면 추출</button>
+          <input ref={vidRef} type="file" accept={VIDEO_TYPES} hidden data-testid="ins-video-file" onChange={(e) => { const f = e.target.files[0]; e.target.value = ''; if (f) setVid({ file: f, every: 2, max: 10 }); }} />
           {prep.length > 0 && <button className="btn sm primary" onClick={uploadAll} data-testid="ins-upload">{prep.filter((x) => x.status === 'ready').length}장 등록</button>}
           <span className="small muted">촬영 위치(GPS) 정보는 저장하지 않습니다. 최대 {meta?.settings.maxPhotos}장.</span>
         </div>
         {prep.map((it) => <PrepItem key={it.key} item={it} onChange={(n) => setPrep((p) => p.map((x) => (x.key === it.key ? n : x)))} onRemove={() => setPrep((p) => p.filter((x) => x.key !== it.key))} />)}
       </div></div>}
+      {ins.canEdit && photos.length > 1 && (() => {
+        const ready = photos.filter((p) => !p.analysis && ['분석 대기', '분석 실패'].includes(p.state));
+        const needPriv = photos.filter((p) => p.state === '개인정보 검토').length;
+        return <div className="row small" style={{ gap: 8, margin: '8px 0', flexWrap: 'wrap', alignItems: 'center' }}>
+          <button className="btn sm" disabled={!ready.length || !meta?.ai.ok} onClick={() => setBatch({ targets: ready, consent: false })} data-testid="ins-batch">분석 대기 {ready.length}장 일괄 분석</button>
+          {needPriv > 0 && <span className="muted">개인정보 확인이 필요한 {needPriv}장은 사진마다 확인한 뒤 일괄 분석에 포함됩니다.</span>}
+          {!meta?.ai.ok && <span className="muted">{meta?.ai.reason}</span>}
+        </div>;
+      })()}
       {!photos.length ? <Empty icon="📷">등록된 사진이 없습니다.</Empty> : (
         <div className="ins-layout">
           <aside className="ins-thumbs" aria-label="사진 목록">{photos.map((p, i) => <Thumb key={p.id} p={p} i={i} on={p.id === sel} onClick={() => setSel(p.id)} />)}</aside>
           {cur && <PhotoPanel key={`${cur.id}-${cur.analysis?.at || ''}-${cur.analysis?.cached ? 'c' : ''}`} ph={cur} ins={ins} meta={meta} onSaved={load} />}
         </div>
       )}
+      {vid && <Modal title="영상에서 점검 장면 추출" onClose={() => { vid.ctl?.abort(); setVid(null); }} footer={<>
+        <button className="btn" onClick={() => { vid.ctl?.abort(); setVid(null); }}>{vid.busy ? '중지' : '취소'}</button>
+        <button className="btn primary" disabled={vid.busy} onClick={runExtract} data-testid="ins-video-run">{vid.busy ? `추출 중 ${vid.done}/${vid.total || '?'}` : '장면 추출'}</button></>}>
+        <div className="small">파일: <b>{vid.file.name}</b> ({Math.round(vid.file.size / 1024 / 1024 * 10) / 10}MB)</div>
+        <div className="grid g2" style={{ marginTop: 8 }}>
+          <label className="small">추출 간격<select className="input sm" value={vid.every} onChange={(e) => setVid({ ...vid, every: e.target.value })} data-testid="ins-video-every">{[1, 2, 5, 10, 30].map((n) => <option key={n} value={n}>{n}초마다</option>)}</select></label>
+          <label className="small">최대 장면 수<select className="input sm" value={vid.max} onChange={(e) => setVid({ ...vid, max: e.target.value })}>{[3, 5, 10, 20].map((n) => <option key={n} value={n}>{n}장</option>)}</select></label>
+        </div>
+        <ul className="small muted"><li>영상은 이 기기에서만 재생해 장면을 뽑습니다. 영상 파일 자체는 서버나 AI로 보내지 않습니다.</li><li>뽑은 장면은 사진처럼 가림 처리 후 등록하며, 장면 이름에 영상 시각(분:초)이 남습니다.</li><li>MP4(H.264)·WEBM 권장. MOV는 브라우저에 따라 열리지 않을 수 있습니다.</li></ul>
+        {vid.error && <div className="notice warn small" data-testid="ins-video-error">{vid.error}</div>}
+      </Modal>}
+      {batch && <Modal title="여러 장 일괄 AI 분석" onClose={() => { if (batch.st) batch.st.stop = true; setBatch(null); }} footer={batch.finished ? <button className="btn primary" onClick={() => setBatch(null)}>닫기</button> : <>
+        {batch.running ? <button className="btn" onClick={() => { batch.st.stop = true; }} data-testid="ins-batch-cancel">남은 사진 취소</button> : <button className="btn" onClick={() => setBatch(null)}>취소</button>}
+        {!batch.running && <button className="btn primary" disabled={!batch.consent} onClick={() => runBatch(batch.targets)} data-testid="ins-batch-run">동의하고 {batch.targets.length}장 분석</button>}</>}>
+        {!batch.running && !batch.finished && <>
+          <div className="small">개인정보 확인(또는 가림)이 끝난 사진 <b>{batch.targets.length}장</b>을 2장씩 차례로 Google Gemini API로 보냅니다. 원본은 보내지 않습니다.</div>
+          <div className="ins-batch-thumbs">{batch.targets.slice(0, 12).map((p) => <BatchThumb key={p.id} p={p} />)}{batch.targets.length > 12 && <span className="small muted">외 {batch.targets.length - 12}장</span>}</div>
+          <ul className="small"><li>사진 1장마다 무료 사용량 1건이 차감됩니다{meta?.ai.max ? ` (오늘 ${meta.ai.used ?? 0}/${meta.ai.max}건 사용, 남은 ${Math.max(0, meta.ai.max - (meta.ai.used ?? 0))}건)` : ''}. 같은 사진은 저장된 결과를 다시 씁니다.</li>
+            {meta?.ai.max && batch.targets.length > meta.ai.max - (meta.ai.used ?? 0) && <li className="warn-text">오늘 남은 한도보다 사진이 많습니다. 한도에 닿으면 나머지는 분석하지 않고 멈춥니다.</li>}
+            <li>도중에 '남은 사진 취소'로 멈출 수 있고, 실패한 사진은 결과 없이 '분석 실패'로 남습니다.</li></ul>
+          <label className="small"><input type="checkbox" checked={batch.consent} onChange={(e) => setBatch({ ...batch, consent: e.target.checked })} data-testid="ins-batch-consent" /> 위 사진 전송에 동의합니다.</label>
+        </>}
+        {(batch.running || batch.finished) && <div data-testid="ins-batch-progress">
+          <progress max={batch.total} value={batch.done} style={{ width: '100%' }} />
+          <div className="small">{batch.done}/{batch.total} 처리 · 분석 {batch.res.ok} · 저장 결과 재사용 {batch.res.cached} · 실패 {batch.res.fail}{batch.finished && batch.res.skipped ? ` · 진행 안 함 ${batch.res.skipped}` : ''}</div>
+          {batch.res.stopReason && <div className="notice warn small">멈춤: {batch.res.stopReason}</div>}
+          {batch.finished && batch.res.errors.length > 0 && <details className="small"><summary>실패 내용 {batch.res.errors.length}건</summary><ul>{batch.res.errors.slice(0, 20).map((x, i) => <li key={i}>{x}</li>)}</ul></details>}
+          {batch.finished && <div className="small" data-testid="ins-batch-done">일괄 분석을 마쳤습니다. 각 사진의 결과를 검토해 주세요.</div>}
+        </div>}
+      </Modal>}
     </div>
   );
 }
@@ -339,7 +437,58 @@ function Thumb({ p, i, on, onClick }) {
   return (
     <button className={`ins-thumb ${on ? 'on' : ''}`} onClick={onClick} aria-pressed={on} data-testid="ins-thumb">
       {src ? <img src={src} alt="" /> : <div className="ins-thumb-ph" />}
-      <span className="small">{i + 1}. {p.name}</span><span className="small muted">{p.state}{p.hazards.length ? ` · ${p.hazards.length}건` : ''}</span>
+      <span className="small">{i + 1}. {p.source === 'video' ? '🎞 ' : ''}{p.name}</span><span className="small muted">{p.state}{p.hazards.length ? ` · ${p.hazards.length}건` : ''}</span>
+    </button>
+  );
+}
+function BatchThumb({ p }) { const src = useAuthImage(`/api/inspect/photos/${p.id}/image?kind=thumb`); return src ? <img src={src} alt={p.name} title={p.name} /> : <span className="ins-thumb-ph" />; }
+
+// ───────── 7-P 사진 자료실 ─────────
+export function InspectLibrary() {
+  const [f, setF] = useState({ q: '', category: '', priority: '', state: '', industry: '', source: '', hazard: '', from: '', to: '' }); const [page, setPage] = useState(1);
+  const [d, setD] = useState(null); const [err, setErr] = useState('');
+  const load = (pg = page) => { setD(null); api.get(`/api/inspect/library?${new URLSearchParams({ ...f, page: pg })}`).then(setD).catch((e) => setErr(e.message)); };
+  useEffect(() => { setPage(1); load(1); }, [f.category, f.priority, f.state, f.industry, f.source, f.hazard, f.from, f.to]); // eslint-disable-line react-hooks/exhaustive-deps
+  const set = (k) => (e) => setF({ ...f, [k]: e.target.value });
+  const sel = (k, label, opts) => <select className="input sm" style={{ maxWidth: 170 }} value={f[k]} onChange={set(k)} aria-label={label}><option value="">{label}</option>{opts.map((o) => (Array.isArray(o) ? <option key={o[0]} value={o[0]}>{o[1]}</option> : <option key={o}>{o}</option>))}</select>;
+  const pages = d ? Math.max(1, Math.ceil(d.total / d.size)) : 1;
+  return (
+    <div>
+      <PageHead title="사진 자료실" crumb={CRUMB} desc="볼 수 있는 점검의 사진을 위험요인·우선순위·상태로 찾아봅니다. 사진을 누르면 해당 점검으로 이동합니다." />
+      {err && <div className="notice warn">{err}</div>}
+      <div className="card"><div className="card-b">
+        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+          <input className="input sm" style={{ maxWidth: 220 }} placeholder="사진·점검·위험요인 이름 검색" value={f.q} onChange={set('q')} onKeyDown={(e) => e.key === 'Enter' && (setPage(1), load(1))} data-testid="lib-q" />
+          {sel('category', '전체 위험 항목', HAZARD_ITEMS)}
+          {sel('priority', '전체 우선순위', PRIORITY_KEYS.filter((k) => k !== 'good').map((k) => [k, PRIORITY[k].label]))}
+          {sel('state', '전체 상태', ['개인정보 검토', '분석 대기', '분석 완료', '분석 실패', '사용자 검토 완료', '분석 제외'])}
+          {sel('industry', '전체 업종', INDUSTRIES)}
+          {sel('source', '사진·영상 장면', [['photo', '사진'], ['video', '영상 장면']])}
+          {sel('hazard', '위험요인 유무', [['1', '위험요인 있음'], ['0', '위험요인 없음']])}
+          <input type="date" className="input sm" style={{ maxWidth: 150 }} value={f.from} onChange={set('from')} aria-label="시작일" />
+          <input type="date" className="input sm" style={{ maxWidth: 150 }} value={f.to} onChange={set('to')} aria-label="종료일" />
+          <button className="btn sm" onClick={() => { setPage(1); load(1); }}>조회</button>
+        </div>
+        {!d ? <Spinner /> : <>
+          <div className="small muted" style={{ margin: '8px 0' }} data-testid="lib-total">사진 {d.total}장{f.state === '분석 제외' ? '' : ' (분석 제외 사진은 상태에서 고르면 보입니다)'}</div>
+          {!d.items.length ? <Empty icon="🖼">조건에 맞는 사진이 없습니다.</Empty> : <div className="ins-lib" data-testid="lib-grid">{d.items.map((x) => <LibCard key={x.id} x={x} />)}</div>}
+          {pages > 1 && <div className="row" style={{ gap: 6, marginTop: 10, justifyContent: 'center' }}>
+            <button className="btn xs" disabled={page <= 1} onClick={() => { setPage(page - 1); load(page - 1); }}>이전</button><span className="small">{page}/{pages}</span>
+            <button className="btn xs" disabled={page >= pages} onClick={() => { setPage(page + 1); load(page + 1); }} data-testid="lib-next">다음</button></div>}
+        </>}
+      </div></div>
+    </div>
+  );
+}
+function LibCard({ x }) {
+  const src = useAuthImage(`/api/inspect/photos/${x.id}/image?kind=thumb`);
+  const go = () => navigate(`/inspect/${x.inspection.id}?photo=${x.id}`);
+  return (
+    <button className="ins-lib-card" onClick={go} data-testid="lib-card">
+      {src ? <img src={src} alt="" /> : <div className="ins-thumb-ph" />}
+      <div className="small"><b>{x.source === 'video' ? `🎞 ${x.name}` : x.name}</b></div>
+      <div className="small muted">{x.inspection.title} · {x.inspection.date}</div>
+      <div className="row small" style={{ gap: 4, flexWrap: 'wrap' }}><Badge v={x.state} cls="gray" />{x.top && <PriorityBadge p={x.top} />}{x.hazardCount > 0 && <span>{x.hazardCount}건</span>}{x.mock && <Badge v="모의" cls="gray" />}</div>
     </button>
   );
 }

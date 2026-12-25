@@ -3,7 +3,7 @@
 // 확인: 메뉴 → 새 점검 → 사진 선택·가림 그리기 → 등록 → 개인정보 확인 → 전송 미리보기·동의 → AI 분석(모의) → 위험부위 표시·목록 연동
 //       → 삭제·실행취소·위험부위 추가(드래그) → 저장·검토 완료 → 보고서 PDF/PPTX → 7종 해상도 → 사업장 계정(남의 비공개 점검 안 보임).
 // 사용: npm run build 후 에뮬레이터 실행 상태에서 node test/ui-inspect7.mjs [캡처 폴더]
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import http from 'node:http';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -191,6 +191,43 @@ try {
     ok('검토 현황 실제 건수(AI 제시 3·삭제 1·추가 1)', /AI 제시 위험요인\s*3/.test(qt) && /삭제\(오탐 등\)\s*1/.test(qt) && /사용자 추가\s*1/.test(qt) && /정확도가 아닙니다/.test(qt), qt.replace(/\s+/g, ' ').slice(0, 200));
     await shot('ins-dash2');
     await api('PUT', '/api/inspect/templates', { templates: {} });
+    await go(workPath); await tid('ins-report-pdf').waitFor({ timeout: 20000 });
+  });
+
+  await step('3차: 영상에서 장면 추출 → 등록 → 일괄 분석 → 사진 자료실', async () => {
+    // 시험 영상: ffmpeg 기본 시험 화면(testsrc)으로 6초 WEBM 생성 — 실제 현장 영상 아님
+    const vfile = `${process.env.TMPDIR || '/tmp'}/ins7-test.webm`;
+    try { execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc=size=640x360:rate=10:duration=6', '-c:v', 'libvpx', '-b:v', '300k', vfile]); }
+    catch (e) { console.log(`SKIP 영상 추출(ffmpeg 없음: ${e.message.slice(0, 80)}) — 통과로 기록하지 않음`); return; }
+    const workPath = new URL(page.url()).pathname;
+    await tid('ins-video-file').setInputFiles(vfile);
+    await tid('ins-video-every').selectOption('2'); await page.locator('.modal select').nth(1).selectOption('3');
+    await tid('ins-video-run').click();
+    await page.locator('[data-testid="ins-prep"]').nth(2).waitFor({ timeout: 30000 });
+    const names = await page.locator('[data-testid="ins-prep"] input').evaluateAll((els) => els.map((e) => e.value));
+    ok('장면 3개 추출(시각 포함 이름)', (await tid('ins-prep').count()) === 3 && names.some((n) => /00:02/.test(n)), names.join(' | '));
+    await shot('ins-video-prep');
+    await tid('ins-upload').click(); await page.waitForFunction(() => document.querySelectorAll('[data-testid="ins-thumb"]').length === 4, null, { timeout: 60000 });
+    const d = (await api('GET', `/api/inspect/${workPath.split('/').pop()}`)).body;
+    const vids = d.photos.filter((x) => x.source === 'video');
+    ok('영상 장면 3장 등록(영상 이름·시각 기록)', vids.length === 3 && vids.every((x) => /ins7-test\.webm/.test(x.videoName) && Number.isFinite(x.timeSec)), JSON.stringify(vids.map((x) => [x.videoName, x.timeSec])));
+    for (const v of vids) await api('POST', `/api/inspect/photos/${v.id}/privacy-ok`);
+    await page.reload(); await tid('ins-batch').waitFor({ timeout: 20000 }); await page.waitForTimeout(500);
+    ok('일괄 분석 대상 3장', /분석 대기 3장/.test(await tid('ins-batch').innerText()));
+    const before = gemCalls.length;
+    await tid('ins-batch').click(); ok('동의 전 실행 불가', await tid('ins-batch-run').isDisabled());
+    await tid('ins-batch-consent').check(); await shot('ins-batch');
+    await tid('ins-batch-run').click(); await tid('ins-batch-done').waitFor({ timeout: 60000 });
+    ok('일괄 분석 3장 완료(AI 호출 3회)', gemCalls.length - before === 3 && /분석 3/.test(await tid('ins-batch-progress').innerText()), await tid('ins-batch-progress').innerText());
+    await page.locator('.modal').getByRole('button', { name: '닫기', exact: true }).last().click();
+    await go('/inspect/library'); await tid('lib-grid').waitFor({ timeout: 20000 });
+    ok('자료실 사진 4장', /사진 4장/.test(await tid('lib-total').innerText()) && (await tid('lib-card').count()) === 4);
+    await page.locator('select[aria-label="사진·영상 장면"]').selectOption('video'); await page.waitForTimeout(800);
+    ok('영상 장면만 3장', (await tid('lib-card').count()) === 3);
+    await shot('ins-library');
+    await tid('lib-card').first().click(); await page.waitForURL(/\/inspect\/\w+\?photo=/, { timeout: 15000 });
+    await page.locator('.ins-thumb.on').waitFor({ timeout: 15000 });
+    ok('자료실 → 해당 사진 선택된 점검 화면', /🎞/.test(await page.locator('.ins-thumb.on').innerText()));
     await go(workPath); await tid('ins-report-pdf').waitFor({ timeout: 20000 });
   });
 

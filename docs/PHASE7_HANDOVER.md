@@ -8,12 +8,12 @@
 | 기준 커밋 | `2f146a2`(운영 main `285eb25` + 배포 기록 문서) |
 | 최신 커밋 | `git log -1 origin/feature/phase7-ai-inspection`로 확인 |
 | 미커밋 작업 | 이 문서 갱신 시점 기준 없음 |
-| 마지막 완료 기능 | 2차 편집 도구(화살표·선·글자·강조·확대·회전·JPG)·위험요인 상세 수정·업종 템플릿 관리·AI 결과 검토 현황 (1차 핵심 흐름 포함) |
-| 현재 개발 기능 | 3차 준비(7-G 영상·7-H 일괄 사진·7-P 자료실). 2차 남은 항목: 자유영역(손그림) 도구 |
+| 마지막 완료 기능 | 3차 영상 장면 추출·일괄 분석·사진 자료실·보고서 나눔 (1·2차 포함) |
+| 현재 개발 기능 | 4차 준비(7-J 법령·사고사례 연결, 7-K 위험성평가 초안, 7-L 결과물 10종, 7-M 개선조치 업무). 남은 2·3차 항목은 TODO |
 | 다음 개발 기능 | [계획](PHASE7_PLAN.md) 5절 2차(7-D·E·F·Q) |
 | 다음 수정 대상 파일 | `server/inspect.js`, `shared/inspect.js`, `client/src/pages/Inspect.jsx`·`Inspect.css`, `test/phase7-inspect.test.js`, `test/ui-inspect7.mjs` |
 | 실행 명령 | 새 에뮬레이터 → `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_STORAGE_EMULATOR_HOST=127.0.0.1:9199 GCLOUD_PROJECT=demo-safety node --test --test-concurrency=1 test/*.test.js` |
-| 시험 결과 | 전체 299/299(새 에뮬레이터, 2차 확장 포함), 화면 `node test/ui-inspect7.mjs <폴더>`(빌드 후, 포트 3368) 40항목 통과 |
+| 시험 결과 | 전체 299/299(새 에뮬레이터), 화면 `node test/ui-inspect7.mjs <폴더>`(빌드 후, 포트 3368) 48항목, 대량 모의 `node test/perf-inspect7.mjs <폴더>`(포트 3369) 31항목 통과 |
 | 미해결 오류 | 없음(7단계 기준) |
 | 실제 AI 검증 | 하지 않음(운영 키·실제 사진 미사용). 모의 Gemini 서버로만 기능 검증 |
 | 모의시험 범위 | 모의 Gemini(이미지 첨부 확인·응답 검증·혼잡 실패), 시험용 생성 이미지(실제 현장 사진 없음), 에뮬레이터 |

@@ -40,6 +40,7 @@ test('7단계 핵심 흐름: 사진 등록→개인정보 확인→AI 분석(모
       rs.setHeader('Content-Type', 'application/json');
       if (rq.method === 'GET') return rs.end(JSON.stringify({ models: [{ name: 'models/gemini-3.8-flash', supportedGenerationMethods: ['generateContent'] }] }));
       const body = JSON.parse(b || '{}'); calls.push(body);
+      if (mode === 'slow') return setTimeout(() => { mode = 'ok'; rs.end(JSON.stringify({ modelVersion: 'gemini-3.8-flash', candidates: [{ finishReason: 'STOP', content: { parts: [{ text: JSON.stringify({ sceneFacts: ['[모의] 느린 응답'], hazards: [] }) }] } }] })); mode = 'slow'; }, 1500);
       if (mode === 'busy') { rs.statusCode = 503; return rs.end(JSON.stringify({ error: { code: 503, message: 'overloaded (모의)' } })); }
       const out = { sceneFacts: ['[모의] 작업장 바닥과 노란색 난간이 보임'], quality: '',
         hazards: [
@@ -232,4 +233,58 @@ test('7단계 핵심 흐름: 사진 등록→개인정보 확인→AI 분석(모
   assert.equal(q.analyzed, 2); assert.equal(q.reviewed, 1); assert.equal(q.mock, 2);
   assert.equal(q.aiHazards, 3); assert.equal(q.removed, 1); assert.equal(q.added, 1); assert.equal(q.kept + q.edited, 2); assert.equal(q.unlocated, 1); assert.ok(q.edited >= 1);
   assert.equal((await call('GET', '/api/inspect/quality', null, siteU)).body.stats.analyzed, 0, '사업장 계정은 볼 수 있는 점검만 집계');
+
+  // 13) 3차 — 영상 장면: 영상 이름·시각만 기록(영상 파일은 받지 않음), 잘못된 시각은 정리
+  const v1 = await uploadPhoto(insId, makeJpeg(640, 360, { seed: 11 }), user, { source: 'video', videoName: '[시험] 출하장.mp4', timeSec: '12.34', masks: '[{"x":0,"y":0,"w":50,"h":50,"kind":"solid"}]' });
+  assert.equal(v1.status, 200, JSON.stringify(v1.body));
+  assert.equal(v1.body.photo.source, 'video'); assert.equal(v1.body.photo.videoName, '[시험] 출하장.mp4'); assert.equal(v1.body.photo.timeSec, 12.3);
+  const v2 = await uploadPhoto(insId, makeJpeg(640, 360, { seed: 12 }), user, { source: 'video', videoName: 'x.mov', timeSec: 'abc', masks: '[{"x":0,"y":0,"w":50,"h":50,"kind":"solid"}]' });
+  assert.equal(v2.body.photo.timeSec, null);
+  const p3 = await uploadPhoto(insId, makeJpeg(640, 360, { seed: 13 }), user, { videoName: '무시됨', timeSec: '5', masks: '[{"x":0,"y":0,"w":50,"h":50,"kind":"solid"}]' });
+  assert.equal(p3.body.photo.source, 'photo'); assert.equal(p3.body.photo.videoName, ''); assert.equal(p3.body.photo.timeSec, null, '사진은 영상 정보 없음');
+
+  // 14) 3차 — 일괄 분석 보호: 같은 사용자 동시 2장까지(3번째 429), 같은 사진 동시 요청 409
+  mode = 'slow';
+  const ids = [v1.body.photo.id, v2.body.photo.id, p3.body.photo.id];
+  const first = call('POST', `/api/inspect/photos/${ids[0]}/analyze`, { consent: true }, user);
+  await new Promise((r) => setTimeout(r, 150));
+  const dupSame = await call('POST', `/api/inspect/photos/${ids[0]}/analyze`, { consent: true }, user);
+  assert.equal(dupSame.status, 409, '같은 사진 동시 분석 거부');
+  const second = call('POST', `/api/inspect/photos/${ids[1]}/analyze`, { consent: true }, user);
+  await new Promise((r) => setTimeout(r, 150));
+  const third = await call('POST', `/api/inspect/photos/${ids[2]}/analyze`, { consent: true }, user);
+  assert.equal(third.status, 429, '동시 3장째 거부'); assert.match(third.body.error, /동시에/);
+  assert.deepEqual([(await first).status, (await second).status], [200, 200]);
+  mode = 'ok';
+  assert.equal((await call('POST', `/api/inspect/photos/${ids[2]}/analyze`, { consent: true }, user)).status, 200, '앞 요청이 끝나면 다시 가능');
+  const afterNo = (await call('GET', `/api/inspect/${insId}`, null, user)).body.photos.find((x) => x.id === ids[0]);
+  assert.equal(afterNo.state, '분석 완료'); assert.equal(afterNo.hazards.length, 0);
+  assert.match(afterNo.analysis.noHazardNote || '', /안전/, '위험요인 없음도 안전 판정 아님 안내');
+
+  // 15) 3차 — 일일 한도 도달 시 분석 거부(결과 없음), 한도 복구
+  assert.equal((await call('PUT', '/api/settings', { limits3: { inspectDaily: 1 } }, admin)).status, 200);
+  const p4 = await uploadPhoto(insId, makeJpeg(640, 360, { seed: 14 }), user, { masks: '[{"x":0,"y":0,"w":50,"h":50,"kind":"solid"}]' });
+  const lim = await call('POST', `/api/inspect/photos/${p4.body.photo.id}/analyze`, { consent: true }, user);
+  assert.ok(lim.status >= 400, `한도 초과 거부(${lim.status})`); assert.match(lim.body.error, /한도/);
+  const p4d = (await call('GET', `/api/inspect/${insId}`, null, user)).body.photos.find((x) => x.id === p4.body.photo.id);
+  assert.equal(p4d.analysis, null); assert.equal(p4d.hazards.length, 0, '한도 초과 사진에 임의 결과 없음');
+  await call('PUT', '/api/settings', { limits3: { inspectDaily: 20 } }, admin);
+
+  // 16) 3차 — 사진 자료실: 볼 수 있는 사진만, 조건 검색, 제외 사진 숨김
+  const lib = (await call('GET', '/api/inspect/library', null, user)).body;
+  const allMine = (await call('GET', `/api/inspect/${insId}`, null, user)).body.photos;
+  assert.equal(lib.total, allMine.filter((x) => x.state !== '분석 제외').length + 0, '제외 사진 빼고 전부');
+  assert.ok(lib.items.every((x) => x.inspection.id === insId || x.inspection.mine === false));
+  const vids = (await call('GET', '/api/inspect/library?source=video', null, user)).body;
+  assert.equal(vids.total, 2); assert.ok(vids.items.every((x) => x.source === 'video'));
+  assert.equal((await call('GET', '/api/inspect/library?excluded=1&state=' + encodeURIComponent('분석 제외'), null, user)).body.total, 1, '제외 사진은 상태로 찾음');
+  const urg = (await call('GET', '/api/inspect/library?priority=urgent', null, user)).body;
+  assert.ok(urg.total >= 1 && urg.items.every((x) => x.top === 'urgent'));
+  assert.equal((await call('GET', '/api/inspect/library?category=' + encodeURIComponent('적재물 전도 가능성'), null, user)).body.total, 3, '앞 단계에서 정상 분석된 사진 3장');
+  assert.equal((await call('GET', '/api/inspect/library?q=' + encodeURIComponent('출하장'), null, user)).body.total, 1, '영상 이름 검색');
+  assert.equal((await call('GET', '/api/inspect/library?hazard=0&source=video', null, user)).body.total, 2);
+  assert.equal((await call('GET', '/api/inspect/library?industry=' + encodeURIComponent('석산'), null, user)).body.total, 0);
+  assert.equal((await call('GET', '/api/inspect/library', null, siteU)).body.total, 0, '사업장 계정: 남의 점검 사진 안 보임');
+  assert.equal((await call('GET', '/api/inspect/library', null, user2)).body.total, lib.total, '본사 공유 점검은 다른 담당자도 자료실에서 봄');
+  assert.equal((await call('GET', '/api/inspect/library', null, viewer)).status, 200);
 });
