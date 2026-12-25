@@ -13,7 +13,7 @@ import { isSiteUser, scopeOf } from './access.js';
 import { imageSize, PDF_FONT_OPTS, drawLine } from './ppt.js';
 import {
   INSPECT_TYPES, INSPECT_MODES, SCOPES, PRIORITY, PRIORITY_KEYS, HAZARD_ITEMS, REVIEW_STATES, INDUSTRIES, INDUSTRY_AREAS, ALWAYS_FIELD_CHECK,
-  qualityFlags, normalizeAiResult, INSPECT_SYSTEM, INSPECT_SCHEMA, INSPECT_PROMPT_VER, DEFAULT_TEMPLATES, templateFor, cleanTemplates, cleanNotes, qualityStats,
+  qualityFlags, normalizeAiResult, newHid, validHid, INSPECT_SYSTEM, INSPECT_SCHEMA, INSPECT_PROMPT_VER, DEFAULT_TEMPLATES, templateFor, cleanTemplates, cleanNotes, qualityStats,
 } from '../shared/inspect.js';
 
 const requireCjs = createRequire(import.meta.url);
@@ -98,6 +98,7 @@ const dhash = (buf) => crypto.createHash('sha256').update(buf).digest('hex');
 const insOut = (u, ins, extra = {}) => ({
   id: ins.id, title: ins.title, type: ins.type, mode: ins.mode, scope: ins.scope, site: ins.site || null, siteName: ins.site ? (getRecord(ins.site)?.data?.name || '') : '',
   industry: ins.industry || '', area: ins.area || '', process: ins.process || '', equipment: ins.equipment || '', work: ins.work || '', note: ins.note || '',
+  inspector: ins.inspector || '', opinion: ins.opinion || '', followPlan: ins.followPlan || '', raDrafts: ins.raDrafts || [],
   date: ins.date, state: ins.state, photoCount: ins.photoCount || 0, analyzed: ins.analyzed || 0, hazardCount: ins.hazardCount || 0,
   owner: ins.owner, ownerName: cachedUsers().find((x) => x.uid === ins.owner)?.name || '', mine: ins.owner === u.uid, canEdit: canEdit(u, ins),
   createdAt: ins.createdAt, updatedAt: ins.updatedAt, demo: !!ins.demo, ...extra,
@@ -158,7 +159,8 @@ async function readWork(ph) { const [buf] = await fbucket().file(ph.workPath).do
 async function annotated(ph, fmt = 'png') {
   const buf = await readWork(ph); const size = imageSize(buf) || { w: ph.width, h: ph.height };
   const svg = overlaySvg(buf, size, ph.hazards || [], { notes: ph.notes || [] });
-  if (fmt === 'report') return { jpg: renderJpg(svg, 72, Math.min(size.w, 1000)), size }; // 보고서용: 응답 크기를 줄이려 폭 1000px·JPEG
+  if (fmt === 'report') return { jpg: renderJpg(svg, 72, Math.min(size.w, 1000)), size };
+  if (fmt === 'small') return { jpg: renderJpg(svg, 64, Math.min(size.w, 760)), size }; // 7-L 개선요청서·여러 장 사진대지(그림이 작게 들어감) // 보고서용: 응답 크기를 줄이려 폭 1000px·JPEG
   return fmt === 'jpg' ? { jpg: renderJpg(svg), size } : { png: renderPng(svg), size };
 }
 
@@ -168,7 +170,7 @@ function wrapText(font, text, size, maxW) {
   const out = []; for (const para of String(text || '').split('\n')) { let line = ''; for (const ch of para) { if (font.widthOfTextAtSize(line + ch, size) > maxW && line) { out.push(line); line = ch; } else line += ch; } out.push(line); }
   return out;
 }
-export async function buildReportPdf(ins, photos, images) {
+export async function buildReportPdf(ins, photos, images, opts = {}) {
   const { PDFDocument, rgb } = libs().pdfLib; const pdf = await PDFDocument.create(); pdf.registerFontkit(libs().fontkit);
   const fs = await import('node:fs'); const [reg, bold] = await Promise.all(fontFiles().map((p) => pdf.embedFont(fs.readFileSync(p), PDF_FONT_OPTS)));
   const A4 = [595.28, 841.89]; const M = 40; let page, y;
@@ -178,7 +180,7 @@ export async function buildReportPdf(ins, photos, images) {
   };
   newPage();
   page.drawRectangle({ x: 0, y: A4[1] - 70, width: A4[0], height: 70, color: rgb(0.06, 0.16, 0.36) });
-  drawLine(page, '현장 점검결과 보고서', M, A4[1] - 45, 20, bold, rgb(1, 1, 1)); y = A4[1] - 90;
+  drawLine(page, opts.title || '현장 점검결과 보고서', M, A4[1] - 45, 20, bold, rgb(1, 1, 1)); y = A4[1] - 90;
   line(`점검명: ${ins.title}`, { f: bold, size: 12 });
   if (ins.partLabel) line(`분할 보고서: ${ins.partLabel}`, { size: 10 });
   line(`점검일: ${ins.date} · 유형: ${ins.type} · 방식: ${INSPECT_MODES[ins.mode] || ins.mode}`);
@@ -188,6 +190,9 @@ export async function buildReportPdf(ins, photos, images) {
   line(`사진 ${photos.length}장 · 위험요인 ${total}건 (${PRIORITY_KEYS.filter((k) => byP[k]).map((k) => `${PRIORITY[k].label} ${byP[k]}`).join(', ') || '없음'})`);
   line('위험 수준은 점검 우선순위이며 위험성평가 점수가 아닙니다. 사진에서 위험요인이 확인되지 않아도 안전하다는 뜻이 아닙니다.', { size: 8.5, color: rgb(0.45, 0.3, 0.05) });
   y -= 6;
+  // 7-L 요약 구역(점검 개요·위험유형별 현황·긴급 확인·조치 담당자·양호사례·종합의견·후속관리) — [제목, [줄...]]
+  for (const [head, rows] of opts.summary || []) { if (y < 120) newPage(); line(head, { f: bold, size: 11 }); for (const r of rows.length ? rows : ['-']) line(r, { size: 9, indent: 8 }); y -= 4; }
+  if ((opts.summary || []).length) { newPage(); line('사진별 상세내용', { f: bold, size: 12 }); }
   for (let i = 0; i < photos.length; i++) {
     const ph = photos[i]; const img = images[i];
     if (y < 360) newPage();
@@ -219,13 +224,18 @@ export async function buildReportPdf(ins, photos, images) {
   line('작성·검토·승인', { f: bold, size: 11 }); line('작성: ________   검토: ________   승인: ________ (서명은 담당자가 직접 기재)', { size: 9.5 });
   return Buffer.from(await pdf.save());
 }
-export async function buildReportPptx(ins, photos, images) {
+export async function buildReportPptx(ins, photos, images, opts = {}) {
   const P = libs().pptxgen; const p = new P(); p.layout = 'LAYOUT_16x9'; p.title = ins.title; p.author = 'Safety Intelligence';
   const F = 'Noto Sans KR';
   let s = p.addSlide(); s.background = { color: '0F2A5C' };
-  s.addText('현장 점검결과 보고서', { x: 0.6, y: 1.6, w: 8.8, h: 0.8, fontFace: F, fontSize: 32, bold: true, color: 'FFFFFF' });
+  s.addText(opts.title || '현장 점검결과 보고서', { x: 0.6, y: 1.6, w: 8.8, h: 0.8, fontFace: F, fontSize: 32, bold: true, color: 'FFFFFF' });
   s.addText(`${ins.title}\n${ins.date} · ${ins.type} · 사진 ${photos.length}장${ins.partLabel ? ` (${ins.partLabel})` : ''}`, { x: 0.6, y: 2.5, w: 8.8, h: 1, fontFace: F, fontSize: 16, color: 'DCE6F5' });
   s.addText('AI 초안 — 담당자 검토 전 · 위험 수준은 점검 우선순위(위험성평가 점수 아님)', { x: 0.6, y: 4.8, w: 8.8, h: 0.4, fontFace: F, fontSize: 10, color: 'F5C26B' });
+  for (const [head, rows] of opts.summary || []) {
+    s = p.addSlide(); s.addText(head, { x: 0.3, y: 0.15, w: 9.4, h: 0.5, fontFace: F, fontSize: 18, bold: true, color: '0F2A5C' });
+    s.addText((rows.length ? rows : ['-']).slice(0, 14).map((t) => ({ text: t, options: { bullet: true, breakLine: true } })), { x: 0.4, y: 0.8, w: 9.2, h: 4.6, fontFace: F, fontSize: 11, color: '1D2939', valign: 'top', fit: 'shrink' });
+    if (rows.length > 14) s.addText(`외 ${rows.length - 14}건은 PDF 보고서 참고`, { x: 0.4, y: 5.25, w: 9, h: 0.3, fontFace: F, fontSize: 8, color: '667085' });
+  }
   photos.forEach((ph, i) => {
     s = p.addSlide();
     s.addText(`사진 ${i + 1}. ${ph.name}`, { x: 0.3, y: 0.15, w: 9.4, h: 0.45, fontFace: F, fontSize: 16, bold: true, color: '0F2A5C' });
@@ -368,6 +378,10 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
     const ins = await loadIns(req.user, req.params.id, { edit: true }); const b = req.body || {}; const patch = { updatedAt: now() };
     for (const k of ['title', 'area', 'process', 'equipment', 'work']) if (k in b) patch[k] = str(b[k], 120);
     if ('note' in b) patch.note = str(b.note, 1000);
+    // 7-L 보고서용 담당자 작성 항목(AI가 채우지 않음)
+    if ('inspector' in b) patch.inspector = str(b.inspector, 60);
+    if ('opinion' in b) patch.opinion = str(b.opinion, 2000);
+    if ('followPlan' in b) patch.followPlan = str(b.followPlan, 1000);
     if ('type' in b && INSPECT_TYPES.includes(b.type)) patch.type = b.type;
     if ('industry' in b) patch.industry = INDUSTRIES.includes(b.industry) ? b.industry : '';
     if ('scope' in b && Object.keys(SCOPES).includes(b.scope)) { if (b.scope === 'site' && !ins.site) throw err(400, '사업장 공유는 사업장을 선택해야 합니다.'); patch.scope = b.scope; }
@@ -490,7 +504,8 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
       const out = { no: i + 1, aiNo: o ? o.no : null, name: str(h.name, 80) || `위험요인 ${i + 1}`, category: HAZARD_ITEMS.includes(h.category) ? h.category : '기타 사용자 지정 항목', location: str(h.location, 120), fact: str(h.fact, 300),
         accidentType: str(h.accidentType, 60), scenario: str(h.scenario, 300), conditions: (h.conditions || []).map((x) => str(x)).filter(Boolean).slice(0, 8), priority: PRIORITY_KEYS.includes(h.priority) ? h.priority : 'check',
         improvement: str(h.improvement, 300), moreShots: !!h.moreShots, fieldChecks: (h.fieldChecks || []).map((x) => str(x)).filter(Boolean).slice(0, 8), box, shape: box ? (['circle', 'highlight'].includes(h.shape) ? h.shape : 'rect') : null, located: !!box,
-        source: o ? 'ai' : 'user', review: REVIEW_STATES.includes(h.review) ? h.review : '미검토' };
+        source: o ? 'ai' : 'user', review: REVIEW_STATES.includes(h.review) ? h.review : '미검토',
+        hid: validHid(h.hid) ? h.hid : newHid(), refs: (Array.isArray(h.refs) ? h.refs : []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 12) };
       if (o) out.edited = ['name', 'priority', 'fact', 'improvement', 'category', 'accidentType', 'scenario', 'location'].some((k) => (out[k] || '') !== (o[k] || '')) || JSON.stringify(out.fieldChecks || []) !== JSON.stringify(o.fieldChecks || []) || JSON.stringify(out.box) !== JSON.stringify(o.box);
       return out;
     });
@@ -535,3 +550,6 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
     res.send(buf);
   }));
 }
+
+// 7단계 4차 모듈(server/inspect4.js)이 쓰는 내부 도구
+export { loadIns, loadPhoto, INS, PH, annotated, libs, fontFiles, err, str, wrapText, canEdit, insOut, photoOut, SRC_LABEL, isJpeg, refreshCounts };

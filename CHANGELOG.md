@@ -1,5 +1,11 @@
 # CHANGELOG — 변경 이력
 
+## 2026-12-25 7단계 4차 — 근거 연결·위험성평가 초안·결과물 10종·개선조치(작업 브랜치, 운영 미반영)
+- 위험요인별 등록 자료 근거 후보·담당자 연결(`GET /api/inspect/:id/evidence`, `PUT /api/inspect/photos/:pid/refs`), 위험요인 고유번호 `hid`.
+- 사진 기반 위험성평가 초안(`POST /api/inspect/:id/ra-draft`, 기존 `ra` 작업표·Excel·PPTX, 점수 비움).
+- 결과물 10종(`GET /api/inspect/:id/output/:kind`, `GET /api/inspect/outputs/site|stats`): PDF·PPTX·Excel·인쇄용 HTML, 사진대지 레이아웃 5종×1·2·4·6장.
+- 개선조치(`POST /api/inspect/:id/actions`, `GET /api/inspect/actions`, `POST /api/inspect/actions/:tid/state|photo`, 관리대장 Excel), 기존 업무(task) 필드 추가, 기한 임박 알림, 메뉴 '개선조치 현황'.
+
 ## 2026-12-25 7단계 3차 — 영상 장면·일괄 분석·사진 자료실(작업 브랜치, 운영 미반영)
 - 영상 장면 추출(브라우저), 사진 문서 `source`·`videoName`·`timeSec` 추가.
 - 일괄 분석 화면과 서버 동시 분석 제한(429)·같은 사진 동시 요청 거부(409).

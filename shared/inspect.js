@@ -121,6 +121,9 @@ export function normBox(b) {
   return { x: Math.round(x1), y: Math.round(y1), w: Math.round(x2 - x1), h: Math.round(y2 - y1) };
 }
 
+// 위험부위 고유번호(번호 no는 편집하면 다시 매겨지므로 개선조치·근거 연결은 hid로 잇는다)
+export const newHid = () => `h${Date.now().toString(36).slice(-5)}${Math.random().toString(36).slice(2, 8)}`;
+export const validHid = (v) => typeof v === 'string' && /^h[a-z0-9]{6,16}$/.test(v);
 // AI 응답 검증·정리. 법령 조문·사고사례는 AI 응답에서 받지 않는다(서버가 등록 자료에서 따로 연결).
 export function normalizeAiResult(raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
@@ -131,7 +134,7 @@ export function normalizeAiResult(raw) {
       no: i + 1, name: str(h?.name, 80) || `위험요인 ${i + 1}`, category: HAZARD_ITEMS.includes(h?.category) ? h.category : '기타 사용자 지정 항목',
       location: str(h?.location, 120), fact: str(h?.fact), accidentType: str(h?.accidentType, 60), scenario: str(h?.scenario),
       conditions: list(h?.conditions), priority: pr, improvement: str(h?.improvement), moreShots: !!h?.moreShots, fieldChecks: list(h?.fieldChecks),
-      box, shape: box ? 'rect' : null, located: !!box, source: 'ai', review: '미검토',
+      box, shape: box ? 'rect' : null, located: !!box, source: 'ai', review: '미검토', hid: newHid(),
     };
   });
   return {

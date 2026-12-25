@@ -72,3 +72,19 @@
 .ins-lib-card img, .ins-lib-card .ins-thumb-ph { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; background: #000; }
 .ins-lib-card .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 640px) { .ins-lib { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* 7단계 4차: 결과 활용(근거·위험성평가 초안·개선조치·결과물) */
+.ins4-hz { border-top: 1px solid var(--line, #e3e7ef); padding: 10px 0; }
+.ins4-ev { margin: 4px 0 6px 12px; padding: 6px 8px; border-left: 3px solid var(--line, #e3e7ef); background: var(--bg-soft, #f7f9fc); border-radius: 4px; overflow-wrap: anywhere; }
+.ins4-pick { max-height: 280px; overflow: auto; display: grid; gap: 4px; }
+.ins4-reg { margin: 8px 0; padding: 8px; border: 1px solid var(--line, #e3e7ef); border-radius: 6px; }
+.ins4-act td { vertical-align: top; }
+.ins4-act-edit { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.ins4-act-edit .input { min-width: 110px; max-width: 200px; }
+.ins4-out-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px 10px; }
+.ins4-kind { display: flex; gap: 6px; align-items: center; padding: 4px 6px; border-radius: 4px; cursor: pointer; font-size: 13px; }
+.ins4-kind.on { background: var(--brand-soft, #e8efff); font-weight: 600; }
+.ins4-form { display: grid; gap: 6px; margin-top: 8px; border: 1px solid var(--line, #e3e7ef); border-radius: 6px; padding: 8px; }
+.ins4-form label { display: grid; gap: 2px; }
+.warn-text { color: #b4321e; }
+@media (max-width: 640px) { .ins4-act-edit .input { max-width: 100%; flex: 1 1 100%; } }

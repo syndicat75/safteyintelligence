@@ -29,6 +29,7 @@ export const OPT = {
     '사업장 안내', '교육자료 제작', '안전보건 콘텐츠 제작', '현장 적용 검토', '추가 정보 조사', '지속 모니터링',
   ],
   // 5-B 검토 요청·재검토 추가, 5.5-G 검토 예정·보완 필요·승인 대기·해당 없음 추가(기존 값 유지 — 후속관리 화면은 미착수=신규, 검토 중=승인 대기로 묶고 '기한 초과'는 날짜로 계산)
+  actionStates: ['신규', '현장 확인 필요', '검토 중', '개선 요청', '조치 예정', '조치 진행', '완료 확인 요청', '보완 필요', '완료', '해당 없음'], // 7-M 현장점검 개선조치(shared/inspect4.js ACTION_STORED와 같음, '기한 초과'는 날짜로 계산)
   taskStatus: ['미착수', '검토 예정', '진행 중', '검토 요청', '보완 필요', '검토 중', '승인 대기', '재검토', '완료', '보류', '해당 없음'],
   lawKinds: ['법률', '시행령', '시행규칙', '고시', '훈령·예규', '지침', 'KOSHA GUIDE', '행정해석', '기타'],
   changeTypes: ['제정', '일부개정', '전부개정', '타법개정', '폐지', '고시·지침 개정', '기타'],
@@ -460,6 +461,12 @@ export const ENTITIES = {
       F('deliverable', '결과물', 'text', { group: '계획', wide: true, help: '예: 점검표, 교육 결과 보고서' }),
       F('repeat', '반복', 'select', { options: 'eventRepeats', group: '계획', default: '반복 안 함', help: '완료 후 다음 회차 업무를 만들 수 있습니다(자동 생성 아님)' }),
       F('repeatUntil', '반복 종료일', 'date', { group: '계획' }),
+      // 7-M AI 현장점검 개선조치(현장점검 화면에서 등록 — 점검·사진·위험부위 참조)
+      F('inspectNo', '지적사항 번호', 'text', { group: '현장점검 개선조치' }),
+      F('actionState', '개선조치 처리상태', 'select', { options: 'actionStates', group: '현장점검 개선조치', filter: true, help: "'완료'·'보완 필요'·'해당 없음'은 본사 담당자가 확인합니다. 기한이 지나면 '기한 초과'로 표시됩니다." }),
+      F('inspectId', '현장점검', 'text', { group: '현장점검 개선조치', hidden: true }),
+      F('inspectPhoto', '원본 사진', 'text', { group: '현장점검 개선조치', hidden: true }),
+      F('inspectHid', '위험부위', 'text', { group: '현장점검 개선조치', hidden: true }),
     ],
   },
   content: {
@@ -1332,5 +1339,6 @@ export const MENU = [
     { label: '새 현장점검(사진 등록·AI 분석)', path: '/inspect/new' },
     { label: '내 점검 목록', path: '/inspect?mine=1' },
     { label: '사진 자료실', path: '/inspect/library' },
+    { label: '개선조치 현황', path: '/inspect/actions' },
   ] },
 ];

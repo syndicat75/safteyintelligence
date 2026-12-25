@@ -127,6 +127,11 @@ export async function runNotifier({ force = false } = {}) {
       }
     }
     if (r.type === 'task' && d.flow && !r.demo) { n += taskReminders(r, today, notifyAll); continue; }
+    // 7-M 현장점검 개선조치 기한 임박(완료·해당 없음 제외)
+    if (r.type === 'task' && d.inspectId && d.dueAt && d.dueAt >= today && !['완료', '해당 없음'].includes(d.actionState)) {
+      const t = thresholdHit(daysBetween(today, d.dueAt), th);
+      if (t !== null) n += notifyAll('overdue', `${demoTag}개선조치 기한 임박 (D-${daysBetween(today, d.dueAt)})`, `${d.inspectNo || ''} ${title}`.trim(), linkOf(r), `insact:${r.id}:${d.dueAt}:${t}`);
+    }
     if (r.type === 'task' && isOverdue(r, today)) {
       n += notifyAll('overdue', `${demoTag}기한 초과 업무`, `${title} (완료 예정일 ${d.dueAt})`, linkOf(r), `overdue:${r.id}:${d.dueAt}`);
     }

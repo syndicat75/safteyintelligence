@@ -23,6 +23,7 @@ import * as GX from './pages/Guardians.jsx';
 import * as PP from './pages/Ppt.jsx';
 import SrtPage from './pages/Srt.jsx';
 import { InspectDashboard, InspectNew, InspectWorkRoute, InspectLibrary } from './pages/Inspect.jsx';
+import { InspectActions } from './pages/Inspect4.jsx';
 import * as CR from './pages/Creative.jsx';
 import * as EX from './pages/ExecReport.jsx';
 import * as AS from './pages/Assistant.jsx';
@@ -115,7 +116,7 @@ function BottomNav({ onMenu }) {
 
 // ───────── 라우팅 ─────────
 const LIST_ROUTES = {
-  '/inspect': InspectDashboard, '/inspect/new': InspectNew, '/inspect/library': InspectLibrary,
+  '/inspect': InspectDashboard, '/inspect/new': InspectNew, '/inspect/library': InspectLibrary, '/inspect/actions': InspectActions,
   '/ai-center': AiCenter, '/members-admin': MembersAdminPage, '/pubadmin': PubAdminPage, '/member-preview': MemberPreviewPage,
   '/': Dashboard, '/info': L.InfoPage, '/incidents': L.IncidentsPage, '/incidents/trends': IncidentTrendsPage, '/inbox': InboxPage, '/briefing': BriefingPage, '/recs': RecsPage, '/today': TodayPage, '/system': SystemPage, '/changes': L.ChangesPage, '/changes/compare': ComparePage,
   '/laws': L.LawsPage, '/contents': L.ContentsPage, '/contents/plan': L.EduPlanPage, '/tasks': L.TasksPage, '/tasks/followup': TaskFollowupPage, '/calendar': CalendarPage, '/events': L.EventsPage,

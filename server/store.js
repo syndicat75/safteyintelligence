@@ -446,6 +446,8 @@ export function putFile(meta) {
   C.files.set(meta.id, { ...meta, deleted: false });
   uow().files.add(meta.id); uncommitted.set(`f:${meta.id}`, Date.now());
 }
+// 한 자료의 첨부파일 메타(삭제 표시 제외)
+export function filesOf(recordId) { const out = []; for (const f of C.files.values()) if (!f.deleted && Number(f.record_id) === Number(recordId)) out.push(f); return out; }
 export function getFile(id) { const f = C.files.get(Number(id)); return f && !f.deleted ? f : null; }
 export function markFileDeleted(id) {
   const f = C.files.get(Number(id));

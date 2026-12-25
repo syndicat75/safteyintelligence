@@ -287,4 +287,139 @@ test('7단계 핵심 흐름: 사진 등록→개인정보 확인→AI 분석(모
   assert.equal((await call('GET', '/api/inspect/library', null, siteU)).body.total, 0, '사업장 계정: 남의 점검 사진 안 보임');
   assert.equal((await call('GET', '/api/inspect/library', null, user2)).body.total, lib.total, '본사 공유 점검은 다른 담당자도 자료실에서 봄');
   assert.equal((await call('GET', '/api/inspect/library', null, viewer)).status, 200);
+
+  // ───────── 4차(7-J·K·L·M) ─────────
+  {
+  const rec = async (type, data) => { const r = await call('POST', '/api/records', { type, force: true, data }, admin); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body.record; };
+  const recOf = async (id, tok = admin) => (await call('GET', '/api/records/sync', null, tok)).body.records.find((x) => x.id === id);
+  // 시험용 근거 자료(가상, [DEMO] 표시) — 조문 번호는 변경사항 자료에 기록된 것만 보여야 한다
+  const lawR = await rec('law', { name: '[DEMO] 시험용 안전난간 관련 고시', kind: '고시', url: 'https://example.invalid/law' });
+  const chgR = await rec('law_change', { title: '[DEMO] 안전난간 설치 기준 변경(시험)', articles: '제13조(시험)', lawId: lawR.id, effectiveAt: '2026-07-01' });
+  const accR = await rec('incident', { title: '[DEMO] 출하장 적재물 깔림 사고(가상)', accidentType: '깔림·뒤집힘', overview: '적재된 자재가 넘어져 근로자가 깔림', causeStatus: '조사 중', directCause: '추정 원인 문장', prevention: '적재 높이 제한' });
+  await rec('info', { title: '[DEMO] 안전난간 기술자료 초안', draftState: '자동 반영(검토 전 초안)', summary: '안전난간 난간 추락' });
+  // 사업장 공유 점검 + 사진 3장 분석(모의)
+  const c4 = await call('POST', '/api/inspect', { title: '[시험7] 4차 출하장 점검', type: '특별점검', site: siteId, scope: 'site', industry: '레미콘', area: '출하장', equipment: '믹서트럭' }, user);
+  assert.equal(c4.status, 200, JSON.stringify(c4.body)); const ins4 = c4.body.inspection.id;
+  for (let k = 0; k < 3; k++) {
+    const u4 = await uploadPhoto(ins4, makeJpeg(900, 600, { seed: 40 + k }), user, { name: `출하장 ${k + 1}` }); assert.equal(u4.status, 200);
+    await call('POST', `/api/inspect/photos/${u4.body.photo.id}/privacy-ok`, {}, user);
+    assert.equal((await call('POST', `/api/inspect/photos/${u4.body.photo.id}/analyze`, { consent: true }, user)).status, 200);
+  }
+  let d4 = (await call('GET', `/api/inspect/${ins4}`, null, user)).body;
+  assert.equal(d4.photos.length, 3); assert.ok(d4.photos.every((x) => x.hazards.length === 3 && x.hazards.every((h) => /^h[a-z0-9]+$/.test(h.hid))), '위험부위마다 고유번호(hid)');
+  const p1 = d4.photos[0]; const [hRail, hLoad] = p1.hazards;
+
+  // 7-J 근거 연결: 등록 자료에서만, 검토 전 초안 제외, 원인 미확정 사고는 원인 비움
+  const ev = await call('GET', `/api/inspect/${ins4}/evidence`, null, user);
+  assert.equal(ev.status, 200); assert.equal(ev.body.notice.length, 3); assert.match(ev.body.notice.join(' '), /확정하지 않/);
+  const evRail = ev.body.hazards.find((x) => x.hid === hRail.hid); const evLoad = ev.body.hazards.find((x) => x.hid === hLoad.hid);
+  assert.ok(evRail.candidates.some((e) => e.id === chgR.id && e.articles === '제13조(시험)' && /검색어 일치/.test(e.reason)), JSON.stringify(evRail.candidates));
+  assert.ok(evRail.candidates.every((e) => e.type !== 'info'), '검토 전 자동 수집 초안은 근거 아님');
+  const accE = evLoad.candidates.find((e) => e.id === accR.id); assert.ok(accE, JSON.stringify(evLoad.candidates)); assert.equal(accE.cause, '', '원인 미확정이면 원인 표시 안 함'); assert.equal(accE.basis, '사고사례');
+  assert.ok(ev.body.hazards.every((x) => x.candidates.every((e) => e.id && e.title)), '근거는 모두 실제 등록 자료');
+  assert.equal((await call('GET', `/api/inspect/${ins4}/evidence`, null, siteU)).status, 200, '자기 사업장 공유 점검은 사업장 계정도 봄');
+  assert.equal((await call('GET', `/api/inspect/${ins4}/evidence`, null, siteU2)).status, 404);
+  assert.equal((await call('PUT', `/api/inspect/photos/${p1.id}/refs`, { hid: hRail.hid, refs: [chgR.id, lawR.id, 99999999] }, siteU)).status, 403, '작성자만 근거 연결');
+  assert.equal((await call('PUT', `/api/inspect/photos/${p1.id}/refs`, { hid: hRail.hid, refs: [chgR.id, lawR.id, 99999999] }, viewer)).status, 403);
+  const pin = await call('PUT', `/api/inspect/photos/${p1.id}/refs`, { hid: hRail.hid, refs: [chgR.id, lawR.id, 99999999] }, user);
+  assert.equal(pin.status, 200); assert.deepEqual(pin.body.refs, [chgR.id, lawR.id], '없는 자료는 연결 안 됨');
+  const ev2 = (await call('GET', `/api/inspect/${ins4}/evidence`, null, user)).body.hazards.find((x) => x.hid === hRail.hid);
+  assert.deepEqual(ev2.pinned.map((e) => e.id), [chgR.id, lawR.id]); assert.ok(!ev2.candidates.some((e) => e.id === chgR.id), '연결한 자료는 후보에서 빠짐');
+  // 위험요인 수정 저장 후에도 hid·근거 연결 유지
+  const keep = (await call('GET', `/api/inspect/${ins4}`, null, user)).body.photos[0].hazards;
+  assert.equal((await call('PUT', `/api/inspect/photos/${p1.id}/hazards`, { hazards: keep.map((h) => ({ ...h, name: h.hid === hRail.hid ? '[수정] 난간 확인' : h.name })) }, user)).status, 200);
+  const kept = (await call('GET', `/api/inspect/${ins4}`, null, user)).body.photos[0].hazards.find((h) => h.hid === hRail.hid);
+  assert.deepEqual(kept.refs, [chgR.id, lawR.id]); assert.equal(kept.name, '[수정] 난간 확인');
+
+  // 7-K 위험성평가 초안: 본사 담당자만, 점수 비움, 사내 기본 기준 사용, Excel·PPTX
+  assert.equal((await call('PUT', '/api/settings', { raDefaults: { method: '3단계 판단법' } }, admin)).status, 200);
+  assert.equal((await call('POST', `/api/inspect/${ins4}/ra-draft`, { kind: '수시 위험성평가' }, siteU)).status, 403);
+  assert.equal((await call('POST', `/api/inspect/${ins4}/ra-draft`, { kind: '수시 위험성평가' }, viewer)).status, 403);
+  const ra1 = await call('POST', `/api/inspect/${ins4}/ra-draft`, { kind: '유지보수작업', hids: [hRail.hid, hLoad.hid], dept: '생산팀' }, user);
+  assert.equal(ra1.status, 200, JSON.stringify(ra1.body)); assert.equal(ra1.body.rows, 2); assert.match(ra1.body.notice, /비워/);
+  const raRec = await recOf(ra1.body.record.id, user);
+  assert.equal(raRec.type, 'ra'); assert.equal(raRec.data.raKind, '유지보수작업'); assert.equal(raRec.data.raMethod, '3단계 판단법', '사내 기본 기준 사용'); assert.equal(Number(raRec.data.site), siteId);
+  assert.equal(raRec.data.participants, '', '근로자 참여기록은 비움'); assert.equal(raRec.demo, true, '모의 분석에서 만든 초안은 [DEMO]');
+  for (const r of raRec.data.sheetRows) { assert.equal(r.freq, null); assert.equal(r.sev, null); assert.equal(r.risk, null); assert.equal(r.aiDraft, true); assert.ok(r.workerAsk && r.verify); }
+  assert.match(raRec.data.sheetRows[0].verify, /관련 법령 후보: .*제13조\(시험\)/, '담당자가 연결한 근거만 법령 후보로');
+  assert.ok(!raRec.data.sheetRows[1].verify.includes('법령 후보'), '연결 안 한 위험요인에는 법령을 만들지 않음');
+  const raAll = await call('POST', `/api/inspect/${ins4}/ra-draft`, { kind: '개선조치 후 재검토 준비' }, user);
+  assert.equal(raAll.body.rows, 9); assert.equal((await recOf(raAll.body.record.id, user)).data.raKind, '수시 위험성평가', '없는 유형은 가까운 값으로');
+  const rx = await raw(ra1.body.xlsx, user); assert.equal(rx.status, 200); assert.equal(rx.buf.subarray(0, 2).toString(), 'PK');
+  const rp = await raw(ra1.body.pptx, user); assert.equal(rp.status, 200); assert.equal(rp.buf.subarray(0, 2).toString(), 'PK');
+  assert.equal((await call('GET', `/api/inspect/${ins4}`, null, user)).body.inspection.raDrafts.length, 2);
+
+  // 7-M 개선조치: 본사 담당자 등록(위험부위당 1건), 처리상태 권한, 완료사진, 기한 초과 계산, 변경이력
+  const uid2 = (await call('GET', '/api/users', null, admin)).body.users.find((x) => x.email === 'p7user2@example.com').id;
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+  const past = new Date(Date.now() - 3 * 864e5).toISOString().slice(0, 10); const future = new Date(Date.now() + 10 * 864e5).toISOString().slice(0, 10);
+  const items = [{ photoId: p1.id, hid: hLoad.hid, dueAt: past, assignee: uid2 }, { photoId: p1.id, hid: hRail.hid, dueAt: future }];
+  assert.equal((await call('POST', `/api/inspect/${ins4}/actions`, { items }, siteU)).status, 403);
+  const ac = await call('POST', `/api/inspect/${ins4}/actions`, { items }, user);
+  assert.equal(ac.status, 200, JSON.stringify(ac.body)); assert.equal(ac.body.created.length, 2);
+  const [aLoad, aRail] = ac.body.created; assert.equal(aLoad.assigneeName, '[시험7] user'); assert.match(aLoad.inspectNo, /^IN\d{6}-\w{4}-01$/);
+  assert.equal(aLoad.state, '기한 초과'); assert.equal(aLoad.stored, '신규'); assert.equal(aRail.state, '신규');
+  assert.equal((await call('POST', `/api/inspect/${ins4}/actions`, { items }, user)).body.skipped.length, 2, '같은 위험부위 중복 등록 안 함');
+  const tRec = await recOf(aLoad.id, user); assert.equal(tRec.type, 'task'); assert.equal(Number(tRec.data.site), siteId); assert.equal(tRec.data.status, '미착수'); assert.equal(tRec.data.priority, '긴급');
+  let list = (await call('GET', `/api/inspect/actions?inspectionId=${ins4}`, null, user)).body;
+  assert.equal(list.actions.length, 2); assert.equal(list.counts['기한 초과'], 1);
+  assert.equal((await call('GET', `/api/inspect/actions?inspectionId=${ins4}`, null, siteU)).body.actions.length, 2, '자기 사업장 개선조치');
+  assert.equal((await call('GET', `/api/inspect/actions?inspectionId=${ins4}`, null, siteU2)).body.actions.length, 0);
+  assert.equal((await call('POST', `/api/inspect/actions/${aRail.id}/state`, { state: '완료' }, siteU)).status, 403, '완료 확인은 본사');
+  assert.equal((await call('POST', `/api/inspect/actions/${aRail.id}/state`, { state: '조치 진행' }, viewer)).status, 403);
+  assert.equal((await call('POST', `/api/inspect/actions/${aRail.id}/state`, { state: '조치 진행' }, siteU2)).status, 404, '다른 사업장 계정');
+  assert.equal((await call('POST', `/api/inspect/actions/${aRail.id}/state`, { state: '완료 확인 요청' }, siteU)).status, 409, '완료사진·조치결과 없이 요청 불가');
+  assert.equal((await call('POST', `/api/inspect/actions/${aRail.id}/state`, { state: '조치 진행' }, siteU)).status, 200);
+  const fd = new FormData(); fd.append('file', new Blob([withExif(makeJpeg(640, 480, { seed: 77 }))], { type: 'image/jpeg' }), 'done.jpg');
+  const upd = await fetch(`${BASE}/api/inspect/actions/${aRail.id}/photo`, { method: 'POST', headers: { Authorization: `Bearer ${siteU}` }, body: fd });
+  assert.equal(upd.status, 200); const updB = await upd.json(); assert.equal(updB.action.photos.length, 1);
+  const bad = new FormData(); bad.append('file', new Blob([Buffer.from('not jpeg')], { type: 'image/jpeg' }), 'x.jpg');
+  assert.equal((await fetch(`${BASE}/api/inspect/actions/${aRail.id}/photo`, { method: 'POST', headers: { Authorization: `Bearer ${siteU}` }, body: bad })).status, 400);
+  const req1 = await call('POST', `/api/inspect/actions/${aRail.id}/state`, { state: '완료 확인 요청', result: '난간 보수 완료(시험)' }, siteU);
+  assert.equal(req1.status, 200); assert.equal(req1.body.action.taskStatus, '검토 요청');
+  const sup = await call('POST', `/api/inspect/actions/${aRail.id}/state`, { state: '보완 필요', note: '중간 난간 추가 필요' }, user);
+  assert.equal(sup.body.action.state, '보완 필요'); assert.match(sup.body.action.reviewNote, /중간 난간/);
+  const fin = await call('POST', `/api/inspect/actions/${aRail.id}/state`, { state: '완료' }, user);
+  assert.equal(fin.status, 200); assert.equal(fin.body.action.state, '완료'); assert.equal(fin.body.action.finalAt, today); assert.equal(fin.body.action.doneAt, today);
+  assert.equal((await call('POST', `/api/inspect/actions/${aLoad.id}/state`, { state: '완료' }, user)).status, 409, '완료사진 없이 완료 안 됨');
+  const hist = (await call('GET', `/api/records/${aRail.id}/history`, null, user)).body.history;
+  assert.ok(hist.filter((h) => h.action === 'inspect-action').length >= 4, '처리상태 변경이력');
+  const fileMeta = (await call('GET', '/api/records/sync', null, user)).body.files.find((f) => f.record_id === aRail.id);
+  assert.ok(fileMeta && /완료사진/.test(fileMeta.original_name), '완료사진은 업무 첨부로 보임');
+  const lx = await raw(`/api/inspect/actions/export?inspectionId=${ins4}`, siteU); assert.equal(lx.status, 200); assert.equal(lx.buf.subarray(0, 2).toString(), 'PK');
+
+  // 7-L 결과물 10종: 형식별 내려받기(파일 형식 확인), 권한, 종합의견 반영
+  assert.equal((await call('PATCH', `/api/inspect/${ins4}`, { opinion: '[시험] 출하장 동선 분리 필요', followPlan: '2주 후 재점검', inspector: '[시험] 점검자' }, user)).status, 200);
+  const magic = { pdf: '%PDF', pptx: 'PK', xlsx: 'PK', html: '<!do' };
+  const fmts = { report: ['pdf', 'pptx', 'html'], sheet: ['pdf', 'pptx', 'html'], request: ['pdf', 'html'], findings: ['xlsx', 'html'], ledger: ['xlsx', 'html'], special: ['pdf', 'pptx', 'html'], exec: ['pdf', 'html'], meeting: ['pptx', 'html'] };
+  const sizes = {};
+  for (const [kind, fs] of Object.entries(fmts)) for (const f of fs) {
+    const o = await raw(`/api/inspect/${ins4}/output/${kind}?format=${f}`, user);
+    assert.equal(o.status, 200, `${kind}.${f}`); assert.equal(o.buf.subarray(0, magic[f].length).toString().toLowerCase(), magic[f].toLowerCase(), `${kind}.${f} 형식`); sizes[`${kind}.${f}`] = o.buf.length;
+    assert.ok(o.buf.length < 4 * 1024 * 1024, `${kind}.${f} 4MB 미만`);
+    if (process.env.P7_OUT) (await import('node:fs')).writeFileSync(`${process.env.P7_OUT}/${kind}.${f}`, o.buf);
+  }
+  const rh = (await raw(`/api/inspect/${ins4}/output/report?format=html`, user)).buf.toString();
+  assert.match(rh, /종합의견/); assert.match(rh, /출하장 동선 분리 필요/); assert.match(rh, /긴급 확인 권장사항/); assert.match(rh, /AI 초안/);
+  const sh = (await raw(`/api/inspect/${ins4}/output/request?format=html`, user)).buf.toString();
+  assert.equal((sh.match(/위험요인 개선요청서/g) || []).length, 9, '양호 제외 위험요인마다 1장'); assert.match(sh, new RegExp(aLoad.inspectNo));
+  for (const layout of ['a4p', 'a4l', 'a3', 'ppt43', 'ppt169']) for (const per of [1, 2, 4, 6]) {
+    const o = await raw(`/api/inspect/${ins4}/output/sheet?format=pdf&layout=${layout}&per=${per}`, user);
+    assert.equal(o.status, 200, `${layout}/${per}`); const pages = (await req('pdf-lib').PDFDocument.load(o.buf)).getPageCount();
+    assert.equal(pages, Math.ceil(3 / per), `${layout} ${per}장/쪽 → ${Math.ceil(3 / per)}쪽`);
+    if (process.env.P7_OUT) (await import('node:fs')).writeFileSync(`${process.env.P7_OUT}/sheet-${layout}-${per}.pdf`, o.buf);
+  }
+  for (const layout of ['ppt43', 'ppt169']) { const o = await raw(`/api/inspect/${ins4}/output/sheet?format=pptx&layout=${layout}&per=4`, user); assert.equal(o.status, 200); if (process.env.P7_OUT) (await import('node:fs')).writeFileSync(`${process.env.P7_OUT}/sheet-${layout}-4.pptx`, o.buf); }
+  if (process.env.P7_OUT) { const o = await raw(ra1.body.xlsx, user); (await import('node:fs')).writeFileSync(`${process.env.P7_OUT}/ra-draft.xlsx`, o.buf); (await import('node:fs')).writeFileSync(`${process.env.P7_OUT}/ra-draft.pptx`, (await raw(ra1.body.pptx, user)).buf); }
+  assert.equal((await req('pdf-lib').PDFDocument.load((await raw(`/api/inspect/${ins4}/output/exec?format=pdf`, user)).buf)).getPageCount(), 1, '경영진 요약 1페이지');
+  assert.equal((await raw(`/api/inspect/${ins4}/output/report?format=pdf`, siteU)).status, 200, '자기 사업장 공유 점검');
+  assert.equal((await raw(`/api/inspect/${ins4}/output/report?format=pdf`, siteU2)).status, 404);
+  assert.equal((await raw(`/api/inspect/${ins4}/output/nothing`, user)).status, 404);
+  for (const kind of ['site', 'stats']) for (const f of ['xlsx', 'html']) {
+    const o = await raw(`/api/inspect/outputs/${kind}?format=${f}&from=2020-01-01`, user); assert.equal(o.status, 200, `${kind}.${f}`); assert.equal(o.buf.subarray(0, magic[f].length).toString().toLowerCase(), magic[f].toLowerCase());
+  }
+  const st = (await raw('/api/inspect/outputs/stats?format=html', siteU)).buf.toString();
+  assert.match(st, /적재물 전도 가능성/); assert.ok(!st.includes('배처플랜트 점검'), '사업장 계정 통계는 볼 수 있는 점검만');
+  t.diagnostic(`결과물 크기(byte): ${JSON.stringify(sizes)}`);
+  }
 });

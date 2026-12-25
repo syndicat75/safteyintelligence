@@ -13,7 +13,7 @@ const SITE_OK = [
   '/tasks', '/tasks/followup', '/calendar', '/checklists', '/events',
   '/sites', '/processes', '/equipment', '/hazards', '/chemicals', '/base/cert',
   '/changes', '/changes/compare', '/obligations', '/laws', '/ra',
-  '/inspect', '/inspect/new', '/inspect/library', // 7단계 AI 현장점검(자기 점검·자기 사업장 공유 점검만 — 서버 canSeeInspection)
+  '/inspect', '/inspect/new', '/inspect/library', '/inspect/actions', // 7단계 AI 현장점검(자기 점검·자기 사업장 공유 점검만 — 서버 canSeeInspection)
   '/certs', '/certs/hub', '/certs/improve', '/certs/schedule', '/certs/history', '/criteria', '/criteria/changes', '/mocks', '/certdocs',
 ].map((p) => new RegExp(`^${p.replace(/\//g, '\\/')}${p === '/' ? '$' : q}`));
 SITE_OK.push(/^\/settings$/); // 환경설정(내 계정 등) — 휴지통·관리 탭은 화면에서 따로 숨김

@@ -9,6 +9,7 @@ import { idToken } from '../firebase.js';
 import { download } from '../util.js';
 import { PageHead, Badge, Empty, Modal, Spinner } from '../components/ui.jsx';
 import { PRIORITY, PRIORITY_KEYS, INSPECT_TYPES, INSPECT_MODES, SCOPES, INDUSTRIES, INDUSTRY_AREAS, REVIEW_STATES, HAZARD_ITEMS, NOTE_KINDS, DEFAULT_TEMPLATES } from '@shared/inspect.js';
+import { InspectUsePanel, PeriodOutputs } from './Inspect4.jsx';
 import './Inspect.css';
 
 const CRUMB = '10. AI 현장점검';
@@ -393,6 +394,7 @@ export function InspectWork({ id }) {
           {!meta?.ai.ok && <span className="muted">{meta?.ai.reason}</span>}
         </div>;
       })()}
+      {photos.length > 0 && <InspectUsePanel ins={ins} photos={photos} reload={load} />}
       {!photos.length ? <Empty icon="📷">등록된 사진이 없습니다.</Empty> : (
         <div className="ins-layout">
           <aside className="ins-thumbs" aria-label="사진 목록">{photos.map((p, i) => <Thumb key={p.id} p={p} i={i} on={p.id === sel} onClick={() => setSel(p.id)} />)}</aside>
@@ -455,6 +457,7 @@ export function InspectLibrary() {
   return (
     <div>
       <PageHead title="사진 자료실" crumb={CRUMB} desc="볼 수 있는 점검의 사진을 위험요인·우선순위·상태로 찾아봅니다. 사진을 누르면 해당 점검으로 이동합니다." />
+      <PeriodOutputs />
       {err && <div className="notice warn">{err}</div>}
       <div className="card"><div className="card-b">
         <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>

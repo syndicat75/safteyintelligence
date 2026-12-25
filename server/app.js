@@ -42,6 +42,7 @@ import { registerPptRoutes, registerPptPublic } from './ppt.js';
 import { registerEduRoutes } from './eduTools.js';
 import { registerCreativeRoutes, registerCreativePublic } from './creative.js';
 import { registerInspectRoutes } from './inspect.js';
+import { registerInspect4Routes } from './inspect4.js';
 import { registerExecReportRoutes } from './execreport.js';
 import { registerDocReviewRoutes } from './docReview.js';
 import { registerBundleRoutes } from './bundle.js';
@@ -700,6 +701,7 @@ registerGuardiansRoutes(app, { wrap, requireEditor, requireAdmin });
 registerPptRoutes(app, { wrap, requireEditor, requireAdmin });
 registerEduRoutes(app, { wrap, requireEditor }); // 5.5-I 강사용 대본·내레이션·자막 초안·SRT 교정·문장 다듬기
 registerCreativeRoutes(app, { wrap, requireEditor, requireAdmin });
+registerInspect4Routes(app, { wrap }); // 7단계 4차(근거·위험성평가 초안·결과물·개선조치) — '/api/inspect/actions' 등 고정 경로가 '/:id'보다 먼저
 registerInspectRoutes(app, { wrap, requireAdmin }); // 7단계 AI 현장점검(작성자·공유 범위 권한은 모듈 안에서 확인)
 registerExecReportRoutes(app, { wrap, requireEditor, requireAdmin });
 registerDocReviewRoutes(app, { wrap, requireEditor });

@@ -67,3 +67,20 @@
 - 남은 제약: 서버 동시 분석 제한은 서버 인스턴스 단위(여러 인스턴스면 각각 적용). 영상 원본 시점 재생 없음(영상 미저장)
 - 유료 서비스·외부 설정: 없음 / 실제 AI·실제 휴대폰·실제 현장 영상: 미검증
 - 배포: 없음(작업 브랜치)
+
+### 2026-12-25 4차 — 법령·사고사례 연결·위험성평가 초안·결과물 10종·개선조치(7-J·K·L·M)
+- 단계: 7-J·K·L·M / 번호 P7-J1·K1·L1·L3·M1(🟠), P7-L2(✅). 남은 항목은 [요구사항](PHASE7_REQUIREMENTS.md) 근거 열
+- 구현:
+  - 근거 연결: 위험요인 유형별 검색어로 볼 수 있는 등록 자료(법령·변경사항·기술자료·사고사례·교육자료·체크리스트·위험성평가)에서 후보를 찾고, 담당자가 '근거로 연결'한 것만 확정 근거로 저장(사진 문서 위험요인의 `refs`). AI 호출 없음. 근거가 없으면 '없음'으로 표시하고 조문·사례를 만들지 않음
+  - 위험요인 고유번호 `hid` 추가(번호를 다시 매겨도 근거·개선조치 연결 유지)
+  - 위험성평가 초안: 기존 위험성평가 작업표(`ra`·`sheetRows`)로 생성해 기존 화면·Excel·PPTX·인정심사 기능을 그대로 씀. 점수·현재 안전조치·참여기록 비움, 확인사항·근로자 질문 채움
+  - 결과물 10종(`GET /api/inspect/:id/output/:kind`, 기간 결과물 `GET /api/inspect/outputs/site|stats`), 사진 20장마다 나눔 유지. 개선요청서는 작은 그림(폭 760px)으로 크기 축소(3.6MB→2.3MB, 사진 3장·위험요인 9건 기준)
+  - 개선조치: 기존 업무(task)로 등록해 일정·알림·변경이력·첨부를 그대로 씀. 처리상태 11종(기한 초과는 계산값)
+- 수정 파일: `shared/inspect4.js`(신규), `server/inspect4.js`(신규), `server/inspect.js`(hid·refs 보존, 보고서 요약 구역·제목, 작은 그림), `shared/inspect.js`(`newHid`), `shared/schema.js`(업무 필드 `inspectNo`·`actionState`·`inspectId`·`inspectPhoto`·`inspectHid`, 메뉴 '개선조치 현황'), `server/store.js`(`filesOf`), `server/app.js`, `server/access.js`(사업장 계정 허용 경로), `server/jobs.js`(기한 임박 알림), `shared/menuAccess.js`, `client/src/pages/Inspect4.jsx`(신규)·`Inspect.jsx`·`Inspect.css`·`App.jsx`, `test/phase7-inspect.test.js`(17절), `test/ui-inspect7.mjs`
+- 데이터 구조: 점검 문서에 `inspector`·`opinion`·`followPlan`·`raDrafts`, 위험요인에 `hid`·`refs`, 업무(task)에 위 필드 추가. 기존 필드 변경 없음(새 필드 추가 방식)
+- 렌더 확인: 결과보고서·개선요청서·경영진 요약·사진대지(A4 세로 2장·A4 가로 6장·A3 4장·16:9 1장) PDF를 pdftoppm으로, 회의자료·사진대지 PPTX·위험성평가 초안 Excel·PPTX를 LibreOffice로 변환해 직접 봄. 개선요청서 회신란 제목이 테두리와 겹쳐 수정함. 그림 비율 왜곡·표 넘침 없음
+- 결과물 크기(사진 3장, byte): 결과보고서 PDF 2,593,777 · 개선요청서 PDF 2,274,814 · 경영진 요약 PDF 2,071,333 · 회의자료 PPTX 656,468(한글 글꼴 전체 포함분 약 2MB)
+- 남은 제약: 다시 분석하면 위험요인 `hid`가 새로 생겨 이전 개선조치·근거는 남지만 새 위험요인과 연결되지 않음. 위험성평가 Excel·PPTX에 사진 그림 없음. 법령 조문 원문은 등록된 변경사항 발췌만
+- 시험(새 에뮬레이터): 전체 299/299, 화면 `ui-inspect7` 67/67(4차 19항목 추가), 버튼 전수 404/404, 권한별 메뉴 19/19, 사용성 15/15, 대량 모의 31/31, 초기화 검사 INIT OK
+- 유료 서비스·외부 설정: 없음 / 실제 AI: 미사용(4차 기능은 AI를 부르지 않음)
+- 배포: 없음(작업 브랜치)

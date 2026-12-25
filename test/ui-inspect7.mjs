@@ -2,6 +2,7 @@
 // Gemini는 로컬 모의 서버(모의시험 응답). 사진은 시험용으로 생성한 이미지(실제 현장 사진 아님).
 // 확인: 메뉴 → 새 점검 → 사진 선택·가림 그리기 → 등록 → 개인정보 확인 → 전송 미리보기·동의 → AI 분석(모의) → 위험부위 표시·목록 연동
 //       → 삭제·실행취소·위험부위 추가(드래그) → 저장·검토 완료 → 보고서 PDF/PPTX → 7종 해상도 → 사업장 계정(남의 비공개 점검 안 보임).
+// 4차: 근거 연결 → 위험성평가 초안(Excel) → 개선조치 등록·완료사진·완료 확인·관리대장 → 결과물(사진대지 레이아웃·종합의견·8종) → 개선조치 현황·기간 통계.
 // 사용: npm run build 후 에뮬레이터 실행 상태에서 node test/ui-inspect7.mjs [캡처 폴더]
 import { spawn, execFileSync } from 'node:child_process';
 import http from 'node:http';
@@ -237,6 +238,67 @@ try {
     const pptx = await download(() => tid('ins-report-pptx').click());
     ok('PPTX', pptx.buf.subarray(0, 2).toString() === 'PK' && pptx.name.endsWith('.pptx'), pptx.name);
     if (OUT) { writeFileSync(`${OUT}/ins-report.pdf`, pdf.buf); writeFileSync(`${OUT}/ins-report.pptx`, pptx.buf); }
+  });
+
+  // 4차(7-J·K·L·M): 근거 연결·위험성평가 초안·개선조치·결과물 10종
+  await step('4차 결과 활용: 근거·위험성평가 초안·개선조치·결과물', async () => {
+    const workPath = new URL(page.url()).pathname; const insId = workPath.split('/').pop();
+    await api('POST', '/api/records', { type: 'law_change', force: true, data: { title: '[DEMO] 안전난간 설치 기준 변경(화면 시험)', articles: '제13조(시험)', effectiveAt: '2026-07-01' } });
+    await page.reload(); await tid('ins4-evidence').waitFor({ timeout: 20000 });
+    await tid('ins4-evidence').click(); await tid('ins4-ev-hz').first().waitFor({ timeout: 20000 });
+    const evText = await page.locator('.modal').innerText();
+    ok('근거 창: 안내·등록 자료 후보(조문은 등록된 것만)', /법령 위반을 확정하지 않/.test(evText) && /제13조\(시험\)/.test(evText), evText.slice(0, 200));
+    await tid('ins4-ev-pin').first().click(); await page.waitForTimeout(1200);
+    ok('근거로 연결 → 담당자가 연결한 근거', /연결 해제/.test(await page.locator('.modal').innerText()));
+    await shot('ins4-evidence');
+    await page.locator('.modal').getByRole('button', { name: '닫기', exact: true }).last().click();
+
+    await tid('ins4-ra').click(); await tid('ins4-ra-kind').selectOption('유지보수작업'); await shot('ins4-ra');
+    await tid('ins4-ra-run').click(); await tid('ins4-ra-done').waitFor({ timeout: 20000 });
+    const ra = await download(() => page.locator('.modal').getByRole('button', { name: 'Excel', exact: true }).click());
+    ok('위험성평가 초안 생성·Excel 내려받기', ra.buf.subarray(0, 2).toString() === 'PK' && /위험성평가표\.xlsx$/.test(ra.name), ra.name);
+    await page.locator('.modal').getByRole('button', { name: '닫기', exact: true }).last().click(); await page.waitForTimeout(800);
+    ok('점검 화면에 초안 관리번호 표시', /위험성평가 초안/.test(await page.locator('.ins-use').innerText()));
+
+    await tid('ins4-actions').click(); await tid('ins4-act-pick').first().waitFor({ timeout: 20000 });
+    await tid('ins4-act-pick').nth(0).check(); await tid('ins4-act-pick').nth(1).check();
+    await page.locator('.ins4-reg input[type="date"]').first().fill('2020-01-01');
+    await tid('ins4-act-run').click(); await page.waitForFunction(() => document.querySelectorAll('[data-testid="ins4-act-row"]').length === 2, null, { timeout: 20000 });
+    ok('개선조치 2건 등록·기한 초과 표시', /기한 초과/.test(await page.locator('.ins4-act').innerText()));
+    const row = tid('ins4-act-row').nth(1);
+    await row.locator('[data-testid="ins4-act-photo"]').setInputFiles({ name: 'done.jpg', mimeType: 'image/jpeg', buffer: makeJpeg(400, 300) });
+    await page.waitForFunction(() => /완료사진 1장/.test(document.querySelectorAll('[data-testid="ins4-act-row"]')[1]?.innerText || ''), null, { timeout: 20000 });
+    await tid('ins4-act-row').nth(1).locator('[data-testid="ins4-act-state"]').selectOption('완료');
+    await tid('ins4-act-row').nth(1).locator('[data-testid="ins4-act-save"]').click();
+    await page.waitForFunction(() => /확인 \d{4}-/.test(document.querySelectorAll('[data-testid="ins4-act-row"]')[1]?.innerText || ''), null, { timeout: 20000 });
+    ok('완료사진 등록 후 완료 확인', /완료/.test(await tid('ins4-act-row').nth(1).innerText()));
+    await shot('ins4-actions');
+    const lx = await download(() => tid('ins4-act-export').click());
+    ok('개선조치 관리대장 Excel', lx.buf.subarray(0, 2).toString() === 'PK', lx.name);
+    await page.locator('.modal').getByRole('button', { name: '닫기', exact: true }).last().click();
+
+    await tid('ins4-outputs').click(); await tid('ins4-out-sheet').waitFor({ timeout: 10000 });
+    ok('결과물 8종(점검별) 선택지', (await page.locator('.ins4-kind').count()) === 8);
+    await tid('ins4-opinion').fill('[시험] 화면에서 쓴 종합의견'); await tid('ins4-form-save').click(); await page.waitForTimeout(800);
+    await tid('ins4-out-sheet').check(); await tid('ins4-out-layout').selectOption('a4l'); await tid('ins4-out-per').selectOption('4');
+    const sh = await download(() => tid('ins4-out-run').click());
+    ok('사진대지 PDF(A4 가로·4장)', sh.buf.subarray(0, 4).toString() === '%PDF' && /사진대지-A4 가로-4장\.pdf$/.test(sh.name), sh.name);
+    await tid('ins4-out-fmt').selectOption('pptx'); await tid('ins4-out-layout').selectOption('ppt169');
+    const shp = await download(() => tid('ins4-out-run').click()); ok('사진대지 PPTX(16:9)', shp.buf.subarray(0, 2).toString() === 'PK', shp.name);
+    await tid('ins4-out-report').check(); await tid('ins4-out-fmt').selectOption('html');
+    const rh = await download(() => tid('ins4-out-run').click()); ok('결과보고서 HTML에 종합의견', /화면에서 쓴 종합의견/.test(rh.buf.toString()), rh.name);
+    for (const k of ['request', 'findings', 'ledger', 'exec', 'meeting', 'special']) {
+      await tid(`ins4-out-${k}`).check(); const f = await download(() => tid('ins4-out-run').click());
+      ok(`결과물 ${k} 내려받기`, f.buf.length > 500, `${f.name} ${f.buf.length}`);
+    }
+    await shot('ins4-outputs');
+    await page.locator('.modal').getByRole('button', { name: '닫기', exact: true }).last().click();
+
+    await go('/inspect/actions'); await tid('ins4-all-counts').waitFor({ timeout: 20000 });
+    ok('개선조치 현황 메뉴 화면(2건)', (await tid('ins4-act-row').count()) === 2);
+    await go('/inspect/library'); await tid('ins4-period').click();
+    const st = await download(() => tid('ins4-period-stats-xlsx').click()); ok('기간 결과물: 위험유형별 통계 Excel', st.buf.subarray(0, 2).toString() === 'PK', st.name);
+    await go(workPath); await tid('ins-report-pdf').waitFor({ timeout: 20000 });
   });
 
   await step('해상도 7종 가로 넘침 없음', async () => {
