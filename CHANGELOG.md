@@ -1,5 +1,11 @@
 # CHANGELOG — 변경 이력
 
+## 2026-12-25 7단계 6차 — 사용량 한도·실행 전 예상·비용 추정·보존기간 정리(작업 브랜치, 운영 미반영)
+- 사진 분석 사용량 `server/inspectQuota.js`(`meta/inspect_usage`): 사용자별 하루 `userDaily`·월간 `monthlyMax`·자동 분석 몫 `autoReserve`, `aiJson`의 `beforeCall`(실제 호출 직전 예약)·전달 안 된 요청 반환. 한도 거부 시 사진은 이전 상태 유지.
+- `GET /api/inspect/estimate`(실행 전 예상), `GET /api/inspect/cost`(관리자, 규모별 추정·실제 기록), `GET /api/inspect/retention`·`POST /api/inspect/retention/run`(관리자, 보존기간 정리) — `server/inspect6.js`, 계산 `shared/inspect6.js`.
+- 설정 `inspect.userDaily·monthlyMax·autoReserve·prices`(단가는 관리자 입력만). 사진 `thumbBytes`·`failLog`(분석 실패 기록) 추가, 품질 현황에 실패 기록.
+- 백업에 `extra.inspect`(점검·사진 정보·찾기 기록, 파일 제외). 화면 `Inspect6.jsx`(예상 상자·관리자 패널). 문서 `docs/PHASE7_COST.md`. 시험 `phase7-inspect` 19절, `ui-inspect7` 6차, 대량 모의는 사용자 한도 끔.
+
 ## 2026-12-25 7단계 5차 — 현장사진 교육·홍보 연계·위험요인 찾기·아차사고·양호사례(작업 브랜치, 운영 미반영)
 - 교육자료 8종(`GET /api/inspect/:id/edu/:kind`)·홍보물 연결(`GET /api/inspect/:id/edu-links`), 표시 없는 처리본 그림(`annotated` `clean`).
 - 외부 공개 승인(`POST /api/inspect/:id/share`, 점검 문서 `share`).

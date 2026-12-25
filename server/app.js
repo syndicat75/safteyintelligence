@@ -44,6 +44,7 @@ import { registerCreativeRoutes, registerCreativePublic } from './creative.js';
 import { registerInspectRoutes } from './inspect.js';
 import { registerInspect4Routes } from './inspect4.js';
 import { registerInspect5Routes } from './inspect5.js';
+import { registerInspect6Routes } from './inspect6.js';
 import { registerExecReportRoutes } from './execreport.js';
 import { registerDocReviewRoutes } from './docReview.js';
 import { registerBundleRoutes } from './bundle.js';
@@ -709,6 +710,7 @@ registerGuardiansRoutes(app, { wrap, requireEditor, requireAdmin });
 registerPptRoutes(app, { wrap, requireEditor, requireAdmin });
 registerEduRoutes(app, { wrap, requireEditor }); // 5.5-I 강사용 대본·내레이션·자막 초안·SRT 교정·문장 다듬기
 registerCreativeRoutes(app, { wrap, requireEditor, requireAdmin });
+registerInspect6Routes(app, { wrap, requireAdmin }); // 7단계 6차(실행 전 예상·비용·보존기간 정리) — 고정 경로가 '/:id'보다 먼저
 registerInspect5Routes(app, { wrap }); // 7단계 5차(교육·위험요인 찾기·아차사고·양호사례) — '/api/inspect/cases' 고정 경로가 '/:id'보다 먼저
 registerInspect4Routes(app, { wrap }); // 7단계 4차(근거·위험성평가 초안·결과물·개선조치) — '/api/inspect/actions' 등 고정 경로가 '/:id'보다 먼저
 registerInspectRoutes(app, { wrap, requireAdmin }); // 7단계 AI 현장점검(작성자·공유 범위 권한은 모듈 안에서 확인)
@@ -842,6 +844,9 @@ async function makeBackup(withFiles, tag = '') {
   out.extra = { policies: (await fdb().collection('policies').get()).docs.map((d) => ({ _id: d.id, ...d.data() })) }; // 4.5-Q 선택 컬렉션(이전 백업에는 없음)
   // 5.5-R 자동화 규칙(선택 항목). 복원하면 꺼진 상태로 들어온다
   out.extra.automations = (await fdb().collection('automations').get()).docs.map((d) => ({ _id: d.id, ...d.data() }));
+  // 7-S 현장점검 기록(선택 항목, 복원 시 교체하지 않음). 사진 파일은 넣지 않는다(Storage에 그대로 보관)
+  out.extra.inspect = {};
+  for (const c of ['inspections', 'inspect_photos', 'inspect_finds']) out.extra.inspect[c] = (await fdb().collection(c).get()).docs.map((d) => ({ _id: d.id, ...d.data() }));
   if (withFiles) {
     out.fileContents = {};
     for (const f of out.collections.files.filter(x=>!x.deleted)) {

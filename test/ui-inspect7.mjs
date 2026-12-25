@@ -2,6 +2,7 @@
 // Gemini는 로컬 모의 서버(모의시험 응답). 사진은 시험용으로 생성한 이미지(실제 현장 사진 아님).
 // 확인: 메뉴 → 새 점검 → 사진 선택·가림 그리기 → 등록 → 개인정보 확인 → 전송 미리보기·동의 → AI 분석(모의) → 위험부위 표시·목록 연동
 //       → 삭제·실행취소·위험부위 추가(드래그) → 저장·검토 완료 → 보고서 PDF/PPTX → 7종 해상도 → 사업장 계정(남의 비공개 점검 안 보임).
+// 6차: 일괄 분석 실행 전 예상·관리자 사용량·비용 추정(단가 입력)·보존기간 정리 버튼·사업장 계정에 비용 화면 없음
 // 5차: 교육·홍보자료 12종·공유 승인·위험요인 찾기·아차사고·양호사례·사례집
 // 4차: 근거 연결 → 위험성평가 초안(Excel) → 개선조치 등록·완료사진·완료 확인·관리대장 → 결과물(사진대지 레이아웃·종합의견·8종) → 개선조치 현황·기간 통계.
 // 사용: npm run build 후 에뮬레이터 실행 상태에서 node test/ui-inspect7.mjs [캡처 폴더]
@@ -218,6 +219,8 @@ try {
     ok('일괄 분석 대상 3장', /분석 대기 3장/.test(await tid('ins-batch').innerText()));
     const before = gemCalls.length;
     await tid('ins-batch').click(); ok('동의 전 실행 불가', await tid('ins-batch-run').isDisabled());
+    await page.waitForFunction(() => /AI 호출 예상|계산하지 못했/.test(document.querySelector('[data-testid="ins6-est"]')?.innerText || ''), null, { timeout: 15000 });
+    ok('실행 전 예상(3장 호출·오늘 분석 장수)', /AI 호출 예상 3장/.test(await tid('ins6-est').innerText()) && (await tid('ins6-est-fits').count()) === 1, await tid('ins6-est').innerText());
     await tid('ins-batch-consent').check(); await shot('ins-batch');
     await tid('ins-batch-run').click(); await tid('ins-batch-done').waitFor({ timeout: 60000 });
     ok('일괄 분석 3장 완료(AI 호출 3회)', gemCalls.length - before === 3 && /분석 3/.test(await tid('ins-batch-progress').innerText()), await tid('ins-batch-progress').innerText());
@@ -345,6 +348,22 @@ try {
     await go(workPath); await tid('ins-report-pdf').waitFor({ timeout: 20000 });
   });
 
+  await step('6차 사용량·비용 추정·보존기간', async () => {
+    await go('/inspect'); await tid('ins6-cost').waitFor({ timeout: 20000 });
+    await tid('ins6-cost').locator('summary').click(); await tid('ins6-scen').waitFor({ timeout: 20000 });
+    let tx = await tid('ins6-scen').innerText();
+    ok('규모별 추정 7행(사진 4·영상 3)', (await tid('ins6-scen').locator('tbody tr').count()) === 7, tx.slice(0, 200));
+    ok('단가 미입력이면 금액 없음', /단가 미입력/.test(tx) && !/gemini/i.test(await tid('ins6-cost').innerText()));
+    ok('이번 달 실제 기록 표', /실제\(기록\)/.test(await tid('ins6-actual').innerText()));
+    await tid('ins6-price-currency').fill('원'); await tid('ins6-price-aiPerCall').fill('2'); await tid('ins6-userDaily').fill('50');
+    await tid('ins6-save').click(); await tid('ins6-msg').waitFor({ timeout: 10000 });
+    await page.waitForFunction(() => /200 원/.test(document.querySelector('[data-testid="ins6-scen"]')?.innerText || ''), null, { timeout: 15000 }).catch(() => {});
+    tx = await tid('ins6-scen').innerText();
+    ok('단가 입력 후 금액(사진 100장 × 2원)', /200 원/.test(tx) && /일부 단가 미입력/.test(tx), tx.slice(0, 300));
+    ok('보존기간 0일 — 정리 버튼 비활성', await tid('ins6-ret-run').isDisabled());
+    await shot('ins6-cost');
+  });
+
   await step('해상도 7종 가로 넘침 없음', async () => {
     const bad = [];
     for (const [w, h] of [[1920, 1080], [1440, 900], [1366, 768], [1024, 768], [430, 932], [390, 844], [360, 800]]) {
@@ -363,6 +382,7 @@ try {
     ok('메뉴 보임', (await page.locator('.nav a.nav-item:has-text("AI 현장점검")').count()) >= 1);
     await go('/inspect'); await page.waitForTimeout(800);
     ok('목록 비어 있음', /등록된 점검이 없습니다/.test(await page.locator('main').innerText()));
+    ok('사업장 계정에 비용·사용량 화면 없음', (await tid('ins6-cost').count()) === 0);
     await go('/inspect/new'); await tid('ins-create').click(); await page.waitForURL(/\/inspect\/\w+$/, { timeout: 20000 });
     await tid('ins-gallery').waitFor({ timeout: 15000 }).catch(() => {});
     ok('사업장 계정 점검 생성', (await tid('ins-gallery').count()) === 1);

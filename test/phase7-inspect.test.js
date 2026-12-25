@@ -520,4 +520,120 @@ test('7단계 핵심 흐름: 사진 등록→개인정보 확인→AI 분석(모
     assert.ok(L.incident.some((x) => /아차사고/.test(x.text))); assert.equal(L.cause.length, 0, '확인 전 원인은 넣지 않음'); assert.equal(L.company.length, 0, '확정 전 양호사례는 넣지 않음');
     const L2 = sourceLines([{ id: 2, type: 'goodcase', data: { title: '양호', improvement: '개선', status: '확정 우수사례' } }]); assert.ok(L2.company.some((x) => /양호사례/.test(x.text))); }
   }
+  // 19) 6차 — 사용자별 한도·실행 전 예상·비용 추정·실패 기록·보존기간 정리·백업·권한 전수(7-Q·R·S)
+  {
+    const MASK = '[{"x":0,"y":0,"w":50,"h":50,"kind":"solid"}]';
+    const ins6 = (await call('POST', '/api/inspect', { title: '[시험7] 6차 한도', type: '일상점검' }, user2)).body.inspection.id;
+    const ups = [];
+    for (let i = 0; i < 3; i++) ups.push((await uploadPhoto(ins6, makeJpeg(640, 360, { seed: 60 + i }), user2, { masks: MASK })).body.photo.id);
+    const used0 = (await call('GET', '/api/inspect/meta', null, user2)).body.ai.mine.used;
+    assert.equal((await call('PUT', '/api/inspect/settings', { userDaily: used0 + 2, monthlyMax: 0, autoReserve: 0 }, user)).status, 403, '한도 설정은 관리자만');
+    assert.equal((await call('PUT', '/api/inspect/settings', { userDaily: used0 + 2, monthlyMax: 0, autoReserve: 0 }, admin)).status, 200);
+    // 실행 전 예상: 3장 중 2장만 오늘 분석, 1장은 대기. 작성자만, 고른 사진 없으면 400
+    const est = await call('GET', `/api/inspect/estimate?ids=${ups.join(',')}`, null, user2);
+    assert.equal(est.status, 200, JSON.stringify(est.body));
+    assert.deepEqual([est.body.targets, est.body.calls, est.body.fits, est.body.waiting, est.body.limited], [3, 3, 2, 1, true]);
+    assert.ok(est.body.sendBytes > est.body.bytes && est.body.bytes > 0); assert.equal(est.body.limits.userLeft, 2);
+    assert.doesNotMatch(JSON.stringify(est.body), /gemini|토큰 \d/i, '모델명·토큰 수 표시 없음');
+    assert.equal((await call('GET', `/api/inspect/estimate?ids=${ups.join(',')}`, null, user)).status, 404, '다른 사용자 사진은 예상 불가');
+    assert.equal((await call('GET', '/api/inspect/estimate', null, user2)).status, 400);
+    // 사용자 하루 한도: 2장 분석 후 3장째 429, 결과 없이 '분석 대기'로 남음(실패 기록 아님)
+    for (const id of ups.slice(0, 2)) assert.equal((await call('POST', `/api/inspect/photos/${id}/analyze`, { consent: true }, user2)).status, 200);
+    const over = await call('POST', `/api/inspect/photos/${ups[2]}/analyze`, { consent: true }, user2);
+    assert.equal(over.status, 429); assert.match(over.body.error, /내 사진 AI 분석 한도/);
+    let d6 = (await call('GET', `/api/inspect/${ins6}`, null, user2)).body.photos.find((x) => x.id === ups[2]);
+    assert.equal(d6.state, '분석 대기'); assert.equal(d6.analysis, null); assert.equal(d6.hazards.length, 0);
+    assert.equal((await call('GET', '/api/inspect/meta', null, user2)).body.ai.ok, false, '한도 도달 시 화면에 사용 불가 표시');
+    // 같은 사진·같은 조건은 저장 결과 재사용 — 한도와 무관하게 호출 없이 처리
+    const n0 = calls.length;
+    const again = await call('POST', `/api/inspect/photos/${ups[0]}/analyze`, { consent: true }, user2);
+    assert.equal(again.status, 200); assert.equal(again.body.cached, true); assert.equal(calls.length, n0, 'AI 호출 없음');
+    // 월간 사진 한도
+    assert.equal((await call('PUT', '/api/inspect/settings', { userDaily: 0, monthlyMax: 1 }, admin)).status, 200);
+    const mo = await call('POST', `/api/inspect/photos/${ups[2]}/analyze`, { consent: true }, user2);
+    assert.equal(mo.status, 429); assert.match(mo.body.error, /이번 달 사진 AI 분석 한도/);
+    // 자동 자료 분석 몫 보호(계산만 확인: 전체 월간 100건, 사용 95건, 남길 몫 10건 → 사진 분석 0)
+    { const { leftOf } = await import('../server/inspectQuota.js');
+      const l = leftOf({ userDaily: 0, monthlyMax: 0, autoReserve: 10 }, {}, 'u', 100, 95); assert.equal(l.sharedLeft, 0); assert.equal(l.monthLeft, 0);
+      const l2 = leftOf({ userDaily: 5, monthlyMax: 0, autoReserve: 10 }, {}, 'u', 0, 95); assert.equal(l2.monthLeft, null, '전체 월간 한도 없으면 몫 계산 안 함'); assert.equal(l2.userLeft, 5); }
+    assert.equal((await call('PUT', '/api/inspect/settings', { userDaily: 10, monthlyMax: 0, autoReserve: 10 }, admin)).status, 200);
+    assert.equal((await call('POST', `/api/inspect/photos/${ups[2]}/analyze`, { consent: true }, user2)).status, 200, '한도 복구 후 분석');
+
+    // 비용·사용량(관리자 전용): 규모별 추정, 단가 미입력이면 금액 없음, 실제 기록
+    for (const tok of [user, viewer, siteU]) {
+      assert.equal((await call('GET', '/api/inspect/cost', null, tok)).status, 403);
+      assert.equal((await call('GET', '/api/inspect/retention', null, tok)).status, 403);
+      assert.equal((await call('POST', '/api/inspect/retention/run', { confirm: {} }, tok)).status, 403);
+    }
+    let cost = await call('GET', '/api/inspect/cost', null, admin);
+    assert.equal(cost.status, 200, JSON.stringify(cost.body));
+    assert.deepEqual(cost.body.scenarios.photos.map((x) => x.images), [100, 500, 1000, 5000]);
+    assert.deepEqual(cost.body.scenarios.videos.map((x) => x.images), [100, 500, 1000], '영상당 10장면');
+    assert.ok(cost.body.scenarios.photos.every((x) => x.cost === null), '단가 미입력이면 금액 없음');
+    assert.ok(cost.body.actual.aiCalls >= 3 && cost.body.actual.cached >= 1 && cost.body.actual.sentBytes > 0, JSON.stringify(cost.body.actual));
+    assert.ok(cost.body.basis.avgBytes > 0 && cost.body.basis.avgThumb > 0);
+    assert.doesNotMatch(JSON.stringify(cost.body), /gemini|p7user|시험7\]/i, '모델명·사용자·점검명 없음');
+    assert.equal((await call('PUT', '/api/inspect/settings', { prices: { currency: '원', aiPerCall: 2, storagePerGBMonth: 30, bogus: 9 } }, admin)).status, 200);
+    cost = await call('GET', '/api/inspect/cost', null, admin);
+    const s100 = cost.body.scenarios.photos[0];
+    assert.equal(s100.cost.parts.ai, 200); assert.ok(s100.cost.parts.storage > 0); assert.ok(s100.cost.missing.includes('transfer'));
+    assert.deepEqual(Object.keys(cost.body.prices).sort(), ['aiPerCall', 'currency', 'storagePerGBMonth']);
+
+    // 7-Q 실패 기록: 5)의 혼잡 실패가 재분석 성공 뒤에도 남음
+    const q = await call('GET', '/api/inspect/quality', null, user);
+    assert.ok(q.body.stats.failedEver >= 1); const fl = q.body.failures.find((f) => f.name === '배처 하부');
+    assert.ok(fl, JSON.stringify(q.body.failures)); assert.notEqual(fl.now, '분석 실패', '현재는 다시 분석됨');
+    assert.ok(!(await call('GET', '/api/inspect/quality', null, siteU2)).body.failures.some((f) => f.name === '배처 하부'), '볼 수 없는 점검의 실패 기록 안 보임');
+
+    // 7-S 권한 전수: 비공개 점검의 모든 조회 경로를 다른 계정이 열 수 없음(관리자 포함)
+    const pv = (await call('POST', '/api/inspect', { title: '[시험7] 6차 비공개', type: '일상점검' }, user)).body.inspection.id;
+    const pvp = (await uploadPhoto(pv, makeJpeg(640, 360, { seed: 70 }), user, { masks: MASK })).body.photo.id;
+    const paths = [`/api/inspect/${pv}`, `/api/inspect/${pv}/report?format=pdf`, `/api/inspect/${pv}/evidence`, `/api/inspect/${pv}/output/report?format=html`,
+      `/api/inspect/${pv}/edu/onepage?format=html`, `/api/inspect/${pv}/edu-links`, `/api/inspect/photos/${pvp}/image`, `/api/inspect/photos/${pvp}/image?format=jpg`,
+      `/api/inspect/photos/${pvp}/find/reveal`, `/api/inspect/photos/${pvp}/find/sessions`, `/api/inspect/estimate?ids=${pvp}`];
+    for (const tok of [admin, user2, viewer, siteU, siteU2]) for (const p of paths) {
+      const r = await raw(p, tok); assert.ok([403, 404].includes(r.status), `${p} → ${r.status}`);
+    }
+    for (const tok of [admin, user2, siteU]) {
+      const lb = (await call('GET', '/api/inspect/library', null, tok)).body;
+      assert.ok(!JSON.stringify(lb).includes(pvp), '자료실에 남의 비공개 사진 없음');
+    }
+    assert.equal((await raw(`/api/inspect/photos/${pvp}/image`, user)).status, 200, '작성자는 열람');
+
+    // 7-S 보존기간 정리: 0일이면 실행 거부, 삭제 표시 후 기간이 지난 자료만, 미리보기 건수 확인 후 실행
+    const dl = (await call('POST', '/api/inspect', { title: '[시험7] 6차 삭제 대상', type: '일상점검' }, user2)).body.inspection.id;
+    const dlp = (await uploadPhoto(dl, makeJpeg(320, 240, { seed: 80 }), user2, { masks: MASK })).body.photo.id;
+    assert.equal((await call('DELETE', `/api/inspect/${dl}`, null, user2)).status, 200);
+    let rp = (await call('GET', '/api/inspect/retention', null, admin)).body;
+    assert.equal(rp.days, 0); assert.equal(rp.inspections, 0);
+    assert.equal((await call('POST', '/api/inspect/retention/run', { confirm: { inspections: 0, photos: 0 } }, admin)).status, 409, '보존기간 0일이면 정리 안 함');
+    assert.equal((await call('PUT', '/api/inspect/settings', { retentionDays: 30 }, admin)).status, 200);
+    rp = (await call('GET', '/api/inspect/retention', null, admin)).body;
+    assert.equal(rp.inspections, 0, '방금 삭제한 자료는 기간 전'); assert.ok(rp.deletedWaiting >= 1);
+    const old = new Date(Date.now() - 40 * 86400000).toISOString();
+    const pr = await fetch(`http://${FS}/v1/projects/demo-safety/databases/(default)/documents/inspections/${dl}?updateMask.fieldPaths=deletedAt`, { method: 'PATCH', headers: { Authorization: 'Bearer owner', 'Content-Type': 'application/json' }, body: JSON.stringify({ fields: { deletedAt: { stringValue: old } } }) });
+    assert.equal(pr.status, 200);
+    rp = (await call('GET', '/api/inspect/retention', null, admin)).body;
+    assert.equal(rp.inspections, 1); assert.equal(rp.photos, 1); assert.ok(rp.bytes > 0);
+    assert.doesNotMatch(JSON.stringify(rp), /삭제 대상|p7user/, '미리보기는 건수·용량만');
+    assert.equal((await call('POST', '/api/inspect/retention/run', { confirm: { inspections: 1, photos: 2 } }, admin)).status, 409, '미리보기와 다르면 실행 안 함');
+    const run = await call('POST', '/api/inspect/retention/run', { confirm: { inspections: 1, photos: 1 } }, admin);
+    assert.equal(run.status, 200, JSON.stringify(run.body)); assert.equal(run.body.photos, 1); assert.ok(run.body.files >= 1);
+    const gone = await fetch(`http://${FS}/v1/projects/demo-safety/databases/(default)/documents/inspect_photos/${dlp}`, { headers: { Authorization: 'Bearer owner' } });
+    assert.equal(gone.status, 404, '사진 기록 정리됨');
+    assert.equal((await call('GET', `/api/inspect/${ins6}`, null, user2)).status, 200, '삭제하지 않은 점검은 그대로');
+    assert.equal((await call('GET', `/api/inspect/${insId}`, null, user)).status, 200);
+    assert.equal((await call('PUT', '/api/inspect/settings', { retentionDays: 0 }, admin)).status, 200);
+
+    // 7-S 백업: 현장점검 기록(사진 파일 제외)을 선택 항목으로 포함, 복원 미리보기 정상
+    const bk = await call('POST', '/api/admin/backup', {}, admin);
+    assert.equal(bk.status, 200, JSON.stringify(bk.body));
+    const bf = await fetch(`http://${process.env.FIREBASE_STORAGE_EMULATOR_HOST}/v0/b/demo-safety.appspot.com/o/${encodeURIComponent(bk.body.path)}?alt=media`, { headers: { Authorization: `Firebase ${admin}` } });
+    assert.equal(bf.status, 200); const bj = JSON.parse(await bf.text());
+    assert.ok(bj.extra.inspect.inspections.some((x) => x._id === ins6) && bj.extra.inspect.inspect_photos.length > 0 && Array.isArray(bj.extra.inspect.inspect_finds));
+    assert.ok(!bj.fileContents, '사진 파일 본문 없음'); assert.ok(!bj.collections.inspections, '복원 대상 컬렉션에는 넣지 않음');
+    const pvw = await call('POST', '/api/admin/restore', { path: bk.body.path, preview: true }, admin);
+    assert.equal(pvw.status, 200, JSON.stringify(pvw.body));
+    assert.ok((await call('GET', '/api/admin/backups', null, admin)).body.scope.included.some((x) => /현장점검/.test(x)));
+  }
 });

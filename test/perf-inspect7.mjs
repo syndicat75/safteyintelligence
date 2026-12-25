@@ -49,7 +49,8 @@ try {
   const signIn = async (email, password) => (await (await fetch(`http://${AUTH}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }) })).json()).idToken;
   await call('POST', '/api/auth/setup', { email: 'admin@example.com', name: '관리자', password: 'admin1234', withDemo: false });
   const admin = await signIn('admin@example.com', 'admin1234');
-  await call('PUT', '/api/inspect/settings', { aiEnabled: true, maxPhotos: 100 }, admin);
+  // 6차 사용자별 하루 한도(기본 10장)는 대량 처리 측정에서는 끈다(한도 동작은 phase7-inspect 19절에서 확인)
+  await call('PUT', '/api/inspect/settings', { aiEnabled: true, maxPhotos: 100, userDaily: 0 }, admin);
   await call('PUT', '/api/settings', { limits3: { inspectDaily: 1000 } }, admin);
   const thumb = makeJpeg(160, 120, 999);
   let seedBase = 0;

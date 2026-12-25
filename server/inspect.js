@@ -9,6 +9,8 @@ import multer from 'multer';
 import { fdb, fbucket } from './firebase.js';
 import { getSettings, setSettings, now, cachedUsers, getRecord } from './store.js';
 import { aiJson, aiGate } from './ai3.js';
+import { DEFAULT_QUOTA, usageLeft, reserveInspect, releaseInspect, noteInspect } from './inspectQuota.js';
+import { cleanPrices } from '../shared/inspect6.js';
 import { isSiteUser, scopeOf } from './access.js';
 import { imageSize, PDF_FONT_OPTS, drawLine } from './ppt.js';
 import {
@@ -22,7 +24,7 @@ const libs = () => (LIBS ||= { jpeg: requireCjs('jpeg-js'), Resvg: requireCjs('@
 const FONT_DIR = new URL('./fonts/', import.meta.url);
 const fontFiles = () => ['NotoSansKR-400Regular.ttf', 'NotoSansKR-700Bold.ttf'].map((f) => new URL(f, FONT_DIR).pathname);
 
-export const DEFAULT_INSPECT = { aiEnabled: false, maxPhotos: 30, maxBytes: 4 * 1024 * 1024, keepOriginal: false, retentionDays: 0 };
+export const DEFAULT_INSPECT = { aiEnabled: false, maxPhotos: 30, maxBytes: 4 * 1024 * 1024, keepOriginal: false, retentionDays: 0, ...DEFAULT_QUOTA, prices: {} };
 export const inspectSettings = () => ({ ...DEFAULT_INSPECT, ...(getSettings().inspect || {}) });
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 4 * 1024 * 1024, files: 2 } });
@@ -257,10 +259,11 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
   const writer = (req, res, next) => (req.user?.role === 'viewer' ? res.status(403).json({ error: '조회 전용 사용자는 점검을 등록할 수 없습니다.' }) : next());
 
   app.get('/api/inspect/meta', wrap(async (req, res) => {
-    const s = inspectSettings(); const gate = await aiGate('inspect');
+    const s = inspectSettings(); const gate = await aiGate('inspect'); const mine = await usageLeft(req.user.uid);
     res.json({ types: INSPECT_TYPES, modes: INSPECT_MODES, scopes: SCOPES, priority: PRIORITY, items: HAZARD_ITEMS, reviewStates: REVIEW_STATES, industries: INDUSTRIES, areas: INDUSTRY_AREAS,
       fieldChecks: ALWAYS_FIELD_CHECK, settings: { aiEnabled: s.aiEnabled, maxPhotos: s.maxPhotos, maxBytes: s.maxBytes }, templateNames: Object.keys({ ...DEFAULT_TEMPLATES, ...(s.templates || {}) }),
-      ai: { ok: s.aiEnabled && gate.ok, reason: !s.aiEnabled ? '관리자 설정에서 현장 사진 AI 분석이 꺼져 있습니다.' : gate.ok ? '' : gate.reason, used: gate.used ?? null, max: gate.max ?? null, testEnv: testEnv() } });
+      ai: { ok: s.aiEnabled && gate.ok && !mine.reason, reason: !s.aiEnabled ? '관리자 설정에서 현장 사진 AI 분석이 꺼져 있습니다.' : !gate.ok ? gate.reason : mine.reason, used: gate.used ?? null, max: gate.max ?? null, testEnv: testEnv(),
+        mine: { used: mine.userUsed, max: mine.userMax, left: mine.userLeft }, monthLeft: mine.monthLeft } });
   }));
   app.put('/api/inspect/settings', requireAdmin, wrap(async (req, res) => {
     const b = req.body || {}; const cur = inspectSettings(); const next = { ...cur };
@@ -268,6 +271,11 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
     if ('keepOriginal' in b) next.keepOriginal = !!b.keepOriginal;
     if ('maxPhotos' in b) next.maxPhotos = Math.min(100, Math.max(1, Number(b.maxPhotos) || cur.maxPhotos));
     if ('retentionDays' in b) next.retentionDays = Math.max(0, Math.min(3650, Number(b.retentionDays) || 0));
+    // 7-R 사용량 한도(0 = 해당 한도 없음)·단가(관리자가 공식 요금표를 보고 입력, 비우면 금액 계산 안 함)
+    if ('userDaily' in b) next.userDaily = Math.max(0, Math.min(500, Math.floor(Number(b.userDaily)) || 0));
+    if ('monthlyMax' in b) next.monthlyMax = Math.max(0, Math.min(100000, Math.floor(Number(b.monthlyMax)) || 0));
+    if ('autoReserve' in b) next.autoReserve = Math.max(0, Math.min(10000, Math.floor(Number(b.autoReserve)) || 0));
+    if ('prices' in b) next.prices = cleanPrices(b.prices || {});
     await setSettings({ inspect: next });
     res.json({ settings: next });
   }));
@@ -287,7 +295,10 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
   app.get('/api/inspect/quality', wrap(async (req, res) => {
     const vis = new Set((await INS().get()).docs.map((d) => ({ id: d.id, ...d.data() })).filter((x) => canSeeInspection(req.user, x)).map((x) => x.id));
     const photos = (await PH().get()).docs.map((d) => d.data()).filter((p) => !p.deletedAt && vis.has(p.inspectionId));
-    res.json({ stats: qualityStats(photos) });
+    // 7-Q 실패 기록(최근 20건): 사진 이름·오류 문구만. 다시 분석해 성공한 사진의 과거 실패도 남는다
+    const failures = photos.flatMap((p) => (p.failLog || []).map((f) => ({ inspectionId: p.inspectionId, name: p.name, at: f.at, error: f.error, now: p.state })))
+      .sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 20);
+    res.json({ stats: { ...qualityStats(photos), failedEver: photos.filter((p) => (p.failLog || []).length).length }, failures });
   }));
 
   // 대시보드: 볼 수 있는 점검만 실제 집계(관리자도 남의 비공개 점검은 건수만)
@@ -416,7 +427,7 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
     if (cleanThumb) await fbucket().file(`${base}/thumb.jpg`).save(cleanThumb, { contentType: 'image/jpeg', resumable: false });
     const ph = {
       inspectionId: ins.id, owner: ins.owner, order: Number(req.body?.order) || (ins.photoCount || 0) + 1, name: str(req.body?.name, 120) || `사진 ${(ins.photoCount || 0) + 1}`, note: str(req.body?.note, 500),
-      workPath: `${base}/work.jpg`, thumbPath: cleanThumb ? `${base}/thumb.jpg` : null, hash, bytes: clean.length, width: q.width, height: q.height,
+      workPath: `${base}/work.jpg`, thumbPath: cleanThumb ? `${base}/thumb.jpg` : null, hash, bytes: clean.length, thumbBytes: cleanThumb ? cleanThumb.length : 0, width: q.width, height: q.height,
       quality: q, qualityFlags: qualityFlags(q), masks, masked: masks.length > 0, exifRemoved: true, hadExif: hasExif(work),
       // 7-G 영상 장면: 영상 파일은 서버로 보내지 않고 브라우저에서 뽑은 장면(JPEG)과 영상 이름·시각만 기록
       source: req.body?.source === 'video' ? 'video' : 'photo', videoName: req.body?.source === 'video' ? str(req.body?.videoName, 120) : '',
@@ -476,13 +487,24 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
       (ph.qualityFlags || []).length && `사진 품질 참고: ${ph.qualityFlags.join(', ')}`, `분석 항목(30종): ${HAZARD_ITEMS.join(', ')}`,
       `업종 점검 관점(${tplName}) — 사진으로 확인할 항목: ${tpl.photo.join(', ')}`, `사진으로 확인할 수 없어 현장 확인으로 남길 항목: ${tpl.field.join(', ')}`].filter(Boolean).join('\n');
     await PH().doc(ph.id).set({ state: '분석 진행 중', updatedAt: now() }, { merge: true });
-    let r;
+    let r; let reserved = false; const uid = req.user.uid;
+    // 7-R 실제 호출 직전에만 사용자·월간 한도를 예약한다(저장된 결과 재사용은 한도에서 빼지 않음)
+    const beforeCall = async () => { const why = await reserveInspect(uid); if (why) throw err(429, why); reserved = true; };
     try {
-      r = await aiJson({ kind: 'inspect', system: INSPECT_SYSTEM, input: `<자료>\n${ctx}\n</자료>`, schema: INSPECT_SCHEMA, force: !!req.body?.force, images: [{ mime: 'image/jpeg', data: buf.toString('base64'), hash: ph.hash }] });
+      r = await aiJson({ kind: 'inspect', system: INSPECT_SYSTEM, input: `<자료>\n${ctx}\n</자료>`, schema: INSPECT_SCHEMA, force: !!req.body?.force, images: [{ mime: 'image/jpeg', data: buf.toString('base64'), hash: ph.hash }], beforeCall });
     } catch (e) {
-      await PH().doc(ph.id).set({ state: '분석 실패', error: String(e.message || '분석 실패').slice(0, 300), updatedAt: now(), history: [...(ph.history || []), { at: now(), by: req.user.uid, act: '분석 실패' }] }, { merge: true });
+      if (reserved && e.notSent) await releaseInspect(uid).catch(() => {});
+      // 한도·대기로 AI에 보내지 않은 경우: 실패가 아니라 이전 상태로 되돌리고 사유만 남긴다
+      if (e.status === 429 && !reserved) {
+        await PH().doc(ph.id).set({ state: ph.state === '분석 진행 중' ? '분석 대기' : ph.state, error: String(e.message || '').slice(0, 300), updatedAt: now() }, { merge: true });
+        throw e;
+      }
+      // 7-Q 실패 기록: 다시 분석해 성공해도 지우지 않는다(최근 10건)
+      const msg = String(e.message || '분석 실패').slice(0, 300);
+      await PH().doc(ph.id).set({ state: '분석 실패', error: msg, failLog: [...(ph.failLog || []).slice(-9), { at: now(), error: msg, status: e.status || 500 }], updatedAt: now(), history: [...(ph.history || []), { at: now(), by: req.user.uid, act: '분석 실패' }] }, { merge: true });
       throw e;
     }
+    await noteInspect({ cached: !!r.cached, bytes: buf.length });
     const norm = normalizeAiResult(r.data);
     const analysis = { source: 'ai', mock: testEnv(), model: r.model, at: r.at || now(), cached: !!r.cached, promptVer: INSPECT_PROMPT_VER, sceneFacts: norm.sceneFacts, fieldChecks: norm.fieldChecks, cannotJudge: norm.cannotJudge, quality: norm.quality, noHazardNote: norm.noHazardNote, templateName: tplName, templateField: tpl.field };
     const patch = { analysis, aiOriginal: { at: analysis.at, model: r.model, mock: analysis.mock, hazards: norm.hazards }, hazards: norm.hazards, state: '분석 완료', review: '미검토', error: '', updatedAt: now(),

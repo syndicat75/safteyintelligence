@@ -8,18 +8,27 @@
 | 기준 커밋 | `2f146a2`(운영 main `285eb25` + 배포 기록 문서) |
 | 최신 커밋 | `git log -1 origin/feature/phase7-ai-inspection`로 확인 |
 | 미커밋 작업 | 이 문서 갱신 시점 기준 없음 |
-| 마지막 완료 기능 | 5차 현장사진 교육·홍보자료 12종·외부 공개 승인·위험요인 찾기 모드·아차사고·양호사례·사례집(1~4차 포함) |
-| 현재 개발 기능 | 6차 준비(7-Q·R·S 품질·비용·보안 마감). 1~5차 남은 항목은 TODO |
-| 다음 개발 기능 | [계획](PHASE7_PLAN.md) 5절 6차(7-Q·R·S) — 비용은 공식 문서 확인 후 기록(모델명·무료 한도 하드코딩 금지), 백업 범위에 현장점검 컬렉션 포함 검토 |
-| 다음 수정 대상 파일 | `server/inspect.js`·`inspect4.js`·`inspect5.js`, `server/ai3.js`(사용량), `server/backup*.js`(백업 범위), `shared/inspect*.js`, `client/src/pages/Inspect*.jsx`, `test/phase7-inspect.test.js`, `test/ui-inspect7.mjs` |
+| 마지막 완료 기능 | 6차 사진 분석 사용량 한도(사용자별·월간·자동 분석 몫)·실행 전 예상·비용 추정·실패 기록·보존기간 정리·백업 범위·권한 전수(1~5차 포함) |
+| 현재 개발 기능 | 7차 준비(7-T 75개 시나리오·문서 17종·최종 보고). 1~6차 남은 항목은 TODO |
+| 다음 개발 기능 | [계획](PHASE7_PLAN.md) 5절 7차(7-T) — 7종 해상도·실제 휴대폰 대 에뮬레이션 구분·실제 AI 대 모의 구분, 결과물 렌더 확인 |
+| 다음 수정 대상 파일 | `test/`(시나리오 시험), `docs/PHASE7_*`(문서 17종), 필요 시 `server/inspect*.js`·`client/src/pages/Inspect*.jsx` |
 | 실행 명령 | 새 에뮬레이터 → `FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_STORAGE_EMULATOR_HOST=127.0.0.1:9199 GCLOUD_PROJECT=demo-safety node --test --test-concurrency=1 test/*.test.js` |
-| 시험 결과 | 전체 299/299(새 에뮬레이터), 화면 `node test/ui-inspect7.mjs <폴더>`(빌드 후, 포트 3368) 80항목, 대량 모의 `node test/perf-inspect7.mjs <폴더>`(포트 3369) 31항목, 버튼 전수 407·권한 19·사용성 15 통과 |
+| 시험 결과 | 전체 299/299(새 에뮬레이터), 화면 `node test/ui-inspect7.mjs <폴더>`(빌드 후, 포트 3368) 87항목, 대량 모의 `node test/perf-inspect7.mjs <폴더>`(포트 3369) 31항목, 버튼 전수 407·권한 19·사용성 15 통과 |
 | 미해결 오류 | 없음(7단계 기준) |
 | 실제 AI 검증 | 하지 않음(운영 키·실제 사진 미사용). 모의 Gemini 서버로만 기능 검증 |
 | 모의시험 범위 | 모의 Gemini(이미지 첨부 확인·응답 검증·혼잡 실패), 시험용 생성 이미지(실제 현장 사진 없음), 에뮬레이터 |
 | 필요한 환경설정 | 없음(기존 `GEMINI_API_KEY` 사용). 운영 사용 시 관리자 설정에서 '현장 사진 AI 분석' 허용 필요 |
 | 사용자 승인 필요 | main 병합·운영 배포, 실제 회사 사진의 외부 AI 전송, 대량 실사용 AI 시험 |
 | 보류 | 6단계·6.5단계(가디언스 연동) — 기존 코드·문서 보존 |
+
+## 6차 구조 메모(2026-12-25)
+- 사진 분석 사용량은 `server/inspectQuota.js`(`meta/inspect_usage`). `aiJson`(server/ai3.js)에 `beforeCall`을 추가해 저장 결과·처리 중 결과를 못 쓸 때만, 즉 실제 호출 직전에 예약한다. 상대 서버에 전달되지 않은 오류(`notSent`)만 예약을 돌려준다.
+- 한도에 걸려 AI로 보내지 않은 요청(429, 예약 전)은 사진을 '분석 실패'로 바꾸지 않고 이전 상태로 둔다. 실제 실패는 `failLog`(최근 10건)에 남고 재분석 성공 뒤에도 지우지 않는다.
+- 6차 API는 `server/inspect6.js`(`registerInspect6Routes`)이며 5차보다 먼저 등록한다(`/api/inspect/estimate`·`cost`·`retention`이 `/:id`에 먹히지 않게). 사업장 계정은 기존 `GET /api/inspect/[\w]+` 허용으로 예상만 쓰고, 비용·보존기간은 관리자 전용(requireAdmin).
+- 비용 추정 계산은 `shared/inspect6.js`(`costScenario`·`OPS_PER_PHOTO`). 쓰기·읽기 횟수는 코드 흐름을 센 대략값이므로 흐름을 바꾸면 이 값도 고친다. 단가는 설정 `inspect.prices`(관리자 입력)만 쓴다. 기준은 [비용 기준](PHASE7_COST.md).
+- 보존기간 정리는 삭제 표시(`deletedAt`) 후 `retentionDays`가 지난 점검·사진·찾기 기록만 지운다. 실행 요청에 미리보기 건수를 그대로 보내야 하며(다르면 409) 파일 삭제가 하나라도 실패하면 기록을 지우지 않는다. 운영에서 실행하지 않았다(에뮬레이터 시험만).
+- 백업: `extra.inspect`에 `inspections`·`inspect_photos`·`inspect_finds`(사진 파일 제외). 복원(`/api/admin/restore`)은 이 항목을 쓰지 않는다 — 복원 기능 확장은 별도 승인 범위.
+- 대량 모의(`perf-inspect7.mjs`)는 한 관리자가 100장을 분석하므로 사용자별 한도를 0(없음)으로 두고 측정한다.
 
 ## 5차 구조 메모(2026-12-25)
 - 5차 API는 `server/inspect5.js`(`registerInspect5Routes`)에 있고 `registerInspect4Routes`보다 먼저 등록한다(고정 경로 `/api/inspect/cases`가 `/api/inspect/:id`에 먹히지 않게). AI를 부르지 않는다. 출력 도구(PDF 글꼴·HTML 틀·Excel)는 `server/inspect4.js`에서 내보낸 것을 재사용한다

@@ -53,7 +53,8 @@ async function aiGateInner(kind) {
 
 // kind: 기능 종류, system: 지시문, input: 사용자 입력(자료 포함), schema: JSON 형식 안내 문자열
 // images: [{ mime, data, hash }] — 이미지 입력(7단계). 캐시 키에 이미지 해시를 넣어 같은 사진·같은 조건은 다시 호출하지 않는다.
-export async function aiJson({ kind, system, input, schema = '', useCache = true, force = false, confirmedLarge = false, images = null }) {
+// beforeCall: 저장된 결과·처리 중 결과를 쓰지 못해 실제로 AI를 부르기 직전에 한 번 실행(7-R 사진 분석 사용량 예약). 던지면 호출하지 않는다.
+export async function aiJson({ kind, system, input, schema = '', useCache = true, force = false, confirmedLarge = false, images = null, beforeCall = null }) {
   const lim = limits3();
   let text = maskKnown(maskPII(String(input || '')));
   let cut = false; const fullChars = text.length;
@@ -71,6 +72,7 @@ export async function aiJson({ kind, system, input, schema = '', useCache = true
   if (cut && lim.confirmLarge && !confirmedLarge && /^(certdoc|docimpact|docdraft|docreview)$/.test(kind)) throw Object.assign(err(409, `입력 자료가 ${fullChars.toLocaleString()}자로 1회 최대 입력(${Number(lim.maxInputChars).toLocaleString()}자)을 넘습니다. 앞부분만 잘라 보내도 되는지 확인 후 다시 실행하세요.`), { needConfirmLarge: true, chars: fullChars, max: lim.maxInputChars });
   // 5.5-P 같은 입력의 요청이 처리 중이면 그 결과를 함께 쓴다(동시에 눌러도 AI 는 1번만 호출)
   if (inFlight.has(h)) { const shared = await inFlight.get(h); await recordAiReuse(1); return { ...shared, cached: true, cachedAt: shared.at, inputCut: cut, hash: h }; }
+  if (beforeCall) await beforeCall();
   const run = callOnce({ kind, system, prompt, ref, images });
   inFlight.set(h, run);
   try { return { ...(await run), cached: false, inputCut: cut, hash: h }; } finally { inFlight.delete(h); }

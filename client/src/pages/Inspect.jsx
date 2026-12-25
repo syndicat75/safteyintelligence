@@ -11,6 +11,7 @@ import { PageHead, Badge, Empty, Modal, Spinner } from '../components/ui.jsx';
 import { PRIORITY, PRIORITY_KEYS, INSPECT_TYPES, INSPECT_MODES, SCOPES, INDUSTRIES, INDUSTRY_AREAS, REVIEW_STATES, HAZARD_ITEMS, NOTE_KINDS, DEFAULT_TEMPLATES } from '@shared/inspect.js';
 import { InspectUsePanel, PeriodOutputs } from './Inspect4.jsx';
 import { InspectEduPanel } from './Inspect5.jsx';
+import { EstimateBox, InspectCostPanel } from './Inspect6.jsx';
 import './Inspect.css';
 
 const CRUMB = '10. AI 현장점검';
@@ -135,7 +136,7 @@ export function InspectDashboard() {
       </PageHead>
       {err && <div className="notice warn">{err}</div>}
       {meta && <div className={`notice ${meta.ai.ok ? 'info' : 'warn'}`} data-testid="ins-ai-state">
-        AI 사진 분석: {meta.ai.ok ? `사용 가능${meta.ai.max ? ` (오늘 ${meta.ai.used ?? 0}/${meta.ai.max}건)` : ''}` : `사용 불가 — ${meta.ai.reason}`}
+        AI 사진 분석: {meta.ai.ok ? `사용 가능${meta.ai.max ? ` (오늘 ${meta.ai.used ?? 0}/${meta.ai.max}건)` : ''}${meta.ai.mine?.max ? ` · 내 하루 ${meta.ai.mine.used}/${meta.ai.mine.max}장` : ''}` : `사용 불가 — ${meta.ai.reason}`}
         {meta.ai.testEnv && <> · <b>시험 환경(모의 AI 응답)</b></>}
         {isAdmin && <button className="btn xs" style={{ marginLeft: 8 }} onClick={toggleAi} data-testid="ins-ai-toggle">{meta.settings.aiEnabled ? '외부 AI 전송 끄기' : '외부 AI 전송 허용'}</button>}
         <div className="small muted">사진은 개인정보 가림·위치정보 제거 후 사용자가 동의한 경우에만 Gemini로 전송됩니다. 얼굴 인식·개인 식별은 하지 않습니다.</div>
@@ -162,6 +163,7 @@ export function InspectDashboard() {
       </div></div>
       <QualityPanel />
       <TemplatePanel isAdmin={isAdmin} />
+      {isAdmin && <InspectCostPanel />}
     </div>
   );
 }
@@ -169,7 +171,8 @@ export function InspectDashboard() {
 // 7-Q AI 결과 품질: 사람이 검토 완료한 사진에서 AI 최초 결과가 어떻게 처리됐는지 실제 건수만 보여 준다(정확도 수치 아님)
 function QualityPanel() {
   const [st, setSt] = useState(null); const [open, setOpen] = useState(false);
-  useEffect(() => { if (open && !st) api.get('/api/inspect/quality').then((r) => setSt(r.stats)).catch(() => setSt({ error: true })); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [fails, setFails] = useState([]);
+  useEffect(() => { if (open && !st) api.get('/api/inspect/quality').then((r) => { setSt(r.stats); setFails(r.failures || []); }).catch(() => setSt({ error: true })); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const n = (k, v) => <div className="kpi"><div className="k">{k}</div><div className="v">{v}<small>건</small></div></div>;
   return (
     <details className="card" style={{ marginTop: 12 }} onToggle={(e) => setOpen(e.currentTarget.open)} data-testid="ins-quality">
@@ -180,6 +183,8 @@ function QualityPanel() {
             {n('AI 분석 사진', st.analyzed)}{n('검토 완료 사진', st.reviewed)}{n('AI 제시 위험요인', st.aiHazards)}{n('그대로 확인', st.kept)}{n('수정', st.edited)}{n('삭제(오탐 등)', st.removed)}{n('사용자 추가', st.added)}{n('위치 미확정', st.unlocated)}{n('분석 실패 사진', st.failed)}
           </div>
           {st.mock > 0 && <div className="small muted">이 중 {st.mock}장은 시험 환경 모의 응답입니다.</div>}
+          {fails.length > 0 && <div className="small" style={{ marginTop: 6 }} data-testid="ins-fail-log"><b>분석 실패 기록</b>(사진 {st.failedEver}장, 다시 분석해 성공해도 남김 · 최근 {fails.length}건)
+            <ul>{fails.map((f, i) => <li key={i}>{new Date(Date.parse(f.at) + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ')} · {f.name} — {f.error} <span className="muted">(현재: {f.now})</span></li>)}</ul></div>}
           {Object.keys(st.review).length > 0 && <div className="small" style={{ marginTop: 6 }}>검토 상태: {Object.entries(st.review).map(([k, v]) => `${k} ${v}`).join(' · ')}</div>}
           <div className="small muted" style={{ marginTop: 6 }}>건수 집계일 뿐 AI 정확도가 아닙니다. 정확도는 검증된 평가 자료 없이 표시하지 않습니다.</div>
         </>}
@@ -419,6 +424,7 @@ export function InspectWork({ id }) {
         {!batch.running && <button className="btn primary" disabled={!batch.consent} onClick={() => runBatch(batch.targets)} data-testid="ins-batch-run">동의하고 {batch.targets.length}장 분석</button>}</>}>
         {!batch.running && !batch.finished && <>
           <div className="small">개인정보 확인(또는 가림)이 끝난 사진 <b>{batch.targets.length}장</b>을 2장씩 차례로 Google Gemini API로 보냅니다. 원본은 보내지 않습니다.</div>
+          <EstimateBox ids={batch.targets.map((p) => p.id)} />
           <div className="ins-batch-thumbs">{batch.targets.slice(0, 12).map((p) => <BatchThumb key={p.id} p={p} />)}{batch.targets.length > 12 && <span className="small muted">외 {batch.targets.length - 12}장</span>}</div>
           <ul className="small"><li>사진 1장마다 무료 사용량 1건이 차감됩니다{meta?.ai.max ? ` (오늘 ${meta.ai.used ?? 0}/${meta.ai.max}건 사용, 남은 ${Math.max(0, meta.ai.max - (meta.ai.used ?? 0))}건)` : ''}. 같은 사진은 저장된 결과를 다시 씁니다.</li>
             {meta?.ai.max && batch.targets.length > meta.ai.max - (meta.ai.used ?? 0) && <li className="warn-text">오늘 남은 한도보다 사진이 많습니다. 한도에 닿으면 나머지는 분석하지 않고 멈춥니다.</li>}
