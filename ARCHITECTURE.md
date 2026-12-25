@@ -282,4 +282,5 @@ vercel.json             배포 설정
 - 권한: 작성자, 공유 범위 `staff`(본사 계정)·`site`(해당 사업장 계정+본사). 관리자도 남의 비공개 점검은 건수만. 사업장 계정 허용 경로는 `server/access.js` SITE_ALLOW.
 - AI: `aiJson({ kind: 'inspect', images })` → Gemini `inlineData`. 설정 `settings.inspect.aiEnabled`(기본 꺼짐) + 요청마다 `consent: true` + 개인정보 확인. 같은 사진·같은 조건은 `ai_cache` 재사용. 시험 환경(`GEMINI_BASE_URL`)이면 결과에 `mock: true`.
 - 좌표: AI `box_2d` [ymin,xmin,ymax,xmax](0~1000) → `{x,y,w,h}`(0~1000). 범위 밖이면 `null`(위치 미확정).
+- 2~7차 추가: 근거·위험성평가 초안·개선조치(`server/inspect4.js`), 교육·사례(`inspect5.js`), 사용량·비용·보존기간(`inspect6.js`·`inspectQuota.js`, `meta/inspect_usage`), 브라우저 임시저장(`client/src/pages/inspectDraft.js`, IndexedDB). 전체 구조는 [7단계 구조](docs/PHASE7_ARCHITECTURE.md).
 

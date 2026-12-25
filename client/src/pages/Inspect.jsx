@@ -12,6 +12,7 @@ import { PRIORITY, PRIORITY_KEYS, INSPECT_TYPES, INSPECT_MODES, SCOPES, INDUSTRI
 import { InspectUsePanel, PeriodOutputs } from './Inspect4.jsx';
 import { InspectEduPanel } from './Inspect5.jsx';
 import { EstimateBox, InspectCostPanel } from './Inspect6.jsx';
+import { saveDrafts, listDrafts, deleteDrafts } from './inspectDraft.js';
 import './Inspect.css';
 
 const CRUMB = '10. AI 현장점검';
@@ -62,24 +63,42 @@ async function sha256(blob) { const d = await crypto.subtle.digest('SHA-256', aw
 
 // 업로드(진행률·취소): XHR 사용
 // 7-G 영상 장면 추출: 브라우저에서만 재생·캡처(영상 파일은 서버·AI로 보내지 않음). 반환: [{ canvas, t }]
+function frameSig(c) {
+  const s = document.createElement('canvas'); s.width = 16; s.height = 16; const x = s.getContext('2d'); x.drawImage(c, 0, 0, 16, 16);
+  const d = x.getImageData(0, 0, 16, 16).data; const out = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) out[i] = (d[i * 4] * 3 + d[i * 4 + 1] * 6 + d[i * 4 + 2]) / 10;
+  return out;
+}
+const sigDiff = (a, b) => { let t = 0; for (let i = 0; i < a.length; i++) t += Math.abs(a[i] - b[i]); return t / a.length; };
 const VIDEO_TYPES = 'video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm';
-async function extractFrames(file, { every = 2, max = 10, onProgress, signal } = {}) {
+// 7차: start·end(초)로 구간 지정, dedupe면 앞 장면과 거의 같은 장면(16×16 밝기 평균 차이 6 미만)을 건너뜀
+async function extractFrames(file, { every = 2, max = 10, start = 0, end = 0, dedupe = false, onProgress, signal } = {}) {
   const url = URL.createObjectURL(file); const v = document.createElement('video');
   v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
   try {
     await new Promise((ok, no) => { v.onloadedmetadata = ok; v.onerror = () => no(new Error('이 브라우저에서 열 수 없는 영상 형식입니다. MP4(H.264)·WEBM으로 저장해 다시 시도하세요.')); setTimeout(() => no(new Error('영상 정보를 읽지 못했습니다(시간 초과).')), 20000); });
     const dur = Number.isFinite(v.duration) ? v.duration : 0;
     if (!dur || !v.videoWidth) throw new Error('영상 길이나 화면 크기를 읽지 못했습니다.');
-    const times = []; for (let t = Math.min(0.5, dur / 2); t < dur && times.length < max; t += every) times.push(Math.round(t * 10) / 10);
-    const out = [];
+    const from = start > 0 ? Math.min(start, dur) : Math.min(0.5, dur / 2); const to = end > 0 ? Math.min(end, dur) : dur;
+    if (to <= from) throw new Error(`구간이 올바르지 않습니다(영상 길이 ${Math.round(dur)}초).`);
+    const cand = dedupe ? max * 3 : max;
+    const times = []; for (let t = from; t < to && times.length < cand; t += every) times.push(Math.round(t * 10) / 10);
+    const out = []; let last = null; let skipped = 0;
     for (const t of times) {
       if (signal?.aborted) break;
       await new Promise((ok, no) => { v.onseeked = ok; v.onerror = () => no(new Error('장면을 읽지 못했습니다.')); v.currentTime = t; setTimeout(ok, 8000); });
       const r = Math.min(1, MAX_SIDE / Math.max(v.videoWidth, v.videoHeight));
       const c = document.createElement('canvas'); c.width = Math.round(v.videoWidth * r); c.height = Math.round(v.videoHeight * r);
-      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); out.push({ canvas: c, t }); onProgress?.(out.length, times.length);
+      c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+      if (dedupe) {
+        const sg = frameSig(c);
+        if (last && sigDiff(sg, last) < 6) { skipped++; onProgress?.(out.length, times.length); continue; }
+        last = sg;
+      }
+      out.push({ canvas: c, t }); onProgress?.(out.length, times.length);
+      if (out.length >= max) break;
     }
-    return { frames: out, duration: dur };
+    return { frames: out, duration: dur, skipped };
   } finally { URL.revokeObjectURL(url); v.removeAttribute('src'); v.load(); }
 }
 const mmss = (t) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}${t % 1 ? `.${Math.round((t % 1) * 10)}` : ''}`;
@@ -313,15 +332,42 @@ export function InspectWork({ id }) {
   const [vid, setVid] = useState(null); // 영상 장면 추출 창 상태
   const [part, setPart] = useState(1); // 사진이 많을 때 보고서 나눔(20장씩)
   const [batch, setBatch] = useState(null); // 일괄 분석 창 상태
+  const [note, setNote] = useState(''); // 장면 추출·임시저장·네트워크 안내
+  const [drafts, setDrafts] = useState([]); // 7차 이 기기 임시저장
+  useEffect(() => { listDrafts(id).then(setDrafts).catch(() => setDrafts([])); }, [id]);
+  const prepRef = useRef(prep); prepRef.current = prep;
+  const saveDraft = async () => {
+    const items = prep.filter((x) => x.img && x.status !== 'done');
+    try {
+      const rows = [];
+      for (const it of items) rows.push({ key: it.key, name: it.name, note: it.note, masks: it.masks, source: it.source || 'photo', videoName: it.videoName || '', timeSec: it.timeSec ?? null, blob: await toBlob(drawPrepared(it.img, [], MAX_SIDE), 0.92) });
+      await saveDrafts(id, rows); setNote(`이 기기에 ${rows.length}장을 임시저장했습니다(7일 보관, 서버로 보내지 않음).`);
+    } catch (e) { setNote(`임시저장하지 못했습니다: ${e.message}`); }
+  };
+  const loadDrafts = async () => {
+    const have = new Set(prep.map((x) => x.key)); const items = [];
+    for (const r of drafts.filter((d) => !have.has(d.key))) {
+      try { const img = await createImageBitmap(r.blob); items.push({ key: r.key, img, name: r.name, note: r.note, masks: r.masks || [], source: r.source, videoName: r.videoName, timeSec: r.timeSec, w: img.width, h: img.height, preview: drawPrepared(img, [], 900).toDataURL('image/jpeg', 0.8), status: 'ready', progress: 0 }); } catch { /* 손상된 임시저장은 건너뜀 */ }
+    }
+    setPrep((p) => [...p, ...items]); setDrafts([]); setNote(`임시저장한 사진 ${items.length}장을 불러왔습니다.`);
+  };
+  const clearDrafts = async () => { await deleteDrafts(drafts.map((d) => d.key)); setDrafts([]); };
+  // 7차 네트워크 복구: 연결이 끊겨 실패한 사진은 다시 연결되면 자동으로 다시 올린다
+  useEffect(() => {
+    const on = () => { if (prepRef.current.some((x) => x.status === 'error' && x.img && x.offline)) uploadAllRef.current?.(); };
+    window.addEventListener('online', on); return () => window.removeEventListener('online', on);
+  }, []);
+  const uploadAllRef = useRef(null);
   const initPhoto = useMemo(() => new URLSearchParams(window.location.search).get('photo'), []);
   useEffect(() => { if (initPhoto && data?.photos.some((p) => p.id === initPhoto)) setSel(initPhoto); }, [data && data.inspection.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const runExtract = async () => {
     const ctl = new AbortController(); setVid({ ...vid, busy: true, done: 0, total: 0, ctl, error: '' });
     try {
-      const { frames, duration } = await extractFrames(vid.file, { every: Number(vid.every), max: Number(vid.max), signal: ctl.signal, onProgress: (d, t) => setVid((v) => v && { ...v, done: d, total: t }) });
+      const { frames, duration, skipped } = await extractFrames(vid.file, { every: Number(vid.every), max: Number(vid.max), start: Number(vid.start) || 0, end: Number(vid.end) || 0, dedupe: !!vid.dedupe, signal: ctl.signal, onProgress: (d, t) => setVid((v) => v && { ...v, done: d, total: t }) });
       const base = vid.file.name.replace(/\.[^.]+$/, '').slice(0, 60);
       setPrep((p) => [...p, ...frames.map(({ canvas, t }) => ({ key: `v-${t}-${Math.random()}`, img: canvas, name: `${base} ${mmss(t)}`, note: `영상 '${vid.file.name}' ${mmss(t)} 장면`, masks: [], w: canvas.width, h: canvas.height, preview: drawPrepared(canvas, [], 900).toDataURL('image/jpeg', 0.8), status: 'ready', progress: 0, source: 'video', videoName: vid.file.name.slice(0, 120), timeSec: t }))]);
       setVid(null);
+      setNote(skipped ? `비슷한 장면 ${skipped}장을 건너뛰고 ${frames.length}장을 뽑았습니다.` : '');
       if (!frames.length) alert(`장면을 뽑지 못했습니다(영상 길이 ${Math.round(duration)}초).`);
     } catch (e) { setVid((v) => v && { ...v, busy: false, error: e.message }); }
   };
@@ -360,10 +406,14 @@ export function InspectWork({ id }) {
       if (it.source === 'video') { fd.append('source', 'video'); fd.append('videoName', it.videoName); fd.append('timeSec', String(it.timeSec)); }
       fd.append('hash', await sha256(work));
       await uploadXhr(`/api/inspect/${id}/photos`, fd, (n) => upd({ progress: n }), abort.signal);
-      upd({ status: 'done' });
-    } catch (e) { upd({ status: 'error', error: e.message }); }
+      upd({ status: 'done' }); deleteDrafts([it.key]);
+    } catch (e) {
+      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      upd({ status: 'error', offline, error: offline ? '네트워크 연결이 끊겼습니다. 연결되면 자동으로 다시 올립니다(사진은 이 화면에 남아 있습니다).' : e.message });
+    }
   };
-  const uploadAll = async () => { for (const it of prep.filter((x) => x.status === 'ready' || (x.status === 'error' && x.img))) await uploadOne(it); setPrep((p) => p.filter((x) => x.status !== 'done')); load(); };
+  const uploadAll = async () => { for (const it of prepRef.current.filter((x) => x.status === 'ready' || (x.status === 'error' && x.img))) await uploadOne(it); setPrep((p) => p.filter((x) => x.status !== 'done')); if (navigator.onLine !== false) load(); };
+  uploadAllRef.current = uploadAll;
 
   if (err) return <div className="notice warn">{err}</div>;
   if (!data) return <Spinner />;
@@ -385,11 +435,16 @@ export function InspectWork({ id }) {
           <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
           <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" multiple hidden data-testid="ins-file" onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
           <button className="btn sm" onClick={() => vidRef.current.click()} data-testid="ins-video">영상에서 장면 추출</button>
-          <input ref={vidRef} type="file" accept={VIDEO_TYPES} hidden data-testid="ins-video-file" onChange={(e) => { const f = e.target.files[0]; e.target.value = ''; if (f) setVid({ file: f, every: 2, max: 10 }); }} />
+          <input ref={vidRef} type="file" accept={VIDEO_TYPES} hidden data-testid="ins-video-file" onChange={(e) => { const f = e.target.files[0]; e.target.value = ''; if (f) setVid({ file: f, every: 2, max: 10, start: '', end: '', dedupe: false }); }} />
+          {prep.some((x) => x.img && x.status !== 'done') && <button className="btn sm" onClick={saveDraft} data-testid="ins-draft-save">임시저장(이 기기)</button>}
           {prep.length > 0 && <button className="btn sm primary" onClick={uploadAll} data-testid="ins-upload">{prep.filter((x) => x.status === 'ready').length}장 등록</button>}
           <span className="small muted">촬영 위치(GPS) 정보는 저장하지 않습니다. 최대 {meta?.settings.maxPhotos}장.</span>
         </div>
-        {prep.map((it) => <PrepItem key={it.key} item={it} onChange={(n) => setPrep((p) => p.map((x) => (x.key === it.key ? n : x)))} onRemove={() => setPrep((p) => p.filter((x) => x.key !== it.key))} />)}
+        {drafts.length > 0 && <div className="notice info small" data-testid="ins-drafts">이 기기에 임시저장한 사진 {drafts.length}장이 있습니다(가림 전 사진, 서버로 보내지 않음).
+          <button className="btn xs" style={{ marginLeft: 8 }} onClick={loadDrafts} data-testid="ins-draft-load">불러오기</button> <button className="btn xs ghost" onClick={clearDrafts} data-testid="ins-draft-clear">지우기</button></div>}
+        {note && <div className="small" data-testid="ins-note">{note}</div>}
+        {prep.length > 0 && <div className="small muted">임시저장은 이 기기 브라우저에만 7일 보관됩니다. 여러 사람이 쓰는 PC에서는 쓰지 마세요.</div>}
+        {prep.map((it) => <PrepItem key={it.key} item={it} onChange={(n) => setPrep((p) => p.map((x) => (x.key === it.key ? n : x)))} onRemove={() => { deleteDrafts([it.key]); setPrep((p) => p.filter((x) => x.key !== it.key)); }} />)}
       </div></div>}
       {ins.canEdit && photos.length > 1 && (() => {
         const ready = photos.filter((p) => !p.analysis && ['분석 대기', '분석 실패'].includes(p.state));
@@ -417,6 +472,11 @@ export function InspectWork({ id }) {
           <label className="small">최대 장면 수<select className="input sm" value={vid.max} onChange={(e) => setVid({ ...vid, max: e.target.value })}>{[3, 5, 10, 20].map((n) => <option key={n} value={n}>{n}장</option>)}</select></label>
         </div>
         <ul className="small muted"><li>영상은 이 기기에서만 재생해 장면을 뽑습니다. 영상 파일 자체는 서버나 AI로 보내지 않습니다.</li><li>뽑은 장면은 사진처럼 가림 처리 후 등록하며, 장면 이름에 영상 시각(분:초)이 남습니다.</li><li>MP4(H.264)·WEBM 권장. MOV는 브라우저에 따라 열리지 않을 수 있습니다.</li></ul>
+        <div className="grid g2" style={{ marginTop: 8 }}>
+          <label className="small">구간 시작(초, 비우면 처음)<input className="input sm" type="number" min="0" step="0.5" value={vid.start} onChange={(e) => setVid({ ...vid, start: e.target.value })} data-testid="ins-video-start" /></label>
+          <label className="small">구간 끝(초, 비우면 끝까지)<input className="input sm" type="number" min="0" step="0.5" value={vid.end} onChange={(e) => setVid({ ...vid, end: e.target.value })} data-testid="ins-video-end" /></label>
+        </div>
+        <label className="small" style={{ display: 'block', marginTop: 6 }}><input type="checkbox" checked={!!vid.dedupe} onChange={(e) => setVid({ ...vid, dedupe: e.target.checked })} data-testid="ins-video-dedupe" /> 앞 장면과 거의 같은 장면 건너뛰기(움직임이 적은 영상)</label>
         {vid.error && <div className="notice warn small" data-testid="ins-video-error">{vid.error}</div>}
       </Modal>}
       {batch && <Modal title="여러 장 일괄 AI 분석" onClose={() => { if (batch.st) batch.st.stop = true; setBatch(null); }} footer={batch.finished ? <button className="btn primary" onClick={() => setBatch(null)}>닫기</button> : <>

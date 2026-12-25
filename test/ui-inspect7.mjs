@@ -2,6 +2,7 @@
 // Gemini는 로컬 모의 서버(모의시험 응답). 사진은 시험용으로 생성한 이미지(실제 현장 사진 아님).
 // 확인: 메뉴 → 새 점검 → 사진 선택·가림 그리기 → 등록 → 개인정보 확인 → 전송 미리보기·동의 → AI 분석(모의) → 위험부위 표시·목록 연동
 //       → 삭제·실행취소·위험부위 추가(드래그) → 저장·검토 완료 → 보고서 PDF/PPTX → 7종 해상도 → 사업장 계정(남의 비공개 점검 안 보임).
+// 7차: 지원 안 되는 파일·깨진 사진·임시저장(이 기기)·네트워크 끊김 후 자동 재전송·영상 구간·비슷한 장면 건너뛰기·결과물 파일 저장(렌더 점검용)·서버 로그 개인정보 점검
 // 6차: 일괄 분석 실행 전 예상·관리자 사용량·비용 추정(단가 입력)·보존기간 정리 버튼·사업장 계정에 비용 화면 없음
 // 5차: 교육·홍보자료 12종·공유 승인·위험요인 찾기·아차사고·양호사례·사례집
 // 4차: 근거 연결 → 위험성평가 초안(Excel) → 개선조치 등록·완료사진·완료 확인·관리대장 → 결과물(사진대지 레이아웃·종합의견·8종) → 개선조치 현황·기간 통계.
@@ -39,7 +40,9 @@ await fetch(`http://${FS}/emulator/v1/projects/${PROJECT}/databases/(default)/do
 await fetch(`http://${AUTH}/emulator/v1/projects/${PROJECT}/accounts`, { method: 'DELETE' });
 const env = { ...process.env, FIREBASE_AUTH_EMULATOR_HOST: AUTH, FIRESTORE_EMULATOR_HOST: FS, FIREBASE_STORAGE_EMULATOR_HOST: ST, GCLOUD_PROJECT: PROJECT, VITE_FIREBASE_API_KEY: 'fake-api-key', VITE_FIREBASE_PROJECT_ID: PROJECT,
   VITE_FIREBASE_APP_ID: '1:1:web:1', VITE_FIREBASE_STORAGE_BUCKET: `${PROJECT}.appspot.com`, PORT: String(PORT), CRON_SECRET: 'ins7', OPENAI_API_KEY: '', GEMINI_API_KEY: 'test-gem-key', GEMINI_BASE_URL: `http://127.0.0.1:${gem.address().port}`, GEMINI_MODEL: '' };
-const proc = spawn(process.execPath, ['server/dev.js'], { cwd: ROOT, env, stdio: ['ignore', 'ignore', 'inherit'] });
+const proc = spawn(process.execPath, ['server/dev.js'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] });
+// 7-T 73: 서버 로그(표준 출력·오류)를 모아 끝에서 사진 내용·토큰·비밀번호·계정 주소가 없는지 확인
+const srvLog = []; proc.stdout.on('data', (d) => srvLog.push(d.toString())); proc.stderr.on('data', (d) => { srvLog.push(d.toString()); process.stderr.write(d); });
 const BASE = `http://127.0.0.1:${PORT}`;
 for (let i = 0; i < 300; i++) { try { await fetch(`${BASE}/api/config`); break; } catch { await new Promise((r) => setTimeout(r, 100)); } }
 const signIn = async (email, password) => (await (await fetch(`http://${AUTH}/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=fake`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }) })).json()).idToken;
@@ -48,7 +51,7 @@ const api = async (m, u, b, tok = TOKEN) => { const r = await fetch(BASE + u, { 
 
 const results = []; const fails = [];
 const ok = (n, c, x = '') => { const l = `${c ? 'PASS' : 'FAIL'} ${n}${!c && x ? ` — ${x}` : ''}`; results.push(l); if (!c) { fails.push(l); console.error(l); } };
-let page; const errs = []; const api5 = [];
+let page; let WORK = ''; const errs = []; const api5 = [];
 const shot = async (name) => { if (OUT && page) await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: true }).catch(() => {}); };
 const step = async (name, fn) => {
   const before = errs.length; const b5 = api5.length; const t = Date.now();
@@ -260,6 +263,7 @@ try {
     await tid('ins4-ra').click(); await tid('ins4-ra-kind').selectOption('유지보수작업'); await shot('ins4-ra');
     await tid('ins4-ra-run').click(); await tid('ins4-ra-done').waitFor({ timeout: 20000 });
     const ra = await download(() => page.locator('.modal').getByRole('button', { name: 'Excel', exact: true }).click());
+    if (OUT) writeFileSync(`${OUT}/out-ra.xlsx`, ra.buf);
     ok('위험성평가 초안 생성·Excel 내려받기', ra.buf.subarray(0, 2).toString() === 'PK' && /위험성평가표\.xlsx$/.test(ra.name), ra.name);
     await page.locator('.modal').getByRole('button', { name: '닫기', exact: true }).last().click(); await page.waitForTimeout(800);
     ok('점검 화면에 초안 관리번호 표시', /위험성평가 초안/.test(await page.locator('.ins-use').innerText()));
@@ -278,6 +282,7 @@ try {
     ok('완료사진 등록 후 완료 확인', /완료/.test(await tid('ins4-act-row').nth(1).innerText()));
     await shot('ins4-actions');
     const lx = await download(() => tid('ins4-act-export').click());
+    if (OUT) writeFileSync(`${OUT}/out-actions.xlsx`, lx.buf);
     ok('개선조치 관리대장 Excel', lx.buf.subarray(0, 2).toString() === 'PK', lx.name);
     await page.locator('.modal').getByRole('button', { name: '닫기', exact: true }).last().click();
 
@@ -286,13 +291,15 @@ try {
     await tid('ins4-opinion').fill('[시험] 화면에서 쓴 종합의견'); await tid('ins4-form-save').click(); await page.waitForTimeout(800);
     await tid('ins4-out-sheet').check(); await tid('ins4-out-layout').selectOption('a4l'); await tid('ins4-out-per').selectOption('4');
     const sh = await download(() => tid('ins4-out-run').click());
+    if (OUT) writeFileSync(`${OUT}/out-sheet-a4l-4.pdf`, sh.buf);
     ok('사진대지 PDF(A4 가로·4장)', sh.buf.subarray(0, 4).toString() === '%PDF' && /사진대지-A4 가로-4장\.pdf$/.test(sh.name), sh.name);
     await tid('ins4-out-fmt').selectOption('pptx'); await tid('ins4-out-layout').selectOption('ppt169');
-    const shp = await download(() => tid('ins4-out-run').click()); ok('사진대지 PPTX(16:9)', shp.buf.subarray(0, 2).toString() === 'PK', shp.name);
+    const shp = await download(() => tid('ins4-out-run').click()); if (OUT) writeFileSync(`${OUT}/out-sheet-169.pptx`, shp.buf); ok('사진대지 PPTX(16:9)', shp.buf.subarray(0, 2).toString() === 'PK', shp.name);
     await tid('ins4-out-report').check(); await tid('ins4-out-fmt').selectOption('html');
     const rh = await download(() => tid('ins4-out-run').click()); ok('결과보고서 HTML에 종합의견', /화면에서 쓴 종합의견/.test(rh.buf.toString()), rh.name);
     for (const k of ['request', 'findings', 'ledger', 'exec', 'meeting', 'special']) {
       await tid(`ins4-out-${k}`).check(); const f = await download(() => tid('ins4-out-run').click());
+      if (OUT) writeFileSync(`${OUT}/out-${k}.${f.name.split('.').pop()}`, f.buf);
       ok(`결과물 ${k} 내려받기`, f.buf.length > 500, `${f.name} ${f.buf.length}`);
     }
     await shot('ins4-outputs');
@@ -307,12 +314,12 @@ try {
 
   // 5차(7-N·7-O): 교육·홍보자료·공유 승인·위험요인 찾기·아차사고·양호사례
   await step('5차 교육·위험요인 찾기·아차사고·양호사례', async () => {
-    const workPath = new URL(page.url()).pathname; const insId = workPath.split('/').pop();
+    const workPath = new URL(page.url()).pathname; WORK = workPath; const insId = workPath.split('/').pop();
     await tid('ins5-edu').waitFor({ timeout: 20000 }); await tid('ins5-edu').click(); await tid('ins5-kind-worker').waitFor({ timeout: 10000 });
     ok('교육·홍보자료 12종 선택지', (await page.locator('.modal .ins4-kind').count()) === 12);
-    const w = await download(() => tid('ins5-edu-run').click()); ok('근로자 교육 PPTX', w.buf.subarray(0, 2).toString() === 'PK', w.name);
+    const w = await download(() => tid('ins5-edu-run').click()); if (OUT) writeFileSync(`${OUT}/out-edu-worker.pptx`, w.buf); ok('근로자 교육 PPTX', w.buf.subarray(0, 2).toString() === 'PK', w.name);
     await tid('ins5-kind-onepage').check(); await tid('ins5-edu-fmt').selectOption('pdf');
-    const o = await download(() => tid('ins5-edu-run').click()); ok('1페이지 교육자료 PDF', o.buf.subarray(0, 4).toString() === '%PDF', o.name);
+    const o = await download(() => tid('ins5-edu-run').click()); if (OUT) writeFileSync(`${OUT}/out-edu-onepage.pdf`, o.buf); ok('1페이지 교육자료 PDF', o.buf.subarray(0, 4).toString() === '%PDF', o.name);
     ok('외부 공개본은 승인 전 선택 불가', await tid('ins5-edu-aud').locator('option[value="external"]').evaluate((o) => o.disabled));
     await tid('ins5-share-request').click(); await tid('ins5-share-approve').waitFor({ timeout: 10000 }); await tid('ins5-share-approve').click();
     await page.waitForFunction(() => /승인/.test(document.querySelector('[data-testid="ins5-share"]')?.innerText || '') && !document.querySelector('[data-testid="ins5-share-approve"]'), null, { timeout: 10000 });
@@ -343,7 +350,7 @@ try {
     await go('/inspect/cases'); await tid('ins5-cases-table').waitFor({ timeout: 20000 });
     await tid('ins5-case-confirm').first().selectOption('담당자 확인'); await page.waitForTimeout(1200);
     ok('담당자 확인 기록', /담당자 확인/.test(await tid('ins5-cases-table').innerText()));
-    const bk = await download(() => tid('ins5-book-nearmiss-pdf').click()); ok('아차사고 사례집 PDF', bk.buf.subarray(0, 4).toString() === '%PDF', bk.name);
+    const bk = await download(() => tid('ins5-book-nearmiss-pdf').click()); if (OUT) writeFileSync(`${OUT}/out-nearmiss-book.pdf`, bk.buf); ok('아차사고 사례집 PDF', bk.buf.subarray(0, 4).toString() === '%PDF', bk.name);
     await shot('ins5-cases');
     await go(workPath); await tid('ins-report-pdf').waitFor({ timeout: 20000 });
   });
@@ -364,13 +371,62 @@ try {
     await shot('ins6-cost');
   });
 
+  await step('7차 파일 오류·임시저장·네트워크 복구·영상 구간·비슷한 장면', async () => {
+    const workPath = WORK; await go(workPath);
+    await page.reload(); await tid('ins-gallery').waitFor({ timeout: 20000 });
+    const nPhotos = async () => (await api('GET', `/api/inspect/${workPath.split('/').pop()}`)).body.photos.length;
+    const before = await nPhotos();
+    // 06 지원 안 되는 파일(문서), 08 깨진 사진(JPEG 머리만 있음)
+    await tid('ins-file').setInputFiles([{ name: 'memo.txt', mimeType: 'text/plain', buffer: Buffer.from('not an image') }, { name: 'broken.jpg', mimeType: 'image/jpeg', buffer: Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 7)]) }]);
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid="ins-prep"] .red').length >= 2, null, { timeout: 15000 });
+    ok('지원 안 되는 파일·깨진 사진은 오류 표시(등록 대상 아님)', /0장 등록/.test(await tid('ins-upload').innerText()), await tid('ins-upload').innerText());
+    for (let i = 0; i < 2; i++) await page.locator('[data-testid="ins-prep"]').first().getByRole('button', { name: '목록에서 빼기' }).click();
+    // 11 임시저장 → 새로고침 → 불러오기
+    await tid('ins-file').setInputFiles([{ name: 'draft-a.jpg', mimeType: 'image/jpeg', buffer: makeJpeg(800, 600) }, { name: 'draft-b.jpg', mimeType: 'image/jpeg', buffer: makeJpeg(640, 480) }]);
+    await page.locator('[data-testid="ins-prep"]').nth(1).waitFor({ timeout: 15000 });
+    await tid('ins-draft-save').click(); await page.waitForFunction(() => /임시저장했습니다/.test(document.querySelector('[data-testid="ins-note"]')?.innerText || ''), null, { timeout: 10000 });
+    await page.reload(); await tid('ins-drafts').waitFor({ timeout: 20000 });
+    ok('새로고침 후 임시저장 2장 안내', /2장/.test(await tid('ins-drafts').innerText()));
+    await tid('ins-draft-load').click(); await page.locator('[data-testid="ins-prep"]').nth(1).waitFor({ timeout: 15000 });
+    ok('임시저장 불러오기(서버 등록 전)', (await tid('ins-prep').count()) === 2 && (await nPhotos()) === before);
+    // 12 네트워크 끊김 → 실패 표시 → 다시 연결되면 자동 재전송
+    await page.context().setOffline(true);
+    await tid('ins-upload').click();
+    await page.waitForFunction(() => /네트워크 연결이 끊겼습니다/.test(document.querySelector('.ins-add')?.innerText || ''), null, { timeout: 20000 });
+    ok('끊김 중 등록 실패 안내(사진은 화면에 남음)', (await tid('ins-prep').count()) === 2);
+    await page.context().setOffline(false);
+    await page.waitForFunction(() => !document.querySelector('[data-testid="ins-prep"]'), null, { timeout: 30000 });
+    ok('다시 연결되면 자동 재전송·등록 완료', (await nPhotos()) === before + 2, `${before} → ${await nPhotos()}`);
+    await page.reload(); await tid('ins-gallery').waitFor({ timeout: 20000 }); await page.waitForTimeout(800);
+    ok('등록 후 임시저장 지워짐', (await tid('ins-drafts').count()) === 0);
+    // 35·36 영상 구간·비슷한 장면 건너뛰기: 0~3초 회색, 3~6초 파란색 정지 화면(시험 영상)
+    const vfile = `${process.env.TMPDIR || '/tmp'}/ins7-still.webm`;
+    try { execFileSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'color=c=gray:size=320x240:rate=10:duration=3', '-f', 'lavfi', '-i', 'color=c=blue:size=320x240:rate=10:duration=3', '-filter_complex', '[0:v][1:v]concat=n=2:v=1[v]', '-map', '[v]', '-c:v', 'libvpx', '-b:v', '200k', vfile]); }
+    catch (e) { console.log(`SKIP 영상 구간(ffmpeg 없음: ${e.message.slice(0, 80)}) — 통과로 기록하지 않음`); return; }
+    await tid('ins-video-file').setInputFiles(vfile);
+    await tid('ins-video-every').selectOption('1'); await page.locator('.modal select').nth(1).selectOption('10'); await tid('ins-video-dedupe').check();
+    await tid('ins-video-run').click(); await page.locator('[data-testid="ins-prep"]').first().waitFor({ timeout: 30000 }); await page.waitForTimeout(500);
+    const n1 = await tid('ins-prep').count(); const note = await tid('ins-note').innerText().catch(() => '');
+    ok('비슷한 장면 건너뛰기(정지 화면 2구간 → 2장)', n1 === 2 && /건너뛰고/.test(note), `${n1} ${note}`);
+    for (let i = 0; i < n1; i++) await page.locator('[data-testid="ins-prep"]').first().getByRole('button', { name: '목록에서 빼기' }).click();
+    await tid('ins-video-file').setInputFiles(vfile);
+    await tid('ins-video-every').selectOption('1'); await page.locator('.modal select').nth(1).selectOption('10');
+    await tid('ins-video-start').fill('3.5'); await tid('ins-video-end').fill('5.5');
+    await tid('ins-video-run').click(); await page.locator('[data-testid="ins-prep"]').first().waitFor({ timeout: 30000 }); await page.waitForTimeout(500);
+    const names = await page.locator('[data-testid="ins-prep"] input').evaluateAll((els) => els.map((e) => e.value));
+    ok('영상 구간 선택(3.5~5.5초만)', names.length === 2 && names.every((n) => /00:0[3-5]/.test(n)), names.join(' | '));
+    await shot('ins7-video-range');
+    while (await tid('ins-prep').count()) await page.locator('[data-testid="ins-prep"]').first().getByRole('button', { name: '목록에서 빼기' }).click();
+    await go(workPath);
+  });
+
   await step('해상도 7종 가로 넘침 없음', async () => {
     const bad = [];
     for (const [w, h] of [[1920, 1080], [1440, 900], [1366, 768], [1024, 768], [430, 932], [390, 844], [360, 800]]) {
       await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(400);
       const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       if (over > 1) bad.push(`${w}px +${over}`);
-      if ([1920, 390].includes(w)) await shot(`ins-work-${w}`);
+      await shot(`ins-work-${w}`);
     }
     await page.setViewportSize({ width: 1366, height: 860 });
     ok('7종 해상도 가로 넘침 없음', !bad.length, bad.join(' | '));
@@ -392,6 +448,13 @@ try {
   await browser.close();
 } catch (e) { ok('실행', false, e.stack); }
 finally { proc.kill(); gem.close(); }
+{ // 7-T 73: 서버 로그 점검
+  const log = srvLog.join('');
+  const hits = [['사진 base64', /\/9j\/4|iVBORw0KGgo|data:image\//], ['인증 토큰', /Bearer\s+ey|eyJhbGciOi/], ['비밀번호', /admin1234|inssite123/], ['계정 주소', /[\w.-]+@example\.com/], ['Gemini 키', /test-gem-key/]]
+    .filter(([, re]) => re.test(log)).map(([n]) => n);
+  ok(`서버 로그에 사진 내용·토큰·비밀번호·계정 주소·키 없음(로그 ${log.length}자)`, !hits.length, hits.join(', '));
+  if (OUT) writeFileSync(`${OUT}/server-log.txt`, log.replace(/[\w.-]+@example\.com/g, '<계정>'));
+}
 console.log(`\n합계 ${results.length} · 통과 ${results.length - fails.length} · 실패 ${fails.length}`);
 for (const f of fails) console.log(f);
 process.exit(fails.length ? 1 : 0);

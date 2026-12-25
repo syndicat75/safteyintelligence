@@ -1,3 +1,5 @@
+> 2026-12-25 · 7단계(AI 현장점검 — 사진·영상 위험요인 분석·결과물 자동 제작) 개발·모의 검증 완료, 작업 브랜치 `feature/phase7-ai-inspection`, 운영 배포 승인 대기 — [최종 보고](docs/PHASE7_FINAL_REPORT.md), [시험 보고](docs/PHASE7_TEST_REPORT.md). 실제 AI 분석 품질·실제 휴대폰은 미검증.
+
 > 2026-12-25 · 5.5단계(품질 고도화·실무 검증) 개발·검증 완료, A~S 운영 배포(main `584ebbc`) — [최종 보고](docs/PHASE55_FINAL_REPORT.md), [시험 보고](docs/PHASE55_TEST_REPORT.md)
 
 # Safety Intelligence (세이프티 인텔리전스)
@@ -110,6 +112,7 @@ npm test
 - **3.5단계 문서**: [진행 기록](docs/PHASE35_PROGRESS.md) · [시험 보고서](docs/PHASE35_TEST_REPORT.md) · [운영 안내](docs/PHASE35_OPERATION_GUIDE.md) · [비용 보고서](docs/PHASE35_COST_REPORT.md)
 - **AI 분석**: `GEMINI_API_KEY` 가 설정된 경우에만 동작합니다. 결과는 'AI 생성'으로 구분 표시되며 담당자가 확정해야 본문에 반영됩니다. 미연동 상태에서는 어떤 AI 결과도 만들지 않습니다.
   Gemini 무료 등급은 모델별 일일 요청 수(예: 20회)가 제한됩니다. 한도 초과·과부하 시 서버가 다른 Gemini 모델로 자동 전환하며, 모두 소진되면 한도 초과 안내를 표시합니다. 안정적으로 쓰려면 Google AI Studio에서 유료 등급을 설정하세요. 응답 시간 단축을 위해 사고(thinking) 수준을 낮게 요청하며(`GEMINI_THINKING=default` 로 해제), API 함수 최대 실행 시간은 300초입니다.
+- **AI 현장점검(7단계, 배포 전)**: 사진 AI 분석은 관리자 허용 전 꺼짐(기본), 사진마다 동의·개인정보 확인 후 가림 반영본만 전송. 얼굴·차량번호 자동 감지 없음(직접 가림), 영상은 서버로 보내지 않고 브라우저에서 장면만 뽑음, 결과는 'AI 초안'. 실제 AI 분석 품질은 검증하지 않았다 — [운영 안내](docs/PHASE7_OPERATION_GUIDE.md).
 - **알림**: 시스템 내 알림센터에만 표시합니다(화면 접속 시 10분 간격 + 매일 Cron 점검). 이메일·문자 발송, 외부 게시 기능은 없습니다.
 - **PDF**: 월간 보고서는 브라우저 인쇄 기능(A4)으로 PDF 저장합니다.
 - **엑셀 가져오기**: 서버리스 요청 크기 제한으로 4MB 이하 파일만 가능합니다.
