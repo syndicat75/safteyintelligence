@@ -89,3 +89,14 @@ export function cleanInbound(type, payload) {
   }
   return { data: out, dropped };
 }
+
+// 5.5-S 유형별 필수 항목(없으면 전송 요청을 만들지 않는다). 나머지 필드는 선택 항목
+export const GX_REQUIRED = {
+  law_change_notice: ['title'], incident_lesson: ['title'], hazard_info: ['name'], checklist_template: ['title', 'items'],
+  ra_reference: ['title'], education_material: ['title'], action_request: ['title'], calendar_event: ['title', 'date'],
+  cert_schedule: ['title'], regulation_notice: ['title', 'body'], edu_ppt_notice: ['title'], obligation_notice: ['title'],
+  ra_worksheet: ['title', 'sheetRows'], safety_notice: ['title'],
+};
+export function missingRequired(type, payload = {}) {
+  return (GX_REQUIRED[type] || []).filter((k) => { const v = payload[k]; return v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length); });
+}

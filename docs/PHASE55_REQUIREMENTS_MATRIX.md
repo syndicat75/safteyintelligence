@@ -150,4 +150,5 @@
 | 55-P | AI·운영비 절감(중복 분석·요청 차단, 재사용, 한도, 자동화 실행 상한, Firestore 최적화, 규모별 성능 전후 비교, 모의/실측 구분) | 2 구현 완료(운영 수치 미검증) | `PHASE55_COST_REPORT`·`PHASE55_PERFORMANCE_REPORT`, 시험 `phase55-cost` 2·API. 남은 제한 G-15 |
 | 55-Q | 역할별 권한 시험(비로그인~최고관리자), 자료 분리, 권한 변경 이력, 비밀값·개인정보 노출, 가입 제한 | 2 구현 완료(경로 전수+기존 개별 시험, 운영 미검증) | `PHASE55_SECURITY_REPORT`, 시험 `phase55-security`. '최고관리자'는 별도 등급이 없어 관리자로 갈음 |
 | 55-R | 장애 대응(원인 안내·재시도·임시 저장·중복 방지·실패 작업 목록·반복 오류 경고), 백업·복원(범위·무결성·미리보기·충돌·직전 자동 백업·자동화 규칙) | 2 구현 완료(에뮬레이터, 운영 복구 미실행) | `PHASE55_OPERATION_GUIDE`, 시험 `phase55-recovery`·API 5.5-R·`ui-recovery55` 10/10 |
-| 55-S ~ 55-T | [계획](PHASE55_PLAN.md) 2절 | 대기 | 미구현·보완 항목은 [문제 목록](PHASE55_ISSUES.md) 3절 |
+| 55-S | Guardians 연동 사전검증(항목별 준비 상태, 모의 서버 10개 상황, 자료별 규격, 6단계 지시서·시험 규격) | 2 구현 완료(모의 서버, 실제 SG 미연결) | `PHASE6_GUARDIANS_REQUIREMENTS`, 시험 `phase55-guardians` 2. 관리자·담당자 매핑은 개인정보로 설계상 제외 |
+| 55-T | [계획](PHASE55_PLAN.md) 2절 | 대기 | 미구현·보완 항목은 [문제 목록](PHASE55_ISSUES.md) 3절 |
