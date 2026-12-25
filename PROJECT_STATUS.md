@@ -1,5 +1,10 @@
 # PROJECT_STATUS — 현재 진행 상황
 
+## 2026-12-25 7.5단계 1차 — 개선 전후 비교 핵심 흐름(작업 브랜치 `feature/phase7.5-improvement`, 운영 미반영)
+- 지적사항(위험부위) 선택 → 개선 후 사진 등록 → 비교 전 확인(같은 사진·촬영 순서 등 프로그램 계산) → AI 비교 초안(모의 AI로만 검증) → 담당자 검토·승인/반려/승인 취소 → 개선결과보고서 PDF·PPTX. 기존 개선조치 업무 상태와 연동, AI는 상태를 바꾸지 않고 자동 승인 없음.
+- 화면 `/inspect/improve`(목록)·`/inspect/improve/:id`(좌우·상하·슬라이더·확대·동시 이동). 권한은 원래 점검 공개 범위, 승인은 본사 담당자만.
+- 시험(새 에뮬레이터): 시작 기준 300/300, 1차 후 전체 회귀 301/301, `phase75-improve` 1/1, 화면 `ui-improve75` 35/35. 실제 Gemini 비교·실기기 미시험. 환경변수·보안 규칙 변경 없음. [진행 기록](docs/PHASE75_PROGRESS.md), [인수인계](docs/PHASE75_HANDOVER.md).
+
 ## 2026-12-25 7단계 7차 — 통합 검증·문서·최종 보고, 운영 배포(main `3dd581c`)
 - 운영 배포(2026-12-25 22:57 KST): main `285eb25`→`3dd581c` 빠른 병합(강제 push 없음). 확인(로그인 없이): 화면 번들 `index-PhkeikzK.js` 로컬과 일치, `/api/health` 200, `/api/ppt/selftest`(PPTX·PDF)·`/api/creative/selftest`(PNG·JPG·PDF) 통과. 배포 전 관리자 백업 다운로드와 운영 계정 로그인 확인(현장점검 메뉴·'AI 분석 꺼짐' 안내)은 하지 않음 — 사용자 확인 필요. 'AI 분석 허용'은 꺼진 채(기본).
 - 7단계 AI 현장점검 개발 완료: 75개 시나리오 중 ✅ 59 · 🔵 9(모의 AI) · 📱 2(브라우저 모의) · 🟠 3 · 🔴 1(자동 가림) · ⬜ 1(카메라 — 실기기 필요) — [시험 보고](docs/PHASE7_TEST_REPORT.md), [최종 보고](docs/PHASE7_FINAL_REPORT.md)

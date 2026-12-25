@@ -1,0 +1,48 @@
+# 7.5단계 인수인계
+
+갱신 2026-12-25(1차 완료 시점) · 다음 작업자는 이 문서 → [진행 기록](PHASE75_PROGRESS.md) → [요구사항 추적표](PHASE75_REQUIREMENTS.md) → [계획](PHASE75_PLAN.md) 순서로 읽는다.
+
+| 항목 | 내용 |
+|---|---|
+| 작업 브랜치 | `feature/phase7.5-improvement` (main 병합·운영 배포 금지 — 별도 승인) |
+| 기준 커밋 | `aa794a2` (운영 main `3dd581c` + 7단계 배포 기록) |
+| 최근 커밋 | 1차 커밋(진행 기록 '관련 커밋' 참고) |
+| 미커밋 작업 | 없음(1차 커밋 후) |
+| 완료 항목 | 1차: 7.5-A 검증표, 개선 전후 검토 생성·개선 후 사진·비교 전 확인·AI 비교(모의)·담당자 검토·승인/반려/취소·업무 연동·개선결과보고서 PDF/PPTX·목록/상세 화면·권한 기반 |
+| 현재 작업 | 1차 종료, 사용자 '2차 진행' 대기 |
+| 다음 항목 | 2차: 7.5-B(이전 점검 사진·경고 시험), C(적정성 검토 전체), D(15종 전환표·다단계 승인·개정 요청), K(위험성평가 개선효과) |
+| 다음 수정 파일 | `server/improve.js`, `shared/improve.js`, `client/src/pages/Improve.jsx`, `test/phase75-improve.test.js`, `test/ui-improve75.mjs`, 위험성평가 연결은 `server/inspect4.js`(ra-draft)·`shared/inspect4.js` 참고 |
+| 환경설정 | 새 환경변수·설정 키·보안 규칙 없음. AI 비교는 기존 '현장 사진 AI 분석' 설정·개인 한도 공유 |
+| 승인 필요사항 | main 병합·운영 배포, 운영 규칙·환경변수·DB 변경, 실제 현장 사진의 외부 AI 전송·실제 AI 품질 시험, 대량 AI 호출, 유료 서비스, 외부 발송, 가디언스 상대 시스템 변경 |
+
+## 다음 명령어
+```bash
+git fetch origin && git checkout feature/phase7.5-improvement && git pull --ff-only
+```
+```bash
+npm ci
+```
+```bash
+npx firebase-tools emulators:start --only auth,firestore,storage --project demo-safety
+```
+```bash
+FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_STORAGE_EMULATOR_HOST=127.0.0.1:9199 GCLOUD_PROJECT=demo-safety node --test --test-concurrency=1 test/*.test.js
+```
+```bash
+npm run build && node test/ui-improve75.mjs /tmp/ui-improve75
+```
+- 전체 시험은 반드시 새로 시작한 에뮬레이터에서. `phase75-improve`는 포트 3371, `ui-improve75`는 3372를 쓴다(다른 시험과 동시에 돌리지 않는다).
+
+## 실행한 테스트
+- 시작 기준: 새 에뮬레이터 전체 300/300 통과.
+- 1차 후: INIT OK, 빌드 성공, `phase75-improve` 1/1, `ui-improve75` 35/35, 전체 회귀 301/301, 권한별 메뉴 `ui-roles55` 19/19.
+
+## 실패한 테스트·미해결 오류
+- 없음(진행 기록 '오류 및 수정사항'은 모두 수정됨).
+- 제한: 실제 Gemini 비교 미시험(모의만), 실기기(스마트폰) 사진 촬영 미시험, 업무 완료사진 가져오기 성공 경로·이전 점검 사진 선택 미시험, PPTX 렌더 점검 미실시.
+
+## 구조 메모
+- 개선 검토는 `inspect_improves`(위험부위 하나에 하나). 원래 점검(`inspections`)·사진(`inspect_photos`)은 바꾸지 않는다.
+- 상태 문자열·판단 7종·비교 전 확인·AI 응답 정규화는 모두 `shared/improve.js`. 서버는 `server/improve.js`(`registerImproveRoutes`, `/api/improve/meta`·`/report`가 `/:id`보다 먼저 등록돼야 함).
+- 업무 연동: `syncTask`가 `IMP_TO_ACTION` → `ACTION_TO_TASK`로 업무 상태를 맞춘다. 승인 전에는 업무를 '완료'로 바꾸지 않는다.
+- 사진 처리 공용 함수(`useAuthImage, decodeImage, drawPrepared, toBlob, uploadXhr, PrepItem, PriorityBadge`)는 `client/src/pages/Inspect.jsx`에서 export.

@@ -19,7 +19,7 @@ const CRUMB = '10. AI 현장점검';
 const MAX_SIDE = 1600;
 
 // 인증이 필요한 이미지: blob으로 받아 화면용 주소를 만든다(서명 URL 없이 권한 확인)
-function useAuthImage(url) {
+export function useAuthImage(url) {
   const [src, setSrc] = useState(null);
   useEffect(() => {
     if (!url) return undefined; let u = null; let off = false;
@@ -28,7 +28,7 @@ function useAuthImage(url) {
   }, [url]);
   return src;
 }
-function PriorityBadge({ p }) {
+export function PriorityBadge({ p }) {
   const d = PRIORITY[p] || PRIORITY.unknown;
   return <span className="ins-pr" style={{ '--c': d.color }} title="점검 우선순위(위험성평가 점수 아님)"><b>{d.mark}</b>{d.label}</span>;
 }
@@ -39,14 +39,14 @@ function SourceBadge({ analysis }) {
 }
 
 // ───────── 이미지 준비(브라우저) ─────────
-async function decodeImage(file) {
+export async function decodeImage(file) {
   try { return await createImageBitmap(file, { imageOrientation: 'from-image' }); } catch { /* 아래 */ }
   const url = URL.createObjectURL(file);
   try { const img = new Image(); img.src = url; await img.decode(); return img; } catch {
     throw new Error(/hei[cf]/i.test(file.type || file.name) ? '이 브라우저는 HEIC 사진을 읽지 못합니다. 휴대폰 설정에서 JPG로 저장하거나 변환한 뒤 올려 주세요.' : '사진을 읽을 수 없습니다(손상되었거나 지원하지 않는 형식).');
   } finally { URL.revokeObjectURL(url); }
 }
-function drawPrepared(img, masks, maxSide) {
+export function drawPrepared(img, masks, maxSide) {
   const iw = img.width, ih = img.height; const r = Math.min(1, maxSide / Math.max(iw, ih));
   const w = Math.round(iw * r), h = Math.round(ih * r);
   const c = document.createElement('canvas'); c.width = w; c.height = h; const g = c.getContext('2d');
@@ -58,7 +58,7 @@ function drawPrepared(img, masks, maxSide) {
   }
   return c;
 }
-const toBlob = (c, q = 0.85) => new Promise((res) => c.toBlob((b) => res(b), 'image/jpeg', q));
+export const toBlob = (c, q = 0.85) => new Promise((res) => c.toBlob((b) => res(b), 'image/jpeg', q));
 async function sha256(blob) { const d = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer()); return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, '0')).join(''); }
 
 // 업로드(진행률·취소): XHR 사용
@@ -103,7 +103,7 @@ async function extractFrames(file, { every = 2, max = 10, start = 0, end = 0, de
 }
 const mmss = (t) => `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(Math.floor(t % 60)).padStart(2, '0')}${t % 1 ? `.${Math.round((t % 1) * 10)}` : ''}`;
 
-function uploadXhr(url, form, onProgress, signal) {
+export function uploadXhr(url, form, onProgress, signal) {
   return new Promise(async (resolve, reject) => {
     const xhr = new XMLHttpRequest(); xhr.open('POST', url);
     const tok = await idToken().catch(() => null); if (tok) xhr.setRequestHeader('Authorization', `Bearer ${tok}`);
@@ -295,7 +295,7 @@ export function InspectNew() {
 }
 
 // ───────── 사진 준비(가림 편집) ─────────
-function PrepItem({ item, onChange, onRemove }) {
+export function PrepItem({ item, onChange, onRemove }) {
   const ref = useRef(null); const [kind, setKind] = useState('solid'); const [maskMode, setMaskMode] = useState(false);
   const { draft, handlers } = useDrawBox(ref, (b) => { if (b.w > 8 && b.h > 8) onChange({ ...item, masks: [...item.masks, { ...b, kind }] }); }, maskMode && item.status === 'ready');
   return (
@@ -711,6 +711,7 @@ function PhotoPanel({ ph, ins, meta, onSaved }) {
                 <button className="btn xs" onClick={(e) => { e.stopPropagation(); setRot(0); setTool(i); }}>{h.box ? '위치 다시 지정' : '위치 지정'}</button>
                 {h.box && <select className="input sm" style={{ width: 80 }} value={h.shape || 'rect'} onChange={(e) => upd(i, { shape: e.target.value })} aria-label="표시 모양" data-testid="ins-hz-shape">{Object.entries(SHAPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>}
                 <button className="btn xs ghost" onClick={() => commit({ hz: hz.filter((_, k) => k !== i) })} data-testid="ins-hz-del">삭제</button>
+                {h.hid && h.priority !== 'good' && (ph.hazards || []).some((x) => x.hid === h.hid) && <button className="btn xs" title="개선 후 사진을 올려 개선 전과 비교·검토합니다(7.5)" onClick={async (e) => { e.stopPropagation(); if (dirty) { alert('위험요인 변경 내용을 먼저 저장하세요.'); return; } try { const r = await api.post('/api/improve', { photoId: ph.id, hid: h.hid }); navigate(`/inspect/improve/${r.item.id}`); } catch (er) { alert(er.message); } }} data-testid="ins-hz-improve">개선 전후 검토</button>}
               </div>}
             </div>
           ))}

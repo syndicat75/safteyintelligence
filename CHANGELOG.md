@@ -1,5 +1,10 @@
 # CHANGELOG — 변경 이력
 
+## 2026-12-25 7.5단계 1차 — 개선 전후 비교·개선조치 검토(작업 브랜치, 운영 미반영)
+- 새 컬렉션 `inspect_improves`(위험부위 하나에 검토 하나), Storage `improve/{검토}/{사진}/`. API `server/improve.js`(`/api/improve` 목록·생성·상세·개선 전 사진·개선 후 사진 등록/가져오기/빼기/개인정보 확인·AI 비교·검토 저장·상태·승인·반려·승인 취소·보고서). 공용 규칙 `shared/improve.js`(상태 15종·판단 7종·비교 전 확인·AI 응답 정규화).
+- 화면 `client/src/pages/Improve.jsx`, 진입 버튼(점검 위험요인·개선조치 현황), 메뉴 '개선 전후 비교·검토'(사업장 계정 허용). `Inspect.jsx` 사진 처리 함수 export.
+- 시험 `test/phase75-improve.test.js`(포트 3371), `test/ui-improve75.mjs`(포트 3372). 문서 `docs/PHASE75_` PLAN·REQUIREMENTS·PROGRESS·HANDOVER.
+
 ## 2026-12-25 7단계 7차 — 통합 검증·문서 17종, 운영 배포(main `3dd581c`)
 - 운영 배포(2026-12-25 22:57 KST): main `285eb25`→`3dd581c` 빠른 병합(강제 push 없음). 확인(로그인 없이): 화면 번들 `index-PhkeikzK.js` 로컬과 일치, `/api/health` 200, `/api/ppt/selftest`(PPTX·PDF)·`/api/creative/selftest`(PNG·JPG·PDF) 통과. 배포 전 관리자 백업 다운로드와 운영 계정 로그인 확인(현장점검 메뉴·'AI 분석 꺼짐' 안내)은 하지 않음 — 사용자 확인 필요. 'AI 분석 허용'은 꺼진 채(기본).
 - 화면: 이 기기 임시저장(`client/src/pages/inspectDraft.js`, IndexedDB 7일), 통신 끊김 시 사진 유지·다시 연결되면 자동 재전송, 영상 장면 구간 지정·비슷한 장면 건너뛰기(`Inspect.jsx`).

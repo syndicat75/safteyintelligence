@@ -1392,6 +1392,7 @@ export const MENU = [
     { label: '내 점검 목록', path: '/inspect?mine=1' },
     { label: '사진 자료실', path: '/inspect/library' },
     { label: '개선조치 현황', path: '/inspect/actions' },
+    { label: '개선 전후 비교·검토', path: '/inspect/improve' },
     { label: '아차사고·양호사례', path: '/inspect/cases' },
   ] },
 ];

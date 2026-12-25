@@ -119,7 +119,7 @@ function ActionRow({ a, onChanged, staff, site }) {
   return (
     <tr data-testid="ins4-act-row">
       <td><a href={`/tasks/${a.id}`} onClick={(e) => { e.preventDefault(); navigate(`/tasks/${a.id}`); }}>{a.inspectNo}</a>{a.demo && <Badge cls="gray">DEMO</Badge>}</td>
-      <td>{a.title.replace(/^\[현장점검\]\s*/, '')}<div className="small muted">{a.siteName || '사업장 미지정'} · <a href={`/inspect/${a.inspectId}?photo=${a.inspectPhoto}`} onClick={(e) => { e.preventDefault(); navigate(`/inspect/${a.inspectId}?photo=${a.inspectPhoto}`); }}>원본 사진</a></div></td>
+      <td>{a.title.replace(/^\[현장점검\]\s*/, '')}<div className="small muted">{a.siteName || '사업장 미지정'} · <a href={`/inspect/${a.inspectId}?photo=${a.inspectPhoto}`} onClick={(e) => { e.preventDefault(); navigate(`/inspect/${a.inspectId}?photo=${a.inspectPhoto}`); }}>원본 사진</a> · <a href="#" onClick={async (e) => { e.preventDefault(); try { const r = await api.post('/api/improve', { photoId: a.inspectPhoto, hid: a.inspectHid }); navigate(`/inspect/improve/${r.item.id}`); } catch (er) { alert(er.message); } }} data-testid="ins4-act-improve">개선 전후 비교</a></div></td>
       <td>{a.assigneeName || '-'}<div className="small muted">{a.dueAt || '기한 미정'}</div></td>
       <td><Badge cls={stateTone(a.state)}>{a.state}</Badge>{a.stale && <div className="small warn-text">{a.ageDays}일 변동 없음</div>}{a.finalAt && <div className="small muted">확인 {a.finalAt} {a.finalByName}</div>}</td>
       <td>
