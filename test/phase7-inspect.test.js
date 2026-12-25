@@ -136,9 +136,11 @@ test('7단계 핵심 흐름: 사진 등록→개인정보 확인→AI 분석(모
   assert.ok(sent[0].inlineData && sent[0].inlineData.mimeType === 'image/jpeg', '사진이 이미지로 첨부됨');
   assert.ok(!Buffer.from(sent[0].inlineData.data, 'base64').includes(Buffer.from('GPSLatitude')), 'AI 전송본에도 EXIF 없음');
   assert.match(sent[1].text, /<자료>/);
+  assert.match(sent[1].text, /업종 점검 관점\(레미콘\)/, '업종 템플릿 관점을 함께 보냄');
   const a = an.body.photo;
   assert.equal(a.analysis.source, 'ai'); assert.equal(a.analysis.mock, true, '시험 환경 응답은 모의로 표시'); assert.equal(a.state, '분석 완료');
   assert.equal(a.hazards.length, 3);
+  assert.equal(a.analysis.templateName, '레미콘'); assert.ok(a.analysis.templateField.length > 0, '템플릿 현장 확인 항목 기록');
   assert.deepEqual(a.hazards[0].box, { x: 0, y: 290, w: 1000, h: 70 });
   assert.equal(a.hazards[2].located, false, '범위 밖 좌표 → 위치 미확정'); assert.equal(a.hazards[2].box, null);
   assert.equal(a.hazards[2].priority, 'check', 'AI가 양호 판정을 할 수 없음'); assert.equal(a.hazards[2].category, '기타 사용자 지정 항목');
@@ -185,4 +187,49 @@ test('7단계 핵심 흐름: 사진 등록→개인정보 확인→AI 분석(모
   // 9) 대시보드 집계는 실제 자료 기준
   const sum = (await call('GET', '/api/inspect/summary', null, user)).body;
   assert.equal(sum.inspections, 2); assert.equal(sum.analyzed, 1); assert.equal(sum.hazards, 3);
+
+  // 10) 2차 — 자유 표시(화살표·선·글자)·강조 모양 저장, 잘못된 값 정리, JPG 표시본
+  const cur = (await call('GET', `/api/inspect/${insId}`, null, user)).body.photos.find((x) => x.id === ph.id);
+  const hz2 = cur.hazards.map((h, i) => (i === 1 ? { ...h, shape: 'highlight' } : i === 0 ? { ...h, shape: 'triangle' } : h));
+  const notes = [{ kind: 'arrow', x1: 100, y1: 100, x2: 400, y2: 300, color: '#1d4ed8' }, { kind: 'line', x1: 0, y1: 900, x2: 5000, y2: 900 }, { kind: 'text', x1: 600, y1: 200, text: '난간 높이 실측', color: 'red;x' }, { kind: 'text', x1: 10, y1: 10, text: '  ' }, { kind: 'bogus', x1: 'a' }];
+  const nv = await call('PUT', `/api/inspect/photos/${ph.id}/hazards`, { hazards: hz2, notes }, user);
+  assert.equal(nv.status, 200, JSON.stringify(nv.body));
+  assert.equal(nv.body.photo.hazards[1].shape, 'highlight'); assert.equal(nv.body.photo.hazards[0].shape, 'rect', '모르는 모양은 사각형');
+  assert.equal(nv.body.photo.notes.length, 3, '빈 글자·좌표 없는 표시는 버림');
+  assert.equal(nv.body.photo.notes[1].x2, 1000, '좌표는 0~1000으로 제한'); assert.equal(nv.body.photo.notes[2].color, '#d92d20', '색은 정해진 형식만');
+  assert.equal(nv.body.photo.state, '분석 완료', '검토 완료 뒤 수정하면 다시 검토 필요');
+  assert.equal((await call('PUT', `/api/inspect/photos/${ph.id}/hazards`, { hazards: nv.body.photo.hazards, complete: true }, user)).body.photo.notes.length, 3, 'notes 생략 시 기존 표시 유지');
+  assert.equal((await call('PUT', `/api/inspect/photos/${ph.id}/hazards`, { hazards: hz2, notes }, user2)).status, 403, '공유받은 담당자는 표시 수정 불가');
+  const jpg = await raw(`/api/inspect/photos/${ph.id}/image?kind=annotated&format=jpg&download=1`, user);
+  assert.equal(jpg.status, 200); assert.equal(jpg.type, 'image/jpeg'); assert.equal(jpg.buf[0], 0xff); assert.equal(jpg.buf[1], 0xd8);
+  const png2 = await raw(`/api/inspect/photos/${ph.id}/image?kind=annotated`, user);
+  assert.notDeepEqual(png2.buf, png.buf, '자유 표시가 표시본에 반영');
+  if (process.env.P7_OUT) { const fs = await import('node:fs'); fs.writeFileSync(`${process.env.P7_OUT}/annotated2.png`, png2.buf); fs.writeFileSync(`${process.env.P7_OUT}/annotated2.jpg`, jpg.buf); }
+
+  // 11) 2차 — 업종 템플릿: 누구나 조회, 관리자만 수정, 비우면 기본값, 다음 분석부터 반영
+  const tp = (await call('GET', '/api/inspect/templates', null, user)).body;
+  assert.ok(tp.templates.레미콘.photo.length > 0 && tp.templates.석산 && tp.templates.아스콘 && tp.templates.공통);
+  assert.equal((await call('PUT', '/api/inspect/templates', { templates: { 레미콘: { photo: ['x'], field: [] } } }, user)).status, 403);
+  assert.equal((await call('PUT', '/api/inspect/templates', { templates: { 레미콘: { photo: ['x'], field: [] } } }, siteU)).status, 403);
+  assert.equal((await call('GET', '/api/inspect/templates', null, siteU)).status, 200);
+  const tu = await call('PUT', '/api/inspect/templates', { templates: { 레미콘: { photo: ['[시험] 사일로 사다리 외관', ' ', '[시험] 믹서 투입구'], field: '[시험] 믹서 잠금 확인' }, 시험업종: { photo: [], field: [] } } }, admin);
+  assert.equal(tu.status, 200, JSON.stringify(tu.body));
+  assert.deepEqual(tu.body.templates.레미콘.photo, ['[시험] 사일로 사다리 외관', '[시험] 믹서 투입구']);
+  assert.deepEqual(tu.body.templates.레미콘.field, ['[시험] 믹서 잠금 확인']);
+  assert.ok(!tu.body.custom.시험업종, '빈 템플릿은 저장하지 않음(기본값 사용)');
+  const p2 = await uploadPhoto(insId, makeJpeg(900, 600, { seed: 3 }), user, { masks: '[{"x":10,"y":10,"w":100,"h":100,"kind":"solid"}]' });
+  assert.equal(p2.status, 200, JSON.stringify(p2.body));
+  calls.length = 0;
+  const an2 = await call('POST', `/api/inspect/photos/${p2.body.photo.id}/analyze`, { consent: true }, user);
+  assert.equal(an2.status, 200, JSON.stringify(an2.body));
+  assert.match(calls[0].contents[0].parts[1].text, /\[시험\] 사일로 사다리 외관/, '관리자 수정 템플릿 반영');
+  assert.deepEqual(an2.body.photo.analysis.templateField, ['[시험] 믹서 잠금 확인']);
+  await call('PUT', '/api/inspect/templates', { templates: {} }, admin);
+  assert.equal((await call('GET', '/api/inspect/templates', null, user)).body.templates.레미콘.photo.length, tp.templates.레미콘.photo.length, '기본값 복귀');
+
+  // 12) 2차 — AI 결과 검토 현황: 사람이 검토 완료한 사진만, 실제 건수
+  const q = (await call('GET', '/api/inspect/quality', null, user)).body.stats;
+  assert.equal(q.analyzed, 2); assert.equal(q.reviewed, 1); assert.equal(q.mock, 2);
+  assert.equal(q.aiHazards, 3); assert.equal(q.removed, 1); assert.equal(q.added, 1); assert.equal(q.kept + q.edited, 2); assert.equal(q.unlocated, 1); assert.ok(q.edited >= 1);
+  assert.equal((await call('GET', '/api/inspect/quality', null, siteU)).body.stats.analyzed, 0, '사업장 계정은 볼 수 있는 점검만 집계');
 });

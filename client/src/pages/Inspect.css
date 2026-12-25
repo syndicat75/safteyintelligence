@@ -46,3 +46,18 @@
   .ins-bottom { bottom: 58px; padding-right: 76px; } /* 모바일 하단 메뉴 위, 오른쪽 빠른 등록(+) 버튼 자리 비움 */
   .ins-bottom .btn { flex: 1; min-height: 44px; }
 }
+
+/* 7단계 2차: 확대·회전 보기, 강조 표시, 자유 표시(화살표·선·글자), 위험요인 상세 편집 */
+.ins-zoom { max-height: calc(100vh - 230px); overflow: auto; background: #000; border-radius: 8px; }
+.ins-rot { position: relative; margin: 0 auto; }
+.ins-zoom .ins-stage { max-height: none; border-radius: 0; }
+.ins-rot:not(.side) > .ins-stage { width: 100%; }
+.ins-box.hl { background: color-mix(in srgb, var(--c) 28%, transparent); border-width: 2px; }
+.ins-notes { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.ins-note-text { position: absolute; transform: translateY(-100%); background: rgba(255, 255, 255, .92); border: 2px solid; border-radius: 4px; padding: 0 6px; font-weight: 700; font-size: 13px; white-space: nowrap; pointer-events: none; }
+.ins-hz-detail { display: grid; gap: 6px; margin-top: 6px; padding: 8px; background: var(--bg-soft, #f5f7fb); border-radius: 6px; }
+.ins-hz-detail label { display: grid; gap: 2px; }
+.chip button { border: 0; background: none; cursor: pointer; padding: 0 0 0 4px; }
+.ins-tpl-table { width: 100%; border-collapse: collapse; }
+.ins-tpl-table td, .ins-tpl-table th { border-top: 1px solid var(--line, #e4e7ec); padding: 6px; vertical-align: top; text-align: left; }
+@media (max-width: 640px) { .ins-zoom { max-height: none; } }

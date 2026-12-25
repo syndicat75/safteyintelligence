@@ -150,6 +150,50 @@ try {
     ok('서버 저장: 3건(사용자 추가 1)·AI 원본 3건 보존', d.photos[0].hazards.length === 3 && d.photos[0].hazards.filter((h) => h.source === 'user').length === 1 && d.photos[0].aiOriginal.hazards.length === 3);
   });
 
+  await step('2차: 화살표·글자 표시·강조 모양·상세 수정·확대·회전·JPG', async () => {
+    const drag = async (fx1, fy1, fx2, fy2) => { const st = await tid('ins-stage').boundingBox(); await page.mouse.move(st.x + st.width * fx1, st.y + st.height * fy1); await page.mouse.down(); await page.mouse.move(st.x + st.width * fx2, st.y + st.height * fy2, { steps: 6 }); await page.mouse.up(); };
+    await tid('ins-tool-arrow').click(); await drag(0.6, 0.15, 0.45, 0.3); await tid('ins-tool-arrow').click();
+    ok('화살표 표시', (await tid('ins-note-line').count()) === 1);
+    await tid('ins-tool-text').click(); await tid('ins-note-text').fill('난간 높이 확인'); await drag(0.62, 0.12, 0.62, 0.12); await tid('ins-tool-text').click();
+    ok('글자 표시', (await tid('ins-note-label').count()) === 1 && /난간 높이 확인/.test(await tid('ins-note-label').innerText()));
+    await tid('ins-hz-shape').first().selectOption('highlight');
+    ok('강조 모양', (await page.locator('.ins-box.hl').count()) === 1);
+    await tid('ins-hz-more').first().click(); await tid('ins-hz-fieldchecks').fill('난간 높이 실측\n중간 난간대 확인');
+    ok('상세 수정 열림', (await tid('ins-hz-detail').count()) === 1);
+    await page.getByRole('button', { name: '실행 취소' }).click(); await page.getByRole('button', { name: '다시 실행' }).click();
+    ok('표시도 실행취소·다시 실행', (await tid('ins-note-label').count()) === 1);
+    await page.getByRole('button', { name: '확대' }).click(); ok('확대 150%', (await tid('ins-zoom').innerText()) === '150%');
+    await page.getByRole('button', { name: '축소' }).click();
+    await tid('ins-rotate').click(); ok('회전 중 그리기 잠금', await tid('ins-add-box').isDisabled());
+    await shot('ins-rotate');
+    await tid('ins-rotate').click(); await tid('ins-rotate').click(); await tid('ins-rotate').click();
+    ok('회전 원위치 후 그리기 가능', !(await tid('ins-add-box').isDisabled()));
+    await tid('ins-save').click(); await page.locator('[data-testid="ins-msg"]:has-text("저장했습니다")').waitFor({ timeout: 15000 });
+    await shot('ins-notes');
+    await tid('ins-complete').click(); await page.locator('[data-testid="ins-msg"]:has-text("검토 완료")').waitFor({ timeout: 15000 });
+    const id = page.url().split('/').pop(); const ph = (await api('GET', `/api/inspect/${id}`)).body.photos[0];
+    ok('서버 저장: 표시 2개·강조·현장확인 2개', ph.notes.length === 2 && ph.notes.some((n) => n.kind === 'arrow') && ph.notes.some((n) => n.text === '난간 높이 확인') && ph.hazards[0].shape === 'highlight' && ph.hazards[0].fieldChecks.length === 2, JSON.stringify(ph.notes));
+    const jpg = await download(() => tid('ins-dl-jpg').click());
+    ok('표시본 JPG', jpg.buf[0] === 0xff && jpg.buf[1] === 0xd8 && jpg.name.endsWith('.jpg'), jpg.name);
+    if (OUT) writeFileSync(`${OUT}/ins-annotated.jpg`, jpg.buf);
+  });
+
+  await step('2차: 업종 템플릿 관리·AI 결과 검토 현황', async () => {
+    const workPath = new URL(page.url()).pathname;
+    await go('/inspect'); await tid('ins-templates').locator('summary').click();
+    await tid('ins-tpl-edit').first().waitFor({ timeout: 15000 });
+    ok('기본 템플릿 4종', (await tid('ins-templates').locator('tbody tr').count()) === 4);
+    await tid('ins-tpl-edit').first().click(); await tid('ins-tpl-photo').fill('[시험] 믹서트럭 발판 외관\n[시험] 컨베이어 덮개');
+    await tid('ins-tpl-save').click(); await page.waitForTimeout(800);
+    ok('관리자 수정 반영', /\[시험\] 컨베이어 덮개/.test(await tid('ins-templates').innerText()) && /관리자 수정/.test(await tid('ins-templates').innerText()));
+    await tid('ins-quality').locator('summary').click(); await page.locator('[data-testid="ins-quality"] .kpi').first().waitFor({ timeout: 15000 });
+    const qt = await tid('ins-quality').innerText();
+    ok('검토 현황 실제 건수(AI 제시 3·삭제 1·추가 1)', /AI 제시 위험요인\s*3/.test(qt) && /삭제\(오탐 등\)\s*1/.test(qt) && /사용자 추가\s*1/.test(qt) && /정확도가 아닙니다/.test(qt), qt.replace(/\s+/g, ' ').slice(0, 200));
+    await shot('ins-dash2');
+    await api('PUT', '/api/inspect/templates', { templates: {} });
+    await go(workPath); await tid('ins-report-pdf').waitFor({ timeout: 20000 });
+  });
+
   await step('보고서 PDF·PPTX 내려받기', async () => {
     const pdf = await download(() => tid('ins-report-pdf').click());
     ok('PDF', pdf.buf.subarray(0, 4).toString() === '%PDF' && pdf.name.endsWith('.pdf'), pdf.name);

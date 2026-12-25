@@ -8,7 +8,7 @@ import { api, ApiError } from '../api.js';
 import { idToken } from '../firebase.js';
 import { download } from '../util.js';
 import { PageHead, Badge, Empty, Modal, Spinner } from '../components/ui.jsx';
-import { PRIORITY, PRIORITY_KEYS, INSPECT_TYPES, INSPECT_MODES, SCOPES, INDUSTRIES, INDUSTRY_AREAS, REVIEW_STATES, HAZARD_ITEMS } from '@shared/inspect.js';
+import { PRIORITY, PRIORITY_KEYS, INSPECT_TYPES, INSPECT_MODES, SCOPES, INDUSTRIES, INDUSTRY_AREAS, REVIEW_STATES, HAZARD_ITEMS, NOTE_KINDS, DEFAULT_TEMPLATES } from '@shared/inspect.js';
 import './Inspect.css';
 
 const CRUMB = '10. AI 현장점검';
@@ -72,14 +72,21 @@ function uploadXhr(url, form, onProgress, signal) {
 }
 
 // 사각형 그리기(정규화 좌표) — 가림·위험부위 추가에 공통 사용
-function useDrawBox(ref, onDone, enabled) {
+// onDone(box, line): box = 정규화 사각형, line = 시작점→끝점. point 모드는 클릭 한 번(글자 위치)
+function useDrawBox(ref, onDone, enabled, { point = false } = {}) {
   const [draft, setDraft] = useState(null);
-  const start = useRef(null);
+  const start = useRef(null); const last = useRef(null);
   const pt = (e) => { const r = ref.current.getBoundingClientRect(); const p = e.touches?.[0] || e; return { x: Math.max(0, Math.min(1000, ((p.clientX - r.left) / r.width) * 1000)), y: Math.max(0, Math.min(1000, ((p.clientY - r.top) / r.height) * 1000)) }; };
   const handlers = enabled ? {
-    onPointerDown: (e) => { e.preventDefault(); ref.current.setPointerCapture?.(e.pointerId); start.current = pt(e); setDraft({ ...start.current, w: 0, h: 0 }); },
-    onPointerMove: (e) => { if (!start.current) return; const p = pt(e); const s = start.current; setDraft({ x: Math.min(s.x, p.x), y: Math.min(s.y, p.y), w: Math.abs(p.x - s.x), h: Math.abs(p.y - s.y) }); },
-    onPointerUp: () => { if (draft && draft.w > 8 && draft.h > 8) onDone({ x: Math.round(draft.x), y: Math.round(draft.y), w: Math.round(draft.w), h: Math.round(draft.h) }); start.current = null; setDraft(null); },
+    onPointerDown: (e) => { e.preventDefault(); ref.current.setPointerCapture?.(e.pointerId); start.current = pt(e); last.current = start.current; setDraft({ ...start.current, w: 0, h: 0, x1: start.current.x, y1: start.current.y, x2: start.current.x, y2: start.current.y }); },
+    onPointerMove: (e) => { if (!start.current) return; const p = pt(e); last.current = p; const s0 = start.current; setDraft({ x: Math.min(s0.x, p.x), y: Math.min(s0.y, p.y), w: Math.abs(p.x - s0.x), h: Math.abs(p.y - s0.y), x1: s0.x, y1: s0.y, x2: p.x, y2: p.y }); },
+    onPointerUp: () => {
+      const s0 = start.current; const p = last.current; start.current = null; setDraft(null);
+      if (!s0 || !p) return;
+      const box = { x: Math.round(Math.min(s0.x, p.x)), y: Math.round(Math.min(s0.y, p.y)), w: Math.round(Math.abs(p.x - s0.x)), h: Math.round(Math.abs(p.y - s0.y)) };
+      const line = { x1: Math.round(s0.x), y1: Math.round(s0.y), x2: Math.round(p.x), y2: Math.round(p.y) };
+      if (point || box.w > 8 || box.h > 8) onDone(box, line);
+    },
   } : {};
   return { draft, handlers };
 }
@@ -95,7 +102,7 @@ export function InspectDashboard() {
   useEffect(() => { load(); }, [type, state, mineOnly]); // eslint-disable-line react-hooks/exhaustive-deps
   const isAdmin = store.user.role === 'admin'; const canWrite = store.user.role !== 'viewer';
   const toggleAi = async () => { try { await api.put('/api/inspect/settings', { aiEnabled: !meta.settings.aiEnabled }); load(); } catch (e) { alert(e.message); } };
-  const kpi = (k, v, u, on) => <button className="kpi" onClick={on}><div className="k">{k}</div><div className="v">{v ?? '–'}<small>{u}</small></div></button>;
+  const kpi = (k, v, u, on) => { const body = <><div className="k">{k}</div><div className="v">{v ?? '–'}<small>{u}</small></div></>; return on ? <button className="kpi" onClick={on}>{body}</button> : <div className="kpi">{body}</div>; };
   return (
     <div>
       <PageHead title={mineOnly ? '내 점검 목록' : 'AI 현장점검'} crumb={CRUMB} desc="사진으로 위험요인 후보를 찾아 표시하고 점검결과보고서를 만듭니다. AI 결과는 담당자 검토 전 초안입니다.">
@@ -109,8 +116,8 @@ export function InspectDashboard() {
         <div className="small muted">사진은 개인정보 가림·위치정보 제거 후 사용자가 동의한 경우에만 Gemini로 전송됩니다. 얼굴 인식·개인 식별은 하지 않습니다.</div>
       </div>}
       {sum && <div className="kpis" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', marginTop: 12 }}>
-        {kpi('오늘 점검', sum.today, '건', () => {})}{kpi('이번 달 점검', sum.month, '건', () => {})}{kpi('등록 사진', sum.photos, '장', () => {})}
-        {kpi('AI 분석 사진', sum.analyzed, '장', () => {})}{kpi('위험요인', sum.hazards, '건', () => {})}{kpi('검토 중', sum.reviewing, '건', () => setState('검토 중'))}{kpi('검토 완료', sum.done, '건', () => setState('검토 완료'))}
+        {kpi('오늘 점검', sum.today, '건')}{kpi('이번 달 점검', sum.month, '건')}{kpi('등록 사진', sum.photos, '장')}
+        {kpi('AI 분석 사진', sum.analyzed, '장')}{kpi('위험요인', sum.hazards, '건')}{kpi('검토 중', sum.reviewing, '건', () => setState('검토 중'))}{kpi('검토 완료', sum.done, '건', () => setState('검토 완료'))}
       </div>}
       {isAdmin && sum?.hiddenPrivate > 0 && <div className="small muted">다른 사용자의 비공개 점검 {sum.hiddenPrivate}건은 내용을 표시하지 않습니다(관리자도 열람하지 않음).</div>}
       <div className="card" style={{ marginTop: 12 }}><div className="card-b">
@@ -128,7 +135,70 @@ export function InspectDashboard() {
               <td className="small">{x.photoCount}장 (분석 {x.analyzed})</td><td className="small">{x.hazardCount}건</td><td><Badge v={x.state} /></td><td className="small">{SCOPES[x.scope]}</td></tr>)}
           </tbody></table></div>)}
       </div></div>
+      <QualityPanel />
+      <TemplatePanel isAdmin={isAdmin} />
     </div>
+  );
+}
+
+// 7-Q AI 결과 품질: 사람이 검토 완료한 사진에서 AI 최초 결과가 어떻게 처리됐는지 실제 건수만 보여 준다(정확도 수치 아님)
+function QualityPanel() {
+  const [st, setSt] = useState(null); const [open, setOpen] = useState(false);
+  useEffect(() => { if (open && !st) api.get('/api/inspect/quality').then((r) => setSt(r.stats)).catch(() => setSt({ error: true })); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const n = (k, v) => <div className="kpi"><div className="k">{k}</div><div className="v">{v}<small>건</small></div></div>;
+  return (
+    <details className="card" style={{ marginTop: 12 }} onToggle={(e) => setOpen(e.currentTarget.open)} data-testid="ins-quality">
+      <summary className="card-b"><b>AI 결과 검토 현황</b> <span className="small muted">— 담당자가 검토 완료한 사진 기준</span></summary>
+      <div className="card-b" style={{ paddingTop: 0 }}>
+        {!st ? <Spinner /> : st.error ? <div className="small muted">불러오지 못했습니다.</div> : <>
+          <div className="kpis" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))' }}>
+            {n('AI 분석 사진', st.analyzed)}{n('검토 완료 사진', st.reviewed)}{n('AI 제시 위험요인', st.aiHazards)}{n('그대로 확인', st.kept)}{n('수정', st.edited)}{n('삭제(오탐 등)', st.removed)}{n('사용자 추가', st.added)}{n('위치 미확정', st.unlocated)}{n('분석 실패 사진', st.failed)}
+          </div>
+          {st.mock > 0 && <div className="small muted">이 중 {st.mock}장은 시험 환경 모의 응답입니다.</div>}
+          {Object.keys(st.review).length > 0 && <div className="small" style={{ marginTop: 6 }}>검토 상태: {Object.entries(st.review).map(([k, v]) => `${k} ${v}`).join(' · ')}</div>}
+          <div className="small muted" style={{ marginTop: 6 }}>건수 집계일 뿐 AI 정확도가 아닙니다. 정확도는 검증된 평가 자료 없이 표시하지 않습니다.</div>
+        </>}
+      </div>
+    </details>
+  );
+}
+
+// 7-F 업종 점검 템플릿: 사진으로 볼 항목과 현장 확인 항목. 관리자만 수정, 비우면 기본값 사용
+function TemplatePanel({ isAdmin }) {
+  const [t, setT] = useState(null); const [open, setOpen] = useState(false); const [edit, setEdit] = useState(null); const [busy, setBusy] = useState(false);
+  const load = () => api.get('/api/inspect/templates').then(setT).catch(() => setT({ error: true }));
+  useEffect(() => { if (open && !t) load(); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  const save = async () => {
+    setBusy(true);
+    try { const r = await api.put('/api/inspect/templates', { templates: { ...t.custom, [edit.name]: { photo: edit.photo.split('\n'), field: edit.field.split('\n') } } }); setT({ ...t, ...r }); setEdit(null); } catch (e) { alert(e.message); }
+    setBusy(false);
+  };
+  const reset = async (name) => {
+    if (!confirm(`'${name}' 템플릿을 기본값으로 되돌릴까요?`)) return;
+    const c = { ...t.custom }; delete c[name];
+    try { const r = await api.put('/api/inspect/templates', { templates: c }); setT({ ...t, ...r }); } catch (e) { alert(e.message); }
+  };
+  return (
+    <details className="card" style={{ marginTop: 12 }} onToggle={(e) => setOpen(e.currentTarget.open)} data-testid="ins-templates">
+      <summary className="card-b"><b>업종별 점검 템플릿</b> <span className="small muted">— AI 분석 때 점검 관점으로 함께 보냅니다(법정 점검표 아님)</span></summary>
+      <div className="card-b" style={{ paddingTop: 0 }}>
+        {!t ? <Spinner /> : t.error ? <div className="small muted">불러오지 못했습니다.</div> : (
+          <div className="table-wrap"><table className="ins-tpl-table small"><thead><tr><th>업종</th><th>사진으로 확인할 항목</th><th>현장 확인 항목</th>{isAdmin && <th />}</tr></thead><tbody>
+            {Object.entries(t.templates).map(([k, v]) => <tr key={k}>
+              <td><b>{k}</b>{t.custom[k] && <div><Badge v="관리자 수정" cls="gray" /></div>}</td>
+              <td><ul>{v.photo.map((x, i) => <li key={i}>{x}</li>)}</ul></td><td><ul>{v.field.map((x, i) => <li key={i}>{x}</li>)}</ul></td>
+              {isAdmin && <td className="nowrap"><button className="btn xs" onClick={() => setEdit({ name: k, photo: v.photo.join('\n'), field: v.field.join('\n') })} data-testid="ins-tpl-edit">수정</button>{t.custom[k] && t.defaults[k] && <button className="btn xs ghost" onClick={() => reset(k)}>기본값</button>}</td>}
+            </tr>)}
+          </tbody></table></div>)}
+        {isAdmin && t && !t.error && <button className="btn xs" style={{ marginTop: 6 }} onClick={() => setEdit({ name: '', photo: '', field: '', isNew: true })}>+ 업종 추가</button>}
+      </div>
+      {edit && <Modal title={edit.isNew ? '업종 템플릿 추가' : `${edit.name} 템플릿 수정`} onClose={() => setEdit(null)} footer={<><button className="btn" onClick={() => setEdit(null)}>취소</button><button className="btn primary" disabled={busy || !edit.name.trim()} onClick={save} data-testid="ins-tpl-save">저장</button></>}>
+        {edit.isNew && <label className="small">업종 이름<input className="input" value={edit.name} onChange={(e) => setEdit({ ...edit, name: e.target.value })} /></label>}
+        <label className="small">사진으로 확인할 항목(줄마다 하나)<textarea className="input" rows={6} value={edit.photo} onChange={(e) => setEdit({ ...edit, photo: e.target.value })} data-testid="ins-tpl-photo" /></label>
+        <label className="small">현장 확인 항목(줄마다 하나)<textarea className="input" rows={5} value={edit.field} onChange={(e) => setEdit({ ...edit, field: e.target.value })} /></label>
+        <div className="small muted">두 칸을 모두 비우고 저장하면 기본값으로 돌아갑니다.</div>
+      </Modal>}
+    </details>
   );
 }
 
@@ -155,6 +225,7 @@ export function InspectNew() {
           <label>점검유형<select className="input" value={f.type} onChange={set('type')}>{INSPECT_TYPES.map((t) => <option key={t}>{t}</option>)}</select></label>
           <label>업종<select className="input" value={f.industry} onChange={set('industry')}><option value="">선택 안 함</option>{INDUSTRIES.map((t) => <option key={t}>{t}</option>)}</select></label>
         </div>
+        {f.industry && DEFAULT_TEMPLATES[f.industry] && <div className="small muted" data-testid="ins-tpl-hint">'{f.industry}' 템플릿 관점으로 분석합니다(예: {DEFAULT_TEMPLATES[f.industry].photo.slice(0, 3).join(', ')} …). 사진으로 확인할 수 없는 항목은 '현장 확인'으로 남깁니다.</div>}
         {f.mode === 'detail' && <>
           <div className="grid g2">
             <label>점검 장소·설비<input className="input" list="ins-areas" value={f.area} onChange={set('area')} /><datalist id="ins-areas">{areas.map((a) => <option key={a} value={a} />)}</datalist></label>
@@ -177,7 +248,7 @@ export function InspectNew() {
 // ───────── 사진 준비(가림 편집) ─────────
 function PrepItem({ item, onChange, onRemove }) {
   const ref = useRef(null); const [kind, setKind] = useState('solid'); const [maskMode, setMaskMode] = useState(false);
-  const { draft, handlers } = useDrawBox(ref, (b) => onChange({ ...item, masks: [...item.masks, { ...b, kind }] }), maskMode && item.status === 'ready');
+  const { draft, handlers } = useDrawBox(ref, (b) => { if (b.w > 8 && b.h > 8) onChange({ ...item, masks: [...item.masks, { ...b, kind }] }); }, maskMode && item.status === 'ready');
   return (
     <div className="ins-prep" data-testid="ins-prep">
       <div className="ins-prep-img" ref={ref} {...handlers} style={{ cursor: maskMode ? 'crosshair' : 'default', aspectRatio: `${item.w} / ${item.h}` }}>
@@ -273,26 +344,42 @@ function Thumb({ p, i, on, onClick }) {
   );
 }
 
+const SHAPES = { rect: '사각형', circle: '원', highlight: '강조' };
+const lines = (v) => String(v || '').split('\n').map((x) => x.trim()).filter(Boolean);
+
 function PhotoPanel({ ph, ins, meta, onSaved }) {
   const src = useAuthImage(`/api/inspect/photos/${ph.id}/image`);
-  const [hz, setHz] = useState(ph.hazards); const [hist, setHist] = useState({ past: [], future: [] });
-  const [active, setActive] = useState(null); const [overlay, setOverlay] = useState(true); const [drawFor, setDrawFor] = useState(null); // 'new' | 인덱스
+  // 위험요인(hz)과 자유 표시(notes)를 한 문서로 묶어 실행취소·다시 실행
+  const [doc, setDoc] = useState({ hz: ph.hazards, notes: ph.notes || [] }); const [hist, setHist] = useState({ past: [], future: [] });
+  const hz = doc.hz; const notes = doc.notes;
+  const [active, setActive] = useState(null); const [overlay, setOverlay] = useState(true); const [open, setOpen] = useState(null);
+  const [tool, setTool] = useState(null); // null | 'box' | 'arrow' | 'line' | 'text' | 위험요인 인덱스(위치 지정)
+  const [noteText, setNoteText] = useState(''); const [noteColor, setNoteColor] = useState('#d92d20');
+  const [zoom, setZoom] = useState(1); const [rot, setRot] = useState(0);
   const [consent, setConsent] = useState(false); const [ask, setAsk] = useState(false); const [busy, setBusy] = useState(''); const [msg, setMsg] = useState('');
-  const dirty = JSON.stringify(hz) !== JSON.stringify(ph.hazards);
+  const dirty = JSON.stringify(hz) !== JSON.stringify(ph.hazards) || JSON.stringify(notes) !== JSON.stringify(ph.notes || []);
   const box = useRef(null);
-  const commit = (next) => { setHist({ past: [...hist.past, hz].slice(-50), future: [] }); setHz(next); };
-  const undo = () => { if (!hist.past.length) return; setHist({ past: hist.past.slice(0, -1), future: [hz, ...hist.future] }); setHz(hist.past[hist.past.length - 1]); };
-  const redo = () => { if (!hist.future.length) return; setHist({ past: [...hist.past, hz], future: hist.future.slice(1) }); setHz(hist.future[0]); };
-  const { draft, handlers } = useDrawBox(box, (b) => {
-    if (drawFor === 'new') commit([...hz, { name: '사용자 추가 위험요인', priority: 'check', box: b, located: true, shape: 'rect', source: 'user', review: '추가 위험요인 발견', fieldChecks: [] }]);
-    else commit(hz.map((h, i) => (i === drawFor ? { ...h, box: b, located: true, shape: 'rect' } : h)));
-    setDrawFor(null);
-  }, drawFor !== null && ins.canEdit);
-  const upd = (i, patch) => commit(hz.map((h, k) => (k === i ? { ...h, ...patch } : h)));
+  const commit = (next) => { setHist({ past: [...hist.past, doc].slice(-50), future: [] }); setDoc({ ...doc, ...next }); };
+  const undo = () => { if (!hist.past.length) return; setHist({ past: hist.past.slice(0, -1), future: [doc, ...hist.future] }); setDoc(hist.past[hist.past.length - 1]); };
+  const redo = () => { if (!hist.future.length) return; setHist({ past: [...hist.past, doc], future: hist.future.slice(1) }); setDoc(hist.future[0]); };
+  const canDraw = tool !== null && ins.canEdit && rot === 0 && (tool !== 'text' || noteText.trim());
+  const { draft, handlers } = useDrawBox(box, (b, ln) => {
+    if (tool === 'text') commit({ notes: [...notes, { kind: 'text', x1: ln.x1, y1: ln.y1, x2: ln.x1, y2: ln.y1, text: noteText.trim(), color: noteColor }] });
+    else if (tool === 'arrow' || tool === 'line') { if (Math.hypot(ln.x2 - ln.x1, ln.y2 - ln.y1) > 15) commit({ notes: [...notes, { kind: tool, ...ln, text: '', color: noteColor }] }); }
+    else if (b.w > 8 && b.h > 8) {
+      if (tool === 'box') commit({ hz: [...hz, { name: '사용자 추가 위험요인', priority: 'check', box: b, located: true, shape: 'rect', source: 'user', review: '추가 위험요인 발견', fieldChecks: [], category: '기타 사용자 지정 항목' }] });
+      else commit({ hz: hz.map((h, i) => (i === tool ? { ...h, box: b, located: true, shape: h.shape || 'rect' } : h)) });
+    }
+    if (tool !== 'text' && tool !== 'arrow' && tool !== 'line') setTool(null);
+  }, canDraw, { point: tool === 'text' });
+  const upd = (i, patch) => commit({ hz: hz.map((h, k) => (k === i ? { ...h, ...patch } : h)) });
   const save = async (complete) => {
     setBusy('save'); setMsg('');
-    try { const r = await api.put(`/api/inspect/photos/${ph.id}/hazards`, { hazards: hz.map((h, i) => ({ ...h, aiNo: h.source === 'ai' ? (h.aiNo || h.no) : null, no: i + 1 })), review: complete ? (dirty ? '일부 수정' : '확인됨') : ph.review, complete }); setHz(r.photo.hazards); setHist({ past: [], future: [] }); setMsg(complete ? '검토 완료로 저장했습니다.' : '저장했습니다.'); onSaved(); }
-    catch (e) { setMsg(e.message); }
+    try {
+      const r = await api.put(`/api/inspect/photos/${ph.id}/hazards`, { hazards: hz.map((h, i) => ({ ...h, aiNo: h.source === 'ai' ? (h.aiNo || h.no) : null, no: i + 1 })), notes, review: complete ? (dirty ? '일부 수정' : '확인됨') : ph.review, complete });
+      setDoc({ hz: r.photo.hazards, notes: r.photo.notes || [] }); setHist({ past: [], future: [] });
+      setMsg(complete ? '검토 완료로 저장했습니다.' : '저장했습니다.'); onSaved();
+    } catch (e) { setMsg(e.message); }
     setBusy('');
   };
   const privacyOk = async () => { try { await api.post(`/api/inspect/photos/${ph.id}/privacy-ok`); onSaved(); } catch (e) { alert(e.message); } };
@@ -302,32 +389,59 @@ function PhotoPanel({ ph, ins, meta, onSaved }) {
     catch (e) { setMsg(e.message); setAsk(false); onSaved(); }
     setBusy('');
   };
-  const dlPng = async () => { try { download(await api.blob('GET', `/api/inspect/photos/${ph.id}/image?kind=annotated`), `${ph.name}-표시본.png`); } catch (e) { alert(e.message); } };
+  const dl = async (fmt) => { try { download(await api.blob('GET', `/api/inspect/photos/${ph.id}/image?kind=annotated&format=${fmt}`), `${ph.name}-표시본.${fmt}`); } catch (e) { alert(e.message); } };
   const needPrivacy = !ph.masked && ph.state === '개인정보 검토';
   const a = ph.analysis;
+  const sideways = rot % 180 !== 0;
+  const toolBtn = (k, label, tid) => <button className={`btn xs ${tool === k ? 'primary' : ''}`} onClick={() => setTool(tool === k ? null : k)} disabled={rot !== 0} aria-pressed={tool === k} data-testid={tid}>{label}</button>;
   return (
     <>
       <section className="ins-center">
         <div className="ins-tools row" style={{ gap: 6, flexWrap: 'wrap' }}>
           <label className="small"><input type="checkbox" checked={overlay} onChange={(e) => setOverlay(e.target.checked)} data-testid="ins-overlay" /> 분석 표시 보기</label>
           {ins.canEdit && <>
-            <button className={`btn xs ${drawFor === 'new' ? 'primary' : ''}`} onClick={() => setDrawFor(drawFor === 'new' ? null : 'new')} data-testid="ins-add-box">+ 위험부위 추가(사진에 드래그)</button>
+            {toolBtn('box', '+ 위험부위(드래그)', 'ins-add-box')}
+            {toolBtn('arrow', '화살표', 'ins-tool-arrow')}{toolBtn('line', '선', 'ins-tool-line')}{toolBtn('text', '글자', 'ins-tool-text')}
+            {(tool === 'text' || tool === 'arrow' || tool === 'line') && <>
+              {tool === 'text' && <input className="input sm" style={{ width: 140 }} placeholder="표시할 글자 입력 후 사진 클릭" value={noteText} onChange={(e) => setNoteText(e.target.value)} data-testid="ins-note-text" />}
+              <select className="input sm" style={{ width: 78 }} value={noteColor} onChange={(e) => setNoteColor(e.target.value)} aria-label="표시 색"><option value="#d92d20">빨강</option><option value="#f79009">주황</option><option value="#1d4ed8">파랑</option><option value="#111111">검정</option></select>
+            </>}
             <button className="btn xs" onClick={undo} disabled={!hist.past.length} aria-label="실행 취소">↶ 취소</button>
             <button className="btn xs" onClick={redo} disabled={!hist.future.length} aria-label="다시 실행">↷ 다시</button>
           </>}
-          <button className="btn xs" onClick={dlPng} disabled={!ph.hazards.length}>표시본 PNG</button>
+          <span className="row" style={{ gap: 2 }}>
+            <button className="btn xs" onClick={() => setZoom(Math.max(1, zoom - 0.5))} disabled={zoom <= 1} aria-label="축소">－</button>
+            <span className="small" data-testid="ins-zoom">{Math.round(zoom * 100)}%</span>
+            <button className="btn xs" onClick={() => setZoom(Math.min(3, zoom + 0.5))} disabled={zoom >= 3} aria-label="확대">＋</button>
+            <button className="btn xs" onClick={() => { setRot((rot + 90) % 360); setTool(null); }} aria-label="90도 회전" data-testid="ins-rotate">⟳ 회전</button>
+          </span>
+          <button className="btn xs" onClick={() => dl('png')} disabled={!ph.hazards.length && !(ph.notes || []).length}>표시본 PNG</button>
+          <button className="btn xs" onClick={() => dl('jpg')} disabled={!ph.hazards.length && !(ph.notes || []).length} data-testid="ins-dl-jpg">JPG</button>
         </div>
-        <div className="ins-stage" ref={box} {...handlers} style={{ aspectRatio: `${ph.width} / ${ph.height}`, cursor: drawFor !== null ? 'crosshair' : 'default' }} data-testid="ins-stage">
-          {src ? <img src={src} alt={`점검 사진 ${ph.name}`} draggable={false} /> : <Spinner />}
-          {overlay && hz.map((h, i) => h.box && (
-            <button key={i} className={`ins-box ${active === i ? 'on' : ''} ${h.shape === 'circle' ? 'circle' : ''}`} style={{ '--c': (PRIORITY[h.priority] || PRIORITY.unknown).color, left: `${h.box.x / 10}%`, top: `${h.box.y / 10}%`, width: `${h.box.w / 10}%`, height: `${h.box.h / 10}%` }}
-              onClick={(e) => { e.stopPropagation(); setActive(i); document.getElementById(`ins-hz-${i}`)?.scrollIntoView({ block: 'nearest' }); }} aria-label={`${i + 1}번 ${h.name}`} data-testid="ins-box">
-              <span className="ins-no">{i + 1}</span>
-            </button>
-          ))}
-          {draft && <div className="ins-box draft" style={{ left: `${draft.x / 10}%`, top: `${draft.y / 10}%`, width: `${draft.w / 10}%`, height: `${draft.h / 10}%` }} />}
+        {rot !== 0 && <div className="small muted">회전 보기 중({rot}°): 표시 위치는 사진 기준으로 그대로 유지됩니다. 그리기는 회전을 0°로 되돌린 뒤 할 수 있습니다.</div>}
+        <div className="ins-zoom">
+          <div className={`ins-rot ${sideways ? 'side' : ''}`} style={{ width: `${zoom * 100}%`, aspectRatio: sideways ? `${ph.height} / ${ph.width}` : `${ph.width} / ${ph.height}` }}>
+            <div className="ins-stage" ref={box} {...handlers} data-testid="ins-stage"
+              style={{ cursor: canDraw ? 'crosshair' : 'default', ...(sideways ? { width: `${(ph.width / ph.height) * 100}%` } : {}), transform: rot ? `translate(-50%, -50%) rotate(${rot}deg)` : undefined, ...(rot ? { position: 'absolute', left: '50%', top: '50%' } : {}), aspectRatio: `${ph.width} / ${ph.height}` }}>
+              {src ? <img src={src} alt={`점검 사진 ${ph.name}`} draggable={false} /> : <Spinner />}
+              {overlay && hz.map((h, i) => h.box && (
+                <button key={i} className={`ins-box ${active === i ? 'on' : ''} ${h.shape === 'circle' ? 'circle' : ''} ${h.shape === 'highlight' ? 'hl' : ''}`} style={{ '--c': (PRIORITY[h.priority] || PRIORITY.unknown).color, left: `${h.box.x / 10}%`, top: `${h.box.y / 10}%`, width: `${h.box.w / 10}%`, height: `${h.box.h / 10}%` }}
+                  onClick={(e) => { e.stopPropagation(); setActive(i); document.getElementById(`ins-hz-${i}`)?.scrollIntoView({ block: 'nearest' }); }} aria-label={`${i + 1}번 ${h.name}`} data-testid="ins-box">
+                  <span className="ins-no">{i + 1}</span>
+                </button>
+              ))}
+              {overlay && <svg className="ins-notes" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
+                <defs>{['#d92d20', '#f79009', '#1d4ed8', '#111111'].map((c) => <marker key={c} id={`ah${c.slice(1)}`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill={c} /></marker>)}</defs>
+                {notes.filter((n) => n.kind !== 'text').map((n, i) => <line key={i} x1={n.x1} y1={n.y1} x2={n.x2} y2={n.y2} stroke={n.color} strokeWidth="6" vectorEffect="non-scaling-stroke" markerEnd={n.kind === 'arrow' ? `url(#ah${n.color.slice(1)})` : undefined} data-testid="ins-note-line" />)}
+                {draft && (tool === 'arrow' || tool === 'line') && <line x1={draft.x1} y1={draft.y1} x2={draft.x2} y2={draft.y2} stroke={noteColor} strokeWidth="4" strokeDasharray="8 6" vectorEffect="non-scaling-stroke" />}
+              </svg>}
+              {overlay && notes.filter((n) => n.kind === 'text').map((n, i) => <span key={i} className="ins-note-text" style={{ left: `${n.x1 / 10}%`, top: `${n.y1 / 10}%`, color: n.color, borderColor: n.color }} data-testid="ins-note-label">{n.text}</span>)}
+              {draft && tool !== 'arrow' && tool !== 'line' && tool !== 'text' && <div className="ins-box draft" style={{ left: `${draft.x / 10}%`, top: `${draft.y / 10}%`, width: `${draft.w / 10}%`, height: `${draft.h / 10}%` }} />}
+            </div>
+          </div>
         </div>
         <div className="small muted">{ph.width}×{ph.height} · 위치정보 제거됨{ph.masked ? ` · 가림 ${ph.masks.length}곳 반영` : ''}{(ph.qualityFlags || []).length ? ` · 사진 품질: ${ph.qualityFlags.join(', ')} → 추가 확인 필요` : ''}</div>
+        {notes.length > 0 && <div className="small" data-testid="ins-notes-list">자유 표시: {notes.map((n, i) => <span key={i} className="chip" style={{ marginRight: 4 }}>{NOTE_KINDS[n.kind]}{n.text ? ` "${n.text}"` : ''}{ins.canEdit && <button onClick={() => commit({ notes: notes.filter((_, k) => k !== i) })} aria-label="표시 삭제">×</button>}</span>)}</div>}
       </section>
       <section className="ins-right">
         <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><b>{ph.name}</b><Badge v={ph.state} /><SourceBadge analysis={a} />{ph.review && <Badge v={`검토: ${ph.review}`} cls="gray" />}</div>
@@ -361,17 +475,30 @@ function PhotoPanel({ ph, ins, meta, onSaved }) {
               {(h.accidentType || h.scenario) && <div className="small">예상 사고: {[h.accidentType, h.scenario].filter(Boolean).join(' — ')}</div>}
               {ins.canEdit ? <input className="input sm" value={h.improvement || ''} onChange={(e) => upd(i, { improvement: e.target.value })} placeholder="개선 검토 내용" aria-label="개선 검토" style={{ marginTop: 4 }} /> : h.improvement && <div className="small">개선 검토: {h.improvement}</div>}
               {(h.fieldChecks || []).length > 0 && <div className="small muted">현장 확인: {h.fieldChecks.join(' · ')}</div>}
-              {ins.canEdit && <div className="row" style={{ gap: 4, marginTop: 4 }}>
-                <button className="btn xs" onClick={(e) => { e.stopPropagation(); setDrawFor(i); }}>{h.box ? '위치 다시 지정' : '위치 지정'}</button>
-                {h.box && <button className="btn xs" onClick={() => upd(i, { shape: h.shape === 'circle' ? 'rect' : 'circle' })}>{h.shape === 'circle' ? '사각형' : '원'}</button>}
-                <button className="btn xs ghost" onClick={() => commit(hz.filter((_, k) => k !== i))} data-testid="ins-hz-del">삭제</button>
+              {ins.canEdit && open === i && <div className="ins-hz-detail" onClick={(e) => e.stopPropagation()} data-testid="ins-hz-detail">
+                <label className="small">분석 항목<select className="input sm" value={h.category || '기타 사용자 지정 항목'} onChange={(e) => upd(i, { category: e.target.value })}>{HAZARD_ITEMS.map((k) => <option key={k}>{k}</option>)}</select></label>
+                <label className="small">사진에서 확인된 사실<textarea className="input sm" rows={2} value={h.fact || ''} onChange={(e) => upd(i, { fact: e.target.value })} /></label>
+                <div className="grid g2">
+                  <label className="small">예상 재해형태<input className="input sm" value={h.accidentType || ''} onChange={(e) => upd(i, { accidentType: e.target.value })} /></label>
+                  <label className="small">위치 설명<input className="input sm" value={h.location || ''} onChange={(e) => upd(i, { location: e.target.value })} /></label>
+                </div>
+                <label className="small">사고 발생 가능 상황<textarea className="input sm" rows={2} value={h.scenario || ''} onChange={(e) => upd(i, { scenario: e.target.value })} /></label>
+                <label className="small">현장 확인사항(줄마다 하나)<textarea className="input sm" rows={2} value={(h.fieldChecks || []).join('\n')} onChange={(e) => upd(i, { fieldChecks: lines(e.target.value) })} data-testid="ins-hz-fieldchecks" /></label>
+                <label className="small"><input type="checkbox" checked={!!h.moreShots} onChange={(e) => upd(i, { moreShots: e.target.checked })} /> 추가 촬영 필요</label>
+              </div>}
+              {ins.canEdit && <div className="row" style={{ gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
+                <button className="btn xs" onClick={(e) => { e.stopPropagation(); setOpen(open === i ? null : i); }} data-testid="ins-hz-more">{open === i ? '상세 닫기' : '상세 수정'}</button>
+                <button className="btn xs" onClick={(e) => { e.stopPropagation(); setRot(0); setTool(i); }}>{h.box ? '위치 다시 지정' : '위치 지정'}</button>
+                {h.box && <select className="input sm" style={{ width: 80 }} value={h.shape || 'rect'} onChange={(e) => upd(i, { shape: e.target.value })} aria-label="표시 모양" data-testid="ins-hz-shape">{Object.entries(SHAPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>}
+                <button className="btn xs ghost" onClick={() => commit({ hz: hz.filter((_, k) => k !== i) })} data-testid="ins-hz-del">삭제</button>
               </div>}
             </div>
           ))}
         </div>
-        {a && (a.fieldChecks?.length > 0 || a.cannotJudge?.length > 0) && <div className="small ins-facts">
+        {a && (a.fieldChecks?.length > 0 || a.cannotJudge?.length > 0 || a.templateField?.length > 0) && <div className="small ins-facts">
           {a.fieldChecks?.length > 0 && <div><b>현장 확인 필요</b><ul>{a.fieldChecks.map((x, i) => <li key={i}>{x}</li>)}</ul></div>}
           {a.cannotJudge?.length > 0 && <div><b>사진만으로 판단 불가</b><ul>{a.cannotJudge.map((x, i) => <li key={i}>{x}</li>)}</ul></div>}
+          {a.templateField?.length > 0 && <div data-testid="ins-tpl-field"><b>업종 템플릿 현장 확인 항목({a.templateName})</b><ul>{a.templateField.map((x, i) => <li key={i}>{x}</li>)}</ul></div>}
         </div>}
         <div className="small muted">위험 수준은 점검 우선순위이며 위험성평가 점수가 아닙니다. AI는 법령 위반·설비 안전성·최종 위험성을 판정하지 않습니다.</div>
       </section>

@@ -33,6 +33,65 @@ export const INDUSTRY_AREAS = {
 };
 export const INDUSTRIES = Object.keys(INDUSTRY_AREAS);
 
+// 7-F 업종별 점검 템플릿: 사진으로 확인 가능한 항목(photo)과 현장 확인이 필요한 항목(field)을 나눈다.
+// 회사 설비정보가 없어도 쓰는 일반 점검 관점이며 법정 점검표·공식 기준이 아니다. 관리자가 설정(inspect.templates)으로 바꿀 수 있다.
+export const DEFAULT_TEMPLATES = {
+  레미콘: {
+    photo: ['믹서트럭 승하차 발판·손잡이 외관', '벨트컨베이어 회전부 방호덮개 설치 외관', '계량층·믹서층 통로와 안전난간', '골재 투입구 주변 개구부 덮개·난간', '사일로 점검 사다리·등받이울 외관', '출하장 차량·보행자 동선 구분 표시', '세척 작업장 바닥 미끄럼·배수 상태', '보호구(안전모·안전화) 착용 외관'],
+    field: ['믹서 내부작업 전 전원 차단·잠금 표지', '믹서·사일로 내부 밀폐공간 산소·유해가스 측정', '컨베이어 비상정지장치 작동 여부', '집진설비 작동·분진 측정 결과', '믹서트럭 운전원 작업 절차 숙지 여부'],
+  },
+  석산: {
+    photo: ['사면 상부 부석·낙석 위험 외관', '작업도로 폭·노견 방호둑 외관', '크러셔·호퍼 주변 통로와 난간', '컨베이어 방호덮개·하부 낙하물 방지 외관', '중장비 작업반경 출입 통제 표시', '골재 적치장 경사·적치 높이 외관', '보호구 착용 외관'],
+    field: ['사면 안정성(균열·용수) 정밀 확인', '발파 작업 계획·경계 상태', '크러셔 정비 시 전원 차단·잠금', '중장비 후방 경보·후방 카메라 작동', '분진·소음 측정 결과'],
+  },
+  아스콘: {
+    photo: ['고온 배관·설비 단열·방호 외관', '연료·아스팔트 저장설비 주변 정리 상태', '소화기·소화설비 주변 장애물', '위험물·화학물질 용기 표시', '건조·혼합설비 점검 통로와 난간', '출하장 차량 동선과 보행 통로', '보호구(내열장갑 등) 착용 외관'],
+    field: ['가열설비 연소장치·버너 안전장치 작동', '연료 누설 여부', '아스팔트 흄 노출 측정 결과', '화기작업 허가 절차 이행', '집진설비 작동 상태'],
+  },
+  공통: {
+    photo: ['통로 확보·정리정돈', '개구부·단부 추락 방지 조치 외관', '안전표지 부착 상태', '전기 배선·분전반 외관', '소화기 비치·주변 장애물', '보호구 착용 외관'],
+    field: ['전원 차단·잠금 절차', '설비 내부 상태', '작업 절차·교육 이수 여부'],
+  },
+};
+export function templateFor(industry, custom = null) {
+  const src = { ...DEFAULT_TEMPLATES, ...(custom || {}) };
+  return src[industry] || src.공통;
+}
+const tplList = (v) => (Array.isArray(v) ? v : String(v || '').split('\n')).map((x) => String(x).trim().slice(0, 120)).filter(Boolean).slice(0, 40);
+export function cleanTemplates(input) {
+  const out = {};
+  for (const [k, v] of Object.entries(input || {})) { const name = String(k).trim().slice(0, 30); if (!name) continue; out[name] = { photo: tplList(v?.photo), field: tplList(v?.field) }; }
+  return out;
+}
+
+// 7-E 자유 표시(위험요인과 별개): 화살표·선·글자. 좌표는 0~1000 정규화
+export const NOTE_KINDS = { arrow: '화살표', line: '선', text: '글자' };
+export function cleanNotes(list) {
+  const n = (v) => (Number.isFinite(v) ? Math.max(0, Math.min(1000, Math.round(v))) : null);
+  return (Array.isArray(list) ? list : []).slice(0, 40).map((x) => ({ kind: NOTE_KINDS[x?.kind] ? x.kind : 'text', x1: n(x?.x1), y1: n(x?.y1), x2: n(x?.x2 ?? x?.x1), y2: n(x?.y2 ?? x?.y1),
+    text: typeof x?.text === 'string' ? x.text.trim().slice(0, 60) : '', color: /^#[0-9a-f]{6}$/i.test(x?.color || '') ? x.color : '#d92d20' }))
+    .filter((x) => x.x1 !== null && x.y1 !== null && (x.kind !== 'text' || x.text));
+}
+
+// 7-Q AI 결과 품질 집계: 사람이 검토한 사진에서 AI 최초 결과가 얼마나 그대로·수정·삭제되었는지(정확도 아님)
+export function qualityStats(photos) {
+  const s = { analyzed: 0, reviewed: 0, aiHazards: 0, kept: 0, edited: 0, removed: 0, added: 0, unlocated: 0, failed: 0, mock: 0, review: {} };
+  for (const p of photos) {
+    if (p.state === '분석 실패') s.failed++;
+    if (!p.aiOriginal) continue;
+    s.analyzed++; if (p.analysis?.mock) s.mock++;
+    if (p.state !== '사용자 검토 완료') continue;
+    s.reviewed++;
+    const orig = p.aiOriginal.hazards || []; const cur = p.hazards || [];
+    const kept = new Map(cur.filter((h) => h.source === 'ai' && h.aiNo).map((h) => [h.aiNo, h]));
+    s.aiHazards += orig.length; s.unlocated += orig.filter((h) => !h.box).length;
+    for (const o of orig) { const h = kept.get(o.no); if (!h) s.removed++; else if (h.edited) s.edited++; else s.kept++; }
+    s.added += cur.filter((h) => h.source === 'user').length;
+    for (const h of cur) s.review[h.review || '미검토'] = (s.review[h.review || '미검토'] || 0) + 1;
+  }
+  return s;
+}
+
 // 사진만으로 확인할 수 없어 항상 현장 확인으로 남기는 항목(업종 공통)
 export const ALWAYS_FIELD_CHECK = ['전원 차단·에너지 격리 상태', '설비 내부 상태', '구조물 강도', '보호구 인증 여부', '유해물질 노출농도·소음·분진 측정값', '안전검사 합격 여부', '작업 빈도·지속시간'];
 
