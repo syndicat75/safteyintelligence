@@ -30,3 +30,23 @@
 @media (max-width: 480px) { .cc8-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } .cc8-card-v { font-size: 22px; } }
 .cc8 .card-h { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: baseline; }
 .cc8 .card-h > b { white-space: nowrap; }
+.cc8-tabs { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 0 12px; border-bottom: 1px solid var(--line, #dbe3ef); }
+.cc8-tab { padding: 8px 12px; border-radius: 6px 6px 0 0; color: inherit; text-decoration: none; font-size: 14px; white-space: nowrap; }
+.cc8-tab.on { background: var(--primary, #1d4ed8); color: #fff; font-weight: 600; }
+.cc8-tab:not(.on):hover { background: rgba(29, 78, 216, .07); }
+.cc8-card.static { cursor: default; }
+.cc8-card-v.sm { font-size: 16px; }
+.cc8-state { display: inline-block; font-size: 12px; padding: 1px 6px; border-radius: 10px; background: rgba(29, 78, 216, .1); color: var(--primary, #1d4ed8); }
+.cc8-acts { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; margin-top: 4px; }
+.cc8-viewbar { margin-bottom: 10px; }
+.cc8-sitecards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-bottom: 12px; }
+.cc8-sitecard { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 12px 14px; cursor: pointer; font: inherit; color: inherit; min-width: 0; }
+.cc8-sitecard:hover { border-color: var(--primary, #1d4ed8); }
+.cc8-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px 12px; }
+.cc8-form label { display: flex; flex-direction: column; gap: 2px; font-size: 13px; min-width: 0; }
+.cc8-form .wide { grid-column: 1 / -1; }
+.cc8-ev { font-weight: 600; }
+.cc8-ev.달성 { color: #15803d; }
+.cc8-ev.미달 { color: #c2410c; }
+.cc8 [data-testid="cc8-sitedetail"] .card, .cc8 [data-testid="cc8-perfview"] .card, .cc8 [data-testid="cc8-trends"] .card, .cc8 [data-testid="cc8-inspectview"] .card { margin-bottom: 12px; }
+@media (max-width: 480px) { .cc8-tab { padding: 6px 8px; font-size: 13px; } }

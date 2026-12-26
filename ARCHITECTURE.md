@@ -9,7 +9,9 @@
 ## 8단계 안전보건 종합상황실(2026-12-26~, feature/phase8-command-center)
 - `shared/command8.js`: 공통 집계기준(`CC_BASIS`·`resolveStatsScope`·`basisList`)과 종합현황(`ccOverview`)·사업장별 미처리(`siteBoard`). 카드 계산은 `shared/dashboard.js`를 재사용해 대시보드와 같은 수치. 화면 `store.jsx`도 예시 자료 범위에 같은 함수를 쓴다.
 - `server/command8.js`: `GET /api/cc8/overview`·`/api/cc8/sites`. `canSee`로 볼 수 있는 자료만 집계, 사업장 계정은 자기 사업장 강제(다른 사업장 404). 메모리 캐시(최대 200, 키 = 사용자·권한·사업장·기간·자료/설정/사용자 버전). 새 컬렉션·새 설정 키 없음.
-- 화면 `/command`(`client/src/pages/Command8.jsx`). 기존 `/` 대시보드는 유지. 상세는 [8단계 진행 기록](docs/PHASE8_PROGRESS.md).
+- 2차 API: `GET /api/cc8/site/:id`·`trends`·`inspect`·`brief`(분량 `len=1|3|full`), `PUT /api/cc8/brief/:id`(상태 6종), `GET·POST /api/cc8/goals`, `PUT·DELETE /api/cc8/goals/:id`, `GET /api/cc8/goal-meta`. 목표 등록·수정은 관리자·본사 담당자만.
+- 2차 저장소: Firestore `cc8_goals`(목표·변경 이력 `revisions`, 삭제는 `deletedAt` 표시. 서버 전용·기본 거부 규칙, 백업 `extra.inspect.cc8_goals`), `users/{uid}/cc8/brief`(브리핑 상태 최근 500건·범위별 하루 순서 기록 10개). 목표 실적은 저장하지 않고 조회할 때 `shared/kpi8.js`로 계산.
+- 화면 `/command`(`client/src/pages/Command8.jsx`, 탭은 `Command8Tabs.jsx`, `?tab=`). 기존 `/` 대시보드는 유지. 상세는 [8단계 진행 기록](docs/PHASE8_PROGRESS.md).
 
 ## 5.5단계 추가 구조(2026-12-25 운영 반영, main `584ebbc`)
 - 자동 분석 혼잡 대응(2026-12-25 운영 반영, main `285eb25`): Gemini 혼잡(500·503) 시 허용 목록(무료 Flash 계열, 관리자 설정 `aiAllowedModels`) 안의 다른 모델로 1회만 다시 요청(`server/ai.js` runGemini). 유료·Pro·preview 모델 제외, 사용량 한도(429)는 대체하지 않음. 혼잡으로 처리되지 않은 요청은 하루·월간 자동 분석 한도에서 돌려줌(`server/aiQuota.js` releaseGeneration, 대기열·영향 분석 자동 실행). 혼잡 실패는 재시도 횟수(aiTries)에 넣지 않음(기존과 같음). 시험 `test/phase55-aifallback.test.js`.

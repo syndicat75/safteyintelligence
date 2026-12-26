@@ -2,10 +2,15 @@
 // - 권한: 사용자가 볼 수 있는 자료만(canSee) 집계한다. 사업장 계정은 자기 사업장만 고를 수 있고, 다른 사업장을 요청하면 404.
 // - 집계: shared/command8.js의 공통 기준(삭제 제외·예시 자료 범위·사업장 필터·공통 업무 중복 제외·분모 0 처리).
 // - 비용: 자료 변경(rev)·설정·권한 변경이 없으면 같은 요청은 메모리 캐시 결과를 다시 쓴다. Firestore 추가 읽기·AI 호출 없음.
-import { allRecords, getSettings, stateStamp } from './store.js';
+import { allRecords, getRecord, getSettings, stateStamp, now } from './store.js';
+import { fdb } from './firebase.js';
+import { inspectSummary } from './improve4.js';
+import { userName } from './improve3.js';
 import { canSee, isSiteUser, scopeOf } from './access.js';
 import { kstToday } from '../shared/schema.js';
-import { basisList, ccOverview, siteBoard, parseSites } from '../shared/command8.js';
+import { basisList, ccOverview, siteBoard, parseSites, groupSites, siteDetail, sumInspect, trends, briefItems, orderBrief, shapeBrief, BRIEF_STATES, BRIEF_LENGTHS, SITE_DETAIL_TYPES } from '../shared/command8.js';
+import { periodRange } from '../shared/dashboard.js';
+import { METRICS, DIRECTIONS, GOAL_PERIODS, goalRange, metricValue, evaluateGoal, overallScore, validateGoal, goalDiff } from '../shared/kpi8.js';
 
 const err = (status, message) => Object.assign(new Error(message), { status });
 const CACHE = new Map(); const CACHE_MAX = 200;
@@ -52,10 +57,147 @@ export function registerCommand8Routes(app, { wrap }) {
     });
     res.json(out);
   }));
-  // 사업장별 미처리(종합현황의 sites와 같은 함수) — 사업장 카드·비교표용
+  // 8-D 사업장 카드·비교표: 업무 미처리 + (선택) 기간 안 현장점검·개선 집계 + 업종·지역 묶음. 순위 없음(사업장명 순)
   app.get('/api/cc8/sites', wrap(async (req, res) => {
     const sel = resolveSites(req.user, req.query.sites);
+    const today = kstToday(); const period = PERIODS.has(req.query.period) ? req.query.period : '30d';
+    const range = periodRange(period, { today, from: req.query.from, to: req.query.to });
     const base = visibleBase(req.user, sel.ids);
-    res.json({ today: kstToday(), sites: siteBoard(base.list, { today: kstToday(), sites: sel.ids }), scope: base.scope, scopeText: base.scopeText });
+    let rows = siteBoard(base.list, { today, sites: sel.ids });
+    let inspect = null;
+    if (req.query.inspect === '1') {
+      const sum = await inspectSummary(req.user, { from: range.from, to: range.to });
+      const by = new Map(sum.sites.map((x) => [x.key, x]));
+      rows = rows.map((r) => ({ ...r, inspect: by.get(`s${r.id}`) || null }));
+      inspect = { any: sum.any, notice: sum.notice };
+    }
+    res.json({ today, range, period, sites: rows, groups: { industry: groupSites(rows, 'industry'), region: groupSites(rows, 'region') }, inspect, scope: base.scope, scopeText: base.scopeText, selection: { all: sel.all, forced: sel.forced } });
+  }));
+  // 8-D 사업장 상세(한 곳). 사업장 계정은 자기 사업장만(다른 사업장 404)
+  app.get('/api/cc8/site/:id', wrap(async (req, res) => {
+    const id = Number(req.params.id); const site = getRecord(id);
+    if (!site || site.type !== 'site' || site.deletedAt || !canSee(req.user, site)) throw err(404, '사업장을 찾을 수 없습니다.');
+    resolveSites(req.user, String(id));
+    const today = kstToday(); const period = PERIODS.has(req.query.period) ? req.query.period : '30d';
+    const range = periodRange(period, { today, from: req.query.from, to: req.query.to });
+    const base = visibleBase(req.user, [id]);
+    const det = siteDetail(base.list, id, { today });
+    const ins = await inspectSummary(req.user, { from: range.from, to: range.to, site: id });
+    const d = site.data;
+    res.json({ today, range, period, site: { id, code: site.code, name: d.name || site.code, industry: d.industry || '', address: d.address || '', opStatus: d.opStatus || '', siteKind: d.siteKind || '', workers: d.workers ?? null },
+      ...det, inspect: { any: ins.any, total: ins.any ? ins.sites.find((x) => x.key === `s${id}`) || ins.total : null, notice: ins.notice }, scopeText: base.scopeText });
+  }));
+
+  // 8-B 외부 동향(법령·정책·수집 사례) — 공개 수집정보라 사업장 선택과 무관
+  app.get('/api/cc8/trends', wrap(async (req, res) => {
+    const period = PERIODS.has(req.query.period) ? req.query.period : '30d';
+    const today = kstToday(); const st = stateStamp();
+    const key = ['trends', req.user.uid, req.user.role, period, req.query.from || '', req.query.to || '', today, st.epoch, st.rev, st.settingsRev, st.usersRev].join('|');
+    res.json(cached(key, () => ({ ...trends(visibleBase(req.user, []), { today, period, from: req.query.from, to: req.query.to }), asOf: new Date().toISOString() })));
+  }));
+
+  // 8-B 현장점검 및 개선(7.5 성과분석과 같은 계산). 여러 사업장을 고르면 분자·분모 합으로 다시 계산
+  app.get('/api/cc8/inspect', wrap(async (req, res) => {
+    const sel = resolveSites(req.user, req.query.sites);
+    const today = kstToday(); const period = PERIODS.has(req.query.period) ? req.query.period : '30d';
+    const range = periodRange(period, { today, from: req.query.from, to: req.query.to });
+    const sum = await inspectSummary(req.user, { from: range.from, to: range.to });
+    const rows = sel.all ? sum.sites : sum.sites.filter((x) => sel.ids.some((id) => x.key === `s${id}`));
+    res.json({ today, range, period, any: sum.any, total: sel.all ? sum.total : sumInspect(rows), sites: rows.sort((a, b) => String(a.label).localeCompare(String(b.label), 'ko')), notice: sum.notice, selection: { all: sel.all, forced: sel.forced } });
+  }));
+
+  // 8-C 일일 브리핑: 분량(1분·3분·상세)·항목 상태. 같은 날 같은 범위는 처음 고른 순서를 유지(다시 고르지 않음). AI 호출 없음
+  const briefRef = (uid) => fdb().doc(`users/${uid}/cc8/brief`);
+  app.get('/api/cc8/brief', wrap(async (req, res) => {
+    const sel = resolveSites(req.user, req.query.sites);
+    const today = kstToday();
+    const items = briefItems(visibleBase(req.user, sel.ids), { today });
+    const ref = briefRef(req.user.uid); const doc = (await ref.get()).data() || {};
+    const sk = sel.ids.join(',') || 'all';
+    const snaps = doc.snaps || {};
+    const o = orderBrief(items, snaps[sk], today);
+    if (o.save) {
+      const keep = Object.fromEntries(Object.entries({ ...snaps, [sk]: o.snap }).sort((a, b) => String(b[1].day).localeCompare(String(a[1].day))).slice(0, 10));
+      await ref.set({ snaps: keep }, { merge: true });
+    }
+    const out = shapeBrief(o.items, doc.states || {}, { len: String(req.query.len || '3'), showDone: req.query.done === '1' });
+    res.json({ today, ...out, lengths: BRIEF_LENGTHS, states: BRIEF_STATES, fixedAt: (snaps[sk]?.day === today ? snaps[sk].day : today), note: '중요도·시행일·영향도 규칙으로 고른 자료입니다(AI 생성 문장 아님). 같은 날에는 새로 고쳐도 순서를 다시 정하지 않으며, 오늘 새로 들어온 자료는 끝에 붙습니다.' });
+  }));
+  app.put('/api/cc8/brief/:id', wrap(async (req, res) => {
+    const id = Number(req.params.id); const r = getRecord(id);
+    if (!r || r.deletedAt || !canSee(req.user, r) || !['info', 'law_change', 'incident'].includes(r.type)) throw err(404, '자료를 찾을 수 없습니다.');
+    const state = String(req.body?.state ?? '');
+    if (state && !BRIEF_STATES.includes(state)) throw err(400, '알 수 없는 상태입니다.');
+    let task = null;
+    if (state === '업무등록') {
+      const t = getRecord(Number(req.body?.taskId));
+      if (!t || t.type !== 'task' || t.deletedAt || !canSee(req.user, t)) throw err(400, '등록한 업무를 찾을 수 없습니다.');
+      task = t.id;
+    }
+    const ref = briefRef(req.user.uid); const doc = (await ref.get()).data() || {};
+    const states = { ...(doc.states || {}) };
+    if (state) states[id] = { s: state, at: now(), ...(task ? { task } : {}) }; else delete states[id];
+    // 오래된 상태는 500건까지만 보관(최근 것 우선)
+    const kept = Object.fromEntries(Object.entries(states).sort((a, b) => String(b[1].at).localeCompare(String(a[1].at))).slice(0, 500));
+    await ref.set({ snaps: doc.snaps || {}, states: kept });
+    res.json({ ok: true, id, state, task });
+  }));
+
+  // 8-E KPI·목표관리. 실적은 프로그램 계산(공통 집계기준), 목표 변경은 이력으로 남긴다. 삭제는 표시만(복구 가능)
+  const GOALS = () => fdb().collection('cc8_goals');
+  const goalEditor = (req) => { if (!['admin', 'user'].includes(req.user?.role)) throw err(403, '목표는 관리자·본사 담당자만 등록·수정할 수 있습니다.'); };
+  const siteSet = (u) => new Set(allRecords({ type: 'site' }).filter((s) => !s.deletedAt && canSee(u, s)).map((s) => s.id));
+  const canSeeGoal = (u, g) => !g.deletedAt && (isSiteUser(u) ? g.site !== null && scopeOf(u).has(Number(g.site)) : true);
+  const goalOut = (g) => ({ id: g.id, year: g.year, metric: g.metric, direction: g.direction, target: g.target, targetMax: g.targetMax, unit: g.unit, weight: g.weight, site: g.site, cycle: g.cycle, title: g.title, owner: g.owner, note: g.note,
+    createdAt: g.createdAt, createdBy: userName(g.createdBy), updatedAt: g.updatedAt, updatedBy: userName(g.updatedBy), revisions: (g.revisions || []).map((r) => ({ at: r.at, by: userName(r.by), changes: r.changes, reason: r.reason })) });
+  app.get('/api/cc8/goal-meta', wrap(async (req, res) => {
+    res.json({ metrics: METRICS, directions: DIRECTIONS, periods: GOAL_PERIODS, canEdit: ['admin', 'user'].includes(req.user.role),
+      sites: [...siteSet(req.user)].map((id) => ({ id, name: getRecord(id)?.data?.name || '' })).filter((x) => !isSiteUser(req.user) || scopeOf(req.user).has(x.id)) });
+  }));
+  app.get('/api/cc8/goals', wrap(async (req, res) => {
+    const today = kstToday(); const year = Number(req.query.year) || Number(today.slice(0, 4));
+    const period = GOAL_PERIODS.some((p) => p.k === req.query.period) ? req.query.period : '';
+    const all = (await GOALS().where('year', '==', year).get()).docs.map((d) => ({ id: d.id, ...d.data() })).filter((g) => canSeeGoal(req.user, g));
+    const bases = new Map(); const ins = new Map();
+    const baseFor = (site) => { const k = site || 'all'; if (!bases.has(k)) bases.set(k, visibleBase(req.user, site ? [Number(site)] : [])); return bases.get(k); };
+    const rows = [];
+    for (const g of all.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)))) {
+      const range = goalRange(g.year, period || g.cycle, today);
+      const m = METRICS.find((x) => x.k === g.metric);
+      let iv = null;
+      if (m?.sourceType === 'inspect') { const k = `${g.site || 'all'}|${range.from}|${range.to}`; if (!ins.has(k)) ins.set(k, await inspectSummary(req.user, { from: range.from, to: range.to, site: g.site })); iv = ins.get(k); if (g.site && iv.any) iv = { ...iv, total: iv.sites.find((x) => x.key === `s${g.site}`) || iv.total }; }
+      const actual = metricValue(g.metric, baseFor(g.site).list, range, { today, ins: iv });
+      rows.push({ goal: goalOut(g), siteName: g.site ? getRecord(Number(g.site))?.data?.name || '' : '전사', range, actual, eval: evaluateGoal(g, actual, range) });
+    }
+    res.json({ today, year, period, goals: rows, overall: overallScore(rows), canEdit: ['admin', 'user'].includes(req.user.role) });
+  }));
+  app.post('/api/cc8/goals', wrap(async (req, res) => {
+    goalEditor(req);
+    const v = validateGoal(req.body, { siteIds: siteSet(req.user) }); if (v.error) throw err(400, v.error);
+    const at = now(); const ref = GOALS().doc();
+    const g = { ...v.goal, createdAt: at, createdBy: req.user.uid, updatedAt: at, updatedBy: req.user.uid, revisions: [], deletedAt: null };
+    await ref.set(g);
+    res.json({ goal: goalOut({ id: ref.id, ...g }) });
+  }));
+  app.put('/api/cc8/goals/:id', wrap(async (req, res) => {
+    goalEditor(req);
+    const ref = GOALS().doc(String(req.params.id).slice(0, 60)); const snap = await ref.get();
+    if (!snap.exists || snap.data().deletedAt) throw err(404, '목표를 찾을 수 없습니다.');
+    const before = snap.data();
+    const v = validateGoal({ ...before, ...req.body }, { siteIds: siteSet(req.user) }); if (v.error) throw err(400, v.error);
+    const changes = goalDiff(before, v.goal);
+    if (!Object.keys(changes).length) return res.json({ goal: goalOut({ id: ref.id, ...before }), changed: false });
+    const at = now();
+    const revisions = [...(before.revisions || []), { at, by: req.user.uid, changes, reason: String(req.body?.reason || '').trim().slice(0, 200) }].slice(-100);
+    await ref.update({ ...v.goal, updatedAt: at, updatedBy: req.user.uid, revisions });
+    res.json({ goal: goalOut({ id: ref.id, ...before, ...v.goal, updatedAt: at, updatedBy: req.user.uid, revisions }), changed: true });
+  }));
+  app.delete('/api/cc8/goals/:id', wrap(async (req, res) => {
+    goalEditor(req);
+    const ref = GOALS().doc(String(req.params.id).slice(0, 60)); const snap = await ref.get();
+    if (!snap.exists || snap.data().deletedAt) throw err(404, '목표를 찾을 수 없습니다.');
+    const at = now();
+    await ref.update({ deletedAt: at, deletedBy: req.user.uid, revisions: [...(snap.data().revisions || []), { at, by: req.user.uid, changes: { deletedAt: [null, at] }, reason: String(req.body?.reason || '').trim().slice(0, 200) }].slice(-100) });
+    res.json({ ok: true });
   }));
 }

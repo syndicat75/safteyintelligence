@@ -849,7 +849,8 @@ app.post('/api/admin/demo', requireAdmin, wrap(async (req, res) => {
 const BACKUP_COLLECTIONS = ['records', 'links', 'files', 'history', 'reports', 'collect_logs', 'collect_status'];
 // 백업: 전체 데이터를 JSON으로 만들어 Storage backups/ 에 저장 → 브라우저가 관리자 권한으로 내려받는다.
 // 7-S·7.5-T 현장점검·개선 기록(선택 항목). 복원 시 지금 없는 문서만 되살린다(현재 문서는 덮어쓰지 않음)
-const INSPECT_BACKUP = ['inspections', 'inspect_photos', 'inspect_finds', 'inspect_improves', 'imp_best', 'imp_equip', 'imp_maps', 'imp_cl', 'imp_recur'];
+// 8-E 목표(cc8_goals)도 같은 방식(복원 시 지금 없는 문서만 되살림)
+const INSPECT_BACKUP = ['inspections', 'inspect_photos', 'inspect_finds', 'inspect_improves', 'imp_best', 'imp_equip', 'imp_maps', 'imp_cl', 'imp_recur', 'cc8_goals'];
 async function makeBackup(withFiles, tag = '') {
   const out = { app: 'safety-intelligence', version: 3, exportedAt: now(), collections: {} };
   for (const c of BACKUP_COLLECTIONS) out.collections[c] = (await fdb().collection(c).get()).docs.map((d) => ({ _id: d.id, ...d.data() }));

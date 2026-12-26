@@ -1,7 +1,8 @@
 // 8단계 안전보건 종합상황실(1차: 핵심 흐름) — 로그인 → 오늘의 브리핑 → 중요정보 → 사업장별 미처리 → 업무 등록 → 진행현황 → 경영진 보고서.
 // 수치는 서버(/api/cc8/overview)가 공통 집계기준(shared/command8.js)으로 계산한 프로그램 계산값이다. AI 호출 없음.
 import React, { useCallback, useEffect, useState } from 'react';
-import { useStore, navigate } from '../store.jsx';
+import { useStore, navigate, useRoute } from '../store.jsx';
+import { TodayTab, TrendsTab, SitesTab, InspectTab, PerfTab, ReportTab } from './Command8Tabs.jsx';
 import { api } from '../api.js';
 import { fmtDate, kstToday, entityPath } from '../util.js';
 import { PageHead, Badge, Empty, Spinner } from '../components/ui.jsx';
@@ -10,6 +11,8 @@ import './Command8.css';
 const ROLE = { admin: '최고관리자', user: '본사 안전보건 담당자', site: '사업장 담당자', viewer: '조회 전용(경영진 등)' };
 const PERIODS = [['today', '오늘'], ['7d', '최근 7일'], ['30d', '최근 30일'], ['month', '이번 달'], ['lastMonth', '지난달']];
 const go = (to) => (e) => { e.preventDefault(); navigate(to); };
+// 8-B 상단 탭(주소에 ?tab= 으로 남아 즐겨찾기·뒤로 가기에서 같은 탭·스크롤 위치로 돌아온다)
+export const CC8_TABS = [['overview', '종합현황'], ['today', '오늘의 업무'], ['trends', '외부 동향'], ['sites', '사업장 현황'], ['inspect', '현장점검 및 개선'], ['perf', '성과 및 통계'], ['report', '경영진 보고']];
 const fmtTime = (iso) => (iso ? new Date(new Date(iso).getTime() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ') : '');
 
 function ItemList({ items, more, href }) {
@@ -26,6 +29,8 @@ function ItemList({ items, more, href }) {
 
 export function Command8Page() {
   const store = useStore();
+  const { query } = useRoute();
+  const tab = CC8_TABS.some(([k]) => k === query.tab) ? query.tab : 'overview';
   const key = `cc8:${store.user.uid || store.user.id || 'me'}`;
   const saved = (() => { try { return JSON.parse(sessionStorage.getItem(key) || '{}'); } catch { return {}; } })();
   const [period, setPeriod] = useState(saved.period || '7d');
@@ -75,10 +80,21 @@ export function Command8Page() {
         </div>}
       </section>
 
-      {error && <div className="card cc8-error" role="alert">자료를 불러오지 못했습니다: {error} <button className="btn xs" onClick={load}>다시 시도</button></div>}
-      {!d && !error && <div className="card"><Spinner /> 불러오는 중…</div>}
+      <nav className="cc8-tabs" role="tablist" aria-label="종합상황실 보기">
+        {CC8_TABS.map(([k, l]) => <a key={k} role="tab" aria-selected={tab === k} className={`cc8-tab${tab === k ? ' on' : ''}`} href={k === 'overview' ? '/command' : `/command?tab=${k}`} onClick={go(k === 'overview' ? '/command' : `/command?tab=${k}`)} data-testid={`cc8-tab-${k}`}>{l}</a>)}
+      </nav>
 
-      {d && <>
+      {tab === 'today' && <TodayTab store={store} sites={sites} work={d?.work} />}
+      {tab === 'trends' && <TrendsTab period={period} />}
+      {tab === 'sites' && <SitesTab period={period} sites={sites} store={store} detail={query.site ? Number(query.site) : null} />}
+      {tab === 'inspect' && <InspectTab period={period} sites={sites} />}
+      {tab === 'perf' && <PerfTab store={store} />}
+      {tab === 'report' && <ReportTab store={store} period={period} />}
+
+      {tab === 'overview' && error && <div className="card cc8-error" role="alert">자료를 불러오지 못했습니다: {error} <button className="btn xs" onClick={load}>다시 시도</button></div>}
+      {tab === 'overview' && !d && !error && <div className="card"><Spinner /> 불러오는 중…</div>}
+
+      {tab === 'overview' && d && <>
         <section className="cc8-cards" aria-label="주요 현황">
           {d.top.map((c) => (
             <button key={c.key} className={`cc8-card${openCard === c.key ? ' on' : ''}${['urgent', 'overdue'].includes(c.key) && c.value ? ' alert' : ''}`} onClick={() => setOpenCard(openCard === c.key ? '' : c.key)} aria-expanded={openCard === c.key} data-testid={`cc8-card-${c.key}`} title={c.desc}>

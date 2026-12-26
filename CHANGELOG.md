@@ -1,5 +1,17 @@
 # CHANGELOG — 변경 이력
 
+## 2026-12-26 8단계 2차 — 종합상황실 탭·일일 브리핑·사업장 현황·KPI·목표관리(작업 브랜치, 운영 미반영)
+- 새 파일: `shared/kpi8.js`(지표 10종·평가 기간·목표 평가·가중 달성 비율·입력 검사), `client/src/pages/Command8Tabs.jsx`(탭 6종 화면), `docs/PHASE8_KPI_DEFINITIONS.md`, 시험 `test/phase8-cc2.test.js`(포트 3386)·`test/ui-command8b.mjs`(포트 3387).
+- 바뀐 파일:
+  - `shared/command8.js`: 사업장 소재지·묶음·상세, 외부 동향, 브리핑 순서 고정·분량·상태 추가
+  - `shared/dashboard.js`: 브리핑 선정 이유(`reasons`) 추가, 점수·선정 결과는 그대로
+  - `server/command8.js`: `/api/cc8/site/:id`·`trends`·`inspect`·`brief`·`goals`·`goal-meta` 추가
+  - `server/improve4.js`: 현장점검 집계 `inspectSummary` 내보내기
+  - `server/access.js`: 사업장 계정 허용
+  - `server/app.js`: 백업 목록에 `cc8_goals` 추가
+  - `client/src/pages/Command8.jsx`·`Command8.css`: 탭
+  - `client/src/pages/Settings.jsx`: 복원 미리보기 문구
+
 ## 2026-12-26 8단계 1차 — 안전보건 종합상황실·공통 집계기준(작업 브랜치, 운영 미반영)
 - 새 파일: `shared/command8.js`(공통 집계기준·종합현황·사업장별 미처리), `server/command8.js`(`/api/cc8/overview`·`/api/cc8/sites`, 캐시), `client/src/pages/Command8.jsx`·`Command8.css`(`/command`), 시험 `test/phase8-unit.test.js`·`test/phase8-cc.test.js`(포트 3384)·`test/ui-command8.mjs`(포트 3385).
 - 바뀐 파일: `client/src/store.jsx`(예시 자료 범위 계산을 공통 함수 `resolveStatsScope`로 — 동작 동일), `client/src/App.jsx`(경로), `shared/schema.js`(홈 메뉴 첫 항목), `shared/menuAccess.js`·`server/access.js`(사업장 계정 허용), `server/app.js`(라우트 등록), `client/src/components/ScreenHelp.jsx`(도움말).

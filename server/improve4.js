@@ -389,3 +389,13 @@ export function registerImprove4Routes(app, { wrap }) {
     await ref.delete(); res.json({ ok: true });
   }));
 }
+
+// 8단계 종합상황실·목표관리용: 기간 안 현장점검·개선 집계(사업장 단위). 성과분석(/api/imp4/perf)과 같은 계산.
+// any: 볼 수 있는 점검이 하나라도 있는지(없으면 '자료 없음' — 0건 실적으로 보지 않음)
+export async function inspectSummary(u, { from, to, site = null }) {
+  const range = { from, to, prevFrom: from, prevTo: to };
+  const d = await perfData(u, { range, site: site ? Number(site) : null });
+  d.sites = visibleSites(u).filter((r) => !site || r.id === Number(site));
+  const cur = summarize(d, 'site', d.inR);
+  return { any: d.insRows.length > 0, total: strip(cur.total), sites: cur.list.map(strip), notice: PERF_NOTICE };
+}

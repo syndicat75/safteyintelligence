@@ -18,7 +18,7 @@ export function periodRange(period = '7d', { today = kstToday(), from, to } = {}
 }
 const inRange = (d, r) => !!d && d >= r.from && d <= r.to;
 export const effectiveDates = (r) => [...new Set([...(r.data.effectiveDates || []), r.data.effectiveAt].filter(Boolean))].sort();
-const reviewed = (r) => r.data.reviewStatus === '검토 완료' && !r.data.sourceStale && !r.data.changed;
+export const reviewed = (r) => r.data.reviewStatus === '검토 완료' && !r.data.sourceStale && !r.data.changed;
 const important = (r) => ['긴급', '중요'].includes(r.data.priority);
 const FATAL = /사망|중대재해|숨[져지]|사상/;
 // 사고가 아니라 정책·사업·통계 기사(예: '중대재해 예방 사업 성과', '사고사망자 감소')는 중대재해 사고로 세지 않는다
@@ -35,11 +35,11 @@ export const incidentDate = (x) => {
   return ''; // 발생일·공개일을 알 수 없으면 '최근 사고'로 세지 않는다(등록일은 수집일일 뿐)
 };
 // 공통 업무에 사업장별 업무가 있으면 공통 업무는 집계에서 빼고 사업장 업무만 센다(중복 집계 방지)
-function taskUnits(tasks) {
+export function taskUnits(tasks) {
   const parents = new Set(tasks.map((t) => Number(t.data.parentTask)).filter(Boolean));
   return tasks.filter((t) => !parents.has(t.id));
 }
-const taskOpen = (t) => (t.data.flow ? !FLOW_CLOSED.includes(t.data.flow) : !['완료', '보류', '해당 없음'].includes(t.data.status));
+export const taskOpen = (t) => (t.data.flow ? !FLOW_CLOSED.includes(t.data.flow) : !['완료', '보류', '해당 없음'].includes(t.data.status));
 export function impactLevelOf(imp) {
   if (!imp) return null;
   const d = imp.data;
@@ -97,20 +97,20 @@ export function briefing(list, { today = kstToday(), limit = 10 } = {}) {
     const types = x.data.infoTypes || [];
     const policy = types.includes('정책 및 감독 동향') || /감독/.test(x.data.title || '');
     const raRule = types.includes('위험성평가') || /위험성평가|인정기준|재인정/.test(x.data.title || '');
-    let score = 0;
-    if (x.data.priority === '긴급') score += 4; else if (x.data.priority === '중요') score += 2;
-    if (effSoon) score += 3;
-    if (lvl && HIGH.includes(lvl.v)) score += 3;
-    if (fatal) score += 3;
-    if (policy) score += 1;
-    if (raRule) score += 1;
+    let score = 0; const reasons = []; // reasons: 화면에 보이는 선정 이유(점수 규칙 그대로, 8-C)
+    if (x.data.priority === '긴급') { score += 4; reasons.push('중요도 긴급'); } else if (x.data.priority === '중요') { score += 2; reasons.push('중요도 중요'); }
+    if (effSoon) { score += 3; reasons.push(`30일 이내 시행(${eff})`); }
+    if (lvl && HIGH.includes(lvl.v)) { score += 3; reasons.push(`당사 영향도 ${lvl.v}`); }
+    if (fatal) { score += 3; reasons.push('최근 동종업종 중대재해'); }
+    if (policy) { score += 1; reasons.push('정책·감독 동향'); }
+    if (raRule) { score += 1; reasons.push('위험성평가 관련'); }
     if (score < 3) continue;
     if (created < since && !effSoon) continue; // 과거 자료 반복 노출 방지
     if (x.type === 'incident' && incidentDate(x) && incidentDate(x) < since && !effSoon) continue; // 소급 수집한 과거 사고
     const summary = x.type === 'incident' ? x.data.overview : x.type === 'law_change' ? (x.data.keyChanges || x.data.target) : x.data.summary || x.data.body;
     const action = x.type === 'incident' ? x.data.applyNeeds || x.data.prevention : x.type === 'law_change' ? x.data.actions || x.data.prepNeeds : x.data.followupAction || x.data.applyNote;
     const imp = imps.get(x.id);
-    out.push({ rec: x, score, created, due: eff || x.data.followupDue || x.data.dueAt || '', summary: String(summary || '').replace(/\s+/g, ' ').slice(0, 220),
+    out.push({ rec: x, score, reasons, created, due: eff || x.data.followupDue || x.data.dueAt || '', summary: String(summary || '').replace(/\s+/g, ' ').slice(0, 220),
       impact: lvl, action: String(action || '').replace(/\s+/g, ' ').slice(0, 160), siteCount: imp?.data.siteIds?.length ?? null,
       kind: x.type === 'law_change' ? '법령 변경' : x.type === 'incident' ? (fatal ? '동종업종 중대재해' : '재해사례') : (types[0] || '정보') });
   }
