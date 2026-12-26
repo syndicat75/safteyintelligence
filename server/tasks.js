@@ -10,7 +10,7 @@ import { notifyOnce, taskAudience } from './jobs.js';
 import { canSee, canActOnTask, isSiteUser } from './access.js';
 import { exportRecords } from './xlsx.js';
 
-const COMMON = ['title', 'priority', 'urgency', 'workKind', 'taskType', 'cause', 'details', 'needDocs', 'relatedLaw', 'internalDue', 'legalDue', 'dueAt', 'reqDept', 'requester', 'ownerDept'];
+const COMMON = ['title', 'priority', 'urgency', 'workKind', 'taskType', 'cause', 'details', 'needDocs', 'relatedLaw', 'internalDue', 'legalDue', 'dueAt', 'reqDept', 'requester', 'ownerDept', 'orderKind', 'background', 'submitForm', 'mustCheck'];
 export const childrenOf = (parentId) => allRecords({ type: 'task' }).filter((r) => Number(r.data.parentTask) === Number(parentId));
 const isHq = (u) => u?.role === 'admin' || u?.role === 'user';
 const err = (msg, status = 400) => Object.assign(new Error(msg), { status });

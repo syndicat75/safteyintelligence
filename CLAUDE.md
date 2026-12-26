@@ -1,6 +1,6 @@
 # CLAUDE.md — Claude Code 작업 지침
 
-> 2026-12-26 · 8단계(AI 안전보건 종합상황실·지능형 업무관제) 진행 중: `feature/phase8-command-center`에서 [인수인계](docs/PHASE8_HANDOVER.md)·[진행 기록](docs/PHASE8_PROGRESS.md)·[요구사항](docs/PHASE8_REQUIREMENTS.md)을 먼저 읽는다. 1~3차(진단·공통 집계기준·종합상황실 `/command`, 탭 9종·일일 브리핑·사업장 현황·KPI·목표관리·조기경보·법령 관제·산업재해 분석·위험성평가·교육계획) 완료. 별도 승인 전 main 병합·운영 배포 금지. 6·6.5단계 보류.
+> 2026-12-26 · 8단계(AI 안전보건 종합상황실·지능형 업무관제) 진행 중: `feature/phase8-command-center`에서 [인수인계](docs/PHASE8_HANDOVER.md)·[진행 기록](docs/PHASE8_PROGRESS.md)·[요구사항](docs/PHASE8_REQUIREMENTS.md)을 먼저 읽는다. 1~4차(진단·공통 집계기준·종합상황실 `/command`, 탭 9종·일일 브리핑·사업장 현황·KPI·목표관리·조기경보·법령 관제·산업재해 분석·위험성평가·교육계획·연간 업무계획·업무지시 관제·경영진 종합보고) 완료. 별도 승인 전 main 병합·운영 배포 금지. 6·6.5단계 보류.
 
 > 2026-12-26 · 7.5단계 1~7차 개발·모의 검증 완료(7차 = 75개 시험·실무 시나리오 5종·문서 17종): `feature/phase7.5-improvement`에서 [최종 보고](docs/PHASE75_FINAL_REPORT.md)·[시험 보고](docs/PHASE75_TEST_REPORT.md)·[인수인계](docs/PHASE75_HANDOVER.md)를 먼저 읽는다. 2026-12-26 운영 배포 완료(main `24f6d1c`, 번들·health·selftest 확인). 다음 단계도 별도 승인 전 main 병합·운영 배포 금지. 6·6.5단계 보류.
 
@@ -83,6 +83,7 @@ npm run build
 node --no-experimental-detect-module -e "import('./server/app.js').then(()=>{console.log('INIT OK');process.exit(0)}).catch(e=>{console.error(e);process.exit(1)})"
 ```
 - `npm test` = `node --test test/*.test.js` (에뮬레이터 필요). 2026-12-20 기준 103/103 통과(3.5단계 99건 + 수집·분석 분리 4건). **전체 실행 전 에뮬레이터를 새로 시작**(부분 실행 자료가 남으면 실패).
+- 2026-12-26 8단계 4차 후 4차 시험 `test/phase8-plan.test.js`(에뮬레이터 불필요)·`test/phase8-cc4.test.js`(포트 3390), 화면 `node test/ui-command8d.mjs <폴더>`(빌드 후, 포트 3391) 39항목, 전체 349/349(3차 343 + `phase8-plan` 5 + `phase8-cc4` 1) 통과(새 에뮬레이터). 연간 계획 회차 키는 회차 시작일(`planRef`=계획 id|회차)이라 규칙을 바꾸면 실적·연결 업무가 끊긴다. 업무지시 상태 10종은 기존 이행 절차(`flow`)에서 계산한다. 확정 보고서를 만든 시험 뒤에는 에뮬레이터를 새로 시작한다(Storage 확정본이 남음). 새 8단계 시험 포트는 3392부터.
 - 2026-12-26 8단계 3차 후 3차 시험 `test/phase8-watch.test.js`(에뮬레이터 불필요)·`test/phase8-cc3.test.js`(포트 3388), 화면 `node test/ui-command8c.mjs <폴더>`(빌드 후, 포트 3389) 45항목, 전체 343/343 통과(새 에뮬레이터). 조기경보 규칙은 `shared/watch8.js`, 경보 키를 바꾸면 저장된 처리상태와 연결이 끊긴다. 교육 '실시 완료'는 실시 기록으로만 정한다. 새 8단계 시험 포트는 3390부터.
 - 2026-12-26 8단계 2차 후 2차 시험 `test/phase8-cc2.test.js`(포트 3386), 화면 `node test/ui-command8b.mjs <폴더>`(빌드 후, 포트 3387) 49항목, 전체 335/335 통과(새 에뮬레이터). 지표를 바꾸면 `shared/kpi8.js`의 `METRICS`와 docs/PHASE8_KPI_DEFINITIONS.md를 함께 고친다. 새 8단계 시험 포트는 3388부터.
 - 2026-12-26 8단계 1차 후 8단계 시험 `test/phase8-unit.test.js`(에뮬레이터 불필요)·`test/phase8-cc.test.js`(포트 3384), 화면 `node test/ui-command8.mjs <폴더>`(빌드 후, 포트 3385) 20항목, 전체 332/332 통과(새 에뮬레이터). 종합상황실 카드는 `shared/dashboard.js` 정의를 재사용하므로 카드 계산을 바꾸면 `phase8-cc`의 수치 일치 확인을 함께 본다. 새 8단계 시험 포트는 3386부터.

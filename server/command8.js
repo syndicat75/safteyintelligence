@@ -30,7 +30,7 @@ export function resolveSites(user, raw) {
   return { ids: asked, forced: false, all: !asked.length };
 }
 
-function visibleBase(user, siteIds) {
+export function visibleBase(user, siteIds) { // 8단계 4차 경영진 보고에서도 사용
   const recs = allRecords().filter((r) => canSee(user, r));
   return basisList(recs, { siteIds, statsScope: getSettings().statsScope || 'auto' });
 }

@@ -12,12 +12,13 @@ import { kstToday, kstDateOf, titleOf } from '../shared/schema.js';
 import { effectiveDates } from '../shared/dashboard.js';
 import {
   STATS, STAT, MONTHLY_ITEMS, ITEM, REPORT_KINDS, SUMMARY_FORMATS, OUTPUT_FORMATS, FORMAT_OUTPUTS, CHART_TYPES, NEEDS_INPUT, EXEC_STATUS,
-  EXTERNAL_ITEMS, applyCompare, dedupeEntries, MARK_FILL, defaultPeriod, isDate, addDays, computeStats, growthText, valueText, scopeText, rangeText, chartSvg, sanitizeContent, reportBlocks, summarySlides, detailSlides, reportText, slideSvg, statSentence, SLIDE_W, SLIDE_H, PALETTE,
+  EXTERNAL_ITEMS, yoyRange, PPT_RATIOS, applyCompare, dedupeEntries, MARK_FILL, defaultPeriod, isDate, addDays, computeStats, growthText, valueText, scopeText, rangeText, chartSvg, sanitizeContent, reportBlocks, summarySlides, detailSlides, reportText, slideSvg, statSentence, SLIDE_W, SLIDE_H, PALETTE,
 } from '../shared/execreport.js';
 import { fbucket } from './firebase.js';
 import { allRecords, getRecord, createRecord, updateRecord, link, commit, getSettings, setSettings, now } from './store.js';
 import { aiJson, aiGate, AI_RULES } from './ai3.js';
 import { wrap as wrapPt, drawLine, PDF_FONT_OPTS } from './ppt.js';
+import { cc8ReportLists, CC8_ITEM_KEYS } from './report8.js';
 
 const requireCjs = createRequire(import.meta.url);
 let LIBS = null;
@@ -150,10 +151,21 @@ function sourceList(items) {
   }
   return { cols: ['관리번호', '자료명', '유형', '출처·원문'], ...cut(entries, '보고서에 인용한 등록 자료'), empty: '인용한 법령·재해·정보 자료 없음' };
 }
-export function buildContent(kind, range, { base = null, title, scope = base?.scope } = {}) {
+export function buildContent(kind, range, { base = null, title, scope = base?.scope, extra = {} } = {}) {
   const ctx = makeCtx();
   const stats = computeStats(ctx, range);
   const L = lists(ctx, range);
+  // 8-M 전년 동기 비교(기간 집계형 지표만). 전년 동기보다 늦게 쌓이기 시작한 자료는 '자료 없음'(0으로 비교하지 않음)
+  const yr = yoyRange(range);
+  const ys = computeStats(ctx, yr, STATS.filter((x) => x.kind === 'count').map((x) => x.key));
+  L.yoy = { cols: ['지표', `이번 기간(${range.from}~${range.to})`, `전년 동기(${yr.from}~${yr.to})`, '증감'], rows: Object.values(ys).map((y) => {
+    const cur = stats[y.key];
+    const noPrev = y.noData || !y.firstDate || y.firstDate > yr.to;
+    const a = cur?.value; const b = noPrev ? null : y.value;
+    return [y.label, a === null || a === undefined ? '데이터 없음' : `${a}${y.unit}`, b === null ? '자료 없음(전년 동기에 등록 자료 없음)' : `${b}${y.unit}`, a === null || a === undefined || b === null ? '비교 안 함' : b === 0 ? `${a - b >= 0 ? '+' : ''}${a - b}${y.unit}(전년 0 — 증감률 없음)` : `${a - b >= 0 ? '+' : ''}${a - b}${y.unit} (${Math.round(((a - b) / b) * 1000) / 10}%)`];
+  }), links: [], note: '같은 집계기준으로 1년 전 같은 기간을 다시 계산(등록 자료 기준)', empty: '비교할 기간 집계 지표 없음' };
+  L.carry = { cols: ['이전 보고', '관리번호', '업무명', '이전 상태', '현재 상태'], rows: [], links: [], note: '', empty: '비교할 이전 보고서가 없거나 이전 보고의 미완료 업무가 없습니다.' };
+  for (const k of CC8_ITEM_KEYS) L[k] = extra[k] || { cols: ['항목'], rows: [], links: [], note: '', empty: '종합상황실 자료를 집계하지 않았습니다(다시 집계하세요).' };
   L.sites = { cols: ['사업장(사업장명 순)', '배정', '완료', '기한 초과', '이행률'], ...cut((stats.site_rate?.rows || []).map((r) => r.map(String)), '사업장별 이행 현황은 순위·평가가 아님'), empty: '사업장 배정 업무 없음' };
   const cfg = itemConfig();
   const kdef = REPORT_KINDS[kind];
@@ -175,7 +187,33 @@ async function previousReport(kind, range, selfId) {
   for (const r of list.slice(0, 3)) { const c = await loadContent(r); if (c) return { ...c, id: r.id, code: r.code }; }
   return null;
 }
-const withCompare = async (c, selfId) => applyCompare(c, await previousReport(c.kind, c.range, selfId));
+const withCompare = async (c, selfId) => {
+  const prev = await previousReport(c.kind, c.range, selfId);
+  const out = applyCompare(c, prev);
+  // 8-M 이전 보고의 기한 초과·보류 업무가 지금 어떻게 되었는지(현재 기록 상태)
+  const carry = (out || c).items?.find((i) => i.key === 'carry');
+  if (carry?.list && prev) {
+    const seen = new Set(); const rows = []; const links = [];
+    for (const it of prev.items || []) {
+      if (!['overdue', 'held'].includes(it.key) || !it.list) continue;
+      (it.list.links || []).forEach((l, i) => {
+        if (!l || l[0] !== 'task' || seen.has(l[1])) return; seen.add(l[1]);
+        const t = getRecord(l[1]); const old = it.list.rows?.[i] || [];
+        const now0 = !t || t.deletedAt ? '삭제됨' : t.data.flow || t.data.status || '-';
+        rows.push([`${prev.code || ''} (${prev.range?.from}~${prev.range?.to})`, t?.code || old[0] || '-', t ? titleOf(t) : old[1] || '-', String(old[old.length - 1] || '-'), now0]); links.push(t ? ['task', t.id] : null);
+      });
+    }
+    carry.list = { ...carry.list, rows: rows.slice(0, MAX_ROWS), links: links.slice(0, MAX_ROWS), note: rows.length ? `이전 보고(${prev.code || ''})의 기한 초과·보류 업무 ${rows.length}건의 현재 상태` : '' };
+  }
+  return out;
+};
+// 8-M 보고 종류에 필요한 종합상황실 항목만 집계
+async function extraFor(kind, range, user) {
+  const kdef = REPORT_KINDS[kind];
+  const keys = kdef.items === 'monthly' ? itemConfig().filter((c) => c.enabled).map((c) => c.key) : kdef.items;
+  const need = keys.filter((k) => CC8_ITEM_KEYS.includes(k));
+  return need.length ? cc8ReportLists(range, user, need) : {};
+}
 // 개정 이력: 이 보고서에서 첫 판까지 거슬러 올라가며 바뀐 점을 정리
 async function revisionHistory(rec) {
   const out = []; let cur = rec; const seen = new Set();
@@ -279,10 +317,10 @@ function pptChart(p, sl, stat, type, box) {
   if (type === 'doughnut') { sl.addChart(p.ChartType.doughnut, series, { ...base, holeSize: 55, showLegend: true, legendPos: 'r', legendFontSize: 11, showPercent: true, dataLabelColor: 'FFFFFF' }); return; }
   sl.addChart(p.ChartType.bar, series, { ...base, barDir: type === 'hbar' ? 'bar' : 'col', showValue: true, dataLabelFontSize: 10, chartColors: [PALETTE[0].slice(1)] });
 }
-export async function buildPptx(c, slides) {
-  const PptxGen = libs().pptxgen; const p = new PptxGen(); p.layout = 'LAYOUT_WIDE'; p.title = c.title; p.author = 'Safety Intelligence';
+export async function buildPptx(c, slides, { ratio = '16:9' } = {}) {
+  const PptxGen = libs().pptxgen; const p = new PptxGen(); p.layout = ratio === '4:3' ? 'LAYOUT_4x3' : 'LAYOUT_WIDE'; p.title = c.title; p.author = 'Safety Intelligence';
   p.theme = { headFontFace: PFONT, bodyFontFace: PFONT };
-  const W = 13.333; const H = 7.5;
+  const W = ratio === '4:3' ? 10 : 13.333; const H = 7.5; // 8-M 4:3 지원(모든 좌표가 W 기준)
   for (const [i, s] of slides.entries()) {
     const sl = p.addSlide(); sl.background = { color: 'FFFFFF' };
     sl.addShape(p.ShapeType.rect, { x: 0, y: 0, w: W, h: 1.0, fill: { color: NAVY }, line: { color: NAVY } });
@@ -427,16 +465,41 @@ async function verify(format, buf, expect) {
   if (format === 'pptx') { const { unzipSync } = await import('fflate'); const z = unzipSync(new Uint8Array(buf)); const n = Object.keys(z).filter((k) => /^ppt\/slides\/slide\d+\.xml$/.test(k)).length; if (expect?.pages && n !== expect.pages) throw err(500, `PPTX 장수 검증 실패(${n}장, 예상 ${expect.pages}장)`); return `PPTX ${n}장`; }
   return `${format.toUpperCase()} ${buf.length}바이트`;
 }
-export async function renderOutput(c, format, mode) {
+// 8-M 인쇄용 HTML(보고서 블록 그대로 — 그래프는 같은 SVG)
+const esc = (v) => String(v ?? '').replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+export function buildHtml(c, mode) {
+  const out = [];
+  for (const b of reportBlocks(c, mode)) {
+    if (b.t === 'h1') out.push(`<h1>${esc(b.text)}</h1>`);
+    else if (b.t === 'h2') out.push(`<h2>${esc(b.text)}</h2>`);
+    else if (b.t === 'meta') out.push(`<div class="meta">${b.lines.map((l) => `<div>${esc(l)}</div>`).join('')}</div>`);
+    else if (b.t === 'kpis') out.push(`<div class="kpis">${b.items.map((k) => `<div class="kpi"><div class="l">${esc(k.label)}</div><div class="v">${esc(k.value)}</div><div class="s">${esc(k.sub)}</div></div>`).join('')}</div>`);
+    else if (b.t === 'p') out.push(`<p class="${b.origin || ''}">${esc(b.text).replace(/\n/g, '<br>')}</p>`);
+    else if (b.t === 'note') out.push(`<p class="note">${esc(b.text)}</p>`);
+    else if (b.t === 'table') out.push(`<table><thead><tr>${b.cols.map((h) => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${b.rows.map((r, i) => `<tr${b.marks?.includes(i) ? ' class="mark"' : ''}>${r.map((x) => `<td>${esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table>${b.more ? `<p class="note">${esc(b.more)}</p>` : ''}`);
+    else if (b.t === 'chart' && c.stats?.[b.stat]) { try { out.push(`<div class="chart">${chartSvg(c.stats[b.stat], b.chart)}</div>`); } catch { /* 그래프 실패 시 표만 */ } }
+    else if (b.t === 'charts') for (const x of b.list || []) { if (c.stats?.[x.stat]) { try { out.push(`<div class="chart">${chartSvg(c.stats[x.stat], x.chart)}</div>`); } catch { /* 생략 */ } } }
+  }
+  const tag = c.status === '확정' ? `확정본 ${esc(c.code)} v${esc(c.version)} · 지문 ${esc(String(c.contentHash || '').slice(0, 12))}` : '작성 중(미확정) 보고서';
+  return `<!doctype html><html lang="ko"><head><meta charset="utf-8"><title>${esc(c.title)}</title><style>
+body{font-family:'Noto Sans KR','Malgun Gothic',sans-serif;color:#1b2b4b;margin:28px;max-width:1000px}h1{font-size:22px;border-bottom:3px solid #1b2b4b;padding-bottom:6px}h2{font-size:16px;color:#1d4ed8;margin-top:22px}
+.meta{color:#64748b;font-size:12px}.kpis{display:flex;flex-wrap:wrap;gap:8px}.kpi{border:1px solid #d5deea;background:#f1f5fb;border-radius:6px;padding:8px 12px;min-width:150px}.kpi .l{font-size:11px;color:#64748b}.kpi .v{font-size:20px;font-weight:700}.kpi .s{font-size:11px;color:#64748b}
+table{border-collapse:collapse;width:100%;font-size:12px;margin:6px 0}th,td{border:1px solid #cbd5e1;padding:4px 6px;text-align:left;vertical-align:top}th{background:#1d4ed8;color:#fff}tr.mark td{background:#fff7d6}
+.note{color:#64748b;font-size:11px}p.none{color:#c2410c}.chart svg{max-width:100%;height:auto}.foot{margin-top:24px;color:#64748b;font-size:11px;border-top:1px solid #cbd5e1;padding-top:6px}
+@media print{body{margin:10mm;max-width:none}h2{break-after:avoid}table,.chart{break-inside:avoid}}</style></head><body>${out.join('\n')}<div class="foot">${tag} · 수치는 프로그램 집계(등록 자료 기준), AI 문장은 별도 표시</div></body></html>`;
+}
+export async function renderOutput(c, format, mode, { ratio = '16:9' } = {}) {
+  if (!PPT_RATIOS[ratio]) throw err(400, 'PPT 비율은 16:9 또는 4:3입니다.');
   if (!SUMMARY_FORMATS[mode]) throw err(400, '보고 형식을 선택하세요.');
   if (!FORMAT_OUTPUTS[mode].includes(format)) throw err(400, `${SUMMARY_FORMATS[mode]} 형식은 ${FORMAT_OUTPUTS[mode].map((f) => OUTPUT_FORMATS[f]).join('·')}로만 내려받을 수 있습니다.`);
   const pages = mode.startsWith('ppt') ? Number(mode.slice(3)) : null;
   const slides = pages ? summarySlides(c, pages) : mode === 'detail' ? detailSlides(c) : null;
   let buf; let mime; let check;
-  if (format === 'pptx') { buf = await buildPptx(c, slides); mime = 'application/vnd.openxmlformats-officedocument.presentationml.presentation'; check = await verify('pptx', buf, { pages: slides.length }); }
+  if (format === 'pptx') { buf = await buildPptx(c, slides, { ratio }); mime = 'application/vnd.openxmlformats-officedocument.presentationml.presentation'; check = await verify('pptx', buf, { pages: slides.length }); }
   else if (format === 'pdf') { buf = pages ? await buildSlidesPdf(c, slides) : await buildPdfDoc(c, mode); mime = 'application/pdf'; check = await verify('pdf', buf, pages ? { pages: slides.length } : mode === 'a4' ? { maxPages: 1 } : {}); }
   else if (format === 'docx') { buf = await buildDocx(c, mode); mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'; check = await verify('docx', buf); }
   else if (format === 'xlsx') { buf = await buildXlsx(c); mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'; check = await verify('xlsx', buf); }
+  else if (format === 'html') { buf = Buffer.from(buildHtml(c, pages ? 'a4' : mode), 'utf8'); mime = 'text/html; charset=utf-8'; check = `인쇄용 HTML ${buf.length}바이트`; }
   else { buf = Buffer.from(reportText(c, pages ? 'a4' : mode), 'utf8'); mime = 'text/plain; charset=utf-8'; check = `텍스트 ${buf.length}바이트`; }
   return { buf, mime, check, ext: format };
 }
@@ -462,13 +525,13 @@ export function registerExecReportRoutes(app, { wrap, requireEditor, requireAdmi
   app.post('/api/execreport/preview', requireEditor, wrap(async (req, res) => {
     const b = req.body || {}; if (!REPORT_KINDS[b.kind]) return bad(res, '보고서 종류를 선택하세요.');
     const range = { from: b.from, to: b.to }; if (!isDate(range.from) || !isDate(range.to) || range.from > range.to) return bad(res, '보고 기간을 확인하세요(시작 ≤ 끝).');
-    const c = buildContent(b.kind, range, { scope: b.scope }); res.json({ stats: c.stats, items: c.items.map((i) => ({ key: i.key, label: i.label, enabled: i.enabled, rows: i.list?.rows.length ?? null })) });
+    const c = buildContent(b.kind, range, { scope: b.scope, extra: await extraFor(b.kind, range, req.user) }); res.json({ stats: c.stats, items: c.items.map((i) => ({ key: i.key, label: i.label, enabled: i.enabled, rows: i.list?.rows.length ?? null })) });
   }));
   app.post('/api/execreports', requireEditor, wrap(async (req, res) => {
     const b = req.body || {}; if (!REPORT_KINDS[b.kind]) return bad(res, '보고서 종류를 선택하세요.');
     const range = { from: b.from, to: b.to }; if (!isDate(range.from) || !isDate(range.to) || range.from > range.to) return bad(res, '보고 기간을 확인하세요(시작 ≤ 끝).');
     if (range.from > kstToday()) return bad(res, '시작일이 오늘 이후입니다. 실적이 없는 기간은 보고서를 만들 수 없습니다.');
-    const c = await withCompare(buildContent(b.kind, range, { title: clip(b.title, 120).trim() || undefined, scope: b.scope }), null);
+    const c = await withCompare(buildContent(b.kind, range, { title: clip(b.title, 120).trim() || undefined, scope: b.scope, extra: await extraFor(b.kind, range, req.user) }), null);
     const rec = await createRecord('execreport', { title: c.title, kind: b.kind, status: '작성 중', periodFrom: range.from, periodTo: range.to, version: 1, generatedAt: c.generatedAt }, { userId: req.user.uid });
     await writeJson(path(rec.id), c); await commit();
     res.json({ record: getRecord(rec.id), content: withMeta(getRecord(rec.id), c) });
@@ -494,7 +557,8 @@ export function registerExecReportRoutes(app, { wrap, requireEditor, requireAdmi
   app.post('/api/execreports/:id/regenerate', requireEditor, wrap(async (req, res) => {
     const rec = getR(req, res); if (!rec || locked(rec, res)) return;
     const base = await loadContent(rec);
-    const c = await withCompare(buildContent(rec.data.kind, { from: rec.data.periodFrom, to: rec.data.periodTo }, { base }), rec.id);
+    const rg = { from: rec.data.periodFrom, to: rec.data.periodTo };
+    const c = await withCompare(buildContent(rec.data.kind, rg, { base, extra: await extraFor(rec.data.kind, rg, req.user) }), rec.id);
     await writeJson(path(rec.id), c);
     updateRecord(rec.id, { generatedAt: c.generatedAt }, { userId: req.user.uid, action: 'execreport-regenerate' }); await commit();
     res.json({ content: withMeta(getRecord(rec.id), c) });
@@ -527,7 +591,7 @@ export function registerExecReportRoutes(app, { wrap, requireEditor, requireAdmi
     const rec = getR(req, res); if (!rec) return;
     const c = await loadContent(rec); if (!c) return bad(res, '보고서 내용 파일이 없습니다.', 404);
     const reason = clip(req.body?.reason, 300).trim();
-    const fresh = req.body?.regenerate ? await withCompare(buildContent(rec.data.kind, { from: rec.data.periodFrom, to: rec.data.periodTo }, { base: c }), rec.id) : { ...c };
+    const fresh = req.body?.regenerate ? await withCompare(buildContent(rec.data.kind, { from: rec.data.periodFrom, to: rec.data.periodTo }, { base: c, extra: await extraFor(rec.data.kind, { from: rec.data.periodFrom, to: rec.data.periodTo }, req.user) }), rec.id) : { ...c };
     delete fresh.finalizedAt; delete fresh.finalizedBy; delete fresh.contentHash; fresh.status = '작성 중';
     const v = (Number(rec.data.version) || 1) + 1;
     const nr = await createRecord('execreport', { title: rec.data.title, kind: rec.data.kind, status: '작성 중', periodFrom: rec.data.periodFrom, periodTo: rec.data.periodTo, version: v, prevId: rec.id, ...(reason ? { revisionReason: reason } : {}), generatedAt: fresh.generatedAt }, { userId: req.user.uid });
@@ -538,9 +602,9 @@ export function registerExecReportRoutes(app, { wrap, requireEditor, requireAdmi
     const rec = getR(req, res); if (!rec) return;
     const c0 = await loadContent(rec); if (!c0) return bad(res, '보고서 내용 파일이 없습니다.', 404);
     const c = { ...withMeta(rec, c0), contentHash: rec.data.contentHash || null };
-    const r = await renderOutput(c, String(req.query.format || ''), String(req.query.mode || 'detail'));
+    const r = await renderOutput(c, String(req.query.format || ''), String(req.query.mode || 'detail'), { ratio: String(req.query.ratio || '16:9') });
     updateRecord(rec.id, { lastOutput: `${SUMMARY_FORMATS[req.query.mode] || ''} ${r.check} · 검증 통과 (${now().slice(0, 16).replace('T', ' ')} UTC)` }, { userId: req.user.uid, action: 'execreport-out', noHistory: true }); await commit();
-    const name = `${String(rec.data.title).replace(/[\\/:*?"<>|]/g, '_').slice(0, 60)}_${req.query.mode}.${r.ext}`;
+    const name = `${String(rec.data.title).replace(/[\\/:*?"<>|]/g, '_').slice(0, 60)}_${req.query.mode}${r.ext === 'pptx' && req.query.ratio === '4:3' ? '_4x3' : ''}.${r.ext}`;
     res.setHeader('Content-Type', r.mime); res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(name)}`); res.setHeader('X-Render-Check', encodeURIComponent(r.check));
     res.send(r.buf);
   }));

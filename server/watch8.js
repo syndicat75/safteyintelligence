@@ -33,7 +33,7 @@ function visibleLists(u) {
 }
 const rulesNow = () => mergeAlertRules(getSettings().cc8Alert?.rules);
 
-async function computeAlerts(u, siteIds = []) {
+export async function computeAlerts(u, siteIds = []) { // 8단계 4차 경영진 보고에서도 사용
   const lists = visibleLists(u);
   const prio = await priorityData(u, {}).catch(() => null); // 현장점검 자료를 못 읽으면 점검 기반 경보만 빠진다(아래 note로 표시)
   const raw = buildAlerts({ today: kstToday(), rules: rulesNow(), lists, prio, siteIndustries: new Set(lists.site.map((s) => s.data.industry).filter(Boolean)) });

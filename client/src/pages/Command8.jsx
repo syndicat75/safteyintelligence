@@ -2,8 +2,9 @@
 // 수치는 서버(/api/cc8/overview)가 공통 집계기준(shared/command8.js)으로 계산한 프로그램 계산값이다. AI 호출 없음.
 import React, { useCallback, useEffect, useState } from 'react';
 import { useStore, navigate, useRoute } from '../store.jsx';
-import { TodayTab, SitesTab, InspectTab, PerfTab, ReportTab } from './Command8Tabs.jsx';
+import { SitesTab, InspectTab, PerfTab, ReportTab } from './Command8Tabs.jsx';
 import { AlertsTab, TrendsHub, RaEduTab } from './Command8Tabs3.jsx';
+import { WorkHub } from './Command8Tabs4.jsx';
 import { api } from '../api.js';
 import { fmtDate, kstToday, entityPath } from '../util.js';
 import { PageHead, Badge, Empty, Spinner } from '../components/ui.jsx';
@@ -85,7 +86,7 @@ export function Command8Page() {
         {CC8_TABS.map(([k, l]) => <a key={k} role="tab" aria-selected={tab === k} className={`cc8-tab${tab === k ? ' on' : ''}`} href={k === 'overview' ? '/command' : `/command?tab=${k}`} onClick={go(k === 'overview' ? '/command' : `/command?tab=${k}`)} data-testid={`cc8-tab-${k}`}>{l}</a>)}
       </nav>
 
-      {tab === 'today' && <TodayTab store={store} sites={sites} work={d?.work} />}
+      {tab === 'today' && <WorkHub store={store} sites={sites} work={d?.work} />}
       {tab === 'alerts' && <AlertsTab store={store} sites={sites} />}
       {tab === 'trends' && <TrendsHub period={period} store={store} />}
       {tab === 'raedu' && <RaEduTab store={store} sites={sites} />}

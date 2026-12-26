@@ -61,3 +61,7 @@
 @media (max-width: 480px) { .cc8-grid2 { grid-template-columns: minmax(0, 1fr); } .cc8-thumb { width: 56px; height: 42px; } }
 .cc8-law .tbl, .cc8-incidents .tbl, .cc8-edu .tbl { min-width: 640px; }
 .cc8-ra .tbl { min-width: 900px; } /* 좁은 화면에서는 표 안에서 가로 이동(글자 한 자씩 줄바꿈 방지) */
+/* 8단계 4차: 연간 업무계획·업무지시 관제 */
+.cc8-span2 { grid-column: 1 / -1; }
+.cc8-wide { min-width: 760px; }
+.nowrap { white-space: nowrap; }

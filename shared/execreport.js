@@ -17,9 +17,10 @@ export const SUMMARY_FORMATS = {
   ppt5: 'PPT 5장 요약',
   detail: '상세 보고서',
 };
-export const OUTPUT_FORMATS = { pptx: 'PPTX', xlsx: 'Excel', pdf: 'PDF', docx: 'Word', txt: '텍스트' };
+export const OUTPUT_FORMATS = { pptx: 'PPTX', xlsx: 'Excel', pdf: 'PDF', docx: 'Word', txt: '텍스트', html: '인쇄용 HTML' }; // 8-M 인쇄용 HTML 추가
+export const PPT_RATIOS = { '16:9': '와이드(16:9)', '4:3': '표준(4:3)' }; // 8-M
 // 형식별 가능한 출력(인쇄는 화면 인쇄 보기에서)
-export const FORMAT_OUTPUTS = { a4: ['pdf', 'docx', 'txt', 'xlsx'], ppt1: ['pptx', 'pdf', 'txt'], ppt3: ['pptx', 'pdf', 'txt'], ppt5: ['pptx', 'pdf', 'txt'], detail: ['pdf', 'docx', 'xlsx', 'pptx', 'txt'] };
+export const FORMAT_OUTPUTS = { a4: ['pdf', 'docx', 'txt', 'xlsx', 'html'], ppt1: ['pptx', 'pdf', 'txt', 'html'], ppt3: ['pptx', 'pdf', 'txt', 'html'], ppt5: ['pptx', 'pdf', 'txt', 'html'], detail: ['pdf', 'docx', 'xlsx', 'pptx', 'txt', 'html'] };
 
 // ───────── 그래프 7종 ─────────
 export const CHART_TYPES = { bar: '세로 막대', hbar: '가로 막대', line: '꺾은선(추이)', stacked: '누적 막대(추이)', doughnut: '도넛(구성비)', table: '표', kpi: '숫자 카드' };
@@ -74,6 +75,16 @@ export const MONTHLY_ITEMS = [
   { key: 'obligations', label: '법규 이행 현황', stats: ['obligations_confirmed', 'obligations_late'], defaultOff: true }, // 5-N: 기존 월간 보고 구성은 그대로(관리자가 켜면 포함)
   { key: 'collect', label: '자동 정보 수집 운영 현황', stats: [], list: 'collect' },
   { key: 'held', label: '미수행·보류 업무와 사유', stats: [], list: 'held' },
+  // 8-M 종합상황실 연결 항목(기존 월간 보고 구성은 그대로 — 관리자가 켜거나 8-M 보고 종류에서 사용)
+  { key: 'yoy', label: '전년 동기 비교', stats: [], list: 'yoy', defaultOff: true },
+  { key: 'carry', label: '이전 보고 미완료 업무의 진행결과', stats: [], list: 'carry', defaultOff: true },
+  { key: 'cc_goals', label: '안전보건목표 대비 실적', stats: [], list: 'cc_goals', defaultOff: true },
+  { key: 'cc_risks', label: '주요 미해결 위험요인(조기경보)', stats: [], list: 'cc_risks', defaultOff: true },
+  { key: 'cc_improve', label: '점검 및 개선조치 실적', stats: [], list: 'cc_improve', defaultOff: true },
+  { key: 'cc_edu', label: '교육실적(실시 기록 기준)', stats: [], list: 'cc_edu', defaultOff: true },
+  { key: 'cc_siteperf', label: '사업장별 성과분석', stats: [], list: 'cc_siteperf', defaultOff: true },
+  { key: 'cc_plan', label: '연간 업무계획 대비 실적', stats: [], list: 'cc_plan', defaultOff: true },
+  { key: 'cc_nextplan', label: '다음 연도 업무계획(안)', stats: [], list: 'cc_nextplan', defaultOff: true },
   { key: 'proposals', label: '개선 제안사항', stats: [], staff: true },
   { key: 'next', label: '다음 기간 주요 일정', stats: [], list: 'next' },
   { key: 'opinion', label: '종합 검토 의견', stats: [], staff: true },
@@ -103,7 +114,16 @@ export const REPORT_KINDS = {
   '중대재해 특별보고': { period: 'month', items: ['serious', 'changes', 'incidents_industry', 'risk_factors', 'exec_check', 'proposals', 'opinion', 'sources'] },
   '업무 추진현황 보고': { period: 'month', items: ['overview', 'progress', 'tasks', 'overdue', 'held', 'sites', 'next', 'opinion'] },
   '경영진 1페이지 요약': { period: 'month', items: ['overview', 'exec_check', 'issues', 'opinion'], mode: 'a4' },
+  // 8-M 종합상황실 연결 보고 5종
+  '사업장별 성과분석': { period: 'quarter', items: ['cc_siteperf', 'sites', 'cc_improve', 'overdue', 'opinion'] },
+  '안전보건목표 달성현황': { period: 'quarter', items: ['overview', 'cc_goals', 'yoy', 'progress', 'opinion'] },
+  '주요 미해결 위험요인 보고': { period: 'month', items: ['cc_risks', 'risk_factors', 'overdue', 'exec_check', 'opinion'] },
+  '개선조치 추진실적': { period: 'quarter', items: ['cc_improve', 'tasks', 'overdue', 'carry', 'held', 'opinion'] },
+  '다음 연도 업무계획': { period: 'year', items: ['cc_plan', 'cc_nextplan', 'cc_edu', 'cc_goals', 'proposals', 'opinion'] },
 };
+// 8-M 전년 동기(같은 기간을 1년 앞으로, 2/29 → 2/28)
+const backYear = (d) => { const y = Number(d.slice(0, 4)) - 1; const md = d.slice(5) === '02-29' ? '02-28' : d.slice(5); return `${y}-${md}`; };
+export const yoyRange = (r) => ({ from: backYear(r.from), to: backYear(r.to) });
 export const PERIOD_LABEL = { day: '일', week: '주', month: '월', quarter: '분기', half: '반기', year: '연' };
 
 // ───────── 날짜·기간 ─────────

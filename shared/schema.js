@@ -148,6 +148,8 @@ export const OPT = {
   lawWorkflow: ['AI 분석 완료', '본사 담당자 검토', '적용 여부 결정', '대상 사업장 선정', '후속조치 등록', '사업장 조치결과 확인', '본사 검증', '최종 완료'],
   finalDecision: ['적용', '일부 적용', '미적용', '보류(추가 확인)'],
   // ───── 2단계: 사업장별 업무 ─────
+  // 8-L 업무지시 유형(선택 입력 — 비워 두면 기존 업무와 같음)
+  orderKinds: ['전체 사업장 공통업무', '업종별 공통업무', '특정 사업장 업무', '담당자 개인업무', '긴급 확인업무', '자료제출 요청', '개선조치 요청', '교육실시 요청', '특별점검 요청', '기타 업무'],
   workKinds: ['법령 개정 대응', '사내 규정 변경', '위험성평가 검토', '수시위험성평가 검토', '특별 안전점검', '설비 개선', '안전보건교육', '협력업체 관리', '감독 대비', '인정·재인정 심사 준비', '자료 제출', '기타'],
   workFlow: ['초안', '조치 요청', '접수', '조치 진행 중', '조치결과 제출', '본사 검토 중', '보완 요청', '최종 완료', '해당 없음 검토', '해당 없음 승인', '취소'],
   urgency: ['즉시', '7일 이내', '30일 이내', '일반'],
@@ -427,6 +429,7 @@ export const ENTITIES = {
       F('title', '업무명', 'text', { required: true, wide: true, group: '기본정보' }),
       F('taskType', '업무 유형', 'select', { options: 'taskTypes', group: '기본정보', list: true, filter: true }),
       F('workKind', '업무 구분', 'select', { options: 'workKinds', group: '기본정보', filter: true }),
+      F('orderKind', '업무지시 유형', 'select', { options: 'orderKinds', group: '기본정보', filter: true, help: '8-L 본사 업무지시(선택)' }),
       F('priority', '중요도', 'select', { options: 'priority', group: '기본정보', list: true, filter: true, default: '일반' }),
       F('urgency', '긴급도', 'select', { options: 'urgency', group: '기본정보', filter: true }),
       F('cause', '발생 근거(업무 발생 원인)', 'text', { group: '기본정보', wide: true, help: '법령 개정, 사고사례, 점검 지적 등 — 관리번호(예: 산업재해 사례 ACC-2026-0001)를 적으면 해당 자료와 자동 연결' }),
@@ -452,6 +455,10 @@ export const ENTITIES = {
       F('status', '진행상태', 'select', { options: 'taskStatus', group: '진행', list: true, filter: true, default: '미착수' }),
       F('details', '세부 조치내용', 'textarea', { group: '진행', wide: true }),
       F('needDocs', '제출 필요자료', 'textarea', { group: '진행', wide: true, help: '조치 전·후 사진, 증빙자료 등 — 첨부자료 탭에 등록' }),
+      F('background', '업무배경', 'textarea', { group: '진행', wide: true, help: '업무를 요청하는 이유(8-L 업무지시)' }),
+      F('submitForm', '제출양식', 'text', { group: '진행', wide: true, help: '예: 첨부 점검표 양식, 사진 2장 이상' }),
+      F('mustCheck', '필수 확인사항', 'textarea', { group: '진행', wide: true }),
+      F('planRef', '연간 업무계획 회차', 'text', { group: '계획', hidden: true }),
       F('progress', '진행률(%)', 'number', { group: '진행', min: 0, max: 100, list: true }),
       F('subtasks', '세부 업무 체크리스트', 'subtasks', { group: '진행', wide: true }),
       F('result', '조치결과', 'textarea', { group: '진행', wide: true }),

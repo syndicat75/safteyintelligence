@@ -6,7 +6,7 @@ import { api } from '../api.js';
 import { download } from '../util.js';
 import RecordList from '../components/RecordList.jsx';
 import { PageHead, Badge, Empty } from '../components/ui.jsx';
-import { CHART_TYPES, SUMMARY_FORMATS, OUTPUT_FORMATS, FORMAT_OUTPUTS, NEEDS_INPUT, ORIGIN, valueText, growthText, scopeText, chartSvg, reportBlocks, summarySlides, detailSlides, slideSvg, rangeText, MARK_FILL } from '@shared/execreport.js';
+import { CHART_TYPES, SUMMARY_FORMATS, OUTPUT_FORMATS, FORMAT_OUTPUTS, PPT_RATIOS, NEEDS_INPUT, ORIGIN, valueText, growthText, scopeText, chartSvg, reportBlocks, summarySlides, detailSlides, slideSvg, rangeText, MARK_FILL } from '@shared/execreport.js';
 import { ENTITIES } from '@shared/schema.js';
 
 const CRUMB = '10. 업무 보고 · 경영진 업무보고';
@@ -46,11 +46,11 @@ function StatTable({ stats }) {
 }
 
 export function ExecNewPage() {
-  const store = useStore();
+  const store = useStore(); const { query } = useRoute();
   const [cfg, setCfg] = useState(null);
-  const [f, setF] = useState({ kind: '월간 업무보고', from: '', to: '', title: '', scope: '' });
+  const [f, setF] = useState({ kind: query.kind && typeof query.kind === 'string' ? query.kind : '월간 업무보고', from: '', to: '', title: '', scope: '' });
   const [pv, setPv] = useState(null); const [busy, setBusy] = useState(false);
-  useEffect(() => { if (!store.canEdit) return; api.get('/api/execreport/config').then((c) => { setCfg(c); setF((x) => ({ ...x, ...c.kinds[x.kind].defaultPeriod })); }).catch((e) => store.toast(e.message, 'error')); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!store.canEdit) return; api.get('/api/execreport/config').then((c) => { setCfg(c); setF((x) => { const kind = c.kinds[x.kind] ? x.kind : '월간 업무보고'; return { ...x, kind, ...c.kinds[kind].defaultPeriod }; }); }).catch((e) => store.toast(e.message, 'error')); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const setKind = (kind) => { setF({ ...f, kind, ...cfg.kinds[kind].defaultPeriod }); setPv(null); };
   const preview = async () => { setBusy(true); try { setPv(await api.post('/api/execreport/preview', f)); } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); } };
   const create = async () => { setBusy(true); try { const r = await api.post('/api/execreports', f); await store.sync(); store.toast('보고서를 만들었습니다(작성 중).'); navigate(`/execreports/${r.record.id}`); } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); } };
@@ -146,6 +146,7 @@ export function ExecPanel({ rec }) {
   const [history, setHistory] = useState([]); const [reason, setReason] = useState('');
   const load = () => api.get(`/api/execreports/${rec.id}/content`).then((r) => { setC(r.content); setIntegrity(r.integrity); setHistory(r.history || []); setDirty(false); }).catch((e) => store.toast(e.message, 'error'));
   useEffect(() => { load(); api.get('/api/execreport/config').then(setCfg).catch(() => {}); }, [rec.id, rec.data.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [ratio, setRatio] = useState('16:9'); // 8-M PPTX 비율
   if (!c) return <div className="card card-b mb-16 muted">보고서를 불러오는 중…</div>;
   const final = rec.data.status === '확정'; const ro = final || !store.canEdit;
   const upd = (patch) => { setC({ ...c, ...patch }); setDirty(true); };
@@ -164,7 +165,7 @@ export function ExecPanel({ rec }) {
     await store.sync(); store.toast('확정했습니다. 확정본은 바꿀 수 없습니다.');
   };
   const newVersion = async (regenerate) => { const r = await act(() => api.post(`/api/execreports/${rec.id}/new-version`, { regenerate, reason })); if (r?.record) { store.toast(`새 판(v${r.record.data.version})을 만들었습니다.`); navigate(`/execreports/${r.record.id}`); } };
-  const out = async (fmt) => { if (dirty && !(await save())) return; try { const b = await api.blob('GET', `/api/execreports/${rec.id}/out?format=${fmt}&mode=${mode}`); download(b, `${rec.data.title}_${mode}.${fmt}`); await store.sync(); } catch (e) { store.toast(e.message, 'error'); } };
+  const out = async (fmt) => { if (dirty && !(await save())) return; try { const b = await api.blob('GET', `/api/execreports/${rec.id}/out?format=${fmt}&mode=${mode}${fmt === 'pptx' ? `&ratio=${encodeURIComponent(ratio)}` : ''}`); download(b, `${rec.data.title}_${mode}${fmt === 'pptx' && ratio === '4:3' ? '_4x3' : ''}.${fmt}`); await store.sync(); } catch (e) { store.toast(e.message, 'error'); } };
   const missing = [...(!c.summary ? ['요약'] : []), ...c.items.filter((i) => i.enabled && i.staff && !i.text).map((i) => i.label)];
 
   return <div className="card card-b mb-16">
@@ -194,7 +195,8 @@ export function ExecPanel({ rec }) {
     {tab === 'preview' && <div>
       <div className="row mb-8 no-print" style={{ gap: 6, flexWrap: 'wrap' }}>{Object.entries(SUMMARY_FORMATS).map(([k, l]) => <button key={k} className={`btn xs ${mode === k ? 'primary' : ''}`} onClick={() => setMode(k)}>{l}</button>)}</div>
       <div className="row mb-8 no-print" style={{ gap: 6, flexWrap: 'wrap' }}>
-        {FORMAT_OUTPUTS[mode].map((f) => <button key={f} className="btn sm" onClick={() => out(f)}>{OUTPUT_FORMATS[f]}</button>)}
+        {FORMAT_OUTPUTS[mode].includes('pptx') && <select className="input sm" style={{ width: 'auto' }} data-testid="exec-ratio" value={ratio} onChange={(e) => setRatio(e.target.value)} title="PPTX 화면 비율">{Object.entries(PPT_RATIOS).map(([k, l]) => <option key={k} value={k}>PPT {l}</option>)}</select>}
+        {FORMAT_OUTPUTS[mode].map((f) => <button key={f} className="btn sm" data-testid={`exec-out-${f}`} onClick={() => out(f)}>{OUTPUT_FORMATS[f]}</button>)}
         {['a4', 'detail'].includes(mode) && <button className="btn sm" onClick={() => navigate(`/execreport/print?id=${rec.id}&mode=${mode}`)}>인쇄 보기</button>}
         {rec.data.lastOutput && <span className="small muted">최근 출력: {rec.data.lastOutput}</span>}
       </div>

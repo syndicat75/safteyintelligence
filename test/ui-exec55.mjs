@@ -75,7 +75,7 @@ try {
 
   await step('만들기 화면: 보고 종류 16종·외부 동향 선택·특별보고 만들기', async () => {
     await go('/execreport/new'); await btn('중대재해 특별보고').waitFor({ timeout: 15000 });
-    ok('보고서 종류 16', (await page.locator('.label:has-text("보고서 종류(16)")').count()) === 1);
+    ok('보고서 종류 21(8-M 5종 추가)', (await page.locator('.label:has-text("보고서 종류(21)")').count()) === 1);
     for (const k of ['일일 업무보고', '업무 추진현황 보고', '경영진 1페이지 요약']) ok(`종류 ${k}`, !!(await btn(k).count()));
     ok('외부 동향 선택', !!(await tid('exec-external').count()));
     await btn('중대재해 특별보고').click();

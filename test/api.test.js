@@ -2155,7 +2155,7 @@ test('3-G 경영진 업무보고: 종류 11·항목 20(관리자 편집)·통계
   for (const t of Object.keys(ex.CHART_TYPES)) assert.match(ex.chartSvg(fs0.tasks_assigned, t), /^<svg/);
 
   const cfg = (await call('GET', '/api/execreport/config')).body;
-  assert.equal(Object.keys(cfg.kinds).length, 16); assert.equal(cfg.items.length, 28); assert.equal(cfg.stats.length, 16); // 5-N 법규 이행 보고·통계 2종, 5.5-K 보고 4종·항목 7종 추가
+  assert.equal(Object.keys(cfg.kinds).length, 21); assert.equal(cfg.items.length, 37); assert.equal(cfg.stats.length, 16); // 5-N 법규 이행 보고·통계 2종, 5.5-K 보고 4종·항목 7종, 8-M 보고 5종·항목 9종(기본 꺼짐) 추가
   assert.equal(cfg.items.find((i) => i.key === 'obligations').enabled, false, '새 항목은 기존 월간 보고 구성에 자동 포함하지 않음'); assert.equal(Object.keys(cfg.charts).length, 7);
   assert.deepEqual(Object.keys(cfg.formats), ['a4', 'ppt1', 'ppt3', 'ppt5', 'detail']);
   // 관리자 항목 편집(이름·사용·순서), 잘못된 키 거부, 일반 설정 API 우회 불가
@@ -2179,7 +2179,7 @@ test('3-G 경영진 업무보고: 종류 11·항목 20(관리자 편집)·통계
   r = await call('POST', '/api/execreports', { kind: '월간 업무보고', from, to: today, title: '[시험] 이번 달 경영진 보고' });
   assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(gemCalls.length, n0); // 집계는 AI 없이
   const E = r.body.record; let c = r.body.content;
-  assert.equal(E.data.status, '작성 중'); assert.equal(c.items.length, 28); assert.equal(c.items.find((i) => i.key === 'obligations').enabled, false); assert.equal(c.items[0].key, 'issues');
+  assert.equal(E.data.status, '작성 중'); assert.equal(c.items.length, 37); assert.equal(c.items.find((i) => i.key === 'obligations').enabled, false); assert.ok(['yoy', 'carry', 'cc_goals', 'cc_plan'].every((k) => c.items.find((i) => i.key === k).enabled === false), '8-M 항목은 기존 월간 보고에서 기본 꺼짐'); assert.equal(c.items[0].key, 'issues');
   assert.equal(c.items.find((i) => i.key === 'collect').enabled, false); assert.equal(c.items.find((i) => i.key === 'overview').label, '이달의 총괄');
   assert.equal(Object.keys(c.stats).length, 16); // 5-N 통계 2종 추가
   assert.ok(c.stats.law_applicable.value >= 1);

@@ -227,8 +227,17 @@ export function ReportTab({ store, period }) {
   return <section className="card" data-testid="cc8-reportview"><div className="card-h"><b>경영진 보고</b> <span className="small muted">보고서 수치는 보고서를 만들 때 서버가 계산하며, 확정한 보고서는 그 시점 자료 기준을 보존합니다.</span></div>
     <div className="card-b">
       {store.canGo('/execreport/new') && <a className="btn sm primary mb-8" href={href} onClick={go(href)} data-testid="cc8-report2">경영진 보고서 만들기</a>}
+      <ReportQuick store={store} />
       {reps.length ? <table className="tbl compact"><thead><tr><th>관리번호</th><th>보고서</th><th>종류</th><th>상태</th><th>기간</th></tr></thead>
         <tbody>{reps.map((r) => <tr key={r.id}><td><a href={entityPath(r)} onClick={go(entityPath(r))}>{r.code}</a></td><td>{r.data.title}</td><td>{r.data.kind || '-'}</td><td>{r.data.status || '-'}</td><td className="small">{r.data.periodFrom || ''}~{r.data.periodTo || ''}</td></tr>)}</tbody></table>
         : <Empty icon="📄">볼 수 있는 경영진 보고서가 없습니다.</Empty>}
     </div></section>;
+}
+
+// ═════════ 8단계 4차 8-M 경영진 보고 바로 만들기 ═════════
+export const CC8_REPORT_KINDS = ['경영진 1페이지 요약', '월간 업무보고', '안전보건목표 달성현황', '사업장별 성과분석', '주요 미해결 위험요인 보고', '개선조치 추진실적', '다음 연도 업무계획', '중대재해 특별보고', '법령 개정 대응 보고'];
+export function ReportQuick({ store }) {
+  if (!store.canGo('/execreport/new')) return null;
+  return <div className="row mb-8" style={{ gap: 6, flexWrap: 'wrap' }} data-testid="cc8-report-kinds"><span className="small muted">종류별 바로 만들기:</span>
+    {CC8_REPORT_KINDS.map((k) => { const to = `/execreport/new?kind=${encodeURIComponent(k)}`; return <a key={k} className="btn xs" href={to} onClick={go(to)}>{k}</a>; })}</div>;
 }

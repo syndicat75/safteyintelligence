@@ -1,5 +1,18 @@
 # CHANGELOG — 변경 이력
 
+## 2026-12-26 8단계 4차 — 연간 업무계획·업무지시 관제·경영진 종합보고(작업 브랜치, 운영 미반영)
+- 새 파일: `shared/plan8.js`(계획 검증·회차·상태·보기·계획 대비 실적·다음 연도 초안, 업무지시 상태 10종·요약·필터·문서 초안), `server/plan8.js`(`/api/cc8/plan`·`plan/compare`·`plan/next-year`·`plan/:id/occ`·`confirm-cycle`·`task`, `/api/cc8/orders`·`:id/due`·`review-all`·`xlsx`·`report`·`draft`), `server/report8.js`(경영진 보고 종합상황실 항목 7종), `client/src/pages/Command8Tabs4.jsx`, 시험 `test/phase8-plan.test.js`·`test/phase8-cc4.test.js`(포트 3390)·`test/ui-command8d.mjs`(포트 3391)
+- 바뀐 파일:
+  - `shared/schema.js`: 업무 필드 '지시 유형'(`orderKind`, 옵션 `orderKinds` 10종)·'업무배경'·'제출양식'·'필수 확인사항', 숨김 `planRef`
+  - `server/tasks.js`: 배정 시 새 필드 복사
+  - `shared/execreport.js`: 보고 종류 5종·항목 9종(기본 꺼짐), 출력 '인쇄용 HTML', `PPT_RATIOS`·`yoyRange`
+  - `server/execreport.js`: 전년 동기·이전 보고 미완료 진행결과·종합상황실 항목, 인쇄용 HTML, PPTX 4:3
+  - `server/app.js`: 4차 라우트 등록, 백업 목록 `cc8_plan`
+  - `server/access.js`: 사업장 계정 계획 조회 허용
+  - `server/command8.js`·`server/watch8.js`: `visibleBase`·`computeAlerts` 내보내기(계산은 그대로)
+  - `client/src/pages/Command8.jsx`·`Command8Tabs.jsx`·`Command8.css`·`ExecReport.jsx`: 하위 보기, 보고 종류 바로 만들기, 비율 선택·HTML 출력, `?kind=`
+  - `test/api.test.js`·`test/phase55-t.test.js`·`test/ui-exec55.mjs`: 보고 종류·항목 정확 개수 기대값 갱신(16→21, 28→37). 확인 항목은 줄이지 않음(`phase55-t`는 새 5종도 모든 종류 생성·근거 확인을 거친다)
+
 ## 2026-12-26 8단계 3차 — 조기경보·법령 관제·산업재해 분석·위험성평가 통합·교육계획(작업 브랜치, 운영 미반영)
 - 새 파일: `shared/watch8.js`(경보 14종 규칙·병합·해제 후 재알림·법령 단계·재해 사례 묶음·위험성평가 현황·교육 상태/진행률), `server/watch8.js`(`/api/cc8/alerts`·`alert-rules`·`law`·`incidents`·`ra`·`edu`), `client/src/pages/Command8Tabs3.jsx`, 시험 `test/phase8-watch.test.js`·`test/phase8-cc3.test.js`(포트 3388)·`test/ui-command8c.mjs`(포트 3389).
 - 바뀐 파일:

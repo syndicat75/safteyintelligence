@@ -44,7 +44,7 @@ test('5.5-T 보고서 16종: 주간·일일·경영진 1페이지 요약 생성,
     for (const s of Object.values(r.body.content.stats || {})) assert.ok(s.source && s.basis, `${kind} 통계 근거 ${s.key}`);
     made[kind] = r.body.content;
   }
-  assert.equal(Object.keys(made).length, 16);
+  assert.equal(Object.keys(made).length, 21); // 8-M 보고 5종 추가(모두 위 확인을 통과해야 함)
 
   // 주간: 기한 지난 업무는 '기한 초과'에, 앞으로 남은 업무는 기한 초과에 넣지 않음
   const rows = (c, key) => JSON.stringify(c.items.find((i) => i.key === key)?.list?.rows || []);
