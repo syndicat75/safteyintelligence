@@ -71,7 +71,8 @@ test('5.5-Q 역할별 접근 전수: 비로그인·일반회원·정지·탈퇴�
   // 4) 관리자 전용·회원관리 API: 사업장·열람자·본사 담당자 차단
   for (const n of ['site', 'viewer', 'staff']) assert.deepEqual(bad(n, (x) => /^\/api\/(admin|users)(\/|$)/.test(x.path) && ![401, 403].includes(x.status)), [], n);
   // 5) 열람자: 업무 자료를 바꾸는 요청은 성공하지 않는다(본인 설정·알림·저장 검색·읽기용 검색 제외)
-  const own = /^\/api\/(me(\/|$)|auth\/|notifications|saved-searches|assistant|memory|desk|search|feedback)/;
+  // 8단계 5차: cc8/my/prefs 는 본인 '내 화면' 설정(사용자별 문서, 다른 사용자·업무 자료에 영향 없음 — phase8-cc5에서 격리 확인)
+  const own = /^\/api\/(me(\/|$)|auth\/|notifications|saved-searches|assistant|memory|desk|search|feedback|cc8\/my\/prefs$)/;
   assert.deepEqual(bad('viewer', (x) => x.method !== 'GET' && !own.test(x.path) && x.status >= 200 && x.status < 300), [], '열람자 쓰기 성공');
   // 6) 응답에 서버 비밀값이 섞이지 않는다
   for (const [n, list] of Object.entries(seen)) assert.deepEqual(list.filter((x) => /q55-cron-secret|q55-secret-kosha|q55-secret-oc|PRIVATE KEY/.test(x.text)).map((x) => x.key), [], `${n} 비밀값`);

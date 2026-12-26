@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useStore, navigate, useRoute } from '../store.jsx';
 import { SitesTab, InspectTab, PerfTab, ReportTab } from './Command8Tabs.jsx';
 import { AlertsTab, TrendsHub, RaEduTab } from './Command8Tabs3.jsx';
+import { MyPanel } from './Command8Tabs5.jsx';
 import { WorkHub } from './Command8Tabs4.jsx';
 import { api } from '../api.js';
 import { fmtDate, kstToday, entityPath } from '../util.js';
@@ -40,6 +41,8 @@ export function Command8Page() {
   const [d, setD] = useState(null); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const [openCard, setOpenCard] = useState(saved.openCard || ''); const [openSite, setOpenSite] = useState(null);
   const [made, setMade] = useState({});
+  // 8-P 내 화면 기본 조회기간·기본 사업장: 이번 접속에서 고른 값이 없을 때만 적용
+  const myDefaults = useCallback(({ period: p, sites: ss }) => { if (saved.period) return; if (p) setPeriod(p); if (ss?.length && !store.isSiteUser) setSites(ss); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const load = useCallback(async () => {
     setBusy(true); setError('');
@@ -95,6 +98,7 @@ export function Command8Page() {
       {tab === 'perf' && <PerfTab store={store} />}
       {tab === 'report' && <ReportTab store={store} period={period} />}
 
+      {tab === 'overview' && <MyPanel store={store} onDefaults={myDefaults} />}
       {tab === 'overview' && error && <div className="card cc8-error" role="alert">자료를 불러오지 못했습니다: {error} <button className="btn xs" onClick={load}>다시 시도</button></div>}
       {tab === 'overview' && !d && !error && <div className="card"><Spinner /> 불러오는 중…</div>}
 

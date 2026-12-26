@@ -7,6 +7,7 @@ import { api } from '../api.js';
 import { download } from '../util.js';
 import { Badge, Empty } from '../components/ui.jsx';
 import { go, qs, useLoad, State, TodayTab } from './Command8Tabs.jsx';
+import { InsightView, AskView } from './Command8Tabs5.jsx';
 
 const OCC_CLS = { 완료: 'green', '진행 중': 'blue', 예정: 'gray', 보류: 'orange', '해당 없음': 'gray' };
 const ORD_CLS = { 미확인: 'gray', 확인: 'blue', '진행 중': 'blue', 제출: 'indigo', 재제출: 'indigo', '검토 중': 'orange', 보완요청: 'orange', 승인: 'green', 완료: 'green', '해당 없음': 'gray' };
@@ -15,13 +16,15 @@ const rate = (v, note) => (v === null || v === undefined ? <span className="mute
 export function WorkHub({ store, sites, work }) {
   const { query } = useRoute();
   const hq = !store.isSiteUser;
-  const views = [['today', '오늘의 업무'], ['plan', '연간 업무계획'], ...(hq ? [['orders', '업무지시 관제']] : [])];
+  const views = [['today', '오늘의 업무'], ['plan', '연간 업무계획'], ...(hq ? [['orders', '업무지시 관제']] : []), ['insight', '인사이트'], ['ask', '데이터 질문']]; // 8단계 5차 8-N·8-O
   const w = views.some(([k]) => k === query.w) ? query.w : 'today';
   return <div>
     <div className="row cc8-viewbar" role="tablist" data-testid="cc8-work">{views.map(([k, l]) => <button key={k} role="tab" aria-selected={w === k} className={`btn sm${w === k ? ' primary' : ''}`} data-testid={`cc8-work-${k}`} onClick={() => navigate(`/command?tab=today${k === 'today' ? '' : `&w=${k}`}`)}>{l}</button>)}</div>
     {w === 'today' && <TodayTab store={store} sites={sites} work={work} />}
     {w === 'plan' && <PlanView store={store} />}
     {w === 'orders' && hq && <OrdersView store={store} />}
+    {w === 'insight' && <InsightView store={store} sites={sites} />}
+    {w === 'ask' && <AskView store={store} sites={sites} />}
   </div>;
 }
 

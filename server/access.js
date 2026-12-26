@@ -86,7 +86,7 @@ const SITE_ALLOW = [
   ['POST', /^\/api\/inspect(\/[\w]+\/photos|\/photos\/[\w]+\/(analyze|privacy-ok))?$/],
   ['PATCH', /^\/api\/inspect\/(photos\/)?[\w]+$/], ['PUT', /^\/api\/inspect\/photos\/[\w]+\/hazards$/], ['DELETE', /^\/api\/inspect\/(photos\/)?[\w]+$/], // 5.5-H 자기 사업장 위험성평가표 Excel/PPTX 내려받기(canSee 확인)
   ['POST', /^\/api\/tasks\/\d+\/flow$/],
-  ['GET', /^\/api\/cc8\/(overview|sites|site\/\d+|trends|inspect|brief|goals|goal-meta)$/], ['PUT', /^\/api\/cc8\/brief\/\d+$/], ['GET', /^\/api\/cc8\/(plan|plan\/compare)$/], ['GET', /^\/api\/cc8\/(alerts|alert-rules|law|law\/\d+|incidents|ra|edu|edu\/candidates)$/], ['PUT', /^\/api\/cc8\/alerts\/[^/]+$/], ['POST', /^\/api\/cc8\/alerts\/manual$/], // 8단계 종합상황실: 자기 사업장 자료만(server/command8.js resolveSites·canSee)
+  ['GET', /^\/api\/cc8\/(overview|sites|site\/\d+|trends|inspect|brief|goals|goal-meta)$/], ['PUT', /^\/api\/cc8\/brief\/\d+$/], ['GET', /^\/api\/cc8\/(plan|plan\/compare)$/], ['GET', /^\/api\/cc8\/(alerts|alert-rules|law|law\/\d+|incidents|ra|edu|edu\/candidates)$/], ['PUT', /^\/api\/cc8\/alerts\/[^/]+$/], ['POST', /^\/api\/cc8\/alerts\/manual$/], ['GET', /^\/api\/cc8\/(insights|ask\/catalog|ask\/xlsx|my|my\/prefs|monitor)$/], ['PUT', /^\/api\/cc8\/(insights\/[^/]+|my\/prefs)$/], ['POST', /^\/api\/cc8\/ask$/], ['DELETE', /^\/api\/cc8\/my\/prefs$/], // 8단계 5차: 자기 사업장 범위로 계산(server/insight8.js) // 8단계 종합상황실: 자기 사업장 자료만(server/command8.js resolveSites·canSee)
   ['GET', /^\/api\/sites\/\d+\/tasks$/],
   // AI 업무비서: 검색·답변은 canSee 범위 자료만, 즐겨찾기는 본인 것만
   ['GET', /^\/api\/assistant\/(config|favorites|history)$/], // 5-C 질문 기록은 본인 것만

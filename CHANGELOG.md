@@ -1,5 +1,17 @@
 # CHANGELOG — 변경 이력
 
+## 2026-12-26 8단계 5차 — 인사이트·데이터 질문·역할별 내 화면·대형 모니터(작업 브랜치, 운영 미반영)
+- 새 파일: `shared/insight8.js`(인사이트 12종 규칙·중복 키·확인상태 적용), `shared/ask8.js`(질문 해석·조회 12종 목록·기간/비교 기간·변경 요청 판별), `shared/my8.js`(위젯 26종·역할 구성 4종·개인 설정 검증·모니터 6개 화면·공개 모드 정리 `publicSafe`), `server/insight8.js`(`/api/cc8/insights`·`ask`·`ask/catalog`·`ask/xlsx`·`my`·`my/prefs`·`monitor`), `client/src/pages/Command8Tabs5.jsx`(인사이트·데이터 질문·내 화면·대형 모니터 화면)
+- 바뀐 파일:
+  - `server/app.js`: 5차 라우트 등록, 백업 목록 `cc8_insights`·`cc8_prefs`
+  - `server/access.js`: 사업장 계정 5차 API 허용(서버가 자기 사업장 범위로 계산)
+  - `server/watch8.js`·`server/plan8.js`: `visibleLists`·`loadItems` 내보내기(계산은 그대로)
+  - `shared/menuAccess.js`: 사업장 계정 `/command/monitor` 허용
+  - `client/src/App.jsx`: 주소 `/command/monitor` 등록(메뉴 추가 없음)
+  - `client/src/pages/Command8.jsx`·`Command8Tabs3.jsx`·`Command8Tabs4.jsx`·`Command8.css`: 종합현황 위 내 화면, '오늘의 업무' 하위 보기 '인사이트'·'데이터 질문', 업무 등록 함수 공유, 하위 보기 줄바꿈
+- 새 시험: `test/phase8-insight.test.js`(6건), `test/phase8-cc5.test.js`(포트 3392), `test/ui-command8e.mjs`(포트 3393, 53항목). 전체 356/356
+- `test/phase55-security.test.js`: 열람자 쓰기 확인의 본인 설정 경로 제외 목록에 `cc8/my/prefs`(본인 '내 화면' 설정) 추가. 업무 자료 변경 금지 확인은 그대로
+
 ## 2026-12-26 8단계 4차 — 연간 업무계획·업무지시 관제·경영진 종합보고(작업 브랜치, 운영 미반영)
 - 새 파일: `shared/plan8.js`(계획 검증·회차·상태·보기·계획 대비 실적·다음 연도 초안, 업무지시 상태 10종·요약·필터·문서 초안), `server/plan8.js`(`/api/cc8/plan`·`plan/compare`·`plan/next-year`·`plan/:id/occ`·`confirm-cycle`·`task`, `/api/cc8/orders`·`:id/due`·`review-all`·`xlsx`·`report`·`draft`), `server/report8.js`(경영진 보고 종합상황실 항목 7종), `client/src/pages/Command8Tabs4.jsx`, 시험 `test/phase8-plan.test.js`·`test/phase8-cc4.test.js`(포트 3390)·`test/ui-command8d.mjs`(포트 3391)
 - 바뀐 파일:

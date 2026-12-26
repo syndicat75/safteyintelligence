@@ -12,7 +12,7 @@ const A = ({ to, children, testid }) => (to ? <a href={to} onClick={go(to)} data
 const SubNav = ({ items, cur, base, testid }) => (
   <div className="row cc8-viewbar" role="tablist" data-testid={testid}>{items.map(([k, l]) => <button key={k} role="tab" aria-selected={cur === k} className={`btn sm${cur === k ? ' primary' : ''}`} data-testid={`${testid}-${k}`} onClick={() => navigate(`${base}${k === items[0][0] ? '' : `&view=${k}`}`)}>{l}</button>)}</div>
 );
-async function createTask(store, data, links = []) {
+export async function createTask(store, data, links = []) {
   try { const r = await api.post('/api/records', { type: 'task', links, data: { status: '미착수', startAt: kstToday(), priority: '일반', ...data } }); store.sync(); return r.record.id; }
   catch (e) { if (e.status === 409 && e.body?.duplicates?.[0]) { store.toast('같은 업무가 이미 있어 그 업무로 연결합니다.'); return e.body.duplicates[0].id; } store.toast(e.message, 'error'); return null; }
 }

@@ -24,7 +24,7 @@ const notViewer = (req) => { if (req.user?.role === 'viewer') throw err(403, '�
 const visibleSites = (u) => allRecords({ type: 'site' }).filter((s) => !s.deletedAt && canSeeSite(u, s.id));
 
 // 볼 수 있는 자료(삭제 제외·예시 자료 범위 적용)를 유형별로
-function visibleLists(u) {
+export function visibleLists(u) { // 8단계 5차 인사이트·대화형 분석·모니터에서도 사용
   const recs = allRecords().filter((r) => !r.deletedAt && canSee(u, r));
   const sc = resolveStatsScope(recs, getSettings().statsScope || 'auto');
   const lists = {}; for (const r of recs) if (r.type === 'site' || sc.inScope(r)) (lists[r.type] ||= []).push(r);

@@ -26,7 +26,7 @@ const taskOfFor = (u) => (id) => { const t = getRecord(Number(id)); return t && 
 const itemOut = (it) => ({ ...it, siteName: siteName(it.site), createdBy: userName(it.createdBy), updatedBy: userName(it.updatedBy), cycleConfirmed: it.cycleConfirmed ? { ...it.cycleConfirmed, by: userName(it.cycleConfirmed.by) } : null,
   revisions: (it.revisions || []).slice(-20).map((r) => ({ ...r, by: userName(r.by) })), occCount: occurrences(it).length, cycleOk: cycleOk(it) });
 
-async function loadItems(u, { year } = {}) {
+export async function loadItems(u, { year } = {}) { // 8단계 5차 인사이트·모니터에서도 사용
   const q = year ? PLAN().where('year', '==', Number(year)) : PLAN();
   return (await q.get()).docs.map((d) => ({ id: d.id, ...d.data() })).filter((it) => canSeeItem(u, it));
 }
