@@ -61,10 +61,20 @@ export async function releaseInspect(uid) {
   });
 }
 // 결과 기록: 저장된 결과 재사용 건수·실제 전송 바이트(사진 내용은 남기지 않는다)
-export async function noteInspect({ cached, bytes = 0 }) {
-  const db = fdb();
+// 7.5-R feature: 기능별 사용량(photo·compare·checklist·assistant·best). 실제 호출(calls)과 재사용(cached)을 기능별로 나눠 센다
+export async function noteInspect({ cached, bytes = 0, feature = 'other' }) {
+  const db = fdb(); const f = /^[a-z]{2,16}$/.test(feature) ? feature : 'other';
   await db.runTransaction(async (tx) => {
-    const usage = (await tx.get(ref())).data() || {}; const ym = kstToday().slice(0, 7); const m = usage.months?.[ym] || {};
-    tx.set(ref(), { months: { [ym]: cached ? { cached: (m.cached || 0) + 1 } : { bytes: (m.bytes || 0) + Math.round(bytes * 4 / 3) } } }, { merge: true });
+    const usage = (await tx.get(ref())).data() || {}; const ym = kstToday().slice(0, 7); const m = usage.months?.[ym] || {}; const fx = m.features?.[f] || {};
+    const feat = { features: { [f]: cached ? { cached: (fx.cached || 0) + 1 } : { calls: (fx.calls || 0) + 1, bytes: (fx.bytes || 0) + Math.round(bytes * 4 / 3) } } };
+    tx.set(ref(), { months: { [ym]: cached ? { cached: (m.cached || 0) + 1, ...feat } : { bytes: (m.bytes || 0) + Math.round(bytes * 4 / 3), ...feat } } }, { merge: true });
+  }).catch(() => {});
+}
+// 7.5-R 결과물 다운로드 전송량(바이트·건수, 내용은 남기지 않음)
+export async function noteDownload(bytes = 0, kind = 'output') {
+  const db = fdb(); const k = /^[a-z]{2,16}$/.test(kind) ? kind : 'output';
+  await db.runTransaction(async (tx) => {
+    const usage = (await tx.get(ref())).data() || {}; const ym = kstToday().slice(0, 7); const d = usage.months?.[ym]?.downloads?.[k] || {};
+    tx.set(ref(), { months: { [ym]: { downloads: { [k]: { n: (d.n || 0) + 1, bytes: (d.bytes || 0) + Math.max(0, Math.round(bytes)) } } } } }, { merge: true });
   }).catch(() => {});
 }

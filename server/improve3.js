@@ -303,7 +303,7 @@ export function registerImprove3Routes(app, { wrap }) {
   const qrSvg = (req, e) => libs_qr().toString(`${origin(req)}/q/${e.qrToken}`, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
   let QR; const libs_qr = () => (QR ||= lazy('qrcode'));
   app.get('/api/ims/equip/:id/qr', wrap(async (req, res) => {
-    const e = await loadEq(req.user, req.params.id); res.set('Content-Type', 'image/svg+xml; charset=utf-8'); res.send(await qrSvg(req, e));
+    const e = await loadEq(req.user, req.params.id); res.set({ 'Content-Type': 'image/svg+xml; charset=utf-8', 'Cache-Control': 'private, max-age=300' }); res.send(await qrSvg(req, e));
   }));
   app.post('/api/ims/equip/:id/qr-reset', staff, wrap(async (req, res) => {
     const e = await loadEq(req.user, req.params.id); const qrToken = crypto.randomBytes(16).toString('hex');
@@ -597,7 +597,7 @@ export function registerImprove3Routes(app, { wrap }) {
     let r;
     try { r = await aiJson({ kind: 'inspect', system: CL_AI_SYSTEM, input: `<자료>\n${ctx}\n</자료>`, schema: CL_AI_SCHEMA, beforeCall }); }
     catch (e) { if (reserved && e.notSent) await releaseInspect(uid).catch(() => {}); throw e; }
-    await noteInspect({ cached: !!r.cached, bytes: 0 });
+    await noteInspect({ cached: !!r.cached, bytes: 0, feature: 'checklist' });
     const have = new Set((c.items || []).map((x) => x.content.replace(/\s+/g, '')));
     const sug = (Array.isArray(r.data?.items) ? r.data.items : []).slice(0, 10).map((x) => ({ id: newItemId(), field: str(x?.field, 60), target: str(x?.target, 120), content: str(x?.content, 300), method: str(x?.method, 200), criterion: str(x?.criterion, 200),
       basis: { kind: 'ai', text: '' }, score: null, result: '미점검', source: testEnv() ? 'AI 추천(모의시험 응답)' : `AI 추천(${r.model || '모델 미기록'})` })).filter((x) => x.content && !have.has(x.content.replace(/\s+/g, '')));

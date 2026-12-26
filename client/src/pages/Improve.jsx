@@ -231,7 +231,7 @@ function RiskForm({ item, staff, onSaved }) {
   );
 }
 
-function CompareResult({ c, aiOk, onRun, running }) {
+function CompareResult({ c, aiOk, onRun, running, id }) {
   const [consent, setConsent] = useState(false);
   const list = (t, arr) => arr?.length > 0 && <div><b className="small">{t}</b><ul className="small">{arr.map((x, i) => <li key={i}>{typeof x === 'string' ? x : `${x.name}${x.fact ? ` — ${x.fact}` : ''}`}</li>)}</ul></div>;
   return (
@@ -240,6 +240,7 @@ function CompareResult({ c, aiOk, onRun, running }) {
         <b>AI 개선 전후 비교</b>
         {c && (c.mock ? <Badge v="모의시험 응답" cls="orange" title="시험용 모의 AI 서버의 응답 — 실제 AI 결과 아님" /> : <Badge v={`AI 초안 · ${c.model || ''}`} cls="indigo" />)}
         {c?.cached && <Badge v="저장된 결과 재사용" cls="gray" />}
+        {c?.source === 'ai' && id && <a className="btn sm" href={`/inspect/ai-quality?id=${id}`} onClick={(e) => { e.preventDefault(); navigate(`/inspect/ai-quality?id=${id}`); }} data-testid="imp-qa-link">AI 결과 수정·오류신고</a>}
       </div>
       {!aiOk.ok ? <div className="notice warn small">{aiOk.reason} — 사진을 직접 비교해 검토할 수 있습니다.</div> : <div className="row small" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap', margin: '4px 0' }}>
         <label className="row" style={{ gap: 4 }}><input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} data-testid="imp-consent" />개선 전·후 사진(가림 반영본, 최대 4장)을 외부 AI(Gemini)로 보내는 데 동의</label>
@@ -309,7 +310,7 @@ export function ImproveDetail({ id }) {
         </div>)}</div>
       </div>
       {it.canEdit && it.state !== '승인 완료' && <AfterUpload item={it} onDone={() => done('사진을 등록했습니다.')} />}
-      <CompareResult c={it.compare} aiOk={aiOk} onRun={run} running={running} />
+      <CompareResult c={it.compare} aiOk={aiOk} onRun={run} running={running} id={it.id} />
       <ReviewForm key={it.updatedAt} item={it} staff={staff} onSaved={done} />
       <AdequacyForm key={`a-${it.updatedAt}`} item={it} staff={staff} onSaved={done} />
       <RiskForm key={`r-${it.updatedAt}`} item={it} staff={staff} onSaved={done} />

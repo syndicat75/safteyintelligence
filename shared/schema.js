@@ -1403,6 +1403,9 @@ export const MENU = [
     { label: '우수 개선사례', path: '/inspect/best' },
     { label: '개선 결과물 제작', path: '/inspect/outputs' },
     { label: '개선사례 교육자료', path: '/inspect/edu' },
+    { label: 'AI 비교 품질 관리', path: '/inspect/ai-quality' },
+    { label: '비교 사용량·운영비', path: '/inspect/improve-cost', adminOnly: true },
+    { label: '개선자료 보안 점검', path: '/inspect/improve-security', adminOnly: true },
     { label: '아차사고·양호사례', path: '/inspect/cases' },
   ] },
 ];

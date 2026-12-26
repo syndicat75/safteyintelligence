@@ -10,7 +10,8 @@ import { fdb, fbucket } from './firebase.js';
 import { getRecord, updateRecord, commit, now, cachedUsers, filesOf, allRecords, getSettings, setSettings } from './store.js';
 import { canSee, isSiteUser } from './access.js';
 import { aiJson } from './ai3.js';
-import { reserveInspect, releaseInspect, noteInspect } from './inspectQuota.js';
+import { photoKey } from '../shared/improve6.js';
+import { reserveInspect, releaseInspect, noteInspect, noteDownload } from './inspectQuota.js';
 import { PDF_FONT_OPTS, drawLine, imageSize } from './ppt.js';
 import { kstToday } from '../shared/schema.js';
 import { PRIORITY, qualityFlags, validHid } from '../shared/inspect.js';
@@ -60,7 +61,7 @@ function impOut(u, d, ins, extra = {}) {
     id: d.id, insId: d.insId, insTitle: ins?.title || '', insDate: ins?.date || '', site: ins?.site || null, siteName: siteName(ins?.site), industry: ins?.industry || '', area: ins?.area || '', equipment: ins?.equipment || '', process: ins?.process || '',
     photoId: d.photoId, hid: d.hid, hazard: d.hazard || null, title: d.title, state: v.state, overdue: v.overdue, dueAt: d.dueAt || '', assignee: d.assignee || '', assigneeName: userName(d.assignee), recheckAt: d.recheckAt || '',
     beforeIds: d.beforeIds || [], after: (d.after || []).filter((a) => !a.deletedAt).map(afterOut), sameTargetOk: !!d.sameTargetOk,
-    compare: d.compare || null, aiOriginal: d.aiOriginal || null, review: d.review || {}, approval: d.approval || null, approvals: (d.approvals || []).slice(-10), revisions: (d.revisions || []).slice(-20),
+    compare: d.compare || null, aiOriginal: d.aiOriginal || null, aiFirst: d.aiFirst || d.aiOriginal || null, compareRuns: (d.compareRuns || []).slice(-10), qa: d.qa || null, qaReports: (d.qaReports || []).length, review: d.review || {}, approval: d.approval || null, approvals: (d.approvals || []).slice(-10), revisions: (d.revisions || []).slice(-20),
     taskId: d.taskId || null, taskCode: t?.code || '', taskState: t?.data?.actionState || '', history: (d.history || []).slice(-40),
     adequacy: d.adequacy || {}, adequacySummary: adequacySummary(d.adequacy?.answers), risk: d.risk || null, riskEffect: riskEffect(d.risk, calcRow),
     revReqs: (d.revReqs || []).slice(-20).map((x) => ({ ...x, byName: userName(x.by), doneByName: userName(x.doneBy) })), recheck: (d.recheck || []).slice(-10),
@@ -193,7 +194,7 @@ export function registerImproveRoutes(app, { wrap }) {
       list.push({ d: r.d, ins: r.ins, before: before ? await annotated(before, 'report').catch(() => null) : null, after: { a, img: a ? await afterAnnotated(a, r.d.compare).catch(() => null) : null } });
     }
     if (!list.length) throw err(404, '볼 수 있는 개선 검토가 없습니다.');
-    const fmt = req.query.format === 'pptx' ? 'pptx' : 'pdf'; const buf = fmt === 'pptx' ? await reportPptx(list) : await reportPdf(list);
+    const fmt = req.query.format === 'pptx' ? 'pptx' : 'pdf'; const buf = fmt === 'pptx' ? await reportPptx(list) : await reportPdf(list); noteDownload(buf.length, 'report');
     res.set({ 'Content-Type': fmt === 'pptx' ? 'application/vnd.openxmlformats-officedocument.presentationml.presentation' : 'application/pdf', 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`개선조치_결과보고서_${kstToday()}.${fmt}`)}` });
     res.send(buf);
   }));
@@ -237,7 +238,7 @@ export function registerImproveRoutes(app, { wrap }) {
     if (req.query.state) list = list.filter((x) => (req.query.state === '기한 초과' ? x.overdue : x.state === req.query.state));
     list.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
     const counts = Object.fromEntries(IMP_STATES.map((s) => [s, list.filter((x) => x.state === s).length])); counts['기한 초과'] = list.filter((x) => x.overdue).length;
-    res.json({ items: list.slice(0, 500).map(({ history, aiOriginal, ...x }) => x), counts, today });
+    res.json({ items: list.slice(0, 500).map(({ history, aiOriginal, aiFirst, compareRuns, ...x }) => x), counts, today });
   }));
   // 생성: 점검 사진의 위험부위(지적사항) 하나 → 개선 검토 하나. 같은 위험부위의 진행 중 검토가 있으면 그것을 돌려준다(중복 방지)
   app.post('/api/improve', writer, wrap(async (req, res) => {
@@ -321,7 +322,7 @@ export function registerImproveRoutes(app, { wrap }) {
   app.get('/api/improve/:id/after/:aid/image', wrap(async (req, res) => {
     const { d } = await loadImp(req.user, req.params.id); const a = (d.after || []).find((x) => x.id === req.params.aid && !x.deletedAt);
     if (!a) throw err(404, '사진을 찾을 수 없습니다.');
-    if (req.query.kind === 'annotated') { const out = await afterAnnotated(a, d.compare); res.set('Content-Type', 'image/jpeg'); return res.send(out.jpg); }
+    if (req.query.kind === 'annotated') { const out = await afterAnnotated(a, d.compare); res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=300' }); return res.send(out.jpg); } // 7.5-S 표시본도 공용 캐시 금지
     res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=300' }); res.send(await readAfter(a, req.query.kind === 'thumb' ? 'thumb' : 'work'));
   }));
   app.post('/api/improve/:id/after/:aid/privacy-ok', writer, wrap(async (req, res) => {
@@ -371,10 +372,12 @@ export function registerImproveRoutes(app, { wrap }) {
         if (!(e.status === 429 && !reserved)) await IMP().doc(d.id).set({ compareError: msg, failLog: [...(d.failLog || []).slice(-9), { at: now(), error: msg, status: e.status || 500 }], updatedAt: now(), history: hist(d, uid, '비교 실패') }, { merge: true });
         throw e;
       }
-      await noteInspect({ cached: !!r.cached, bytes: imgs.reduce((n, im) => n + im.data.length * 0.75, 0) });
+      await noteInspect({ cached: !!r.cached, bytes: imgs.reduce((n, im) => n + im.data.length * 0.75, 0), feature: 'compare' });
       const norm = normalizeCompare(r.data);
       const compare = { ...norm, source: 'ai', mock: testEnv(), model: r.model, at: r.at || now(), cached: !!r.cached, promptVer: COMPARE_PROMPT_VER, beforeIds: before.map((p) => p.id), afterIds: after.map((a) => a.id), showMarks: true };
-      const patch = { compare, aiOriginal: { ...compare }, compareError: '', updatedAt: now(), history: hist(d, uid, r.cached ? 'AI 비교(저장된 결과 재사용)' : 'AI 비교') };
+      // 7.5-Q 최초 AI 결과(aiFirst)는 한 번만 저장, 재분석 결과는 요약(compareRuns, 최근 10건)으로 남긴다. 7.5-R 사진 조합 키로 재사용 예상
+      const run = { at: compare.at, status: compare.status, sameTarget: compare.sameTarget, newHazards: compare.newHazards.length, promptVer: COMPARE_PROMPT_VER, model: r.model || '', cached: !!r.cached, mock: compare.mock, by: uid, photoKey: photoKey(before.map((p) => p.hash), after.map((a) => a.hash)) };
+      const patch = { compare, aiOriginal: { ...compare }, aiFirst: d.aiFirst || { ...compare }, compareRuns: [...(d.compareRuns || []), run].slice(-10), lastPhotoKey: run.photoKey, compareError: '', updatedAt: now(), history: hist(d, uid, r.cached ? 'AI 비교(저장된 결과 재사용)' : 'AI 비교') };
       await IMP().doc(d.id).set(patch, { merge: true });
       res.json({ item: impOut(req.user, { ...d, ...patch }, ins), cached: !!r.cached });
     } finally { busy.delete(d.id); }

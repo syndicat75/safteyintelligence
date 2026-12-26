@@ -79,6 +79,7 @@ npm run build
 node --no-experimental-detect-module -e "import('./server/app.js').then(()=>{console.log('INIT OK');process.exit(0)}).catch(e=>{console.error(e);process.exit(1)})"
 ```
 - `npm test` = `node --test test/*.test.js` (에뮬레이터 필요). 2026-12-20 기준 103/103 통과(3.5단계 99건 + 수집·분석 분리 4건). **전체 실행 전 에뮬레이터를 새로 시작**(부분 실행 자료가 남으면 실패).
+- 2026-12-26 7.5단계 6차 후 전체 327/327 통과(5차 322 + `phase75-unit` 4 + `phase75-improve6` 1)(새 에뮬레이터). 6차 시험 `test/phase75-improve6.test.js`(포트 3380, 역할 전수·Firestore/Storage 직접 접근·백업 포함), 화면 `node test/ui-improve75e.mjs <폴더>`(빌드 후, 포트 3381) 49항목. 새 AI 기능은 `noteInspect({feature})`에 기능 이름을 넘기고 `shared/improve6.js`의 `FEATURES`에 추가한다. 새 7.5 시험 포트는 3382부터.
 - 2026-12-26 7.5단계 5차 후 전체 322/322 통과(새 에뮬레이터). 5차 시험 `test/phase75-improve5.test.js`(포트 3378, `P75_SAMPLES=<폴더>`면 결과물 저장 → `node test/render-improve75.mjs <폴더>` 렌더 점검, LibreOffice·pdftotext 필요), 화면 `node test/ui-improve75d.mjs <폴더>`(빌드 후, 포트 3379) 69항목. 새 7.5 시험 포트는 3380부터.
 - 2026-12-26 7.5단계 4차 후 전체 316/316(새 에뮬레이터). 4차 시험 `test/phase75-improve4.test.js`(포트 3376), 화면 `node test/ui-improve75c.mjs <폴더>`(빌드 후, 포트 3377) 75항목. 새 7.5 시험 포트는 3378부터.
 - 2026-12-26 7.5단계 3차 후 전체 311/311(새 에뮬레이터). 3차 시험 `test/phase75-improve3.test.js`(포트 3374), 화면 `node test/ui-improve75b.mjs <폴더>`(빌드 후, 포트 3375) 56항목. 새 7.5 시험 포트는 3376부터.

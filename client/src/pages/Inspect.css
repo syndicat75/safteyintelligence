@@ -236,3 +236,18 @@
   .imp5 .imp5-metric { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 640px) { .imp5 .imp5-photos { grid-template-columns: minmax(0, 1fr); } }
+
+/* 7.5 6차: AI 비교 품질·비용·보안 */
+.imp6-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.imp6-kpis > div { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: var(--surface, #fff); min-width: 0; }
+.imp6-kpis b { display: block; font-size: 1.15rem; overflow-wrap: anywhere; }
+.imp6-kpis span { font-size: .8rem; color: var(--text-muted, #667085); }
+.imp6-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.imp6-cols > div { min-width: 0; }
+.imp6-editor textarea, .imp6-editor input:not([type=checkbox]), .imp6-editor select { width: 100%; }
+.imp6 tr.sel { background: var(--blue-soft); }
+@media (max-width: 760px) { .imp6-cols { grid-template-columns: 1fr; } }
+.imp6-num td, .imp6-num th { white-space: nowrap; }
+.imp6-editor fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.imp6-editor label.check { display: flex; gap: 6px; align-items: center; margin: 8px 0; }
+.imp6-editor .field { display: block; margin-bottom: 6px; }

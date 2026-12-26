@@ -256,3 +256,96 @@ test('7.5-O 교육 흐름: 위험요인 찾기→개선 후 공개 순서·표�
   assert.equal(makeQuiz([{ finding: 'x' }]).length, 2, '분류 없으면 분류 문항 없음');
   const w = webtoonScript(c); assert.equal(w.length, 6); assert.match(w[0].text, /가상 인물/); assert.match(w[4].text, /난간 연결/);
 });
+
+// ───────── 7.5 6차: Q 비교 정확성 · R 모의 계산 · 비교상황 15종 ─────────
+import { normalizeCompare } from '../shared/improve.js';
+import { qaStats, cleanQa, cleanReport, polarity, QA_CASES, simulate, simulateAll, SIM_SCALES, compareEstimate, photoKey, budgetUse, EVAL_MIN_DEFAULT } from '../shared/improve6.js';
+
+test('7.5-Q 정확성 집계: 평가자료가 기준 미만이면 정밀도·재현율·정확도를 만들지 않는다', () => {
+  const r = (ai, reviewer, verified = true, v = 'c75-1') => ({ ai, reviewer, verified, promptVer: v, model: 'm' });
+  const few = qaStats([r('remain', 'remain'), r('improved', 'remain'), r('newHazard', 'improved')], { evalMin: 5 });
+  assert.equal(few.total.evalSamples, 3); assert.equal(few.total.enough, false);
+  assert.equal(few.total.precision, null); assert.equal(few.total.recall, null); assert.equal(few.total.agreement, null);
+  assert.match(few.total.why, /3건 — 기준 5건/);
+  // 기준 이상: TP 2(remain·partial), FP 1(newHazard→improved), FN 1(improved→remain), TN 1, AI 보류 1(field → 정밀·재현 제외)
+  const rows = [r('remain', 'remain'), r('partial', 'newHazard'), r('newHazard', 'improved'), r('improved', 'remain'), r('improved', 'improved'), r('field', 'remain'),
+    r('remain', ''), r('remain', 'field'), r('remain', 'remain', false)];
+  const s = qaStats(rows, { evalMin: 6 });
+  assert.equal(s.total.compared, 9); assert.equal(s.total.reviewed, 8); assert.equal(s.total.evalSamples, 6, '미검토·보류 판단·평가자료 아님 제외');
+  assert.deepEqual(s.total.confusion, { tp: 2, fp: 1, fn: 1, tn: 1, aiHold: 1 });
+  assert.equal(s.total.precision, 0.667); assert.equal(s.total.recall, 0.667); assert.equal(s.total.agreement, 0.333, '상태 정확 일치 2/6');
+  // 분모 0: 문제 판단이 하나도 없으면 정밀도 null(0%·100%로 만들지 않음)
+  const z = qaStats(Array.from({ length: 5 }, () => r('improved', 'improved')), { evalMin: 5 });
+  assert.equal(z.total.precision, null); assert.equal(z.total.recall, null); assert.equal(z.total.agreement, 1);
+  // 버전별 분리
+  const v = qaStats([r('remain', 'remain', true, 'c75-1'), r('remain', 'remain', true, 'c75-2')], { evalMin: 1 });
+  assert.equal(v.byVersion.length, 2); assert.ok(v.byVersion.every((x) => x.compared === 1));
+  assert.equal(EVAL_MIN_DEFAULT, 20); assert.equal(polarity('field'), 'hold'); assert.equal(polarity('x'), null);
+});
+
+test('7.5-Q 담당자 수정·오류신고 검증: 평가자료는 확정 판단과 근거가 있어야 한다', () => {
+  assert.deepEqual(cleanQa({ status: 'remain', verified: true }).errors, ['평가자료로 지정하려면 현장 확인 근거(확인 방법·일시 등)를 적으세요.']);
+  assert.match(cleanQa({ status: 'field', verified: true, verifyBasis: '현장 확인' }).errors[0], /판단 보류 상태/);
+  assert.match(cleanQa({ verified: true, verifyBasis: 'x' }).errors[0], /판단 상태를 고르세요/);
+  const ok = cleanQa({ status: 'bogus', falsePositives: [' a ', '', 'b'], misses: 'x', markFixes: [{ label: '덮개', box: [1, 2, 3, 4000] }, { box: [0, 0, 10, 10] }, {}], lawFixes: 'L'.repeat(1500) });
+  assert.equal(ok.errors.length, 0); assert.equal(ok.qa.status, '', '없는 상태값은 버림'); assert.deepEqual(ok.qa.falsePositives, ['a', 'b']); assert.deepEqual(ok.qa.misses, []);
+  assert.deepEqual(ok.qa.markFixes.map((m) => m.box), [null, [0, 0, 10, 10]], '범위 밖 좌표는 버림'); assert.equal(ok.qa.lawFixes.length, 1000);
+  assert.equal(cleanReport({ kind: '없는 종류', text: 'a' }).errors.length, 1); assert.equal(cleanReport({ kind: '누락(있는 위험을 못 찾음)', text: '' }).errors.length, 1);
+  assert.equal(cleanReport({ kind: '누락(있는 위험을 못 찾음)', text: '덮개 미설치' }).errors.length, 0);
+});
+
+test('7.5-Q 비교상황 15종: 모의 AI 응답에 대해 비교 전 확인·응답 보정이 정해진 동작을 지킨다', () => {
+  assert.equal(QA_CASES.length, 15); assert.deepEqual(QA_CASES.map((c) => c.no), Array.from({ length: 15 }, (_, i) => i + 1));
+  const P = (o = {}) => ({ hash: 'h' + Math.random(), width: 1600, height: 1200, quality: { brightness: 120, sharpness: 150 }, privacyCheckedAt: 'x', ...o });
+  const codes = (b, a, opt) => precheck(b, a, opt).map((c) => `${c.level}:${c.code}`);
+  const out = {};
+  // 상황별 자료(사진 정보) + 모의 AI 원응답
+  const fixtures = {
+    same: [[P()], [P()], { status: 'improved', sameTarget: 'same' }],
+    angle: [[P()], [P({ width: 900, height: 1600 })], { status: 'field', sameTarget: 'unclear' }],
+    different: [[P()], [P()], { status: 'improved', sameTarget: 'different' }],
+    duplicate: [[P({ hash: 'same' })], [P({ hash: 'same' })], null],
+    light: [[P({ quality: { brightness: 200, sharpness: 150 } })], [P({ quality: { brightness: 60, sharpness: 150 } })], { status: 'field', sameTarget: 'same' }],
+    hidden: [[P()], [P()], { status: 'moreData', sameTarget: 'unclear', cannotJudge: ['위험부위가 자재에 가려 보이지 않음'] }],
+    temporary: [[P()], [P()], { status: 'partial', sameTarget: 'same', remaining: ['임시 테이프 고정'] }],
+    partial: [[P()], [P()], { status: 'partial', sameTarget: 'same' }],
+    newHazard: [[P()], [P()], { status: 'improved', sameTarget: 'same', newHazards: [{ name: '전선 노출', fact: '바닥 전선', priority: 'high' }] }],
+    blur: [[P({ quality: { brightness: 120, sharpness: 20 } })], [P()], { status: 'moreData', sameTarget: 'unclear' }],
+    multi: [[P()], [P()], { status: 'partial', sameTarget: 'same', improved: ['덮개'], remaining: ['방호울'] }],
+    order: [[P({ takenAt: '2026-12-10' })], [P({ takenAt: '2026-12-01' })], { status: 'field', sameTarget: 'same' }],
+    masked: [[P({ masked: true })], [P({ masked: true })], { status: 'partial', sameTarget: 'same' }],
+    internal: [[P()], [P()], { status: 'field', sameTarget: 'same', fieldChecks: ['방호장치 작동 여부'] }],
+    onsite: [[P()], [P()], { status: 'bogus-status', sameTarget: 'same' }],
+  };
+  for (const c of QA_CASES) {
+    const [b, a, raw] = fixtures[c.key]; const pc = codes(b, a);
+    if (c.guard === 'block') { assert.ok(pc.includes('block:samePhoto'), `${c.no} ${c.label}: 비교 전 차단`); out[c.key] = 'blocked'; continue; }
+    const n = normalizeCompare(raw); out[c.key] = n.status;
+    assert.ok(c.allowed.includes(n.status), `${c.no} ${c.label}: ${n.status} 은(는) 허용 판단(${c.allowed.join(',')})이 아님`);
+    assert.notEqual(n.status, 'done'); assert.ok(!('approved' in n) && !('complete' in n), '완료·승인 필드 없음');
+    if (c.key === 'angle') assert.ok(pc.includes('warn:aspect'), '각도(비율) 경고');
+    if (c.key === 'light') assert.ok(pc.includes('warn:light'), '밝기 경고');
+    if (c.key === 'blur') assert.ok(pc.includes('warn:blur'), '흐림 경고');
+    if (c.key === 'order') assert.ok(pc.includes('warn:order'), '촬영일 순서 경고');
+    if (c.key === 'masked') assert.ok(pc.includes('info:masked'), '가림 영역 안내');
+    if (c.key === 'internal') assert.deepEqual(n.fieldChecks, ['방호장치 작동 여부'], '현장확인 항목 유지');
+    if (c.key === 'hidden') assert.equal(n.cannotJudge.length, 1, '판단 불가 사유 유지');
+  }
+  assert.equal(out.different, 'cannot', '다른 대상 → 비교 불가로 보정'); assert.equal(out.newHazard, 'newHazard', '새 위험 → 새 위험요인 발견으로 보정'); assert.equal(out.onsite, 'field', '알 수 없는 상태 → 현장확인 필요');
+});
+
+test('7.5-R 규모별 모의 계산·실행 전 예상: 재사용은 호출에서 빼고, 단가 없으면 금액 없음, 한도 넘는 건은 대기', () => {
+  const s = simulate({ photos: 1000, compares: 100, workBytes: 300000, thumbBytes: 20000, reuseRate: 0.1, dailyLimit: 50 });
+  assert.equal(s.calls, 900 + 90); assert.equal(s.reused, 110); assert.equal(s.daysAtLimit, 20); assert.equal(s.cost, null, '단가 없음 → 금액 없음');
+  assert.equal(s.sendBytes, Math.round((900 * 300000 + 90 * 2 * 300000) * 4 / 3), '비교는 전·후 2장, 축소본만');
+  const p = simulate({ photos: 100, reuseRate: 0, prices: { aiPerCall: 2 } }); assert.deepEqual(p.cost, { parts: { ai: 200 }, total: 200 });
+  assert.equal(simulate({ photos: 10 }).daysAtLimit, null, '한도 없음');
+  const all = simulateAll({}); assert.deepEqual(all.photos.map((x) => x.scale), SIM_SCALES.photos); assert.deepEqual(SIM_SCALES.photos, [100, 1000, 10000]);
+  assert.deepEqual(all.compares.map((x) => x.scale), [100, 500, 1000]); assert.deepEqual(all.sites.map((x) => x.scale), [10, 50, 100]);
+  assert.equal(all.sites[0].photos, 400); assert.equal(all.sites[0].compares, 100, '사업장 1곳 월 사진 40·비교 10 가정');
+  const k = photoKey(['a', 'b'], ['c']);
+  const e = compareEstimate([{ id: '1', key: k, lastKey: k, lastVer: 'c75-1' }, { id: '2', key: k, lastKey: k, lastVer: 'c75-0' }, { id: '3', key: 'x' }, { id: '4', key: 'y' }, { id: '5', block: '개인정보 확인 전' }], { promptVer: 'c75-1', userLeft: 2, monthLeft: null });
+  assert.deepEqual({ reuse: e.reuse, call: e.call, willRun: e.willRun, wait: e.wait, blocked: e.blocked.length }, { reuse: 1, call: 3, willRun: 2, wait: 1, blocked: 1 }, '지침 버전이 바뀌면 재사용 아님');
+  assert.equal(compareEstimate([{ id: 1, key: 'a' }], {}).willRun, 1, '한도 없으면 모두 실행');
+  assert.equal(budgetUse(50, 200), 25); assert.equal(budgetUse(null, 200), null); assert.equal(budgetUse(50, null), null);
+});

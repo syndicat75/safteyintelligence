@@ -10,7 +10,7 @@ import { fdb, fbucket } from './firebase.js';
 import { getRecord, allRecords, createRecord, addHistory, commit, now, cachedUsers } from './store.js';
 import { canSee, isSiteUser, scopeOf } from './access.js';
 import { aiJson } from './ai3.js';
-import { reserveInspect, releaseInspect, noteInspect } from './inspectQuota.js';
+import { reserveInspect, releaseInspect, noteInspect, noteDownload } from './inspectQuota.js';
 import { imageSize } from './ppt.js';
 import { PH, annotated, err, canSeeInspection, inspectSettings, overlaySvg, renderJpg } from './inspect.js';
 import { reportRows, reportPdf, reportPptx, afterAnnotated, beforePhotos } from './improve.js';
@@ -373,7 +373,7 @@ export function registerImprove5Routes(app, { wrap }) {
     const input = `<기준>${BEST_CRITERIA.map((c) => `${c.k}=${c.label}`).join(', ')}</기준>\n${list.map(({ d }, i) => `<기록 번호="${i + 1}">분류: ${scrub(d.hazard?.category)} / 지적: ${scrub(d.hazard?.name || d.title)} / 개선: ${scrub(d.review?.actualWork)} / 조치 구분: ${scrub(d.review?.improveKind)}</기록>`).join('\n')}`;
     const uid = req.user.uid; let reserved = false; const beforeCall = async () => { const why = await reserveInspect(uid); if (why) throw err(429, why); reserved = true; };
     let r; try { r = await aiJson({ kind: 'inspect', system: BEST_AI_SYSTEM, input, schema: BEST_AI_SCHEMA, beforeCall }); } catch (e) { if (reserved && e.notSent) await releaseInspect(uid).catch(() => {}); throw e; }
-    await noteInspect({ cached: !!r.cached, bytes: 0 });
+    await noteInspect({ cached: !!r.cached, bytes: 0, feature: 'best' });
     const picks = cleanAiPicks(r.data?.picks, list.length).map((p) => ({ improveId: list[p.no - 1].d.id, criteria: p.criteria, reason: p.reason }));
     res.json({ picks, source: testEnv() ? 'AI 추천(모의시험 응답)' : 'AI 추천 초안', promptVer: BEST_PROMPT_VER, notice: 'AI 추천은 초안입니다. 정해진 기준 외 답과 숫자 효과는 버렸습니다. 선정은 담당자가 합니다.' });
   }));
@@ -492,9 +492,9 @@ export function registerImprove5Routes(app, { wrap }) {
     const doc = await buildOutput(req.user, req.params.kind, req.query);
     if (req.params.kind === 'result' && (fmt === 'pdf' || fmt === 'pptx')) { // 1차 개선조치 결과보고서 양식을 그대로 쓴다
       const list = []; for (const { d, ins } of doc.list) { const bp = (await beforePhotos(req.user, d))[0]; const a = pickAfter(d); list.push({ d, ins, before: bp ? await annotated(bp, 'report').catch(() => null) : null, after: { a, img: a ? await afterAnnotated(a, d.compare).catch(() => null) : null } }); }
-      attach(res, fmt, doc.file); return res.send(fmt === 'pptx' ? await reportPptx(list) : await reportPdf(list));
+      const out = fmt === 'pptx' ? await reportPptx(list) : await reportPdf(list); noteDownload(out.length, 'output'); attach(res, fmt, doc.file); return res.send(out);
     }
-    const buf = await render(doc, fmt, req.params.kind); attach(res, fmt, doc.file); res.send(buf);
+    const buf = await render(doc, fmt, req.params.kind); noteDownload(buf.length, 'output'); attach(res, fmt, doc.file); res.send(buf);
   }));
   // 미리보기(파일 없이 구성 확인): 구획 제목·행 수·사례 수
   app.get('/api/imp5/outputs/:kind/preview', wrap(async (req, res) => {
@@ -514,6 +514,6 @@ export function registerImprove5Routes(app, { wrap }) {
     const modes = String(req.query.modes || 'find,discuss,compare,extra,quiz').split(',').filter((m) => EDU_MODE_KEYS.includes(m));
     const { cases, mask } = await eduCases(req.user, req.query); const doc = eduDoc(kind, cases, modes.length ? modes : ['find', 'compare'], { mask }); const name = fname(EDU_KIND[kind].label);
     if (fmt === 'txt') { res.set({ 'Content-Type': MIME5.txt, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(`${name}.txt`)}` }); return res.send(Buffer.from(`${doc.title}\n${doc.notice}\n\n${webtoonTxt(doc)}`)); }
-    const buf = await render(doc, fmt, null); attach(res, fmt, name); res.send(buf);
+    const buf = await render(doc, fmt, null); noteDownload(buf.length, 'edu'); attach(res, fmt, name); res.send(buf);
   }));
 }

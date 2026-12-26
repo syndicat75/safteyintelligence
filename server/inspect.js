@@ -445,7 +445,7 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
     const kind = req.query.kind;
     if (kind === 'annotated') {
       const fmt = req.query.format === 'jpg' ? 'jpg' : 'png'; const out = await annotated(ph, fmt);
-      res.set('Content-Type', fmt === 'jpg' ? 'image/jpeg' : 'image/png');
+      res.set({ 'Content-Type': fmt === 'jpg' ? 'image/jpeg' : 'image/png', 'Cache-Control': 'private, max-age=300' }); // 7.5-S 공용 캐시 금지
       if (req.query.download) res.set('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`${ph.name}-표시본.${fmt}`)}`);
       return res.send(out[fmt]);
     }
@@ -504,7 +504,7 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
       await PH().doc(ph.id).set({ state: '분석 실패', error: msg, failLog: [...(ph.failLog || []).slice(-9), { at: now(), error: msg, status: e.status || 500 }], updatedAt: now(), history: [...(ph.history || []), { at: now(), by: req.user.uid, act: '분석 실패' }] }, { merge: true });
       throw e;
     }
-    await noteInspect({ cached: !!r.cached, bytes: buf.length });
+    await noteInspect({ cached: !!r.cached, bytes: buf.length, feature: 'photo' });
     const norm = normalizeAiResult(r.data);
     const analysis = { source: 'ai', mock: testEnv(), model: r.model, at: r.at || now(), cached: !!r.cached, promptVer: INSPECT_PROMPT_VER, sceneFacts: norm.sceneFacts, fieldChecks: norm.fieldChecks, cannotJudge: norm.cannotJudge, quality: norm.quality, noHazardNote: norm.noHazardNote, templateName: tplName, templateField: tpl.field };
     const patch = { analysis, aiOriginal: { at: analysis.at, model: r.model, mock: analysis.mock, hazards: norm.hazards }, hazards: norm.hazards, state: '분석 완료', review: '미검토', error: '', updatedAt: now(),

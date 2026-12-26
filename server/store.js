@@ -36,6 +36,7 @@ export const DEFAULT_SETTINGS = {
   costConfig: { currency: 'USD', fsReadPer100k: '', fsWritePer100k: '', fsReadDailyWarn: '', fsWriteDailyWarn: '', aiInPer1M: '', aiOutPer1M: '', aiDailyCallWarn: '', monthlyBudget: '', storagePerGB: '' },
   memberService: null, // 4단계 일반회원 서비스 설정(가입 허용·비회원 공개·회원 AI 한도). null이면 server/members.js 기본값
   raDefaults: null, // 5.5-H 사내 위험성평가 기본 기준 {method, freqMax, sevMax, bands, note} — 새 평가표에서 '사내 기본 기준 불러오기'로 사용
+  improve6: null, // 7.5단계 6차 {evalMin(평가자료 기준 건수), monthlyBudget(월 예산, 관리자 입력)} — 전용 API(관리자)로만 변경
   improve4: null, // 7.5단계 4차 {weights(종합점수 가중치), rules(우선순위 규칙), rulesHistory} — 전용 API(관리자)로만 변경
   improve: null, // 7.5단계 개선 전후 비교 설정 {approvalSteps: 1|2} — 전용 API(관리자)로만 변경
   inspect: null, // 7단계 AI 현장점검 설정(외부 AI 전송 허용 — 기본 꺼짐, 사진 수 한도·원본 보관·보존기간). 전용 API로만 변경

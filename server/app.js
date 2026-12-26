@@ -49,6 +49,7 @@ import { registerImproveRoutes } from './improve.js';
 import { registerImprove3Routes } from './improve3.js';
 import { registerImprove4Routes } from './improve4.js';
 import { registerImprove5Routes } from './improve5.js';
+import { registerImprove6Routes } from './improve6.js';
 import { registerExecReportRoutes } from './execreport.js';
 import { registerDocReviewRoutes } from './docReview.js';
 import { registerBundleRoutes } from './bundle.js';
@@ -715,6 +716,7 @@ registerPptRoutes(app, { wrap, requireEditor, requireAdmin });
 registerEduRoutes(app, { wrap, requireEditor }); // 5.5-I 강사용 대본·내레이션·자막 초안·SRT 교정·문장 다듬기
 registerCreativeRoutes(app, { wrap, requireEditor, requireAdmin });
 registerImprove5Routes(app, { wrap }); // 7.5단계 5차 우수 개선사례·결과물 12종·개선사례 교육자료
+registerImprove6Routes(app, { wrap }); // 7.5 6차 AI 비교 정확성·비교 사용량·보안 점검
 registerImprove4Routes(app, { wrap }); // 7.5단계 4차 성과분석·우선순위·현장점검 비서(볼 수 있는 자료만 집계)
 registerImprove3Routes(app, { wrap }); // 7.5단계 3차 반복 위험요인·위험지도·설비·점검표(권한은 모듈 안에서 확인)
 registerImproveRoutes(app, { wrap }); // 7.5단계 개선 전후 비교·개선조치 검토(권한은 원래 점검의 공개 범위)
@@ -854,7 +856,8 @@ async function makeBackup(withFiles, tag = '') {
   out.extra.automations = (await fdb().collection('automations').get()).docs.map((d) => ({ _id: d.id, ...d.data() }));
   // 7-S 현장점검 기록(선택 항목, 복원 시 교체하지 않음). 사진 파일은 넣지 않는다(Storage에 그대로 보관)
   out.extra.inspect = {};
-  for (const c of ['inspections', 'inspect_photos', 'inspect_finds']) out.extra.inspect[c] = (await fdb().collection(c).get()).docs.map((d) => ({ _id: d.id, ...d.data() }));
+  // 7.5-S 개선 전후 비교·우수사례·설비·위험지도·점검표·반복 위험요인 기록도 같은 방식(사진·도면 파일 제외)
+  for (const c of ['inspections', 'inspect_photos', 'inspect_finds', 'inspect_improves', 'imp_best', 'imp_equip', 'imp_maps', 'imp_cl', 'imp_recur']) out.extra.inspect[c] = (await fdb().collection(c).get()).docs.map((d) => ({ _id: d.id, ...d.data() }));
   if (withFiles) {
     out.fileContents = {};
     for (const f of out.collections.files.filter(x=>!x.deleted)) {

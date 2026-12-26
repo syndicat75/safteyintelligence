@@ -369,7 +369,7 @@ export function registerImprove4Routes(app, { wrap }) {
     let r;
     try { r = await aiJson({ kind: 'inspect', system: ASK_AI_SYSTEM, input, schema: ASK_AI_SCHEMA, beforeCall }); }
     catch (e) { if (reserved && e.notSent) await releaseInspect(uid).catch(() => {}); throw e; }
-    await noteInspect({ cached: !!r.cached, bytes: 0 });
+    await noteInspect({ cached: !!r.cached, bytes: 0, feature: 'assistant' });
     const v = checkAiNumbers(r.data?.sentences, allowed);
     const ai = { sentences: v.kept, dropped: v.dropped.length, at: now(), promptVer: ASK_PROMPT_VER, source: testEnv() ? 'AI 요약(모의시험 응답)' : `AI 요약(${r.model || '모델 미기록'})`,
       notice: 'AI 요약 초안입니다. 서버 집계에 없는 숫자가 든 문장은 표시하지 않았습니다. 판단·확정은 담당자가 합니다.' };

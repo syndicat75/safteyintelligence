@@ -1,17 +1,17 @@
 # 7.5단계 인수인계
 
-갱신 2026-12-26(5차 완료 시점) · 다음 작업자는 이 문서 → [진행 기록](PHASE75_PROGRESS.md) → [요구사항 추적표](PHASE75_REQUIREMENTS.md) → [계획](PHASE75_PLAN.md) 순서로 읽는다.
+갱신 2026-12-26(6차 완료 시점) · 다음 작업자는 이 문서 → [진행 기록](PHASE75_PROGRESS.md) → [요구사항 추적표](PHASE75_REQUIREMENTS.md) → [계획](PHASE75_PLAN.md) 순서로 읽는다.
 
 | 항목 | 내용 |
 |---|---|
 | 작업 브랜치 | `feature/phase7.5-improvement` (main 병합·운영 배포 금지 — 별도 승인) |
 | 기준 커밋 | `aa794a2` (운영 main `3dd581c` + 7단계 배포 기록) |
-| 최근 커밋 | `964d963`·`b59664d`(1차), `e63339e`·`d1ccb37`(2차), `78a70ba`·`821de28`(3차), `f9e7949`·`1e99eed`(4차), `5eb1a9b`(5차), 이후 커밋은 진행 기록 '관련 커밋' 참고 |
-| 미커밋 작업 | 없음(5차 커밋 후) |
+| 최근 커밋 | `964d963`·`b59664d`(1차), `e63339e`·`d1ccb37`(2차), `78a70ba`·`821de28`(3차), `f9e7949`·`1e99eed`(4차), `5eb1a9b`·`47a16f4`(5차), 6차는 진행 기록 참고, 이후 커밋은 진행 기록 '관련 커밋' 참고 |
+| 미커밋 작업 | 없음(6차 커밋 후) |
 | 완료 항목 | 1차: 7.5-A 검증표, 개선 전후 검토 생성·개선 후 사진·비교 전 확인·AI 비교(모의)·담당자 검토·승인/반려/취소·업무 연동·개선결과보고서 PDF/PPTX·목록/상세 화면·권한 기반. 2차: 이전 점검 사진 후보·완료사진 가져오기 시험·비교 전 경고 시험·적정성 검토·상태 전환표·2단계 승인·개정 요청·재점검·위험성 점수 개선효과·관리대장 Excel. 3차: 반복 위험요인·위험지도·설비 이력·QR·맞춤 점검표·모바일 점검. 4차: 사업장별 성과분석(`/inspect/perf`)·사고예방 우선순위(`/inspect/priority`, 관리자 규칙)·현장점검 비서(`/inspect/assistant`). 5차: 우수 개선사례(`/inspect/best`, 후보 추천·승인·사내 공유·다른 사업장 적용), 개선 결과물 제작(`/inspect/outputs`, 12종+우수사례 6종·6형식·용지 5종×1/2/4건), 개선사례 교육자료(`/inspect/edu`, 모드 8종·자료 10종) |
-| 현재 작업 | 5차 종료, 사용자 '6차 진행' 대기 |
-| 다음 항목 | 6차: 7.5-Q(AI 비교 정확성 관리: 수정·오류신고·버전 통계), R(비용 최적화 모의·화면), S(권한 전수 — `/api/imp5/*` 포함 역할별) |
-| 다음 수정 파일 | `server/improve.js`(AI 비교 원본·담당자 수정 차이), 새 서버 모듈(예: `server/improve6.js`)·화면, 역할 전수 시험은 `test/phase55-security.test.js` 방식 참고. 시험 포트는 3380부터 |
+| 현재 작업 | 6차 종료, 사용자 '7차 진행' 대기 |
+| 다음 항목 | 7차: 7.5-T(75개 시험·실무 시나리오 5종·전체 회귀·화면 전수·결과물 렌더·문서 17종·30항목 최종 보고) |
+| 다음 수정 파일 | 새 시나리오 시험(예: `test/phase75-scenarios.test.js`, 포트 3382부터), `docs/PHASE75_*` 문서 17종·최종 보고. 7단계 `test/phase7-scenarios.test.js`·`docs/PHASE7_TEST_REPORT.md` 방식 참고 |
 | 환경설정 | 새 환경변수·보안 규칙 없음. 설정 키 `improve`(승인 단계 1/2, 기본 1, 관리자 전용 API), `improve4`(종합점수 가중치·우선순위 규칙, 기본 없음/기본 규칙, 관리자 전용 API). AI 비교는 기존 '현장 사진 AI 분석' 설정·개인 한도 공유 |
 | 승인 필요사항 | main 병합·운영 배포, 운영 규칙·환경변수·DB 변경, 실제 현장 사진의 외부 AI 전송·실제 AI 품질 시험, 대량 AI 호출, 유료 서비스, 외부 발송, 가디언스 상대 시스템 변경 |
 
@@ -29,9 +29,9 @@ npx firebase-tools emulators:start --only auth,firestore,storage --project demo-
 FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_STORAGE_EMULATOR_HOST=127.0.0.1:9199 GCLOUD_PROJECT=demo-safety node --test --test-concurrency=1 test/*.test.js
 ```
 ```bash
-npm run build && node test/ui-improve75.mjs /tmp/ui-improve75 && node test/ui-improve75b.mjs /tmp/ui-improve75b && node test/ui-improve75c.mjs /tmp/ui-improve75c && node test/ui-improve75d.mjs /tmp/ui-improve75d
+npm run build && node test/ui-improve75.mjs /tmp/ui-improve75 && node test/ui-improve75b.mjs /tmp/ui-improve75b && node test/ui-improve75c.mjs /tmp/ui-improve75c && node test/ui-improve75d.mjs /tmp/ui-improve75d && node test/ui-improve75e.mjs /tmp/ui-improve75e
 ```
-- 전체 시험은 반드시 새로 시작한 에뮬레이터에서. `phase75-improve`는 포트 3371, `phase75-improve2`는 3373, `phase75-improve3`는 3374, `ui-improve75`는 3372, `ui-improve75b`는 3375, `phase75-improve4`는 3376, `ui-improve75c`는 3377, `phase75-improve5`는 3378, `ui-improve75d`는 3379를 쓴다(다른 시험과 동시에 돌리지 않는다). `phase75-unit`은 에뮬레이터가 필요 없다.
+- 전체 시험은 반드시 새로 시작한 에뮬레이터에서. `phase75-improve`는 포트 3371, `phase75-improve2`는 3373, `phase75-improve3`는 3374, `ui-improve75`는 3372, `ui-improve75b`는 3375, `phase75-improve4`는 3376, `ui-improve75c`는 3377, `phase75-improve5`는 3378, `ui-improve75d`는 3379, `phase75-improve6`는 3380, `ui-improve75e`는 3381을 쓴다(새 7.5 시험은 3382부터)(다른 시험과 동시에 돌리지 않는다). `phase75-unit`은 에뮬레이터가 필요 없다.
 
 ## 실행한 테스트
 - 시작 기준: 새 에뮬레이터 전체 300/300 통과.
@@ -40,6 +40,7 @@ npm run build && node test/ui-improve75.mjs /tmp/ui-improve75 && node test/ui-im
 - 3차 후: INIT OK, 빌드 성공, `phase75-unit` 8/8, `phase75-improve3` 1/1, `ui-improve75b` 56/56, 전체 회귀 311/311.
 - 4차 후: INIT OK, 빌드 성공, `phase75-unit` 12/12, `phase75-improve4` 1/1, `ui-improve75c` 75/75, `ui-improve75b` 56/56(표 스크롤 수정 후), 전체 회귀 316/316.
 - 5차 후: INIT OK, 빌드 성공, `phase75-unit` 17/17, `phase75-improve5` 1/1, 결과물 렌더 `render-improve75` 102/102(`P75_SAMPLES=<폴더>`로 시험을 돌려 저장한 결과물 대상), `ui-improve75d` 69/69, 전체 회귀 322/322 통과.
+- 6차 후: INIT OK, 빌드 성공, `phase75-unit` 21/21, `phase75-improve6` 1/1(역할 전수·직접 접근·백업 포함), `ui-improve75e` 49/49, 전체 회귀 327/327 통과(5차 322 + `phase75-unit` 4 + `phase75-improve6` 1).
 
 ## 실패한 테스트·미해결 오류
 - 없음(진행 기록 '오류 및 수정사항'은 모두 수정됨).
@@ -55,3 +56,4 @@ npm run build && node test/ui-improve75.mjs /tmp/ui-improve75 && node test/ui-im
 - 5차: 우수사례는 `imp_best`(개선 검토 하나에 하나). 승인·반려는 `/approve`·`/reject`로만, 상태 전환표는 `BEST_NEXT`(shared/improve5.js). 사내 공유 후 다른 사업장은 `/api/imp5/best/:id`·`/image`로만 보고(개인정보 확인 사진만), 원래 점검 사진 경로 권한은 그대로다.
 - 결과물은 `buildOutput`(문서 모델: sections = lines·kpis·table·cases·slide) → `improve5render.js`의 `toPdf/toPptx/toHtml/toXlsx/compareJpg/zipOf`. 새 결과물은 문서 모델만 만들면 모든 형식이 나온다. 칸 배치는 `caseGrid`·`cellParts`·`fitBox`(shared)로 형식 간 같다.
 - 교육자료 흐름은 `eduFlow`(shared) 한 곳. 퀴즈·웹툰 원고도 등록 기록으로만 만든다(AI 호출 없음).
+- 6차: AI 비교 품질·비용·보안은 `server/improve6.js`(`/api/imp6/*`)와 `shared/improve6.js`. 최초 AI 결과는 `aiFirst`(비교 라우트가 처음 한 번만 씀), 담당자 수정은 `qa`(AI 결과·상태와 분리). 정확도 계산 기준은 `qaStats`·`EVAL_BASIS` 한 곳. 사용량 기능 이름은 `noteInspect({feature})`(새 AI 기능을 만들면 `FEATURES`에 추가), 다운로드는 `noteDownload`. 보안 점검 항목은 `SEC_ITEMS`, 규칙 검사는 `server/rules.js` 문구를 정규식으로 읽는다.

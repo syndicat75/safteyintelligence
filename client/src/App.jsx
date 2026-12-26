@@ -28,6 +28,7 @@ import { ImproveList, ImproveDetailRoute } from './pages/Improve.jsx';
 import * as I3 from './pages/Improve3.jsx';
 import * as I4 from './pages/Improve4.jsx';
 import * as I5 from './pages/Improve5.jsx';
+import * as I6 from './pages/Improve6.jsx';
 import { InspectCases, InspectFindRoute } from './pages/Inspect5.jsx';
 import * as CR from './pages/Creative.jsx';
 import * as EX from './pages/ExecReport.jsx';
@@ -122,7 +123,7 @@ function BottomNav({ onMenu }) {
 // ───────── 라우팅 ─────────
 const LIST_ROUTES = {
   '/inspect': InspectDashboard, '/inspect/new': InspectNew, '/inspect/library': InspectLibrary, '/inspect/actions': InspectActions, '/inspect/improve': ImproveList, '/inspect/cases': InspectCases,
-  '/inspect/recur': I3.RecurPage, '/inspect/maps': I3.MapsPage, '/inspect/equip': I3.EquipPage, '/inspect/checklists': I3.ChecklistsPage, '/inspect/perf': I4.PerfPage, '/inspect/best': I5.BestPage, '/inspect/outputs': I5.OutputsPage, '/inspect/edu': I5.EduPage, '/inspect/priority': I4.PriorityPage, '/inspect/assistant': I4.InspectAssistantPage,
+  '/inspect/recur': I3.RecurPage, '/inspect/maps': I3.MapsPage, '/inspect/equip': I3.EquipPage, '/inspect/checklists': I3.ChecklistsPage, '/inspect/perf': I4.PerfPage, '/inspect/best': I5.BestPage, '/inspect/ai-quality': I6.QualityPage, '/inspect/improve-cost': I6.CostPage, '/inspect/improve-security': I6.SecurityPage, '/inspect/outputs': I5.OutputsPage, '/inspect/edu': I5.EduPage, '/inspect/priority': I4.PriorityPage, '/inspect/assistant': I4.InspectAssistantPage,
   '/ai-center': AiCenter, '/members-admin': MembersAdminPage, '/pubadmin': PubAdminPage, '/member-preview': MemberPreviewPage,
   '/': Dashboard, '/info': L.InfoPage, '/incidents': L.IncidentsPage, '/incidents/trends': IncidentTrendsPage, '/inbox': InboxPage, '/briefing': BriefingPage, '/recs': RecsPage, '/today': TodayPage, '/system': SystemPage, '/changes': L.ChangesPage, '/changes/compare': ComparePage,
   '/laws': L.LawsPage, '/contents': L.ContentsPage, '/contents/plan': L.EduPlanPage, '/tasks': L.TasksPage, '/tasks/followup': TaskFollowupPage, '/calendar': CalendarPage, '/events': L.EventsPage,
