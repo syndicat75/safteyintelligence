@@ -14,7 +14,7 @@ const SITE_OK = [
   '/sites', '/processes', '/equipment', '/hazards', '/chemicals', '/base/cert',
   '/changes', '/changes/compare', '/obligations', '/laws', '/ra',
   '/inspect', '/inspect/new', '/inspect/library', '/inspect/actions', '/inspect/cases', '/inspect/improve',
-  '/inspect/recur', '/inspect/recur/[^/?]+', '/inspect/maps', '/inspect/maps/[^/?]+', '/inspect/equip', '/inspect/equip/[^/?]+', '/inspect/checklists', '/inspect/checklists/[^/?]+', '/inspect/run/[^/?]+', '/q/[^/?]+', // 7.5 3차(자기 사업장 자료만 — server/improve3.js) / 7단계 AI 현장점검(자기 점검·자기 사업장 공유 점검만 — 서버 canSeeInspection)
+  '/inspect/recur', '/inspect/recur/[^/?]+', '/inspect/maps', '/inspect/maps/[^/?]+', '/inspect/equip', '/inspect/equip/[^/?]+', '/inspect/checklists', '/inspect/checklists/[^/?]+', '/inspect/perf', '/inspect/priority', '/inspect/assistant', '/inspect/run/[^/?]+', '/q/[^/?]+', // 7.5 3차(자기 사업장 자료만 — server/improve3.js) / 7단계 AI 현장점검(자기 점검·자기 사업장 공유 점검만 — 서버 canSeeInspection)
   '/certs', '/certs/hub', '/certs/improve', '/certs/schedule', '/certs/history', '/criteria', '/criteria/changes', '/mocks', '/certdocs',
 ].map((p) => new RegExp(`^${p.replace(/\//g, '\\/')}${p === '/' ? '$' : q}`));
 SITE_OK.push(/^\/settings$/); // 환경설정(내 계정 등) — 휴지통·관리 탭은 화면에서 따로 숨김

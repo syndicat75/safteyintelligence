@@ -46,7 +46,7 @@ export function RecurPage() {
         <p className="small muted">{d.note}</p>
         <h3>담당자가 연결한 반복 위험요인</h3>
         {!d.groups.length ? <Empty>연결된 묶음이 없습니다. 아래 후보를 확인해 연결하거나, 점검 자료가 쌓이면 후보가 나타납니다.</Empty> : (
-          <div className="tbl-wrap"><table className="tbl" data-testid="recur-groups"><thead><tr><th>묶음</th><th>사업장</th><th>발견</th><th>최초·최근</th><th>재발 의심</th><th>업무</th></tr></thead><tbody>
+          <div className="table-wrap"><table className="tbl" data-testid="recur-groups"><thead><tr><th>묶음</th><th>사업장</th><th>발견</th><th>최초·최근</th><th>재발 의심</th><th>업무</th></tr></thead><tbody>
             {d.groups.map((g) => <tr key={g.id}><td><Link to={`/inspect/recur/${g.id}`}>{g.title}</Link></td><td>{g.siteName}</td><td>{g.count}건(기간 내 {g.inPeriod})</td><td>{g.firstAt || '-'} ~ {g.lastAt || '-'}</td><td>{g.recur ? <Badge v={`${g.recur}건`} cls="red" /> : '없음'}</td><td>{g.tasks.length}건</td></tr>)}
           </tbody></table></div>
         )}
@@ -82,7 +82,7 @@ export function RecurDetail({ id }) {
       <Err e={err} />{msg && <div className="notice ok">{msg}</div>}
       <div className="row" style={{ gap: 8, flexWrap: 'wrap' }} data-testid="recur-summary"><Badge v={`반복 발견 ${g.repeat}건`} cls="orange" /><Badge v={`개선 확인 후 재발 의심 ${g.recur}건`} cls={g.recur ? 'red' : 'gray'} />{g.hidden > 0 && <Badge v={`볼 수 없는 기록 ${g.hidden}건 제외`} cls="gray" />}</div>
       <p className="small muted">분류는 프로그램 계산입니다. 앞선 발견이 아직 개선 확인 전이면 재발이 아니라 '기존 미완료'·'개선 진행 중 재확인'으로 둡니다.</p>
-      <div className="tbl-wrap"><table className="tbl" data-testid="recur-members"><thead><tr><th>사진</th><th>발견일</th><th>위험요인</th><th>분류</th><th>개선 상태</th><th>개선조치 내용</th><th></th></tr></thead><tbody>
+      <div className="table-wrap"><table className="tbl" data-testid="recur-members"><thead><tr><th>사진</th><th>발견일</th><th>위험요인</th><th>분류</th><th>개선 상태</th><th>개선조치 내용</th><th></th></tr></thead><tbody>
         {g.members.map((o) => <tr key={o.key}><td><AuthImg url={o.thumb} alt={o.name} style={{ width: 90, height: 60, objectFit: 'cover', borderRadius: 4 }} /></td><td>{o.date}</td><td>{o.name}<div className="small muted">{o.equipName || [o.area, o.equipment].filter(Boolean).join(' / ')}</div></td>
           <td><Badge v={o.cls} cls={clsTone(o.cls)} />{o.gapDays != null && <div className="small muted">개선 확인 후 {o.gapDays}일</div>}</td><td>{o.state || '개선 검토 전'}{o.doneAt && <div className="small muted">확인 {o.doneAt}</div>}</td><td className="small">{o.actualWork || '-'}</td>
           <td>{o.improveId ? <Link to={`/inspect/improve/${o.improveId}`}>개선 검토</Link> : <Link to={`/inspect/${o.insId}?photo=${o.photoId}`}>점검</Link>}{d.canEdit && g.members.length > 2 && <button className="btn xs" onClick={() => remove(o.key)}>빼기</button>}</td></tr>)}
@@ -134,7 +134,7 @@ export function EquipPage() {
         <div className="row" style={{ gap: 6 }}><button className="btn sm primary" onClick={create} data-testid="eq-create">등록</button><button className="btn sm" onClick={() => setForm(null)}>취소</button></div>
       </div>}
       {!d ? <Spinner /> : !d.items.length ? <Empty>등록된 설비가 없습니다.{meta?.staff ? ' [설비 등록]으로 추가하세요.' : ''}</Empty> : (
-        <div className="tbl-wrap"><table className="tbl" data-testid="eq-list"><thead><tr><th>번호</th><th>설비명</th><th>사업장</th><th>공정·위치</th><th>연결 점검</th><th>위험요인</th><th>미완료</th><th>점검주기</th></tr></thead><tbody>
+        <div className="table-wrap"><table className="tbl" data-testid="eq-list"><thead><tr><th>번호</th><th>설비명</th><th>사업장</th><th>공정·위치</th><th>연결 점검</th><th>위험요인</th><th>미완료</th><th>점검주기</th></tr></thead><tbody>
           {d.items.map((e) => <tr key={e.id}><td>{e.no}</td><td><Link to={`/inspect/equip/${e.id}`}>{e.name}</Link></td><td>{e.siteName}</td><td>{[e.process, e.location].filter(Boolean).join(' · ') || '-'}</td><td>{e.linkedCount}</td><td>{e.hazardCount}</td><td>{e.openCount ? <Badge v={e.openCount} cls="orange" /> : 0}</td><td>{e.cycleDays ? `${e.cycleDays}일` : '미정'}</td></tr>)}
         </tbody></table></div>
       )}
@@ -225,7 +225,7 @@ export function MapsPage() {
         <label className="small">공개 범위<select className="input sm" value={form.scope} onChange={(e) => setForm({ ...form, scope: e.target.value })} data-testid="map-f-scope"><option value="private">나만(기본)</option><option value="staff">본사 담당자</option><option value="site">해당 사업장</option></select></label>
       </div><div className="row" style={{ gap: 6 }}><button className="btn sm primary" onClick={create} data-testid="map-create">등록</button><button className="btn sm" onClick={() => setForm(null)}>취소</button></div></div>}
       {!d ? <Spinner /> : !d.items.length ? <Empty icon="🗺️">{d.empty}</Empty> : (
-        <div className="tbl-wrap"><table className="tbl" data-testid="map-list"><thead><tr><th>이름</th><th>사업장</th><th>종류</th><th>도면</th><th>구역</th><th>핀</th><th>공개</th></tr></thead><tbody>
+        <div className="table-wrap"><table className="tbl" data-testid="map-list"><thead><tr><th>이름</th><th>사업장</th><th>종류</th><th>도면</th><th>구역</th><th>핀</th><th>공개</th></tr></thead><tbody>
           {d.items.map((m) => <tr key={m.id}><td><Link to={`/inspect/maps/${m.id}`}>{m.name}</Link> {m.floor}</td><td>{m.siteName}</td><td>{m.kind}</td><td>{m.hasImage ? '있음' : '없음(구역만)'}</td><td>{m.zones}</td><td>{m.pins}</td><td>{{ private: '나만', staff: '본사', site: '사업장' }[m.scope]}</td></tr>)}
         </tbody></table></div>
       )}
@@ -340,7 +340,7 @@ export function ChecklistsPage() {
       </div>}
       <div className="row" style={{ gap: 6, margin: '6px 0' }}>{[['', '전체'], ['template', '점검표(템플릿)'], ['run', '점검 기록']].map(([k, l]) => <button key={k} className={`btn xs${kind === k ? ' primary' : ''}`} onClick={() => setKind(k)}>{l}</button>)}</div>
       {!d ? <Spinner /> : !d.items.length ? <Empty>점검표가 없습니다. [점검표 만들기]로 시작하세요.</Empty> : (
-        <div className="tbl-wrap"><table className="tbl" data-testid="cl-list"><thead><tr><th>제목</th><th>구분</th><th>유형</th><th>사업장</th><th>상태</th><th>진행</th><th>미흡·부적정</th></tr></thead><tbody>
+        <div className="table-wrap"><table className="tbl" data-testid="cl-list"><thead><tr><th>제목</th><th>구분</th><th>유형</th><th>사업장</th><th>상태</th><th>진행</th><th>미흡·부적정</th></tr></thead><tbody>
           {d.items.map((c) => <tr key={c.id}><td><Link to={c.kind === 'run' ? `/inspect/run/${c.id}` : `/inspect/checklists/${c.id}`}>{c.title}</Link></td><td>{c.kind === 'run' ? '점검 기록' : `템플릿 ${c.rev}판`}</td><td>{c.ctype}</td><td>{c.siteName || '-'}</td><td>{c.status}</td><td>{c.kind === 'run' ? `${c.done}/${c.count}` : `${c.count}개 항목`}</td><td>{c.bad || '-'}</td></tr>)}
         </tbody></table></div>
       )}
@@ -380,7 +380,7 @@ export function ChecklistDetail({ id }) {
         {c.scoring.method === 'points' && <span className="small muted">배점 합계 {items.reduce((n, it) => n + (Number(it.score) || 0), 0)}점(담당자 입력값)</span>}
         {c.canEdit && <><button className="btn sm primary" disabled={!dirty} onClick={() => save()} data-testid="cl-save">저장{dirty ? ' *' : ''}</button><button className="btn sm" onClick={revise} data-testid="cl-revise">개정</button></>}
       </div>
-      <div className="tbl-wrap"><table className="tbl ims-cl" data-testid="cl-items"><thead><tr><th>#</th><th>분야·대상</th><th>점검내용</th><th>확인방법·판단기준</th><th>근거</th>{c.scoring.method === 'points' && <th>배점</th>}<th>사진</th><th></th></tr></thead><tbody>
+      <div className="table-wrap"><table className="tbl ims-cl" data-testid="cl-items"><thead><tr><th>#</th><th>분야·대상</th><th>점검내용</th><th>확인방법·판단기준</th><th>근거</th>{c.scoring.method === 'points' && <th>배점</th>}<th>사진</th><th></th></tr></thead><tbody>
         {items.map((it, i) => <tr key={it.id || i}>
           <td>{i + 1}{c.canEdit && <div><button className="btn xs" onClick={() => move(i, -1)} aria-label="위로">▲</button><button className="btn xs" onClick={() => move(i, 1)} aria-label="아래로">▼</button></div>}</td>
           <td><input className="input sm" placeholder="분야" value={it.field} disabled={!c.canEdit} onChange={(e) => upd(i, { field: e.target.value })} /><input className="input sm" placeholder="점검대상" value={it.target} disabled={!c.canEdit} onChange={(e) => upd(i, { target: e.target.value })} /></td>

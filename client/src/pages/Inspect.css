@@ -159,3 +159,50 @@
 .ims-cl td { vertical-align: top; }
 .ims-cl input.input, .ims-cl textarea.input, .ims-cl select.input { width: 100%; min-width: 110px; margin-bottom: 3px; }
 @media (max-width: 1024px) { .ims-run-actions { bottom: calc(56px + env(safe-area-inset-bottom)); } }
+
+/* ═════════ 7.5단계 4차: 성과분석·우선순위·현장점검 비서 ═════════ */
+.imp4-filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+.imp4-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin: 8px 0; }
+.imp4-kpis .kpi { cursor: default; }
+.imp4-kpis .kpi:hover { transform: none; border-color: var(--border); }
+.imp4-h { margin: 18px 0 6px; font-size: 15px; }
+.imp4-st, .imp4-band { display: inline-flex; align-items: center; gap: 3px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.imp4-st b, .imp4-band b { font-size: 11px; }
+.imp4-st.st-blue { color: var(--blue); } .imp4-st.st-orange { color: var(--orange); } .imp4-st.st-gray { color: var(--text-3); }
+.imp4-band { padding: 1px 7px; border-radius: 10px; border: 1px solid currentColor; }
+.imp4-band.band-긴급 { color: var(--red); } .imp4-band.band-높음 { color: var(--orange); } .imp4-band.band-보통 { color: var(--text-2); }
+.imp4-charts { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 10px; margin-top: 12px; }
+.imp4-charts h4 { margin: 0 0 8px; font-size: 13.5px; }
+.imp4-hbars { display: flex; flex-direction: column; gap: 4px; }
+.imp4-hrow { display: grid; grid-template-columns: minmax(80px, 34%) 1fr auto; gap: 6px; align-items: center; font-size: 12px; padding: 1px 2px; border-radius: 4px; }
+.imp4-hrow.on { background: var(--surface-3); }
+.imp4-hl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.imp4-htrack { min-height: 12px; display: flex; align-items: center; }
+.imp4-hbar { display: block; height: 10px; background: var(--series-1); border-radius: 0 4px 4px 0; }
+.imp4-hv { font-variant-numeric: tabular-nums; color: var(--text); white-space: nowrap; }
+.imp4-tabs { display: flex; gap: 4px; flex-wrap: wrap; margin: 8px 0; }
+.imp4-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 10px; }
+.imp4-card { display: flex; flex-direction: column; gap: 6px; }
+.imp4-ul { margin: 2px 0; padding-left: 18px; }
+.imp4-ul li.on { font-weight: 700; }
+.imp4-evid { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.imp4-ev { display: inline-flex; gap: 6px; align-items: center; max-width: 100%; font-size: 12px; }
+.imp4-thumb { width: 56px; height: 42px; object-fit: cover; border-radius: 4px; border: 1px solid var(--border); flex: none; }
+.imp4-thumb.ph { display: inline-block; background: var(--surface-3); }
+.imp4-chat { display: grid; grid-template-columns: 240px 1fr; gap: 10px; align-items: start; }
+.imp4-side { position: sticky; top: 70px; max-height: 70vh; overflow: auto; }
+.imp4-main { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.imp4-ans h4 { margin: 10px 0 4px; font-size: 13.5px; }
+.imp4-q { font-weight: 700; margin-bottom: 4px; }
+.imp4-ai { border-top: 1px dashed var(--border); margin-top: 8px; padding-top: 8px; }
+.imp4-ask { display: flex; gap: 6px; align-items: flex-end; position: sticky; bottom: 0; background: var(--bg); padding: 6px 0; }
+.imp4-ask textarea { flex: 1; }
+@media (max-width: 1024px) {
+  .imp4-chat { grid-template-columns: 1fr; }
+  .imp4-side { position: static; max-height: none; }
+  .imp4-ask { position: static; } /* 모바일 하단 메뉴·떠 있는 등록 버튼과 겹치지 않게 */
+}
+@media (max-width: 480px) {
+  .imp4-cards, .imp4-charts { grid-template-columns: 1fr; }
+  .imp4-hrow { grid-template-columns: minmax(70px, 38%) 1fr auto; }
+}

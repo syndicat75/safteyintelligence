@@ -75,6 +75,7 @@ const SITE_ALLOW = [
   ['GET', /^\/api\/improve(\/(meta|report|[\w]+|[\w]+\/before-candidates|[\w]+\/after\/[\w]+\/image))?$/],
   ['POST', /^\/api\/improve(\/[\w]+\/(after|after\/import-task|after\/[\w]+\/privacy-ok|compare|state|revision-requests))?$/], ['PATCH', /^\/api\/improve\/[\w]+$/], ['PUT', /^\/api\/improve\/[\w]+\/before$/], ['DELETE', /^\/api\/improve\/[\w]+\/after\/[\w]+$/],
   // 7.5단계 3차(server/improve3.js): 사업장 계정은 자기 사업장 자료만(모듈 안 canSeeSite·canSeeShared). 설비 등록·수정·연결·QR 재발급은 서버에서 본사 담당자만
+  ['GET', /^\/api\/imp4\/(meta|perf|perf\/export|priority|chats|chats\/[0-9a-f]{16})$/], ['POST', /^\/api\/imp4\/(ask|ask\/ai)$/], ['DELETE', /^\/api\/imp4\/chats\/[0-9a-f]{16}$/], // 7.5 4차(자기 사업장 자료만 집계)
   ['GET', /^\/api\/ims\/(meta|recur|recur\/[\w]+|equip|equip\/[\w]+|equip\/[\w]+\/(qr|card|bundle)|qr\/[0-9a-f]{32}|maps|maps\/[\w]+|maps\/[\w]+\/(image|hazards)|cl|cl\/[\w]+|cl\/[\w]+\/export|cl\/[\w]+\/photos\/[\w]+)$/],
   ['POST', /^\/api\/ims\/(recur|recur\/[\w]+\/task|maps|maps\/[\w]+\/(image|pins)|cl\/generate|cl\/[\w]+\/(revise|copy|ai-suggest|submit)|cl\/[\w]+\/items\/[\w]+\/photo)$/],
   ['PATCH', /^\/api\/ims\/(recur|maps)\/[\w]+$/], ['PATCH', /^\/api\/ims\/maps\/[\w]+\/pins\/[\w]+$/], ['PUT', /^\/api\/ims\/cl\/[\w]+$/],

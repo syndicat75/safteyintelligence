@@ -79,6 +79,7 @@ npm run build
 node --no-experimental-detect-module -e "import('./server/app.js').then(()=>{console.log('INIT OK');process.exit(0)}).catch(e=>{console.error(e);process.exit(1)})"
 ```
 - `npm test` = `node --test test/*.test.js` (에뮬레이터 필요). 2026-12-20 기준 103/103 통과(3.5단계 99건 + 수집·분석 분리 4건). **전체 실행 전 에뮬레이터를 새로 시작**(부분 실행 자료가 남으면 실패).
+- 2026-12-26 7.5단계 4차 후 전체 316/316(새 에뮬레이터). 4차 시험 `test/phase75-improve4.test.js`(포트 3376), 화면 `node test/ui-improve75c.mjs <폴더>`(빌드 후, 포트 3377) 75항목. 새 7.5 시험 포트는 3378부터.
 - 2026-12-26 7.5단계 3차 후 전체 311/311(새 에뮬레이터). 3차 시험 `test/phase75-improve3.test.js`(포트 3374), 화면 `node test/ui-improve75b.mjs <폴더>`(빌드 후, 포트 3375) 56항목. 새 7.5 시험 포트는 3376부터.
 - 2026-12-25 7.5단계 2차 후 전체 306/306(새 에뮬레이터). 2차 시험 `test/phase75-improve2.test.js`(포트 3373), 규칙 시험 `test/phase75-unit.test.js`(에뮬레이터 불필요), 화면 `ui-improve75` 47항목. 새 7.5 시험 포트는 3374부터.
 - 2026-12-25 7.5단계 1차 후 전체 301/301(새 에뮬레이터, 시작 기준 300/300). 개선 전후 비교 `test/phase75-improve.test.js`(포트 3371), 화면 `node test/ui-improve75.mjs <폴더>`(빌드 후, 포트 3372) 35항목. 7.5단계 인계는 `feature/phase7.5-improvement`에서 [인수인계](docs/PHASE75_HANDOVER.md)부터 읽는다.

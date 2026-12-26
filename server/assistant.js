@@ -217,7 +217,7 @@ const AI_SCHEMA = '{"core":[{"text":"","refs":["S1"]}],"detail":[{"text":"","ref
 
 // 5-C 질문 기록: 사용자별 하위 컬렉션, 50건 초과분 정리(실패해도 검색은 계속)
 const histCol = (uid) => fdb().collection(`users/${uid}/assistant_history`);
-async function saveHistory(uid, h) {
+export async function saveHistory(uid, h) {
   try {
     const ref = await histCol(uid).add({ ...h, at: now() });
     const old = await histCol(uid).orderBy('at', 'desc').offset(50).limit(20).get();

@@ -1397,6 +1397,9 @@ export const MENU = [
     { label: '위험지도(도면·구역)', path: '/inspect/maps' },
     { label: '설비 관리·QR', path: '/inspect/equip' },
     { label: '맞춤 점검표·현장 점검', path: '/inspect/checklists' },
+    { label: '사업장별 성과분석', path: '/inspect/perf' },
+    { label: '사고예방 우선순위', path: '/inspect/priority' },
+    { label: '현장점검 비서', path: '/inspect/assistant' },
     { label: '아차사고·양호사례', path: '/inspect/cases' },
   ] },
 ];

@@ -136,7 +136,7 @@ function HistoryButton({ onPick, onFollow }) {
     {list && <Modal title="내 질문 기록(최근 50건)" onClose={() => setList(null)} footer={<><button className="btn" disabled={!list.length} onClick={clear}>모두 지우기</button><button className="btn primary" onClick={() => setList(null)}>닫기</button></>}>
       {list.length ? <ul className="plain" data-testid="as-history">{list.map((h) => <li key={h.id} className="mb-4"><button className="btn xs ghost" onClick={() => { setList(null); onPick(h.question); }}>{h.question}</button>
         {onFollow && <button className="btn xs" data-testid="as-history-follow" title="이 질문에 이어서 묻기(짧은 후속 질문은 이 질문과 합쳐 검색)" onClick={() => { setList(null); onFollow(h); }}>이어서</button>}
-        <span className="small muted"> {DOMAIN[h.domain]?.label || '일반'} · 검색 {h.hits}건 · {fmtDateTime(h.at)}</span></li>)}</ul>
+        <span className="small muted"> {h.domain === 'inspect' ? '현장점검 비서' : DOMAIN[h.domain]?.label || '일반'} · 검색 {h.hits}건 · {fmtDateTime(h.at)}</span></li>)}</ul>
         : <p className="muted">기록이 없습니다.</p>}
       <p className="small muted">질문과 검색 건수만 저장하고 답변 본문은 저장하지 않습니다. 본인만 볼 수 있습니다.</p>
     </Modal>}

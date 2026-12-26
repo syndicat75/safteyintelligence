@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { IMP_STATES, IMP_NEXT, IMP_SITE_STATES, transitionError, nextStates, precheck, adequacySummary, ADEQ_QUESTIONS, riskEffect } from '../shared/improve.js';
 import { calcRow } from '../shared/raSheet.js';
+import { periodRange, frac, median, groupMetrics, compositeScore, validateWeights, validateRules, mergeRules, prioBand, prioDue, seasonWords, parseAsk, matchAsk, checkAiNumbers, daysDistribution, PRIO_RULES_DEFAULT } from '../shared/improve4.js';
 import { classifyGroup, suggestGroups, similarCases, pinStatus, zoneSummary, clScore, clDiff, clProgress, nextCheck, CL_RESULTS } from '../shared/improve3.js';
 
 test('7.5-D 상태 전환표: 15개 상태 전부 정의, 승인 상태는 승인 기능으로만, 사업장 계정 제한', () => {
@@ -115,4 +116,70 @@ test('7.5-G·H·I 다음 점검일·점검표 점수(분모 0 없음)·진행률
   const d = clDiff([{ id: '1', content: 'A', result: '적정' }, { id: '2', content: 'B', result: '미점검' }, { id: '3', content: 'C' }], [{ id: '1', content: 'A', result: '미흡' }, { id: '2', content: 'B', result: '미점검' }, { id: '4', content: 'D' }]);
   assert.deepEqual(d.map((x) => [x.id, x.kind]), [['1', '내용 다름'], ['3', '내 기기에만 있음'], ['4', '다른 기기에만 있음']]);
   assert.deepEqual(d[0].mine, { result: '적정' }); assert.deepEqual(d[0].theirs, { result: '미흡' });
+});
+
+test('7.5-J 기간·비율: 분모 0은 값 없음, 점검 없으면 평가 제외, 자료 부족 구분, 이전 기간', () => {
+  let r = periodRange('thisMonth', '2026-12-26'); assert.deepEqual([r.from, r.to, r.prevFrom, r.prevTo], ['2026-12-01', '2026-12-26', '2026-11-01', '2026-11-26']);
+  r = periodRange('thisMonth', '2026-03-31'); assert.deepEqual([r.prevFrom, r.prevTo], ['2026-02-01', '2026-02-28'], '앞 달 말일을 넘지 않음');
+  r = periodRange('lastMonth', '2026-12-26'); assert.deepEqual([r.from, r.to, r.prevFrom, r.prevTo], ['2026-11-01', '2026-11-30', '2026-10-01', '2026-10-31']);
+  r = periodRange('3m', '2026-12-26'); assert.equal(r.from, '2026-09-27'); assert.equal(r.prevTo, '2026-09-26');
+  assert.ok(periodRange('custom', '2026-12-26', '2026-05-01', '2026-04-01').error); assert.ok(periodRange('custom', '2026-12-26', '2020-01-01', '2026-01-01').error);
+  assert.deepEqual(frac(0, 0), { num: 0, den: 0, value: null, text: '자료 없음(분모 0)' }); assert.equal(frac(1, 3).value, 33.3); assert.equal(frac(3, 2, { pct: false }).text, '1.5 (3/2)');
+  assert.equal(median([]), null); assert.equal(median([5, 1, 3]), 3); assert.equal(median([1, 2, 3, 10]), 2.5);
+  const none = groupMetrics({ occs: [], ins: [], today: '2026-12-26' });
+  assert.equal(none.status, '점검 없음'); assert.equal(none.doneRate.value, null); assert.equal(none.density.value, null);
+  const occ = (k, extra) => ({ key: k, date: '2026-12-01', priority: 'high', ...extra });
+  const g = groupMetrics({ occs: [occ('a', { improveId: 'i', doneAt: '2026-12-05', dueAt: '2026-12-10' }), occ('b', { improveId: 'j', dueAt: '2026-12-20' }), occ('c', { taskId: 1, dueAt: '2026-12-02' }), occ('d', { priority: 'low' }), occ('e', { improveId: 'k', state: '해당 없음' })],
+    ins: [{}, {}, {}], analyzedPhotos: 4, clItems: 2, today: '2026-12-26', recurOf: new Map([['a', '최초 발견'], ['b', '개선완료 후 재발 의심']]) });
+  assert.deepEqual([g.inspections, g.items, g.hazards, g.major, g.requested, g.done, g.open, g.overdue, g.repeat, g.recurSuspect], [3, 6, 5, 4, 3, 1, 2, 2, 1, 1]);
+  assert.equal(g.doneRate.text, '33.3% (1/3)'); assert.equal(g.onTimeRate.text, '100% (1/1)'); assert.equal(g.avgDays, 4); assert.equal(g.status, '정상');
+  assert.equal(groupMetrics({ occs: [], ins: [{}], today: '2026-12-26' }).status, '자료 부족', '점검 1건');
+  assert.equal(groupMetrics({ occs: [], ins: [], today: '2026-12-26', noInspection: true }).inspections, null, '위험유형별은 점검 건수 없음');
+  assert.deepEqual(daysDistribution([0, 7, 8, 30, 61]).map((x) => x.n), [2, 1, 1, 0, 1]);
+});
+
+test('7.5-J 종합점수: 가중치 없으면 계산 안 함, 점검 없음 제외, 분모 0이면 재분배 없이 계산 안 함', () => {
+  const m = { inspections: 5, doneRate: frac(8, 10), onTimeRate: frac(3, 4), notOverdueRate: frac(0, 0), notRecurRate: frac(8, 8) };
+  assert.equal(compositeScore(m, {}).value, null); assert.match(compositeScore(m, {}).reason, /설정하지 않아/);
+  assert.equal(compositeScore(m, { doneRate: 3, onTimeRate: 1 }).value, 78.8);
+  assert.match(compositeScore(m, { doneRate: 1, notOverdueRate: 1 }).reason, /자료 부족/);
+  assert.match(compositeScore({ ...m, inspections: 0 }, { doneRate: 1 }).reason, /점검 없음/);
+  assert.ok(validateWeights({ doneRate: -1 }).error); assert.ok(validateWeights({ doneRate: 1.5 }).error); assert.deepEqual(validateWeights({ doneRate: 2 }).weights.onTimeRate, 0);
+});
+
+test('7.5-L 우선순위 규칙: 검증·병합·구간·권장기한·계절 낱말', () => {
+  const v = validateRules(PRIO_RULES_DEFAULT); assert.ok(v.rules, v.error);
+  assert.ok(validateRules({ ...PRIO_RULES_DEFAULT, overdue: { points: 101 } }).error);
+  assert.ok(validateRules({ ...PRIO_RULES_DEFAULT, longOpen: { points: 5, days: 0 } }).error);
+  assert.ok(validateRules({ ...PRIO_RULES_DEFAULT, bands: { urgent: 30, high: 30 } }).error, '높음 < 긴급');
+  assert.ok(validateRules({ ...PRIO_RULES_DEFAULT, season: { points: 5, sets: [{ months: [13], words: ['x'] }] } }).error);
+  const rules = mergeRules({ overdue: { points: 50, enabled: true, label: '바꾼 이름' } });
+  assert.equal(rules.overdue.points, 50); assert.equal(rules.overdue.label, PRIO_RULES_DEFAULT.overdue.label, '이름은 바꾸지 않음'); assert.equal(rules.urgentOpen.points, 40);
+  assert.equal(prioBand(60, rules), '긴급'); assert.equal(prioBand(30, rules), '높음'); assert.equal(prioBand(0, rules), '보통');
+  assert.equal(prioDue('긴급', '2026-12-30', rules), '2027-01-02');
+  assert.ok(seasonWords(rules, 7).includes('폭염')); assert.equal(seasonWords(rules, 4).length, 0);
+  assert.equal(seasonWords(mergeRules({ season: { enabled: false } }), 7).length, 0);
+});
+
+test('7.5-P 질문 해석: 기간·사업장·주제·의도, 이어서 묻기, AI 숫자 검증', () => {
+  const sites = [{ id: 1, name: '가상 레미콘' }, { id: 2, name: '가상 석산' }];
+  let p = parseAsk('지난달 개선하지 못한 위험요인을 알려줘.', '2026-12-26', { sites });
+  assert.equal(p.intent, 'open'); assert.equal(p.period.from, '2026-11-01'); assert.equal(p.period.to, '2026-11-30');
+  p = parseAsk('최근 6개월간 추락위험 관련 지적사항을 보여줘.', '2026-12-26', { sites }); assert.equal(p.topic.label, '추락'); assert.equal(p.period.from, '2026-06-27');
+  p = parseAsk('개선기한이 지난 항목을 사업장별로 정리해줘.', '2026-12-26', { sites }); assert.equal(p.intent, 'overdue'); assert.ok(p.bySite); assert.ok(p.period.defaulted);
+  p = parseAsk('가상 석산의 끼임사고 관련 점검자료를 찾아줘.', '2026-12-26', { sites }); assert.equal(p.site, 2); assert.equal(p.topic.label, '끼임');
+  p = parseAsk('컨베이어 관련 반복 지적사항을 정리해줘.', '2026-12-26', { sites }); assert.equal(p.intent, 'repeat'); assert.equal(p.equipWord, '컨베이어');
+  assert.equal(parseAsk('안전난간 개선 전후 사진을 비교해줘.', '2026-12-26').intent, 'compare');
+  assert.equal(parseAsk('다음 달 중점 점검항목을 추천해줘.', '2026-12-26').intent, 'recommend');
+  assert.equal(parseAsk('레미콘 업종 특별점검표를 만들어줘.', '2026-12-26').intent, 'checklist');
+  assert.equal(parseAsk('우수 개선사례 10건을 정리해줘.', '2026-12-26').limit, 10);
+  assert.equal(parseAsk('이번 달 경영진 업무보고를 작성해줘.', '2026-12-26').intent, 'report');
+  assert.equal(parseAsk('없는 사업장 이름 질문', '2026-12-26', { sites }).site, null, '볼 수 있는 사업장 이름만');
+  const prev = parseAsk('가상 석산 최근 3개월 추락 지적사항', '2026-12-26', { sites });
+  p = parseAsk('그 중 미완료만', '2026-12-26', { sites, prev });
+  assert.equal(p.intent, 'open'); assert.equal(p.site, 2); assert.equal(p.topic.label, '추락'); assert.equal(p.period.label, '최근 3개월'); assert.equal(p.inherited.length, 3);
+  const o = { site: 2, industry: '석산', category: '안전난간 상태', name: '난간', fact: '', equipment: '', equipName: '', area: '', date: '2026-12-01' };
+  assert.ok(matchAsk(o, prev)); assert.ok(!matchAsk({ ...o, site: 1 }, prev)); assert.ok(!matchAsk({ ...o, date: '2026-01-01' }, prev)); assert.ok(!matchAsk({ ...o, category: '분진 관련 확인사항', name: '분진' }, prev));
+  const c = checkAiNumbers(['미완료는 3건입니다.', '완료율은 75%입니다.', '조치가 필요합니다.', '33.3%가 완료되었습니다.'], new Set(['3', '33.3']));
+  assert.deepEqual(c.kept, ['미완료는 3건입니다.', '조치가 필요합니다.', '33.3%가 완료되었습니다.']); assert.equal(c.dropped.length, 1);
 });

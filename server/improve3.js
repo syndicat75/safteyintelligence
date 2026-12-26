@@ -25,36 +25,37 @@ import { INS, PH, libs, fontFiles, err, str, wrapText, isJpeg, canSeeInspection,
 import { DEFAULT_TEMPLATES } from '../shared/inspect.js';
 
 const lazy = createRequire(import.meta.url);
-const EQ = () => fdb().collection('imp_equip');
+export const EQ = () => fdb().collection('imp_equip');
 const RC = () => fdb().collection('imp_recur');
 const MP = () => fdb().collection('imp_maps');
-const CL = () => fdb().collection('imp_cl');
+export const CL = () => fdb().collection('imp_cl');
 const IMP = () => fdb().collection('inspect_improves');
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 6 * 1024 * 1024, files: 1 } });
 const newId = () => `${Date.now().toString(36)}${crypto.randomBytes(5).toString('hex')}`;
-const userName = (uid) => (uid ? cachedUsers().find((x) => x.uid === uid)?.name || '' : '');
-const siteName = (id) => (id ? getRecord(id)?.data?.name || '' : '');
-const isStaff = (u) => ['admin', 'user'].includes(u?.role) && !isSiteUser(u);
+export const userName = (uid) => (uid ? cachedUsers().find((x) => x.uid === uid)?.name || '' : '');
+export const siteName = (id) => (id ? getRecord(id)?.data?.name || '' : '');
+export const isStaff = (u) => ['admin', 'user'].includes(u?.role) && !isSiteUser(u);
 // 저장 시각(UTC ISO) → 한국 날짜(yyyy-mm-dd). 점검일(KST)과 비교할 때 반드시 변환
-const kd = (iso) => { const t = Date.parse(iso || ''); return Number.isFinite(t) ? new Date(t + 9 * 3600000).toISOString().slice(0, 10) : ''; };
+export const kd = (iso) => { const t = Date.parse(iso || ''); return Number.isFinite(t) ? new Date(t + 9 * 3600000).toISOString().slice(0, 10) : ''; };
 const ymd = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v || '') ? v : '');
 const hist = (d, by, act, extra = {}) => [...(d.history || []), { at: now(), by, act, ...extra }].slice(-60);
 const testEnv = () => !!process.env.GEMINI_BASE_URL;
 const validSite = (v) => { const r = v ? getRecord(Number(v)) : null; return r && r.type === 'site' && !r.deletedAt ? r.id : null; };
-const docs = async (col, q) => (await (q ? q(col()) : col()).get()).docs.map((x) => ({ id: x.id, ...x.data() })).filter((x) => !x.deletedAt);
+export const docs = async (col, q) => (await (q ? q(col()) : col()).get()).docs.map((x) => ({ id: x.id, ...x.data() })).filter((x) => !x.deletedAt);
 const SCOPES = ['private', 'staff', 'site'];
 // 7단계 점검과 같은 공유 범위 규칙(작성자 / 본사 / 사업장)
 const canSeeShared = (u, d) => !!d && !d.deletedAt && (d.owner === u.uid || (d.scope === 'staff' && !isSiteUser(u)) || (d.scope === 'site' && (isSiteUser(u) ? !!d.site && scopeOf(u).has(Number(d.site)) : true)));
 // 설비·반복 묶음: 본사 계정은 모두, 사업장 계정은 자기 사업장만
-const canSeeSite = (u, site) => !isSiteUser(u) || (!!site && scopeOf(u).has(Number(site)));
+export const canSeeSite = (u, site) => !isSiteUser(u) || (!!site && scopeOf(u).has(Number(site)));
 const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 const attach = (res, type, name) => res.set({ 'Content-Type': type, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}` });
 
 // ───────── 공통: 볼 수 있는 점검의 위험요인(발견 기록) ─────────
-async function visibleInspections(u, { site } = {}) {
+export async function visibleInspections(u, { site } = {}) {
   return (await docs(INS)).filter((x) => canSeeInspection(u, x) && (!site || Number(x.site) === Number(site)));
 }
-async function occurrences(u, { site, from } = {}) {
+// goodOut(선택): 우선순위 '양호' 부위를 따로 모을 배열(성과분석의 양호사례 수)
+export async function occurrences(u, { site, from, goodOut } = {}) {
   const ins = (await visibleInspections(u, { site })).filter((x) => !from || (x.date || '') >= from);
   const insMap = new Map(ins.map((x) => [x.id, x]));
   const eqs = await docs(EQ); const eqOfIns = new Map();
@@ -70,17 +71,27 @@ async function occurrences(u, { site, from } = {}) {
   for (const p of photos) {
     const x = insMap.get(p.inspectionId); if (!x) continue; const eq = eqOfIns.get(x.id);
     for (const h of p.hazards || []) {
+      if (h.hid && h.priority === 'good' && goodOut) goodOut.push({ key: `${p.id}:${h.hid}`, photoId: p.id, insId: x.id, date: x.date || '', site: x.site || null, siteName: siteName(x.site), industry: x.industry || getRecord(x.site)?.data?.industry || '', process: x.process || '', type: x.type || '', equipId: eq?.id || null, equipName: eq?.name || '', equipment: x.equipment || '', category: h.category || '', name: h.name || '' });
       if (!h.hid || h.priority === 'good') continue;
       const key = `${p.id}:${h.hid}`; const imp = imps.get(key); const t = tasks.get(key);
       const doneAt = imp?.approval && !imp.revoked ? kd(imp.approval.at) : '';
-      out.push({ key, photoId: p.id, hid: h.hid, insId: x.id, insTitle: x.title, date: x.date || '', site: x.site || null, siteName: siteName(x.site), area: x.area || '', equipment: x.equipment || '', process: x.process || '',
+      out.push({ key, photoId: p.id, hid: h.hid, insId: x.id, insTitle: x.title, date: x.date || '', site: x.site || null, siteName: siteName(x.site), area: x.area || '', equipment: x.equipment || '', process: x.process || '', industry: x.industry || getRecord(x.site)?.data?.industry || '', type: x.type || '',
         equipId: eq?.id || null, equipName: eq?.name || '', category: h.category || '', name: h.name || '', fact: h.fact || '', priority: h.priority || 'unknown',
         state: imp?.state || t?.data?.actionState || '', doneAt, improveId: imp?.id || null, actualWork: imp?.review?.actualWork || '', dueAt: imp?.dueAt || t?.data?.dueAt || '', assignee: imp?.assignee || t?.data?.assignee || null, taskId: t?.id || null });
     }
   }
   return out;
 }
-const occOut = (o) => ({ ...o, assigneeName: userName(o.assignee), thumb: `/api/inspect/photos/${o.photoId}/image?kind=thumb` });
+// 담당자가 연결한 반복 묶음의 분류(발견키 → 분류). 볼 수 있는 발견만으로 분류한다
+export async function recurClassMap(u, occMap) {
+  const out = new Map(); const groups = [];
+  for (const g of await docs(RC)) {
+    if (!canSeeSite(u, g.site)) continue; const vis = (g.members || []).map((k) => occMap.get(k)).filter(Boolean); if (!vis.length) continue;
+    const c = classifyGroup(vis); for (const it of c.items) out.set(it.key, it.cls); groups.push({ id: g.id, title: g.title, site: g.site, siteName: siteName(g.site), count: c.count, repeat: c.repeat, recur: c.recur, lastAt: c.lastAt, items: c.items });
+  }
+  return { cls: out, groups };
+}
+export const occOut = (o) => ({ ...o, assigneeName: userName(o.assignee), thumb: `/api/inspect/photos/${o.photoId}/image?kind=thumb` });
 const periodFrom = (q) => {
   if (ymd(q.from)) return ymd(q.from);
   const p = RECUR_PERIODS.find((x) => x.k === q.period); if (!p) return '';
