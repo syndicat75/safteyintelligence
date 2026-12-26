@@ -50,3 +50,14 @@
 .cc8-ev.미달 { color: #c2410c; }
 .cc8 [data-testid="cc8-sitedetail"] .card, .cc8 [data-testid="cc8-perfview"] .card, .cc8 [data-testid="cc8-trends"] .card, .cc8 [data-testid="cc8-inspectview"] .card { margin-bottom: 12px; }
 @media (max-width: 480px) { .cc8-tab { padding: 6px 8px; font-size: 13px; } }
+/* 8단계 3차: 조기경보·법령 관제·재해 분석·위험성평가·교육 */
+.cc8-grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+.cc8-alert { border-left: 4px solid var(--line, #d6deeb); }
+.cc8-alert details summary { cursor: pointer; }
+.cc8-thumb { width: 72px; height: 54px; object-fit: cover; border-radius: 4px; border: 1px solid var(--line, #d6deeb); }
+.cc8-new { background: rgba(234, 88, 12, .06); }
+.cc8-lawdetail { display: grid; gap: 4px; padding: 6px 2px; }
+.cc8-lawdetail a { margin-right: 6px; }
+@media (max-width: 480px) { .cc8-grid2 { grid-template-columns: minmax(0, 1fr); } .cc8-thumb { width: 56px; height: 42px; } }
+.cc8-law .tbl, .cc8-incidents .tbl, .cc8-edu .tbl { min-width: 640px; }
+.cc8-ra .tbl { min-width: 900px; } /* 좁은 화면에서는 표 안에서 가로 이동(글자 한 자씩 줄바꿈 방지) */

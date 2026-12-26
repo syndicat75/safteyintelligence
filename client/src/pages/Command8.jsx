@@ -2,7 +2,8 @@
 // 수치는 서버(/api/cc8/overview)가 공통 집계기준(shared/command8.js)으로 계산한 프로그램 계산값이다. AI 호출 없음.
 import React, { useCallback, useEffect, useState } from 'react';
 import { useStore, navigate, useRoute } from '../store.jsx';
-import { TodayTab, TrendsTab, SitesTab, InspectTab, PerfTab, ReportTab } from './Command8Tabs.jsx';
+import { TodayTab, SitesTab, InspectTab, PerfTab, ReportTab } from './Command8Tabs.jsx';
+import { AlertsTab, TrendsHub, RaEduTab } from './Command8Tabs3.jsx';
 import { api } from '../api.js';
 import { fmtDate, kstToday, entityPath } from '../util.js';
 import { PageHead, Badge, Empty, Spinner } from '../components/ui.jsx';
@@ -12,7 +13,7 @@ const ROLE = { admin: '최고관리자', user: '본사 안전보건 담당자', 
 const PERIODS = [['today', '오늘'], ['7d', '최근 7일'], ['30d', '최근 30일'], ['month', '이번 달'], ['lastMonth', '지난달']];
 const go = (to) => (e) => { e.preventDefault(); navigate(to); };
 // 8-B 상단 탭(주소에 ?tab= 으로 남아 즐겨찾기·뒤로 가기에서 같은 탭·스크롤 위치로 돌아온다)
-export const CC8_TABS = [['overview', '종합현황'], ['today', '오늘의 업무'], ['trends', '외부 동향'], ['sites', '사업장 현황'], ['inspect', '현장점검 및 개선'], ['perf', '성과 및 통계'], ['report', '경영진 보고']];
+export const CC8_TABS = [['overview', '종합현황'], ['alerts', '조기경보'], ['today', '오늘의 업무'], ['trends', '외부 동향'], ['sites', '사업장 현황'], ['inspect', '현장점검 및 개선'], ['raedu', '위험성평가·교육'], ['perf', '성과 및 통계'], ['report', '경영진 보고']];
 const fmtTime = (iso) => (iso ? new Date(new Date(iso).getTime() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ') : '');
 
 function ItemList({ items, more, href }) {
@@ -85,7 +86,9 @@ export function Command8Page() {
       </nav>
 
       {tab === 'today' && <TodayTab store={store} sites={sites} work={d?.work} />}
-      {tab === 'trends' && <TrendsTab period={period} />}
+      {tab === 'alerts' && <AlertsTab store={store} sites={sites} />}
+      {tab === 'trends' && <TrendsHub period={period} store={store} />}
+      {tab === 'raedu' && <RaEduTab store={store} sites={sites} />}
       {tab === 'sites' && <SitesTab period={period} sites={sites} store={store} detail={query.site ? Number(query.site) : null} />}
       {tab === 'inspect' && <InspectTab period={period} sites={sites} />}
       {tab === 'perf' && <PerfTab store={store} />}

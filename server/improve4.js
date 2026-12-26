@@ -81,7 +81,7 @@ function summarize(d, unit, filt) {
 const strip = ({ days, ...m }) => m;
 
 // ───────── 7.5-L 우선순위 ─────────
-async function priorityData(u, { site }) {
+export async function priorityData(u, { site }) { // 8단계 조기경보·위험성평가 통합에서도 사용
   const today = kstToday(); const rules = rulesNow(); const month = Number(today.slice(5, 7));
   const all = await occurrences(u, { site }); const occMap = new Map(all.map((o) => [o.key, o]));
   const { cls, groups } = await recurClassMap(u, occMap);

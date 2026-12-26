@@ -1,5 +1,16 @@
 # CHANGELOG — 변경 이력
 
+## 2026-12-26 8단계 3차 — 조기경보·법령 관제·산업재해 분석·위험성평가 통합·교육계획(작업 브랜치, 운영 미반영)
+- 새 파일: `shared/watch8.js`(경보 14종 규칙·병합·해제 후 재알림·법령 단계·재해 사례 묶음·위험성평가 현황·교육 상태/진행률), `server/watch8.js`(`/api/cc8/alerts`·`alert-rules`·`law`·`incidents`·`ra`·`edu`), `client/src/pages/Command8Tabs3.jsx`, 시험 `test/phase8-watch.test.js`·`test/phase8-cc3.test.js`(포트 3388)·`test/ui-command8c.mjs`(포트 3389).
+- 바뀐 파일:
+  - `shared/schema.js`: 재해사례 선택 필드 '사례 구분'(`origin`, 옵션 `incidentOrigins`) 추가(비우면 외부 사례)
+  - `server/improve4.js`: `priorityData` 내보내기(계산은 그대로)
+  - `server/store.js`: 설정 키 `cc8Alert`
+  - `server/app.js`: 3차 라우트 등록, 백업 목록 `cc8_alerts`·`cc8_edu`, 일반 설정 저장에서 `cc8Alert` 제외
+  - `server/access.js`: 사업장 계정 허용(조회·경보 처리·직접 등록)
+  - `client/src/pages/Command8.jsx`·`Command8.css`·`Command8Tabs.jsx`: 탭 9종, 공통 도우미 export
+  - `test/ui-command8b.mjs`: 탭 수 기대값 7→9(3차 탭 추가). 다른 확인 항목은 그대로
+
 ## 2026-12-26 8단계 2차 — 종합상황실 탭·일일 브리핑·사업장 현황·KPI·목표관리(작업 브랜치, 운영 미반영)
 - 새 파일: `shared/kpi8.js`(지표 10종·평가 기간·목표 평가·가중 달성 비율·입력 검사), `client/src/pages/Command8Tabs.jsx`(탭 6종 화면), `docs/PHASE8_KPI_DEFINITIONS.md`, 시험 `test/phase8-cc2.test.js`(포트 3386)·`test/ui-command8b.mjs`(포트 3387).
 - 바뀐 파일:

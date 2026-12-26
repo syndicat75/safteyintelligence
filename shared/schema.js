@@ -35,6 +35,7 @@ export const OPT = {
   changeTypes: ['제정', '일부개정', '전부개정', '타법개정', '폐지', '고시·지침 개정', '기타'],
   accidentTypes: ['떨어짐', '끼임', '부딪힘', '깔림·뒤집힘', '맞음', '무너짐', '화재', '폭발', '질식', '감전', '넘어짐', '절단·베임', '이상온도 접촉', '기타', '미확인'],
   causeStatus: ['확정', '추정', '조사 중', '미확인'],
+  incidentOrigins: ['외부 수집·공개 사례', '당사 내부 사고'], // 8-H(비워 두면 외부 사례로 본다)
   // 7-O 아차사고·양호사례(현장점검 연계). 확정은 본사 담당자
   nearmissStates: ['접수(검토 전)', '담당자 확인', '해당 없음'],
   goodcaseStates: ['후보(검토 전)', '확정 우수사례', '해당 없음'],
@@ -383,6 +384,7 @@ export const ENTITIES = {
       F('occurredMonth', '발생 연·월(일자 미상)', 'text', { group: '기본정보', help: '원문에 연·월만 있을 때(YYYY-MM). 일자를 추정해 넣지 않습니다.' }),
       F('disclosedAt', '자료 게시일', 'date', { group: '기본정보' }),
       F('place', '발생 장소', 'text', { group: '기본정보' }),
+      F('origin', '사례 구분', 'select', { options: 'incidentOrigins', group: '기본정보', filter: true, help: '당사에서 발생한 사고만 "당사 내부 사고"로 고릅니다. 비워 두면 외부 수집·공개 사례로 집계합니다(8단계 산업재해 분석).' }),
       F('parentIncident', '동일 사고 선행 자료', 'ref', { refType: 'incident', group: '기본정보', help: '같은 사고의 이전 보도·자료가 있으면 연결(후속 자료 이력으로 표시)' }),
       F('accidentType', '재해 유형', 'select', { options: 'accidentTypes', group: '기본정보', list: true, filter: true }),
       F('accidentTypeHint', '재해 유형 후보(원문 표현)', 'text', { group: '기본정보', help: '원문에 여러 유형 표현이 있어 자동으로 정하지 않은 경우의 후보입니다. 담당자가 재해 유형을 선택하세요.' }),

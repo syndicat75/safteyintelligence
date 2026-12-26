@@ -6,21 +6,21 @@ import { api } from '../api.js';
 import { fmtDate, kstToday, entityPath } from '../util.js';
 import { Badge, Empty, Spinner } from '../components/ui.jsx';
 
-const go = (to) => (e) => { e.preventDefault(); navigate(to); };
-const qs = (o) => Object.entries(o).filter(([, v]) => v !== '' && v != null && !(Array.isArray(v) && !v.length)).map(([k, v]) => `${k}=${encodeURIComponent(Array.isArray(v) ? v.join(',') : v)}`).join('&');
+export const go = (to) => (e) => { e.preventDefault(); navigate(to); };
+export const qs = (o) => Object.entries(o).filter(([, v]) => v !== '' && v != null && !(Array.isArray(v) && !v.length)).map(([k, v]) => `${k}=${encodeURIComponent(Array.isArray(v) ? v.join(',') : v)}`).join('&');
 
-function useLoad(url) {
+export function useLoad(url) {
   const [d, setD] = useState(null); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
   const load = useCallback(async () => { setBusy(true); setError(''); try { setD(await api.get(url)); } catch (e) { setError(e.message); } finally { setBusy(false); } }, [url]);
   useEffect(() => { load(); }, [load]);
   return { d, error, busy, load, setD };
 }
-function State({ error, busy, d, load }) {
+export function State({ error, busy, d, load }) {
   if (error) return <div className="card cc8-error" role="alert">자료를 불러오지 못했습니다: {error} <button className="btn xs" onClick={load}>다시 시도</button></div>;
   if (!d || (busy && !d)) return <div className="card"><Spinner /> 불러오는 중…</div>;
   return null;
 }
-const Links = ({ items, empty = '해당 자료가 없습니다.' }) => (items?.length ? <ul className="cc8-items">{items.map((r) => <li key={r.id}><a href={entityPath(r)} onClick={go(entityPath(r))}>{r.code}</a> {r.title} <span className="small muted">{[r.flow, r.priority, r.date && `시행 ${fmtDate(r.date)}${r.left != null ? `(D-${r.left})` : ''}`, r.due && `기한 ${fmtDate(r.due)}`].filter(Boolean).join(' · ')}</span></li>)}</ul> : <div className="small muted">{empty}</div>);
+export const Links = ({ items, empty = '해당 자료가 없습니다.' }) => (items?.length ? <ul className="cc8-items">{items.map((r) => <li key={r.id}><a href={entityPath(r)} onClick={go(entityPath(r))}>{r.code}</a> {r.title} <span className="small muted">{[r.flow, r.priority, r.date && `시행 ${fmtDate(r.date)}${r.left != null ? `(D-${r.left})` : ''}`, r.due && `기한 ${fmtDate(r.due)}`].filter(Boolean).join(' · ')}</span></li>)}</ul> : <div className="small muted">{empty}</div>);
 
 // ───────── 오늘의 업무: 8-C 일일 브리핑(분량·상태) ─────────
 export function TodayTab({ store, sites, work }) {

@@ -104,11 +104,11 @@ try {
   await mk('task', { title: '[시험8] A 기한 초과(화면2)', status: '미착수', site: A, dueAt: addDays(today, -1) });
   await mk('task', { title: '[시험8] B 진행 업무(화면2)', status: '진행 중', site: B, dueAt: addDays(today, 5) });
   page = await login('admin@example.com', 'admin1234');
-  const tabs = ['overview', 'today', 'trends', 'sites', 'inspect', 'perf', 'report'];
+  const tabs = ['overview', 'alerts', 'today', 'trends', 'sites', 'inspect', 'raedu', 'perf', 'report']; // 3차에 조기경보·위험성평가·교육 탭 추가(9개)
 
-  await step('탭 7종·주소 유지', async () => {
+  await step('탭 9종·주소 유지', async () => {
     await go('/command'); await tid('cc8-card-urgent').waitFor();
-    ok('탭 7개', await page.locator('.cc8-tab').count() === 7);
+    ok('탭 9개', await page.locator('.cc8-tab').count() === 9);
     for (const k of tabs.slice(1)) {
       await tid(`cc8-tab-${k}`).click(); await page.waitForTimeout(900);
       ok(`탭 ${k}: 주소 ?tab=${k}`, page.url().endsWith(`/command?tab=${k}`));

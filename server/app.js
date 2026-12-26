@@ -51,6 +51,7 @@ import { registerImprove4Routes } from './improve4.js';
 import { registerImprove5Routes } from './improve5.js';
 import { registerImprove6Routes } from './improve6.js';
 import { registerCommand8Routes } from './command8.js';
+import { registerWatch8Routes } from './watch8.js';
 import { registerExecReportRoutes } from './execreport.js';
 import { registerDocReviewRoutes } from './docReview.js';
 import { registerBundleRoutes } from './bundle.js';
@@ -719,6 +720,7 @@ registerCreativeRoutes(app, { wrap, requireEditor, requireAdmin });
 registerImprove5Routes(app, { wrap }); // 7.5단계 5차 우수 개선사례·결과물 12종·개선사례 교육자료
 registerImprove6Routes(app, { wrap }); // 7.5 6차 AI 비교 정확성·비교 사용량·보안 점검
 registerCommand8Routes(app, { wrap }); // 8단계 안전보건 종합상황실(공통 집계기준·사업장별 미처리)
+registerWatch8Routes(app, { wrap }); // 8단계 3차 조기경보·법령 관제·재해 분석·위험성평가·교육
 registerImprove4Routes(app, { wrap }); // 7.5단계 4차 성과분석·우선순위·현장점검 비서(볼 수 있는 자료만 집계)
 registerImprove3Routes(app, { wrap }); // 7.5단계 3차 반복 위험요인·위험지도·설비·점검표(권한은 모듈 안에서 확인)
 registerImproveRoutes(app, { wrap }); // 7.5단계 개선 전후 비교·개선조치 검토(권한은 원래 점검의 공개 범위)
@@ -781,7 +783,7 @@ app.delete('/api/saved-searches/:id', wrap(async (req, res) => {
 // ───────── 환경설정 ─────────
 app.put('/api/settings', requireAdmin, wrap(async (req, res) => {
   const patch = {};
-  for (const [k, v] of Object.entries(req.body || {})) if (k in DEFAULT_SETTINGS && !['guardians', 'pptBlocks', 'imageGen', 'execItems', 'assistant', 'memberService', 'inspect', 'improve'].includes(k)) patch[k] = v; // 연동 설정은 전용 API에서만
+  for (const [k, v] of Object.entries(req.body || {})) if (k in DEFAULT_SETTINGS && !['guardians', 'pptBlocks', 'imageGen', 'execItems', 'assistant', 'memberService', 'inspect', 'improve', 'cc8Alert'].includes(k)) patch[k] = v; // 연동 설정은 전용 API에서만
   if ('costConfig' in patch) { // 단가·경고 기준: 알려진 키만, 숫자 또는 빈 값만 저장
     const c = {}; const src = patch.costConfig || {};
     for (const k of Object.keys(DEFAULT_SETTINGS.costConfig)) { const v = String(src[k] ?? '').trim(); c[k] = k === 'currency' ? (['USD', 'KRW'].includes(v) ? v : 'USD') : v === '' || !Number.isFinite(Number(v)) || Number(v) < 0 ? '' : String(Number(v)); }
@@ -850,7 +852,7 @@ const BACKUP_COLLECTIONS = ['records', 'links', 'files', 'history', 'reports', '
 // 백업: 전체 데이터를 JSON으로 만들어 Storage backups/ 에 저장 → 브라우저가 관리자 권한으로 내려받는다.
 // 7-S·7.5-T 현장점검·개선 기록(선택 항목). 복원 시 지금 없는 문서만 되살린다(현재 문서는 덮어쓰지 않음)
 // 8-E 목표(cc8_goals)도 같은 방식(복원 시 지금 없는 문서만 되살림)
-const INSPECT_BACKUP = ['inspections', 'inspect_photos', 'inspect_finds', 'inspect_improves', 'imp_best', 'imp_equip', 'imp_maps', 'imp_cl', 'imp_recur', 'cc8_goals'];
+const INSPECT_BACKUP = ['inspections', 'inspect_photos', 'inspect_finds', 'inspect_improves', 'imp_best', 'imp_equip', 'imp_maps', 'imp_cl', 'imp_recur', 'cc8_goals', 'cc8_alerts', 'cc8_edu']; // cc8_*: 8단계 목표·조기경보 처리상태·교육계획
 async function makeBackup(withFiles, tag = '') {
   const out = { app: 'safety-intelligence', version: 3, exportedAt: now(), collections: {} };
   for (const c of BACKUP_COLLECTIONS) out.collections[c] = (await fdb().collection(c).get()).docs.map((d) => ({ _id: d.id, ...d.data() }));
