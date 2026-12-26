@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { useStore, navigate, useRoute } from '../store.jsx';
 import { SitesTab, InspectTab, PerfTab, ReportTab } from './Command8Tabs.jsx';
 import { AlertsTab, TrendsHub, RaEduTab } from './Command8Tabs3.jsx';
+import { DiagPanel } from './Command8Tabs6.jsx';
 import { MyPanel } from './Command8Tabs5.jsx';
 import { WorkHub } from './Command8Tabs4.jsx';
 import { api } from '../api.js';
@@ -170,6 +171,7 @@ export function Command8Page() {
 
         <details className="card cc8-basis"><summary className="card-b">집계 기준 보기</summary><ul className="card-b small">{d.basis.map((t) => <li key={t}>{t}</li>)}
           <li>이번 조회에서 뺀 자료: 삭제 {d.excluded.deleted}건 · 집계 범위 밖(예시 자료 등) {d.excluded.scope}건 · 선택하지 않은 사업장 {d.excluded.otherSite}건</li></ul></details>
+        {['admin', 'user'].includes(store.user.role) && <DiagPanel period={period} sites={sites} />}
       </>}
     </div>
   );

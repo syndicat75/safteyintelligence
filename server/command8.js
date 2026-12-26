@@ -4,7 +4,7 @@
 // - 비용: 자료 변경(rev)·설정·권한 변경이 없으면 같은 요청은 메모리 캐시 결과를 다시 쓴다. Firestore 추가 읽기·AI 호출 없음.
 import { allRecords, getRecord, getSettings, stateStamp, now } from './store.js';
 import { fdb } from './firebase.js';
-import { inspectSummary } from './improve4.js';
+import { inspectSummary, priorityData } from './improve4.js';
 import { userName } from './improve3.js';
 import { canSee, isSiteUser, scopeOf } from './access.js';
 import { kstToday } from '../shared/schema.js';
@@ -15,7 +15,33 @@ import { METRICS, DIRECTIONS, GOAL_PERIODS, goalRange, metricValue, evaluateGoal
 const err = (status, message) => Object.assign(new Error(message), { status });
 const CACHE = new Map(); const CACHE_MAX = 200;
 let hits = 0; let misses = 0;
-export const cc8CacheStats = () => ({ size: CACHE.size, hits, misses });
+export const cc8CacheStats = () => ({ size: CACHE.size, hits, misses, calc: { size: CALC.size, hits: calcHits, misses: calcMisses } });
+
+// 8단계 6차(8-R) 계산 캐시: 같은 사용자·권한·범위·자료 판이면 무거운 계산(인사이트·질문·내 화면)을 다시 하지 않는다.
+// records 밖 컬렉션(현장점검·교육계획·연간 계획 등) 쓰기는 자료 판(rev)을 올리지 않으므로
+// (1) 이 서버 인스턴스의 성공한 쓰기 요청마다 올라가는 쓰기 순번(writeSeq)을 키에 넣고
+// (2) 다른 인스턴스에서 바뀐 자료는 최대 CALC_TTL(60초) 안에 반영되도록 유효시간을 둔다.
+const CALC = new Map(); const CALC_MAX = 300; export const CALC_TTL = 60000;
+let calcHits = 0; let calcMisses = 0; let writeSeq = 0;
+export const bumpWriteSeq = () => { writeSeq++; };
+export const calcStamp = (u) => { const st = stateStamp(); return [u.uid, u.role, isSiteUser(u) ? [...scopeOf(u)].sort().join('.') : '', kstToday(), st.epoch, st.rev, st.settingsRev, st.usersRev, writeSeq].join('|'); };
+export async function calcCached(name, u, extra, fn) {
+  if (process.env.CC8_NOCACHE === '1') { calcMisses++; return fn(); } // 성능 비교(캐시 전) 측정용
+  const key = `${name}|${calcStamp(u)}|${extra}`;
+  const hit = CALC.get(key);
+  if (hit && Date.now() - hit.at < CALC_TTL) { calcHits++; return hit.p; }
+  calcMisses++;
+  const p = Promise.resolve().then(fn);
+  const ent = { at: Date.now(), p };
+  CALC.set(key, ent); if (CALC.size > CALC_MAX) CALC.delete(CALC.keys().next().value);
+  // 유효시간은 계산이 끝난 때부터 센다(대량 자료에서 60초 넘게 걸린 계산이 끝나자마자 만료되지 않게). 실패한 계산은 버린다
+  p.then(() => { ent.at = Date.now(); }, () => { if (CALC.get(key) === ent) CALC.delete(key); });
+  return p;
+}
+// 종합상황실(8단계) 화면들이 함께 쓰는 현장점검 집계·우선순위 자료: 같은 사용자·범위·자료 판이면 재사용(점검·사진 컬렉션 전체 읽기 반복 방지).
+// 7.5단계 현장점검 화면은 원래 함수를 그대로 쓴다(캐시 없음).
+export const inspectSummaryC = (u, o = {}) => calcCached('inspect', u, `${o.from}|${o.to}|${o.site || ''}`, () => inspectSummary(u, o));
+export const priorityDataC = (u, o = {}) => calcCached('prio', u, String(o.site || ''), () => priorityData(u, o));
 
 // 조회 범위: 사업장 계정은 허용된 사업장 안에서만, 그 밖의 사내 계정은 등록된 사업장 중에서 고른다.
 export function resolveSites(user, raw) {
@@ -66,7 +92,7 @@ export function registerCommand8Routes(app, { wrap }) {
     let rows = siteBoard(base.list, { today, sites: sel.ids });
     let inspect = null;
     if (req.query.inspect === '1') {
-      const sum = await inspectSummary(req.user, { from: range.from, to: range.to });
+      const sum = await inspectSummaryC(req.user, { from: range.from, to: range.to }); // 8-R: 점검 컬렉션 전체 읽기를 같은 조건에서 재사용
       const by = new Map(sum.sites.map((x) => [x.key, x]));
       rows = rows.map((r) => ({ ...r, inspect: by.get(`s${r.id}`) || null }));
       inspect = { any: sum.any, notice: sum.notice };
@@ -82,7 +108,7 @@ export function registerCommand8Routes(app, { wrap }) {
     const range = periodRange(period, { today, from: req.query.from, to: req.query.to });
     const base = visibleBase(req.user, [id]);
     const det = siteDetail(base.list, id, { today });
-    const ins = await inspectSummary(req.user, { from: range.from, to: range.to, site: id });
+    const ins = await inspectSummaryC(req.user, { from: range.from, to: range.to, site: id });
     const d = site.data;
     res.json({ today, range, period, site: { id, code: site.code, name: d.name || site.code, industry: d.industry || '', address: d.address || '', opStatus: d.opStatus || '', siteKind: d.siteKind || '', workers: d.workers ?? null },
       ...det, inspect: { any: ins.any, total: ins.any ? ins.sites.find((x) => x.key === `s${id}`) || ins.total : null, notice: ins.notice }, scopeText: base.scopeText });
@@ -101,7 +127,7 @@ export function registerCommand8Routes(app, { wrap }) {
     const sel = resolveSites(req.user, req.query.sites);
     const today = kstToday(); const period = PERIODS.has(req.query.period) ? req.query.period : '30d';
     const range = periodRange(period, { today, from: req.query.from, to: req.query.to });
-    const sum = await inspectSummary(req.user, { from: range.from, to: range.to });
+    const sum = await inspectSummaryC(req.user, { from: range.from, to: range.to });
     const rows = sel.all ? sum.sites : sum.sites.filter((x) => sel.ids.some((id) => x.key === `s${id}`));
     res.json({ today, range, period, any: sum.any, total: sel.all ? sum.total : sumInspect(rows), sites: rows.sort((a, b) => String(a.label).localeCompare(String(b.label), 'ko')), notice: sum.notice, selection: { all: sel.all, forced: sel.forced } });
   }));
@@ -165,7 +191,7 @@ export function registerCommand8Routes(app, { wrap }) {
       const range = goalRange(g.year, period || g.cycle, today);
       const m = METRICS.find((x) => x.k === g.metric);
       let iv = null;
-      if (m?.sourceType === 'inspect') { const k = `${g.site || 'all'}|${range.from}|${range.to}`; if (!ins.has(k)) ins.set(k, await inspectSummary(req.user, { from: range.from, to: range.to, site: g.site })); iv = ins.get(k); if (g.site && iv.any) iv = { ...iv, total: iv.sites.find((x) => x.key === `s${g.site}`) || iv.total }; }
+      if (m?.sourceType === 'inspect') { const k = `${g.site || 'all'}|${range.from}|${range.to}`; if (!ins.has(k)) ins.set(k, await inspectSummaryC(req.user, { from: range.from, to: range.to, site: g.site })); iv = ins.get(k); if (g.site && iv.any) iv = { ...iv, total: iv.sites.find((x) => x.key === `s${g.site}`) || iv.total }; }
       const actual = metricValue(g.metric, baseFor(g.site).list, range, { today, ins: iv });
       rows.push({ goal: goalOut(g), siteName: g.site ? getRecord(Number(g.site))?.data?.name || '' : '전사', range, actual, eval: evaluateGoal(g, actual, range) });
     }

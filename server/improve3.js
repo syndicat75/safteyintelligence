@@ -56,15 +56,23 @@ export async function visibleInspections(u, { site } = {}) {
 }
 // goodOut(선택): 우선순위 '양호' 부위를 따로 모을 배열(성과분석의 양호사례 수)
 export async function occurrences(u, { site, from, goodOut } = {}) {
-  const ins = (await visibleInspections(u, { site })).filter((x) => !from || (x.date || '') >= from);
+  const allIns = await docs(INS);
+  const ins = allIns.filter((x) => canSeeInspection(u, x) && (!site || Number(x.site) === Number(site))).filter((x) => !from || (x.date || '') >= from);
   const insMap = new Map(ins.map((x) => [x.id, x]));
   const eqs = await docs(EQ); const eqOfIns = new Map();
   for (const e of eqs) for (const id of e.linkedIns || []) if (!eqOfIns.has(id)) eqOfIns.set(id, e);
   const photos = [];
-  for (let i = 0; i < ins.length; i += 10) {
-    const part = await Promise.all(ins.slice(i, i + 10).map((x) => PH().where('inspectionId', '==', x.id).get()));
-    for (const q of part) for (const p of q.docs) { const d = { id: p.id, ...p.data() }; if (!d.deletedAt) photos.push(d); }
+  // 8단계 6차: 볼 수 있는 점검이 전체의 절반 이상(본사·관리자)이면 사진 컬렉션을 한 번에 읽는다(읽는 문서 수는 비슷하고 왕복은 1회 —
+  // 점검 2,000건이면 200회 왕복 → 1회). 그 밖(사업장 계정·사업장 하나)은 이전과 같이 점검별로 10개씩 동시에 읽는다. 볼 수 있는 점검의 사진만 남긴다(insMap).
+  if (ins.length >= 30 && ins.length * 2 >= allIns.length) {
+    for (const p of (await PH().get()).docs) { const d = { id: p.id, ...p.data() }; if (!d.deletedAt && insMap.has(d.inspectionId)) photos.push(d); }
+  } else {
+    for (let i = 0; i < ins.length; i += 10) {
+      const part = await Promise.all(ins.slice(i, i + 10).map((x) => PH().where('inspectionId', '==', x.id).get()));
+      for (const q of part) for (const p of q.docs) { const d = { id: p.id, ...p.data() }; if (!d.deletedAt) photos.push(d); }
+    }
   }
+  { const ord = new Map(ins.map((x, i) => [x.id, i])); photos.sort((a, b) => ord.get(a.inspectionId) - ord.get(b.inspectionId)); } // 이전과 같은 순서(점검 순서, 점검 안에서는 문서 순서)
   const imps = new Map(); for (const d of await docs(IMP)) imps.set(`${d.photoId}:${d.hid}`, d);
   const tasks = new Map(); for (const r of allRecords({ type: 'task' })) if (r.data.inspectHid) tasks.set(`${r.data.inspectPhoto}:${r.data.inspectHid}`, r);
   const out = [];

@@ -1,5 +1,18 @@
 # CHANGELOG — 변경 이력
 
+## 2026-12-26 8단계 6차 — 집계 점검·계산 캐시·규모별 성능 모의시험·권한 전수 시험(작업 브랜치, 운영 미반영)
+- 새 파일: `shared/diag8.js`(화면별 값 비교·자료 누락 8종), `server/diag8.js`(`GET /api/cc8/diag`, 관리자·본사만, 읽기 전용), `client/src/pages/Command8Tabs6.jsx`(종합현황 아래 '집계 점검')
+- 바뀐 파일:
+  - `server/command8.js`: 계산 캐시 `calcCached`(사용자·권한 범위·기준일·자료 판·쓰기 순번, 60초)·`inspectSummaryC`·`priorityDataC`, 캐시 현황에 계산 캐시 적중 수
+  - `server/insight8.js`: 인사이트 규칙 계산·데이터 질문·내 화면 위젯을 계산 캐시로(인사이트 확인상태는 매번 새로 읽음), `monitorData` 내보내기
+  - `server/watch8.js`: 현장점검 우선순위 자료를 캐시 경로로
+  - `server/improve3.js`: 현장점검 사진 읽기 — 본사·관리자처럼 점검 대부분을 볼 때는 사진 컬렉션을 한 번에, 그 밖은 이전과 같이 점검별 조회(결과·순서 같음)
+  - `server/app.js`: 쓰기 요청 시작·끝에 쓰기 순번 올림(자료를 바꾸지 않는 `POST /api/cc8/ask` 제외), 집계 점검 라우트 등록
+  - `client/src/pages/Command8.jsx`·`Command8.css`: 관리자·본사에게 '집계 점검' 표시(펼칠 때만 불러옴)
+- 새 시험: `test/phase8-diag.test.js`(2건), `test/phase8-cc6.test.js`(포트 3394, 권한 전수), `test/ui-command8f.mjs`(포트 3396), 모의시험 `test/perf8.mjs`(포트 3395, 에뮬레이터 전용)
+- 새 문서: `docs/PHASE8_PERF_REPORT.md`(규모별 성능 모의시험 — 운영 실측 아님)
+- 환경변수·보안 규칙·운영 자료 변경 없음. 성능 비교용 `CC8_NOCACHE=1`은 시험에서만 쓴다
+
 ## 2026-12-26 8단계 5차 — 인사이트·데이터 질문·역할별 내 화면·대형 모니터(작업 브랜치, 운영 미반영)
 - 새 파일: `shared/insight8.js`(인사이트 12종 규칙·중복 키·확인상태 적용), `shared/ask8.js`(질문 해석·조회 12종 목록·기간/비교 기간·변경 요청 판별), `shared/my8.js`(위젯 26종·역할 구성 4종·개인 설정 검증·모니터 6개 화면·공개 모드 정리 `publicSafe`), `server/insight8.js`(`/api/cc8/insights`·`ask`·`ask/catalog`·`ask/xlsx`·`my`·`my/prefs`·`monitor`), `client/src/pages/Command8Tabs5.jsx`(인사이트·데이터 질문·내 화면·대형 모니터 화면)
 - 바뀐 파일:

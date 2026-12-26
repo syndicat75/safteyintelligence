@@ -4,10 +4,9 @@
 // - 8-O는 정해 둔 조회(shared/ask8.js) 12종만 실행하고 읽기 전용이다. 8-Q 공개 모드는 서버 응답에서 개인정보·내부정보를 뺀다.
 import { allRecords, getRecord, getSettings, stateStamp, now } from './store.js';
 import { fdb } from './firebase.js';
-import { priorityData, inspectSummary } from './improve4.js';
 import { occurrences, recurClassMap, visibleInspections, userName, siteName, canSeeSite } from './improve3.js';
 import { canSee, isSiteUser, scopeOf } from './access.js';
-import { resolveSites, visibleBase } from './command8.js';
+import { resolveSites, visibleBase, calcCached, inspectSummaryC, priorityDataC } from './command8.js';
 import { visibleLists, computeAlerts } from './watch8.js';
 import { loadItems } from './plan8.js';
 import { kstToday } from '../shared/schema.js';
@@ -45,11 +44,14 @@ async function eduPlans(u, year) {
 const ASK_FOR = { repeat: '최근 6개월 동안 반복 지적된 위험요인을 알려줘.', longEquip: '담당자별 미개선 항목을 정리해줘.', lawOpen: '아직 처리되지 않은 법령 개정사항을 정리해줘.', incident: '최근 사고사례를 바탕으로 특별점검 항목을 추천해줘.',
   eduIncident: '교육계획 대비 실시 실적을 보여줘.', common: '이번 달 개선조치가 지연되고 있는 사업장을 보여줘.', follow: '담당자별 미개선 항목을 정리해줘.', delay: '', staleDoc: '', material: '', dup: '', auto: '' };
 export async function insightData(u, siteIds = []) {
-  const today = kstToday(); const lists = visibleLists(u);
-  const prio = await priorityData(u, {}).catch(() => null);
-  const year = Number(today.slice(0, 4));
-  const [edu, plans, snap] = await Promise.all([eduPlans(u, year), loadItems(u, { year }).catch(() => []), INS().where('scope', '==', scopeKey(u)).get()]);
-  const { items, gaps } = buildInsights({ today, lists, prio, edu, plans });
+  const today = kstToday();
+  // 규칙 계산(무거움)은 계산 캐시, 담당자 확인상태는 매번 새로 읽는다(선택 즉시 반영)
+  const [calc, snap] = await Promise.all([calcCached('insights', u, '', async () => {
+    const lists = visibleLists(u); const prio = await priorityDataC(u, {}).catch(() => null); const year = Number(today.slice(0, 4));
+    const [edu, plans] = await Promise.all([eduPlans(u, year), loadItems(u, { year }).catch(() => [])]);
+    return { ...buildInsights({ today, lists, prio, edu, plans }), prio: !!prio };
+  }), INS().where('scope', '==', scopeKey(u)).get()]);
+  const { items, gaps } = calc; const prio = calc.prio;
   const states = {}; for (const d of snap.docs) { const x = d.data(); states[x.key] = x; }
   const sel = new Set(siteIds.map(Number));
   const all = applyInsightStates(items, states).filter((it) => !it.site || canSeeSite(u, it.site)).filter((it) => !sel.size || !it.site || sel.has(Number(it.site)));
@@ -65,6 +67,9 @@ const insightOut = (it, states) => {
 // ═════════ 8-O 대화형 분석(허용된 조회만) ═════════
 const sumRow = (label, m) => [label, m.inspections ?? '-', m.hazards, m.requested, m.done, m.open, m.overdue, pct(m.doneRate)];
 async function runAsk(u, parsed, siteIds = []) {
+  return calcCached('ask', u, JSON.stringify([parsed.query?.id || '', parsed.change ? 1 : 0, parsed.params || {}, [...siteIds].map(Number).sort()]), () => runAskRaw(u, parsed, siteIds));
+}
+async function runAskRaw(u, parsed, siteIds = []) {
   const today = kstToday(); const p = parsed.params; const q = parsed.query;
   const sel = new Set(siteIds.map(Number)); if (p.site) { sel.clear(); sel.add(Number(p.site)); }
   const inSel = (site) => !sel.size || (site && sel.has(Number(site)));
@@ -78,7 +83,7 @@ async function runAsk(u, parsed, siteIds = []) {
   }
   if (!q) { out.empty = '질문을 정해진 조회로 바꾸지 못했습니다. 아래 예시처럼 물어봐 주세요.'; out.suggest = ASK8_QUERIES.map((x) => x.example); return out; }
   const needPrio = ['improveOverdue', 'ownerOpen', 'incidentItems'].includes(q.id);
-  const prio = needPrio ? await priorityData(u, {}).catch(() => null) : null;
+  const prio = needPrio ? await priorityDataC(u, {}).catch(() => null) : null;
   const noInspect = (pr) => !pr || !pr.counts?.inspections;
   const inP = (d) => !!d && d >= p.period.from && d <= p.period.to;
   switch (q.id) {
@@ -128,7 +133,7 @@ async function runAsk(u, parsed, siteIds = []) {
     }
     case 'inspectTrend': case 'siteInspect': {
       const site = sel.size === 1 ? [...sel][0] : null;
-      const cur = await inspectSummary(u, { from: p.period.from, to: p.period.to, site });
+      const cur = await inspectSummaryC(u, { from: p.period.from, to: p.period.to, site });
       const cols = ['구분', '점검', '위험요인', '개선요청', '완료', '미완료', '기한 초과', '개선 완료율'];
       const rowsOf = (s) => [sumRow('전체', s.total), ...s.sites.filter((x) => inSel(x.key)).map((x) => sumRow(x.label, x))];
       if (q.id === 'siteInspect') {
@@ -139,7 +144,7 @@ async function runAsk(u, parsed, siteIds = []) {
         out.summary.push(cur.notice);
         out.excel = true;
       } else {
-        const prev = await inspectSummary(u, { from: p.compare.from, to: p.compare.to, site });
+        const prev = await inspectSummaryC(u, { from: p.compare.from, to: p.compare.to, site });
         if (!cur.any && !prev.any) { out.empty = '두 기간 모두 현장점검 기록이 없습니다(0건이 아니라 자료 없음).'; break; }
         const pm = new Map(prev.sites.map((x) => [String(x.key), x]));
         const rows = [['전체', cur.total, prev.total], ...cur.sites.filter((x) => inSel(x.key)).map((x) => [x.label, x, pm.get(String(x.key)) || null])]
@@ -252,9 +257,12 @@ async function askXlsx(res, r, q) {
 const defaultPreset = (role) => presetsFor(role)[0] || '';
 async function readPrefs(uid) { const s = await PREFS().doc(uid).get(); return s.exists ? s.data() : null; }
 async function widgetData(u, keys, ctx) {
+  return calcCached('my', u, JSON.stringify([keys, ctx]), () => widgetDataRaw(u, keys, ctx));
+}
+async function widgetDataRaw(u, keys, ctx) {
   const today = kstToday(); const lists = ctx.lists ||= visibleLists(u);
   const lazy = (k, fn) => (ctx[k] ||= fn());
-  const prio = () => lazy('prio', () => priorityData(u, {}).catch(() => null));
+  const prio = () => lazy('prio', () => priorityDataC(u, {}).catch(() => null));
   const alerts = () => lazy('alerts', () => computeAlerts(u, ctx.sites).catch(() => null));
   const law = () => lazy('law', () => Promise.resolve(lawWatch(lists, { today })));
   const tasks = (lists.task || []).filter((t) => taskOpen(t) && (!ctx.sites.length || !t.data.site || ctx.sites.includes(Number(t.data.site))));
@@ -319,7 +327,7 @@ async function widgetData(u, keys, ctx) {
         case 'monthly': {
           const m0 = { from: `${today.slice(0, 7)}-01`, to: today }; const d = new Date(`${m0.from}T00:00:00Z`); d.setUTCDate(0); const e = d.toISOString().slice(0, 10); const m1 = { from: `${e.slice(0, 7)}-01`, to: e };
           const site = ctx.sites.length === 1 ? ctx.sites[0] : null;
-          const [a, b] = await Promise.all([inspectSummary(u, { ...m0, site }), inspectSummary(u, { ...m1, site })]);
+          const [a, b] = await Promise.all([inspectSummaryC(u, { ...m0, site }), inspectSummaryC(u, { ...m1, site })]);
           out[k] = !a.any && !b.any ? { empty: '두 달 모두 현장점검 기록 없음(0건이 아니라 자료 없음)' } : { stats: [['점검(이번 달/지난달)', `${a.total.inspections ?? 0} / ${b.total.inspections ?? 0}건`], ['위험요인', `${a.total.hazards} / ${b.total.hazards}건`], ['개선 완료', `${a.total.done} / ${b.total.done}건`]], note: '이번 달은 오늘까지, 지난달은 한 달 전체' };
           break;
         }
@@ -340,12 +348,12 @@ async function widgetData(u, keys, ctx) {
 
 // ═════════ 8-Q 대형 모니터 ═════════
 const MON_CACHE = new Map(); const MON_TTL = MON_REFRESH_MIN * 1000;
-async function monitorData(u, { sites, pub }) {
+export async function monitorData(u, { sites, pub }) { // 8단계 6차 집계 점검에서도 사용
   const today = kstToday(); const lists = visibleLists(u);
   const inSel = (site) => !sites.length || (site && sites.includes(Number(site)));
   const recent = (r, days) => daysBetween(kd(r.createdAt), today) <= days;
   const ov = ccOverview(visibleBase(u, sites), { today, period: '7d', sites });
-  const [prio, al, summ, plans] = await Promise.all([priorityData(u, {}).catch(() => null), computeAlerts(u, sites).catch(() => null), inspectSummary(u, { from: `${today.slice(0, 7)}-01`, to: today, site: sites.length === 1 ? sites[0] : null }).catch(() => null), loadItems(u, { year: Number(today.slice(0, 4)) }).catch(() => [])]);
+  const [prio, al, summ, plans] = await Promise.all([priorityDataC(u, {}).catch(() => null), computeAlerts(u, sites).catch(() => null), inspectSummaryC(u, { from: `${today.slice(0, 7)}-01`, to: today, site: sites.length === 1 ? sites[0] : null }).catch(() => null), loadItems(u, { year: Number(today.slice(0, 4)) }).catch(() => [])]);
   const lw = lawWatch(lists, { today });
   const open = (al?.alerts || []).filter((a) => !a.resolved);
   const levels = {}; for (const a of open) levels[a.level] = (levels[a.level] || 0) + 1;

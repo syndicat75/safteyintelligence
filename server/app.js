@@ -50,10 +50,11 @@ import { registerImprove3Routes } from './improve3.js';
 import { registerImprove4Routes } from './improve4.js';
 import { registerImprove5Routes } from './improve5.js';
 import { registerImprove6Routes } from './improve6.js';
-import { registerCommand8Routes } from './command8.js';
+import { registerCommand8Routes, bumpWriteSeq } from './command8.js';
 import { registerWatch8Routes } from './watch8.js';
 import { registerPlan8Routes } from './plan8.js';
 import { registerInsight8Routes } from './insight8.js';
+import { registerDiag8Routes } from './diag8.js';
 import { registerExecReportRoutes } from './execreport.js';
 import { registerDocReviewRoutes } from './docReview.js';
 import { registerBundleRoutes } from './bundle.js';
@@ -162,6 +163,9 @@ app.use('/api', wrap(async (req, res, next) => {
   if (u?.blocked) { req.blocked = u; await attachMember(req); } else if (u) req.user = u;
   next();
 }));
+// 8단계 6차: 쓰기 요청(시작·성공 응답)마다 종합상황실 계산 캐시의 쓰기 순번을 올린다(records 밖 컬렉션 변경도 같은 인스턴스에서 즉시 반영)
+const READ_POST = /^\/cc8\/ask$/; // 자료를 바꾸지 않는 POST(데이터 질문)는 캐시를 비우지 않는다
+app.use('/api', (req, res, next) => { if (req.method !== 'GET' && req.method !== 'HEAD' && !READ_POST.test(req.path)) { bumpWriteSeq(); res.on('finish', bumpWriteSeq); } next(); });
 app.use('/api', siteGuard); // 사업장 담당자: 허용 목록 외 API 차단
 
 // ───────── 정기 작업 (Vercel Cron) ─────────
@@ -725,6 +729,7 @@ registerCommand8Routes(app, { wrap }); // 8단계 안전보건 종합상황실(�
 registerWatch8Routes(app, { wrap }); // 8단계 3차 조기경보·법령 관제·재해 분석·위험성평가·교육
 registerPlan8Routes(app, { wrap }); // 8단계 4차 연간 업무계획·업무지시 후속관리
 registerInsight8Routes(app, { wrap }); // 8단계 5차 인사이트·대화형 분석·개인 상황실·대형 모니터
+registerDiag8Routes(app, { wrap }); // 8단계 6차 집계 점검(화면별 수치 비교·자료 누락 감지, 읽기 전용)
 registerImprove4Routes(app, { wrap }); // 7.5단계 4차 성과분석·우선순위·현장점검 비서(볼 수 있는 자료만 집계)
 registerImprove3Routes(app, { wrap }); // 7.5단계 3차 반복 위험요인·위험지도·설비·점검표(권한은 모듈 안에서 확인)
 registerImproveRoutes(app, { wrap }); // 7.5단계 개선 전후 비교·개선조치 검토(권한은 원래 점검의 공개 범위)

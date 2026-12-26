@@ -7,12 +7,12 @@
 |---|---|
 | 작업 브랜치 | `feature/phase8-command-center`(원격에 push함) |
 | 기준 커밋 | `e8b7d11`(운영 main과 같음) |
-| 최신 커밋 | 5차 커밋(이 문서가 들어간 커밋, `git log -1 origin/feature/phase8-command-center`로 확인). 1차 `d433cfd`, 2차 `61125b2`, 3차 `ac11d58`, 4차 `a6e28bd` |
+| 최신 커밋 | 6차 커밋(이 문서가 들어간 커밋, `git log -1 origin/feature/phase8-command-center`로 확인). 1차 `d433cfd`, 2차 `61125b2`, 3차 `ac11d58`, 4차 `a6e28bd`, 5차 `1afa2f0` |
 | 미커밋 작업 | 없음 |
-| 완료한 작업 | 1차 — 8-A 진단, 8-R 공통 집계기준, 8-S 서버 권한 범위, 핵심 흐름. 2차 — 8-B 탭 7종, 8-C 일일 브리핑(분량·상태·순서 고정), 8-D 사업장 카드·비교표·묶음·상세, 8-E KPI·목표관리([KPI 정의서](PHASE8_KPI_DEFINITIONS.md)). 3차 — 8-F 조기경보(14종·5단계·병합·해제 후 새 근거 재알림·기준값·직접 등록), 8-G 법령·정책 관제(단계·목록 9종·기한 3종), 8-H 산업재해 분석(사례 묶음·내부/외부), 8-I 위험성평가 통합, 8-J 연간 교육계획(실시≠제작) 4차 — 8-K 연간 업무계획(14개 업무구분·주기 8종·보기 5종·회차 실적·업무 연결·일정 변경 반영·법정 주기 확정·다음 연도 초안), 8-L 업무지시 관제(기존 배정·이행 절차 재사용, 상태 10종·기한 초과 분리·제출 판·일괄 확인·기한 변경·Excel·결과 보고·문서 초안 6종), 8-M 경영진 종합보고(보고 종류 5종·항목 9종 추가·전년 동기·이전 보고 미완료 진행결과·인쇄용 HTML·PPTX 4:3). 5차 — 8-N 인사이트(12종·선택 7종), 8-O 데이터 질문(조회 12종·읽기 전용), 8-P 역할별 내 화면(구성 4종·개인 설정 동기화), 8-Q 대형 모니터(6개 화면·공개 모드 서버 정리) |
+| 완료한 작업 | 1차 — 8-A 진단, 8-R 공통 집계기준, 8-S 서버 권한 범위, 핵심 흐름. 2차 — 8-B 탭 7종, 8-C 일일 브리핑(분량·상태·순서 고정), 8-D 사업장 카드·비교표·묶음·상세, 8-E KPI·목표관리([KPI 정의서](PHASE8_KPI_DEFINITIONS.md)). 3차 — 8-F 조기경보(14종·5단계·병합·해제 후 새 근거 재알림·기준값·직접 등록), 8-G 법령·정책 관제(단계·목록 9종·기한 3종), 8-H 산업재해 분석(사례 묶음·내부/외부), 8-I 위험성평가 통합, 8-J 연간 교육계획(실시≠제작) 4차 — 8-K 연간 업무계획(14개 업무구분·주기 8종·보기 5종·회차 실적·업무 연결·일정 변경 반영·법정 주기 확정·다음 연도 초안), 8-L 업무지시 관제(기존 배정·이행 절차 재사용, 상태 10종·기한 초과 분리·제출 판·일괄 확인·기한 변경·Excel·결과 보고·문서 초안 6종), 8-M 경영진 종합보고(보고 종류 5종·항목 9종 추가·전년 동기·이전 보고 미완료 진행결과·인쇄용 HTML·PPTX 4:3). 5차 — 8-N 인사이트(12종·선택 7종), 8-O 데이터 질문(조회 12종·읽기 전용), 8-P 역할별 내 화면(구성 4종·개인 설정 동기화), 8-Q 대형 모니터(6개 화면·공개 모드 서버 정리) 6차 — 8-R 집계 점검(화면 간 수치 비교·자료 누락 8종·자료 기준 시각)·계산 캐시·규모별 성능 모의시험([성능 보고](PHASE8_PERF_REPORT.md)), 8-S 권한 전수 시험(조회 API 25개 × 6역할·저장소 직접 접근·권한 변경 직후·로그). |
 | 진행 중인 작업 | 없음 |
-| 다음 작업 번호 | 6차: 8-R 공통 집계기준 마감·8-S 권한 전수 시험·성능 모의시험 |
-| 다음에 열 파일 | `server/insight8.js`(5차 인사이트·질문·내 화면·모니터 API), `shared/insight8.js`·`shared/ask8.js`·`shared/my8.js`(규칙), `client/src/pages/Command8Tabs5.jsx`(5차 화면), `server/command8.js`·`shared/command8.js`(공통 집계·범위) |
+| 다음 작업 번호 | 7차: 8-T 통합 시험(75개 시험·시나리오·9종 해상도·회귀)·문서 마감·최종 보고 |
+| 다음에 열 파일 | `server/diag8.js`·`shared/diag8.js`(6차 집계 점검), `server/command8.js`의 `calcCached`(6차 계산 캐시), `test/phase8-cc6.test.js`(권한 전수), `test/perf8.mjs`(규모별 모의시험), `server/insight8.js`(5차 인사이트·질문·내 화면·모니터 API), `shared/insight8.js`·`shared/ask8.js`·`shared/my8.js`(규칙), `client/src/pages/Command8Tabs5.jsx`(5차 화면), `server/command8.js`·`shared/command8.js`(공통 집계·범위) |
 | 운영 배포 여부 | 미배포. main 병합·운영 배포는 사용자 승인이 필요하다 |
 | 사용자 설정 필요 | 없음(새 환경변수·보안 규칙 변경 없음. 새 컬렉션 `cc8_goals`·`cc8_alerts`·`cc8_edu`·`cc8_plan`·`cc8_insights`·`cc8_prefs`와 `users/{uid}/cc8/brief`는 기본 거부 규칙으로 서버만 접근. 운영 적용 후 관리자가 조기경보 기준값을 확인) |
 | 오류·미해결 | 진단 A-05(7.5 운영 일시 403, 재현 안 됨) 관찰 중. 4차 미구현: 사업장 제출 첨부 전체 묶음 다운로드, 담당자별 묶음 통계(6차). 5차 미구현: 질문 해석은 키워드 규칙(예시 밖 표현은 안내만), 질문 화면 PPT 직접 생성 없음(경영진 보고로 연결), 구성 사이 위젯 섞기 없음, 실제 모니터 장비 전체화면 미확인 |
@@ -24,7 +24,7 @@ npx firebase-tools emulators:start --only auth,firestore,storage --project demo-
 ```
 에뮬레이터 환경변수를 지정하고 8단계 시험을 실행한다.
 ```bash
-FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_STORAGE_EMULATOR_HOST=127.0.0.1:9199 GCLOUD_PROJECT=demo-safety node --test test/phase8-unit.test.js test/phase8-watch.test.js test/phase8-cc.test.js test/phase8-cc2.test.js test/phase8-cc3.test.js test/phase8-plan.test.js test/phase8-cc4.test.js
+FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 FIRESTORE_EMULATOR_HOST=127.0.0.1:8080 FIREBASE_STORAGE_EMULATOR_HOST=127.0.0.1:9199 GCLOUD_PROJECT=demo-safety node --test --test-concurrency=1 test/phase8-*.test.js
 ```
 빌드한다.
 ```bash
@@ -73,7 +73,16 @@ node test/ui-command8e.mjs /tmp/ui8e
 - `phase55-security`의 열람자 쓰기 확인에서 본인 설정 경로 제외 목록에 `cc8/my/prefs`를 더했다(사유는 진행 기록 5차)
 - 새 8단계 시험 포트는 3394부터
 
+## 시험 결과(6차)
+- 8단계 새 시험: 단위 `phase8-diag` 2건, API `phase8-cc6`(포트 3394) 1건, 화면 `ui-command8f`(포트 3396) 23항목 통과. 기존 화면 `ui-command8`~`ui-command8e` 다시 통과
+- 전체 359/359(5차 356 + `phase8-diag` 2 + `phase8-cc6` 1) 통과(새 에뮬레이터), INIT OK, 빌드 통과
+- 규모별 모의시험 `node test/perf8.mjs <결과.md>`(포트 3395, 에뮬레이터 자료를 지우고 대량 자료를 만든다 — 운영·공용 환경에서 실행 금지). 세 규모 전체는 1시간 이상 걸린다. `PERF8_SCALES=50x5x2000x200x1000`처럼 줄여 실행할 수 있다
+- 새 8단계 시험 포트는 3397부터
+
 ## 주의
+- 계산 캐시(`calcCached`): 키에 사용자·역할·사업장 범위·기준일·자료 판(rev·설정·사용자 판)·쓰기 순번이 들어간다. 자료를 바꾸지 않는 새 POST를 만들면 `server/app.js`의 `READ_POST`에 넣는다(넣지 않으면 그 요청마다 캐시가 비워진다 — 틀리지는 않고 느려질 뿐). 자료를 바꾸는 요청을 GET으로 만들지 않는다(캐시가 최대 60초 늦게 반영된다)
+- 다른 서버 인스턴스(운영 Vercel 함수 여러 개)에서 records 밖 컬렉션(현장점검·교육계획·연간 계획)을 바꾸면 최대 60초 뒤 반영된다. 화면의 자료 기준 시각으로 확인한다
+- 집계 점검에 항목을 더할 때는 '같은 조건, 다른 계산 경로'인지 확인한다(같은 함수를 두 번 부르면 비교 의미가 없다). 자료가 없는 값은 `null`로 넘겨 0과 구분한다
 - 인사이트 키(`law:noTask`, `dup:<정규화 제목>|<사업장>` 등)는 `cc8_insights` 확인상태와 연결된다. 키 규칙을 바꾸면 담당자가 닫은 추천이 다시 나타난다.
 - 인사이트·데이터 질문·모니터는 규칙 계산이다(AI 호출 없음). 위험 점수·사고 확률을 넣지 않는다. 새 질문은 `ASK8_QUERIES`와 `runAsk`에 함께 추가하고, 변경 요청 단어(`CHANGE_WORDS`)는 실행하지 않는다.
 - 대형 모니터 공개 모드는 서버 `publicSafe`가 막을 키를 빼고 이메일·전화번호를 가린다. 모니터 응답에 새 필드를 넣을 때 개인·내부 정보면 `MON_BLOCK_KEYS`에 넣거나 공개 모드에서 빼고 `phase8-cc5`로 확인한다.

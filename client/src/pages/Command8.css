@@ -118,3 +118,11 @@
 .mon-table { width: 100%; border-collapse: collapse; } .mon-table th, .mon-table td { text-align: left; padding: .2em .4em; border-bottom: 1px solid rgba(255,255,255,.12); }
 .mon-empty { opacity: .75; padding: .4em 0; }
 .mon-foot { opacity: .7; font-size: 12px; }
+
+/* 8단계 6차: 집계 점검 */
+.cc8-diag .table-wrap { overflow-x: auto; }
+.cc8-diag-vals { margin: 0; padding-left: 1.1em; }
+.cc8-diag-vals li { overflow-wrap: anywhere; }
+.cc8-diag-h { margin: 14px 0 6px; font-size: 15px; }
+.cc8-diag-gaps { margin: 0; padding-left: 1.1em; line-height: 1.8; }
+.cc8-diag-gaps li { overflow-wrap: anywhere; }

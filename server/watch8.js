@@ -3,10 +3,9 @@
 // - 저장: cc8_alerts(경보 처리상태·직접 등록 긴급사항), cc8_edu(교육계획·실시 기록). 서버 전용(보안 규칙 기본 거부), 백업 포함.
 import { allRecords, getRecord, getSettings, setSettings, now } from './store.js';
 import { fdb } from './firebase.js';
-import { priorityData } from './improve4.js';
 import { userName, canSeeSite } from './improve3.js';
 import { canSee, isSiteUser, scopeOf } from './access.js';
-import { resolveSites } from './command8.js';
+import { resolveSites, priorityDataC } from './command8.js';
 import { kstToday } from '../shared/schema.js';
 import { resolveStatsScope } from '../shared/command8.js';
 import {
@@ -35,7 +34,7 @@ const rulesNow = () => mergeAlertRules(getSettings().cc8Alert?.rules);
 
 export async function computeAlerts(u, siteIds = []) { // 8단계 4차 경영진 보고에서도 사용
   const lists = visibleLists(u);
-  const prio = await priorityData(u, {}).catch(() => null); // 현장점검 자료를 못 읽으면 점검 기반 경보만 빠진다(아래 note로 표시)
+  const prio = await priorityDataC(u, {}).catch(() => null); // 현장점검 자료를 못 읽으면 점검 기반 경보만 빠진다(아래 note로 표시)
   const raw = buildAlerts({ today: kstToday(), rules: rulesNow(), lists, prio, siteIndustries: new Set(lists.site.map((s) => s.data.industry).filter(Boolean)) });
   const snap = await ALERTS().get();
   const states = {}; const manual = [];
@@ -138,7 +137,7 @@ export function registerWatch8Routes(app, { wrap }) {
     const sel = resolveSites(req.user, req.query.sites);
     const lists = visibleLists(req.user);
     const sites = lists.site.filter((s) => sel.all || sel.ids.includes(s.id)).sort((a, b) => String(a.data.name).localeCompare(String(b.data.name), 'ko'));
-    const prio = await priorityData(req.user, {}).catch(() => null);
+    const prio = await priorityDataC(req.user, {}).catch(() => null);
     const repeatBySite = new Map(); for (const o of prio?.open || []) if (['반복 발견', '개선완료 후 재발 의심', '기존 미완료 사항', '개선 진행 중 재확인'].includes(o.recurClass)) repeatBySite.set(Number(o.site), (repeatBySite.get(Number(o.site)) || 0) + 1);
     const insBySite = new Map((prio?.views?.today || []).map((s) => [s.site, s.inspections]));
     const ids = new Set(sites.map((s) => s.id));
@@ -167,7 +166,7 @@ export function registerWatch8Routes(app, { wrap }) {
   app.get('/api/cc8/edu/candidates', wrap(async (req, res) => {
     const year = Number(req.query.year) || Number(kstToday().slice(0, 4));
     const plans = await loadPlans(req.user, year);
-    const prio = await priorityData(req.user, {}).catch(() => null);
+    const prio = await priorityDataC(req.user, {}).catch(() => null);
     res.json(eduTopicCandidates(visibleLists(req.user), { today: kstToday(), plans, year, eduOpen: prio?.views?.edu || [] }));
   }));
   app.post('/api/cc8/edu', wrap(async (req, res) => {
