@@ -846,6 +846,8 @@ app.post('/api/admin/demo', requireAdmin, wrap(async (req, res) => {
 
 const BACKUP_COLLECTIONS = ['records', 'links', 'files', 'history', 'reports', 'collect_logs', 'collect_status'];
 // 백업: 전체 데이터를 JSON으로 만들어 Storage backups/ 에 저장 → 브라우저가 관리자 권한으로 내려받는다.
+// 7-S·7.5-T 현장점검·개선 기록(선택 항목). 복원 시 지금 없는 문서만 되살린다(현재 문서는 덮어쓰지 않음)
+const INSPECT_BACKUP = ['inspections', 'inspect_photos', 'inspect_finds', 'inspect_improves', 'imp_best', 'imp_equip', 'imp_maps', 'imp_cl', 'imp_recur'];
 async function makeBackup(withFiles, tag = '') {
   const out = { app: 'safety-intelligence', version: 3, exportedAt: now(), collections: {} };
   for (const c of BACKUP_COLLECTIONS) out.collections[c] = (await fdb().collection(c).get()).docs.map((d) => ({ _id: d.id, ...d.data() }));
@@ -857,7 +859,7 @@ async function makeBackup(withFiles, tag = '') {
   // 7-S 현장점검 기록(선택 항목, 복원 시 교체하지 않음). 사진 파일은 넣지 않는다(Storage에 그대로 보관)
   out.extra.inspect = {};
   // 7.5-S 개선 전후 비교·우수사례·설비·위험지도·점검표·반복 위험요인 기록도 같은 방식(사진·도면 파일 제외)
-  for (const c of ['inspections', 'inspect_photos', 'inspect_finds', 'inspect_improves', 'imp_best', 'imp_equip', 'imp_maps', 'imp_cl', 'imp_recur']) out.extra.inspect[c] = (await fdb().collection(c).get()).docs.map((d) => ({ _id: d.id, ...d.data() }));
+  for (const c of INSPECT_BACKUP) out.extra.inspect[c] = (await fdb().collection(c).get()).docs.map((d) => ({ _id: d.id, ...d.data() }));
   if (withFiles) {
     out.fileContents = {};
     for (const f of out.collections.files.filter(x=>!x.deleted)) {
@@ -884,6 +886,19 @@ app.get('/api/admin/backups', requireAdmin, wrap(async (req, res) => {
   res.json({ scope: BACKUP_SCOPE, list, lastBackupAt: ops.backupAt || '', lastRestore: ops.restoreReport || null });
 }));
 // 복원: 브라우저가 backups/ 에 올린 백업 파일을 읽어 업무 데이터를 교체한다(로그인 계정은 유지).
+// 7.5-T 백업의 현장점검·개선 기록 중 현재 없는 문서(복원 대상)와 이미 있는 문서(유지) 수. 사진 파일은 백업에 없으므로 Storage에 남아 있을 때만 다시 보인다
+async function inspectRestorePlan(data){
+  const out={};
+  const ins=data?.extra?.inspect;
+  if(!ins||typeof ins!=='object')return out;
+  for(const c of INSPECT_BACKUP){
+    const rows=Array.isArray(ins[c])?ins[c].filter(r=>typeof r?._id==='string'&&/^[\w-]{1,80}$/.test(r._id)):[];
+    if(!rows.length)continue;
+    const have=new Set((await fdb().collection(c).select().get()).docs.map(d=>d.id));
+    out[c]={rows:rows.filter(r=>!have.has(r._id)),kept:rows.filter(r=>have.has(r._id)).length};
+  }
+  return out;
+}
 app.post('/api/admin/restore', requireAdmin, wrap(async (req, res) => {
   const path = String(req.body?.path || '');
   if (!/^backups\/[\w.-]+\.json$/.test(path)) return res.status(400).json({ error: '백업 파일 경로 오류' });
@@ -899,7 +914,7 @@ app.post('/api/admin/restore', requireAdmin, wrap(async (req, res) => {
     const cur={};
     for(const c of BACKUP_COLLECTIONS)cur[c]=(await fdb().collection(c).select('updatedAt','updated_at').get()).docs.map(d=>({_id:d.id,...d.data()}));
     const diff=diffPreview(data,cur,(await fdb().doc('settings/app').get()).data()||{});
-    return res.json({...preview,overlap:current.filter(r=>ids.has(String(r.id))).length,removed:current.filter(r=>!ids.has(String(r.id))).length,diff,policies:Array.isArray(data.extra?.policies)?data.extra.policies.length:null});
+    return res.json({...preview,overlap:current.filter(r=>ids.has(String(r.id))).length,removed:current.filter(r=>!ids.has(String(r.id))).length,diff,policies:Array.isArray(data.extra?.policies)?data.extra.policies.length:null,inspect:Object.fromEntries(Object.entries(await inspectRestorePlan(data)).map(([c,x])=>[c,{restore:x.rows.length,kept:x.kept}]))});
   }
   if(req.body.checksum&&req.body.checksum!==preview.checksum)return res.status(409).json({error:'미리보기 후 파일이 변경됐습니다.'});
   // 5.5-R 복원 직전 현재 자료를 자동 백업한다. 실패하면 복원하지 않는다
@@ -929,6 +944,10 @@ app.post('/api/admin/restore', requireAdmin, wrap(async (req, res) => {
   if(Array.isArray(data.extra?.policies))for(const {_id,...rest} of data.extra.policies)if(/^(terms|privacy)$/.test(_id))writes.push(w=>w.set(db.doc('policies/'+_id),rest));
   // 5.5-R 자동화 규칙: 백업에 있을 때만, 의도치 않은 실행을 막기 위해 꺼진 상태로 넣는다(기존 규칙은 지우지 않음)
   for(const {_id,...rest} of Array.isArray(data.extra?.automations)?data.extra.automations:[])if(/^[\w-]+$/.test(_id))writes.push(w=>w.set(db.doc('automations/'+_id),{...rest,enabled:false}));
+  // 7.5-T 현장점검·개선 기록: 지금 없는 문서만 되살린다. 현재 문서(승인 기록 포함)는 백업 시점 내용으로 덮어쓰지 않는다
+  const insPlan=await inspectRestorePlan(data);
+  for(const [c,x] of Object.entries(insPlan))for(const {_id,...rest} of x.rows)writes.push(w=>w.set(db.collection(c).doc(_id),rest));
+  report.inspect=Object.fromEntries(Object.entries(insPlan).map(([c,x])=>[c,{restored:x.rows.length,kept:x.kept}]));
   const uids=new Set(cachedUsers().map(u=>u.uid));
   for(const u of data.users)if(uids.has(u.uid)&&typeof u.name==='string')writes.push(w=>w.set(db.doc('users/'+u.uid),{name:u.name},{merge:true}));
   await write(writes);

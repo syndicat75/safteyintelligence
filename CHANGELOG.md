@@ -1,5 +1,12 @@
 # CHANGELOG — 변경 이력
 
+## 2026-12-26 7.5단계 7차 — 통합 시험·실무 시나리오·백업 복원 확장·문서 마감(작업 브랜치, 운영 미반영)
+- 새 시험 `test/phase75-scenarios.test.js`(포트 3382, 실무 시나리오 5종·복수사진·담당자 지정·추가자료 요청 → 재제출·백업 복원), 화면 `test/ui-improve75f.mjs`(포트 3383).
+- 백업 복원: 현장점검·개선 기록 9개 컬렉션을 미리보기('되살림·그대로')와 함께 **지금 없는 문서만** 되살림(현재 기록·승인 이후 수정은 덮어쓰지 않음, 사진·도면 파일은 백업에 없음) — `server/app.js`, `server/backup36.js`, `client/src/pages/Settings.jsx`.
+- 위험지도: 점검과 연결되지 않은 위치 메모 핀은 위험요인으로 세지 않음(메모만 있는 구역은 '미점검'), 구역 응답에 `memos` — `shared/improve3.js`.
+- 문서: `docs/PHASE75_*` 13종 추가(ISSUES·ARCHITECTURE·COMPARISON_GUIDE·AI_QUALITY_REPORT·WORKFLOW_TEST·TEST_REPORT·OUTPUT_QUALITY_REPORT·COST_REPORT·PERFORMANCE_REPORT·SECURITY_REPORT·OPERATION_GUIDE·DEPLOYMENT_GUIDE·FINAL_REPORT), 4종 갱신.
+- 시험: 전체 328/328 통과(6차 327 + `phase75-scenarios` 1), 화면 7.5 6종(47·56·75·69·49·21) 전부 통과, 렌더 102/102. 실제 AI 호출·운영 데이터·보안 규칙 변경 없음.
+
 ## 2026-12-26 7.5단계 6차 — AI 비교 정확성·비교 사용량·운영비·보안 전수(작업 브랜치, 운영 미반영)
 - 새 API `server/improve6.js`(`/api/imp6/*`), 규칙 `shared/improve6.js`, 화면 `client/src/pages/Improve6.jsx`, 메뉴 3개(AI 비교 품질 관리, 비교 사용량·운영비·개선자료 보안 점검은 관리자). 새 설정 키 `improve6`(평가자료 기준 건수·월 예산).
 - 정확성: 최초 AI 결과 `aiFirst`·재분석 기록 `compareRuns` 보존, 담당자 수정 `qa`(AI 결과·상태 불변, 이전 판 요약)·오류신고 `qaReports`, 평가자료가 기준 이상일 때만 정밀도·재현율·비교 정확도(표본 수·기준 표시), 버전·모델별 표, 품질 자료 Excel, 학습 아님 안내.

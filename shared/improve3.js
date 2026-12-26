@@ -90,9 +90,11 @@ export function pinStatus({ priority, state, approved } = {}) {
 // 구역 집계: 점검 자료(핀)가 없으면 '미점검'. 밀집은 미완료 핀 3개 이상(실제 등록 자료 기준)
 export const DENSE_MIN = 3;
 export function zoneSummary(zone, pins) {
-  const mine = pins.filter((p) => p.zoneId === zone.id);
+  // 위치 메모 핀(점검 자료와 연결 안 됨)은 위험요인으로 세지 않는다 — 메모만 있는 구역도 '미점검'
+  const inZone = pins.filter((p) => p.zoneId === zone.id); const mine = inZone.filter((p) => p.linked !== false); const memos = inZone.length - mine.length;
   const open = mine.filter((p) => !['done', 'none'].includes(p.status));
-  return { zoneId: zone.id, total: mine.length, open: open.length, dense: open.length >= DENSE_MIN, label: mine.length ? `위험요인 ${mine.length}건(미완료 ${open.length})` : '점검 자료 없음(미점검) — 안전 여부 미확인' };
+  const memoText = memos ? ` · 위치 메모 ${memos}건` : '';
+  return { zoneId: zone.id, total: mine.length, open: open.length, memos, dense: open.length >= DENSE_MIN, label: mine.length ? `위험요인 ${mine.length}건(미완료 ${open.length})${memoText}` : `점검 자료 없음(미점검) — 안전 여부 미확인${memoText}` };
 }
 export const MAP_KINDS = ['사업장 전체 배치도', '공정 배치도', '설비 배치도', '건물별 평면도', '직접 작성한 간단한 도면', '구역만 등록(도면 없음)'];
 

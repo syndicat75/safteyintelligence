@@ -182,7 +182,7 @@ test('7.5 3차: 반복 위험요인·설비 이력·QR·위험지도·맞춤 점
   assert.equal((await call('POST', `/api/ims/maps/${map.id}/pins`, { x: 210, y: 300, photoId: iS2.ph.id, hid: iS2.hid }, admin)).status, 404, '관리자도 비공개 지도는 못 봄');
   r = await call('POST', `/api/ims/maps/${map.id}/pins`, { x: 700, y: 500, note: '[시험75] 위치 메모' }, user);
   const z = Object.fromEntries(r.body.item.zones.map((x) => [x.name, x]));
-  assert.deepEqual([z['플랜트'].total, z['플랜트'].open], [2, 1]); assert.deepEqual([z['야적장'].total, z['야적장'].open], [1, 0]); assert.equal(r.body.item.pins[2].status, 'none');
+  assert.deepEqual([z['플랜트'].total, z['플랜트'].open], [2, 1]); assert.deepEqual([z['야적장'].total, z['야적장'].open, z['야적장'].memos], [0, 0, 1], '7차: 위치 메모는 위험요인으로 세지 않음'); assert.match(z['야적장'].label, /미점검.*위치 메모 1건/); assert.equal(r.body.item.pins[2].status, 'none');
   assert.equal((await call('PATCH', `/api/ims/maps/${map.id}`, { scope: 'site' }, user)).status, 200);
   assert.equal((await call('GET', `/api/ims/maps/${map.id}`, null, siteU)).status, 200);
   assert.equal((await call('GET', `/api/ims/maps/${map.id}`, null, siteU2)).status, 404);

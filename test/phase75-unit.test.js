@@ -102,6 +102,9 @@ test('7.5-F 지도 핀·구역: 정보 없으면 미점검(안전 아님), 승�
   assert.match(zoneSummary(z, []).label, /미점검/); assert.equal(zoneSummary(z, []).dense, false);
   const pins = [{ zoneId: 'z1', status: 'urgent' }, { zoneId: 'z1', status: 'high' }, { zoneId: 'z1', status: 'done' }, { zoneId: 'z2', status: 'urgent' }];
   assert.deepEqual([zoneSummary(z, pins).total, zoneSummary(z, pins).open, zoneSummary(z, pins).dense], [3, 2, false]);
+  // 7-T: 위치 메모만 있는 구역은 위험요인 0건·미점검(메모는 점검 자료가 아님)
+  { const m = zoneSummary(z, [{ zoneId: 'z1', status: 'none', linked: false }]); assert.equal(m.total, 0); assert.equal(m.memos, 1); assert.match(m.label, /미점검.*위치 메모 1건/); }
+  assert.match(zoneSummary(z, [...pins, { zoneId: 'z1', status: 'none', linked: false }]).label, /위험요인 3건\(미완료 2\) · 위치 메모 1건/);
   assert.equal(zoneSummary(z, [...pins, { zoneId: 'z1', status: 'check' }]).dense, true);
 });
 test('7.5-G·H·I 다음 점검일·점검표 점수(분모 0 없음)·진행률·충돌 비교', () => {

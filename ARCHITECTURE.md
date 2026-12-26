@@ -284,4 +284,5 @@ vercel.json             배포 설정
 - 좌표: AI `box_2d` [ymin,xmin,ymax,xmax](0~1000) → `{x,y,w,h}`(0~1000). 범위 밖이면 `null`(위치 미확정).
 - 2~7차 추가: 근거·위험성평가 초안·개선조치(`server/inspect4.js`), 교육·사례(`inspect5.js`), 사용량·비용·보존기간(`inspect6.js`·`inspectQuota.js`, `meta/inspect_usage`), 브라우저 임시저장(`client/src/pages/inspectDraft.js`, IndexedDB). 전체 구조는 [7단계 구조](docs/PHASE7_ARCHITECTURE.md).
 - 7.5단계 개선 전후 비교(1차~, 작업 브랜치): `server/improve.js`·`shared/improve.js`·`client/src/pages/Improve.jsx`. Firestore `inspect_improves/{id}`(위험부위 하나에 검토 하나, 개선 후 사진 정보·AI 비교 초안·`aiOriginal`·담당자 검토·승인 기록), Storage `improve/{검토}/{사진}/`. 권한은 원래 점검 공개 범위, AI 비교는 사진 분석 한도 공유, 기존 개선조치 업무 상태와 연동. 상세는 [7.5 진행 기록](docs/PHASE75_PROGRESS.md).
+- 7.5단계 7차: 백업 복원이 `INSPECT_BACKUP`(현장점검·개선 기록 9개 컬렉션)을 지금 없는 문서만 되살린다(`server/app.js` `inspectRestorePlan`, 현재 문서는 덮어쓰지 않음). 7.5 전체 구조는 [docs/PHASE75_ARCHITECTURE.md](docs/PHASE75_ARCHITECTURE.md).
 
