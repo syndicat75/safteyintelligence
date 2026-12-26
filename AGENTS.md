@@ -1,6 +1,6 @@
 # AGENTS.md — Codex(및 기타 AI 에이전트) 작업 지침
 
-> 2026-12-26 · 8단계(AI 안전보건 종합상황실·지능형 업무관제) 1~7차 개발·통합 시험 완료, 운영 배포 승인 대기: `feature/phase8-command-center`에서 [최종 보고](docs/PHASE8_FINAL_REPORT.md)·[인수인계](docs/PHASE8_HANDOVER.md)·[배포 안내](docs/PHASE8_DEPLOYMENT_GUIDE.md)를 먼저 읽는다. 7차 = 75개 시험 항목·실무 시나리오 7종·9종 해상도·회귀·문서 19종(다크 모드 가독성 오류 수정 포함). 별도 승인 전 main 병합·운영 배포 금지. 6·6.5단계 보류.
+> 2026-12-26 · 8단계(AI 안전보건 종합상황실·지능형 업무관제) 1~7차 개발·통합 시험 완료, 2026-12-26 운영 배포 완료(main `692da97`, 번들·health·selftest 확인): `feature/phase8-command-center`에서 [최종 보고](docs/PHASE8_FINAL_REPORT.md)·[인수인계](docs/PHASE8_HANDOVER.md)·[배포 안내](docs/PHASE8_DEPLOYMENT_GUIDE.md)를 먼저 읽는다. 7차 = 75개 시험 항목·실무 시나리오 7종·9종 해상도·회귀·문서 19종(다크 모드 가독성 오류 수정 포함). 별도 승인 전 main 병합·운영 배포 금지. 6·6.5단계 보류.
 
 > 2026-12-26 · 7.5단계 1~7차 개발·모의 검증 완료(7차 = 75개 시험·실무 시나리오 5종·문서 17종): `feature/phase7.5-improvement`에서 [최종 보고](docs/PHASE75_FINAL_REPORT.md)·[시험 보고](docs/PHASE75_TEST_REPORT.md)·[인수인계](docs/PHASE75_HANDOVER.md)를 먼저 읽는다. 2026-12-26 운영 배포 완료(main `24f6d1c`, 번들·health·selftest 확인). 다음 단계도 별도 승인 전 main 병합·운영 배포 금지. 6·6.5단계 보류.
 

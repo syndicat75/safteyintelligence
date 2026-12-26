@@ -13,7 +13,7 @@
 | 진행 중인 작업 | 없음 |
 | 다음 작업 번호 | 8단계 개발 완료(8-A~8-T). 다음은 사용자 승인 후 main 병합·운영 배포([배포 안내](PHASE8_DEPLOYMENT_GUIDE.md)), 이후 8.5단계(최종 보고 32절 추천) |
 | 다음에 열 파일 | [최종 보고](PHASE8_FINAL_REPORT.md) → [배포 안내](PHASE8_DEPLOYMENT_GUIDE.md) → [오류·제약](PHASE8_ISSUES.md). 코드는 `server/command8.js`(종합현황·계산 캐시)·`server/insight8.js`·`server/diag8.js`, 시험은 `test/phase8-t.test.js`(시나리오)·`test/ui-command8g.mjs`(화면) |
-| 운영 배포 여부 | 미배포. main 병합·운영 배포는 사용자 승인이 필요하다 |
+| 운영 배포 여부 | 2026-12-26 운영 배포 완료(main `692da97`, 번들·health·selftest 확인). 운영 로그인 화면 확인은 계정 재설정 대기 |
 | 사용자 설정 필요 | 없음(새 환경변수·보안 규칙 변경 없음. 새 컬렉션 `cc8_goals`·`cc8_alerts`·`cc8_edu`·`cc8_plan`·`cc8_insights`·`cc8_prefs`와 `users/{uid}/cc8/brief`는 기본 거부 규칙으로 서버만 접근. 운영 적용 후 관리자가 조기경보 기준값을 확인) |
 | 오류·미해결 | 진단 A-05(7.5 운영 일시 403, 재현 안 됨) 관찰 중. 4차 미구현: 사업장 제출 첨부 전체 묶음 다운로드, 담당자별 묶음 통계(6차). 5차 미구현: 질문 해석은 키워드 규칙(예시 밖 표현은 안내만), 질문 화면 PPT 직접 생성 없음(경영진 보고로 연결), 구성 사이 위젯 섞기 없음, 실제 모니터 장비 전체화면 미확인 |
 
