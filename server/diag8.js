@@ -30,7 +30,10 @@ export async function diagData(u, { period = '30d', from, to, sites = '' } = {})
     const sc = resolveStatsScope(recs, getSettings().statsScope || 'auto');
     const by = new Map(); for (const r of recs) if (sc.inScope(r)) (by.get(r.type) || by.set(r.type, []).get(r.type)).push(r);
     const list = (t) => by.get(t) || [];
-    dash = { list, overdue: kpiItems('overdue', list, { today, range }).length, open: kpiItems('openTasks', list, { today, range }).length, eff30: kpiItems('effective30', list, { today, range }).length };
+    dash = { list, overdue: kpiItems('overdue', list, { today, range }).length, open: kpiItems('openTasks', list, { today, range }).length, eff30Items: kpiItems('effective30', list, { today, range }) };
+    dash.eff30 = dash.eff30Items.length;
+    // 법령 관제는 정식 등록 자료만 보므로(검토 전 초안 제외) 같은 기준으로 비교하고, 카드 값과의 차이는 설명으로 보인다
+    dash.eff30Draft = dash.eff30Items.filter((r) => r.data?.draftState && r.data.draftState !== '정식 등록(담당자 확인)').length;
   }
   // (다) 사업장별 현황 경로: 사업장 행의 합 + 사업장 미지정 업무
   const noSite = taskUnits(base.list('task')).filter((t) => !t.data.site);
@@ -67,8 +70,8 @@ export async function diagData(u, { period = '30d', from, to, sites = '' } = {})
       v('사업장별 행 합', summ?.any ? rowsSum.inspections : null), v('목표관리 지표', kIns?.value ?? null, kIns?.none ? kIns.text : '') ] },
     { key: 'improveOpen', label: '개선조치 미완료', basis: `점검일 ${range.from}~${range.to}`, values: [
       v('현장점검 집계', summ?.any ? (sel.all || one ? summ.total.open : rowsSum.open) : null), v('사업장별 행 합', summ?.any ? rowsSum.open : null) ] },
-    { key: 'law30', label: '30일 내 시행 법령', basis: `시행일 ${today}~30일 뒤`, values: [
-      v('메인 대시보드', dash ? dash.eff30 : null), v('법령 관제(시행 예정 30일)', lw.counts.upcoming30) ] },
+    { key: 'law30', label: '30일 내 시행 법령', basis: `시행일(조문별 시행일 포함) ${today}~30일 뒤`, values: [
+      v('메인 대시보드(정식 등록만)', dash ? dash.eff30 - dash.eff30Draft : null, dash?.eff30Draft ? `대시보드 카드 값 ${dash.eff30}건 — 검토 전 초안 ${dash.eff30Draft}건 포함(법령 관제는 정식 등록만 표시)` : ''), v('법령 관제(시행 예정 30일)', lw.counts.upcoming30) ] },
   ]);
   const gaps = dataGaps(base.list, { today, siteIds: base.list('site').map((s) => s.id) });
   return {

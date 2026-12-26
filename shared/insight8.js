@@ -3,7 +3,7 @@
 // - 자료가 부족하면 카드를 만들지 않고 '분석하지 못한 항목'에 한계를 적는다(자료 없음 ≠ 문제 없음).
 // - 같은 대상은 같은 키로 한 번만 추천한다. 해당 없음·이미 처리함·숨김은 새 근거가 생길 때만 다시 보인다.
 import { kstToday } from './schema.js';
-import { lawWatch } from './watch8.js';
+import { lawWatch, lawDates } from './watch8.js';
 
 const isYmd = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
 const toD = (s) => new Date(`${s}T00:00:00Z`);
@@ -143,7 +143,7 @@ export function buildInsights(ctx) {
     const old = mats.filter((r) => { const d = kd(r.updatedAt || r.createdAt); return isYmd(d) && daysBetween(d, today) > R.materialDays; });
     if (old.length) {
       const oldest = old.map((r) => kd(r.updatedAt || r.createdAt)).sort()[0];
-      const lawsSince = L('law_change').filter((r) => formal(r) && isYmd(r.data.effectiveAt) && r.data.effectiveAt >= oldest && r.data.effectiveAt <= today).length;
+      const lawsSince = L('law_change').filter((r) => formal(r) && lawDates(r).some((d) => d >= oldest && d <= today)).length; // 조문별 시행일 포함
       out.push(card({ type: 'material', key: 'material:stale', title: `${Math.round(R.materialDays / 30)}개월 넘게 갱신되지 않은 교육자료 ${old.length}건`,
         evidence: old.slice(0, 8).map((r) => ({ id: r.id, label: `${r.code} ${T(r)} (최종 수정 ${kd(r.updatedAt || r.createdAt)})`, link: rp(r) })), evIds: old.map((r) => String(r.id)),
         data: [{ label: '완성 교육자료', value: `${mats.length}건` }, { label: '갱신 필요 검토', value: `${old.length}건` }, { label: `${oldest} 이후 시행된 법령 변경`, value: `${lawsSince}건(관련 여부 확인 필요)` }],

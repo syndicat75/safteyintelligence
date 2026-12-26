@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildAlerts, applyAlertStates, validateAlertRules, mergeAlertRules, ALERT_TYPES, lawStage, incidentAnalysis, eduState, eduSummary, validateEduPlan, validateHeld, validateManualAlert, raOverview,
+  buildAlerts, applyAlertStates, validateAlertRules, mergeAlertRules, ALERT_TYPES, lawStage, lawWatch, lawDates, incidentAnalysis, eduState, eduSummary, validateEduPlan, validateHeld, validateManualAlert, raOverview,
 } from '../shared/watch8.js';
 
 const today = '2026-07-15';
@@ -55,6 +55,21 @@ test('8-G 법령 진행 단계', () => {
   assert.equal(lawStage(L({ title: '고시 정정 안내' }), today), '정정');
   assert.equal(lawStage(L({}), today), '확인 필요', '근거 없으면 단계를 만들지 않음');
   assert.equal(lawStage(L({}, 'info'), today), '신규 발표');
+});
+
+test('8-G 법령 관제: 조문별 시행일(effectiveDates)도 30일 시행 예정에 포함(메인 대시보드와 같은 기준)', () => {
+  const law = (id, data) => ({ id, type: 'law_change', code: `CHG-${id}`, createdAt: '2026-01-01T00:00:00Z', data: { title: `법령 ${id}`, draftState: '정식 등록(담당자 확인)', ...data } });
+  const lists = { law_change: [
+    law(1, { effectiveAt: '2026-06-01', effectiveDates: ['2026-06-01', '2026-08-01'] }), // 대표 시행일은 지났지만 조문 시행일이 17일 뒤
+    law(2, { effectiveAt: '2026-07-20' }),
+    law(3, { effectiveAt: '2026-06-01', effectiveDates: ['2026-06-01', '2026-10-01'] }), // 31~90일
+    law(4, { effectiveAt: '2026-07-25', draftState: '자동 반영(검토 전 초안)' }), // 초안은 관제에서 제외
+  ], task: [], info: [] };
+  const lw = lawWatch(lists, { today, nowMs: Date.parse('2026-07-15T03:00:00Z') });
+  assert.deepEqual(lw.lists.upcoming30.map((r) => r.id).sort(), [1, 2]);
+  assert.equal(lw.lists.upcoming30.find((r) => r.id === 1).effectiveAt, '2026-08-01', '다음 시행일을 보임');
+  assert.deepEqual(lw.lists.upcoming90.map((r) => r.id), [3]);
+  assert.deepEqual(lawDates({ data: { effectiveAt: '2026-01-01', effectiveDates: ['2026-03-01', 'x', '2026-01-01'] } }), ['2026-01-01', '2026-03-01']);
 });
 
 test('8-H 기사 수 ≠ 사고 수, 내부·외부 구분, 증가 비교', () => {

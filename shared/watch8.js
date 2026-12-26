@@ -13,6 +13,9 @@ const kd = (iso) => (iso ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Se
 const T = (r) => r?.data?.title || r?.data?.name || r?.code || '';
 const live = (r) => r && !r.deletedAt;
 const formal = (r) => !r.data?.draftState || r.data.draftState === '정식 등록(담당자 확인)';
+// 법령 시행일: 대표 시행일(effectiveAt)과 조문별 시행일(effectiveDates)을 함께 본다(메인 대시보드 '30일 이내 법령 시행'과 같은 기준)
+export const lawDates = (r) => [...new Set([...(Array.isArray(r?.data?.effectiveDates) ? r.data.effectiveDates : []), r?.data?.effectiveAt].filter(isYmd))].sort();
+export const nextEffective = (r, today) => lawDates(r).find((d) => d >= today) || '';
 const rp = (r) => `/${({ law_change: 'changes', incident: 'incidents', ra: 'ra', task: 'tasks', info: 'info', ppt: 'ppts', content: 'contents', cert: 'certs', checklist: 'checklists', obligation: 'obligations', creative: 'creatives', nearmiss: 'nearmisses' })[r.type] || r.type}/${r.id}`;
 // 근거의 '발생일': 재해는 발생일, 그 밖의 자료는 등록일(시행일 같은 미래 날짜를 발생일로 쓰지 않음 — 시행일은 label에 표시)
 const ev = (r, extra = '') => ({ id: `${r.type}:${r.id}`, label: `${r.code} ${T(r)}${extra}`, link: rp(r), date: (r.type === 'incident' && r.data.occurredAt) || kd(r.createdAt) });
@@ -144,7 +147,7 @@ export function buildAlerts(ctx) {
   // 7·8 법령
   const lawDone = (r) => ['검토 완료'].includes(r.data.reviewStatus);
   for (const r of L('law_change').filter(formal)) {
-    const ef = r.data.effectiveAt; const left = daysBetween(today, ef);
+    const ef = nextEffective(r, today); const left = ef ? daysBetween(today, ef) : null; // 조문별 시행일 포함 — 다음 시행일 기준
     if (on('lawSoon') && !lawDone(r) && left != null && left >= 0 && left <= rules.lawDays) {
       add({ key: `law_${r.id}`, type: 'lawSoon', level: left <= rules.lawUrgentDays ? '긴급 확인' : '우선 검토', title: `${T(r)} 시행 D-${left}`, evidence: [ev(r, ` — 시행 ${ef}`)], laws: [{ label: `${r.code} ${T(r)}`, link: rp(r) }],
         checks: ['해당 조문·시행일 원문 확인', '당사 적용 여부는 담당자 판단(공식 근거 확인 전 확정하지 않음)'], action: { label: '법령 변경 대응 검토 업무', taskTitle: `${T(r)} 시행 대응 검토`, cause: r.code }, basis: `시행일 ${ef}(기준 ${rules.lawDays}일, 긴급 ${rules.lawUrgentDays}일)` });
@@ -258,11 +261,11 @@ export function deadlinesOf(r, tasks) {
 export function lawWatch(lists, { today = kstToday(), nowMs = Date.now() } = {}) {
   const tasks = (lists.task || []).filter(live);
   const laws = (lists.law_change || []).filter((r) => live(r) && formal(r)); const infos = (lists.info || []).filter((r) => live(r) && formal(r));
-  const row = (r) => ({ id: r.id, type: r.type, code: r.code, title: T(r), link: rp(r), stage: lawStage(r, today), target: watchTargetOf(r), priority: r.data.priority || '일반', effectiveAt: r.data.effectiveAt || '', createdAt: kd(r.createdAt),
+  const row = (r) => ({ id: r.id, type: r.type, code: r.code, title: T(r), link: rp(r), stage: lawStage(r, today), target: watchTargetOf(r), priority: r.data.priority || '일반', effectiveAt: nextEffective(r, today) || r.data.effectiveAt || '', effectiveMain: r.data.effectiveAt || '', effectiveDates: lawDates(r), createdAt: kd(r.createdAt),
     reviewStatus: r.data.reviewStatus || '', applicability: r.data.applicability || '', dl: r.type === 'law_change' ? deadlinesOf(r, tasks) : null });
   const created = (r) => new Date(r.createdAt || 0).getTime();
   const both = [...laws, ...infos];
-  const ef = (r, a, b) => { const d = daysBetween(today, r.data.effectiveAt); return d != null && d > a && d <= b; };
+  const ef = (r, a, b) => lawDates(r).some((x) => { const d = daysBetween(today, x); return d != null && d > a && d <= b; });
   const imp = (r) => ['긴급', '중요'].includes(r.data.priority);
   const sortEf = (a, b) => String(a.effectiveAt).localeCompare(String(b.effectiveAt));
   const lists2 = {

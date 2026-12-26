@@ -11,7 +11,7 @@ import { visibleLists, computeAlerts } from './watch8.js';
 import { loadItems } from './plan8.js';
 import { kstToday } from '../shared/schema.js';
 import { ccOverview } from '../shared/command8.js';
-import { lawWatch, eduSummary } from '../shared/watch8.js';
+import { lawWatch, eduSummary, lawDates } from '../shared/watch8.js';
 import { ACC_TO_HAZARD, matchAsk } from '../shared/improve4.js';
 import { occurrences as planOccs, orderState } from '../shared/plan8.js';
 import { buildInsights, applyInsightStates, insightCounts, INSIGHT_TYPES, INSIGHT_CHOICES, INSIGHT_STATUS, INSIGHT_NOTICE, addDays, daysBetween } from '../shared/insight8.js';
@@ -171,8 +171,10 @@ async function runAskRaw(u, parsed, siteIds = []) {
       break;
     }
     case 'lawUpcoming': {
-      const laws = (visibleLists(u).law_change || []).filter((r) => formal(r) && isYmd(r.data.effectiveAt) && inP(r.data.effectiveAt)).sort((a, b) => a.data.effectiveAt.localeCompare(b.data.effectiveAt));
-      out.table = { cols: ['관리번호', '제목', '시행일', '검토상태', '당사 적용(담당자 판단)'], rows: laws.map((r) => [r.code, T(r), r.data.effectiveAt, r.data.reviewStatus || '신규 등록', r.data.applicability || '-']), rowLinks: laws.map(rp) };
+      // 조문별 시행일 포함: 기간 안에 드는 시행일이 하나라도 있으면 포함하고, 그 시행일을 보인다
+      const effIn = (r) => lawDates(r).filter(inP);
+      const laws = (visibleLists(u).law_change || []).filter((r) => formal(r) && effIn(r).length).sort((a, b) => effIn(a)[0].localeCompare(effIn(b)[0]));
+      out.table = { cols: ['관리번호', '제목', '시행일(기간 안)', '검토상태', '당사 적용(담당자 판단)'], rows: laws.map((r) => [r.code, T(r), effIn(r).join(', ') + (r.data.effectiveAt && !effIn(r).includes(r.data.effectiveAt) ? ` (대표 시행일 ${r.data.effectiveAt})` : ''), r.data.reviewStatus || '신규 등록', r.data.applicability || '-']), rowLinks: laws.map(rp) };
       out.summary.push(laws.length ? `${basis.period} 시행 예정 법령 변경 ${laws.length}건입니다.` : `${basis.period} 시행 예정으로 등록된 법령 변경이 없습니다(수집·등록된 자료 기준).`);
       out.summary.push('당사 적용 여부는 담당자가 판단한 값이며, 공식 근거 없이 적용 의무를 확정하지 않습니다.');
       out.links.push({ label: '법령·정책 관제', path: '/command?tab=trends&view=law' });
