@@ -1,5 +1,8 @@
 # CHANGELOG — 변경 이력
 
+## 2026-12-26 7.5단계 운영 배포
+- 운영 배포 완료(2026-12-26 KST, main `24f6d1c`, 빨리 감기 병합): 운영 번들 `index-BMd6K0zh.js` = 로컬 빌드(바이트 동일), `/api/health` 200(Firestore·Storage ok), `/api/ppt/selftest`·`/api/creative/selftest` 통과, 새 API 비로그인 401. 운영 로그인 화면 확인·운영 백업 다운로드는 사용자 확인 대기(계정 재설정 필요). 운영에서 사진 등록·AI 비교 시험은 하지 않음.
+
 ## 2026-12-26 7.5단계 7차 — 통합 시험·실무 시나리오·백업 복원 확장·문서 마감(작업 브랜치, 운영 미반영)
 - 새 시험 `test/phase75-scenarios.test.js`(포트 3382, 실무 시나리오 5종·복수사진·담당자 지정·추가자료 요청 → 재제출·백업 복원), 화면 `test/ui-improve75f.mjs`(포트 3383).
 - 백업 복원: 현장점검·개선 기록 9개 컬렉션을 미리보기('되살림·그대로')와 함께 **지금 없는 문서만** 되살림(현재 기록·승인 이후 수정은 덮어쓰지 않음, 사진·도면 파일은 백업에 없음) — `server/app.js`, `server/backup36.js`, `client/src/pages/Settings.jsx`.

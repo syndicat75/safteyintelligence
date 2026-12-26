@@ -1,6 +1,6 @@
 # AGENTS.md — Codex(및 기타 AI 에이전트) 작업 지침
 
-> 2026-12-26 · 7.5단계 1~7차 개발·모의 검증 완료(7차 = 75개 시험·실무 시나리오 5종·문서 17종): `feature/phase7.5-improvement`에서 [최종 보고](docs/PHASE75_FINAL_REPORT.md)·[시험 보고](docs/PHASE75_TEST_REPORT.md)·[인수인계](docs/PHASE75_HANDOVER.md)를 먼저 읽는다. main 병합·운영 배포는 사용자 승인 대기. 6·6.5단계 보류.
+> 2026-12-26 · 7.5단계 1~7차 개발·모의 검증 완료(7차 = 75개 시험·실무 시나리오 5종·문서 17종): `feature/phase7.5-improvement`에서 [최종 보고](docs/PHASE75_FINAL_REPORT.md)·[시험 보고](docs/PHASE75_TEST_REPORT.md)·[인수인계](docs/PHASE75_HANDOVER.md)를 먼저 읽는다. 2026-12-26 운영 배포 완료(main `24f6d1c`, 번들·health·selftest 확인). 다음 단계도 별도 승인 전 main 병합·운영 배포 금지. 6·6.5단계 보류.
 
 > 2026-12-25 · 7.5단계(개선 전후 비교) 진행 중: `feature/phase7.5-improvement`에서 [인수인계](docs/PHASE75_HANDOVER.md)·[진행 기록](docs/PHASE75_PROGRESS.md)을 먼저 읽는다. 별도 승인 전 main 병합·운영 배포 금지. 6·6.5단계 보류.
 
