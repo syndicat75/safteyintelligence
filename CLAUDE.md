@@ -1,5 +1,7 @@
 # CLAUDE.md — Claude Code 작업 지침
 
+> 2026-12-26 · 8단계(AI 안전보건 종합상황실·지능형 업무관제) 진행 중: `feature/phase8-command-center`에서 [인수인계](docs/PHASE8_HANDOVER.md)·[진행 기록](docs/PHASE8_PROGRESS.md)·[요구사항](docs/PHASE8_REQUIREMENTS.md)을 먼저 읽는다. 1차(진단·공통 집계기준·종합상황실 `/command`) 완료. 별도 승인 전 main 병합·운영 배포 금지. 6·6.5단계 보류.
+
 > 2026-12-26 · 7.5단계 1~7차 개발·모의 검증 완료(7차 = 75개 시험·실무 시나리오 5종·문서 17종): `feature/phase7.5-improvement`에서 [최종 보고](docs/PHASE75_FINAL_REPORT.md)·[시험 보고](docs/PHASE75_TEST_REPORT.md)·[인수인계](docs/PHASE75_HANDOVER.md)를 먼저 읽는다. 2026-12-26 운영 배포 완료(main `24f6d1c`, 번들·health·selftest 확인). 다음 단계도 별도 승인 전 main 병합·운영 배포 금지. 6·6.5단계 보류.
 
 > 2026-12-25 · 7.5단계(개선 전후 비교) 진행 중: `feature/phase7.5-improvement`에서 [인수인계](docs/PHASE75_HANDOVER.md)·[진행 기록](docs/PHASE75_PROGRESS.md)을 먼저 읽는다. 별도 승인 전 main 병합·운영 배포 금지. 6·6.5단계 보류.
@@ -81,6 +83,7 @@ npm run build
 node --no-experimental-detect-module -e "import('./server/app.js').then(()=>{console.log('INIT OK');process.exit(0)}).catch(e=>{console.error(e);process.exit(1)})"
 ```
 - `npm test` = `node --test test/*.test.js` (에뮬레이터 필요). 2026-12-20 기준 103/103 통과(3.5단계 99건 + 수집·분석 분리 4건). **전체 실행 전 에뮬레이터를 새로 시작**(부분 실행 자료가 남으면 실패).
+- 2026-12-26 8단계 1차 후 8단계 시험 `test/phase8-unit.test.js`(에뮬레이터 불필요)·`test/phase8-cc.test.js`(포트 3384), 화면 `node test/ui-command8.mjs <폴더>`(빌드 후, 포트 3385) 20항목, 전체 332/332 통과(새 에뮬레이터). 종합상황실 카드는 `shared/dashboard.js` 정의를 재사용하므로 카드 계산을 바꾸면 `phase8-cc`의 수치 일치 확인을 함께 본다. 새 8단계 시험 포트는 3386부터.
 - 2026-12-26 7.5단계 7차(7.5-T) 후 전체 328/328 통과(6차 327 + `phase75-scenarios` 1)(새 에뮬레이터). 7차 시험 `test/phase75-scenarios.test.js`(포트 3382, 실무 시나리오 5종·백업 복원), 화면 `node test/ui-improve75f.mjs <폴더>`(빌드 후, 포트 3383) 21항목. 75개 시험 결과는 docs/PHASE75_TEST_REPORT.md. 새 7.5 시험 포트는 3384부터.
 - 2026-12-26 7.5단계 6차 후 전체 327/327 통과(5차 322 + `phase75-unit` 4 + `phase75-improve6` 1)(새 에뮬레이터). 6차 시험 `test/phase75-improve6.test.js`(포트 3380, 역할 전수·Firestore/Storage 직접 접근·백업 포함), 화면 `node test/ui-improve75e.mjs <폴더>`(빌드 후, 포트 3381) 49항목. 새 AI 기능은 `noteInspect({feature})`에 기능 이름을 넘기고 `shared/improve6.js`의 `FEATURES`에 추가한다. 새 7.5 시험 포트는 3382부터.
 - 2026-12-26 7.5단계 5차 후 전체 322/322 통과(새 에뮬레이터). 5차 시험 `test/phase75-improve5.test.js`(포트 3378, `P75_SAMPLES=<폴더>`면 결과물 저장 → `node test/render-improve75.mjs <폴더>` 렌더 점검, LibreOffice·pdftotext 필요), 화면 `node test/ui-improve75d.mjs <폴더>`(빌드 후, 포트 3379) 69항목. 새 7.5 시험 포트는 3380부터.

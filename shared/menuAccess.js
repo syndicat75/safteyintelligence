@@ -7,7 +7,7 @@
 // AI 업무비서·알림·캘린더·내 설정 화면만. 허용 목록 방식이라 새 메뉴는 여기에 넣기 전까지 숨는다.
 const q = '(\\?|$)'; // 같은 화면의 조회 조건(?…)은 허용
 const SITE_OK = [
-  '/', '/today', '/briefing', '/notifications', '/search',
+  '/', '/command', '/today', '/briefing', '/notifications', '/search',
   '/info', '/incidents', '/incidents/trends', '/industry/[^/?]+',
   '/assistant', '/assistant/favorites',
   '/tasks', '/tasks/followup', '/calendar', '/checklists', '/events',

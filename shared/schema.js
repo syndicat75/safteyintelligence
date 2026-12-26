@@ -1269,6 +1269,7 @@ export function validate(type, data) {
 const enc = encodeURIComponent;
 export const MENU = [
   { no: '01', label: '홈', icon: 'home', path: '/', children: [
+    { label: '안전보건 종합상황실', path: '/command' },
     { label: '메인 대시보드', path: '/' },
     { label: 'AI 업무총괄센터', path: '/today' },
     { label: '오늘의 브리핑(중요 정보)', path: '/briefing' },

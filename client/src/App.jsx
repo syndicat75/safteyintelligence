@@ -44,6 +44,7 @@ import { InstallButton } from './components/InstallApp.jsx';
 import { InboxPage, InboxDetail, BriefingPage } from './pages/Monitor.jsx';
 import { RecsPage } from './pages/Recs.jsx';
 import { TodayPage } from './pages/Today.jsx';
+import { Command8Page } from './pages/Command8.jsx';
 import { TaskFollowupPage } from './pages/TaskFollowup.jsx';
 import { SystemPage } from './pages/System.jsx';
 import AiCenter from './pages/AiCenter.jsx';
@@ -125,7 +126,7 @@ const LIST_ROUTES = {
   '/inspect': InspectDashboard, '/inspect/new': InspectNew, '/inspect/library': InspectLibrary, '/inspect/actions': InspectActions, '/inspect/improve': ImproveList, '/inspect/cases': InspectCases,
   '/inspect/recur': I3.RecurPage, '/inspect/maps': I3.MapsPage, '/inspect/equip': I3.EquipPage, '/inspect/checklists': I3.ChecklistsPage, '/inspect/perf': I4.PerfPage, '/inspect/best': I5.BestPage, '/inspect/ai-quality': I6.QualityPage, '/inspect/improve-cost': I6.CostPage, '/inspect/improve-security': I6.SecurityPage, '/inspect/outputs': I5.OutputsPage, '/inspect/edu': I5.EduPage, '/inspect/priority': I4.PriorityPage, '/inspect/assistant': I4.InspectAssistantPage,
   '/ai-center': AiCenter, '/members-admin': MembersAdminPage, '/pubadmin': PubAdminPage, '/member-preview': MemberPreviewPage,
-  '/': Dashboard, '/info': L.InfoPage, '/incidents': L.IncidentsPage, '/incidents/trends': IncidentTrendsPage, '/inbox': InboxPage, '/briefing': BriefingPage, '/recs': RecsPage, '/today': TodayPage, '/system': SystemPage, '/changes': L.ChangesPage, '/changes/compare': ComparePage,
+  '/': Dashboard, '/command': Command8Page, '/info': L.InfoPage, '/incidents': L.IncidentsPage, '/incidents/trends': IncidentTrendsPage, '/inbox': InboxPage, '/briefing': BriefingPage, '/recs': RecsPage, '/today': TodayPage, '/system': SystemPage, '/changes': L.ChangesPage, '/changes/compare': ComparePage,
   '/laws': L.LawsPage, '/contents': L.ContentsPage, '/contents/plan': L.EduPlanPage, '/tasks': L.TasksPage, '/tasks/followup': TaskFollowupPage, '/calendar': CalendarPage, '/events': L.EventsPage,
   '/checklists': L.ChecklistsPage, '/reports': ReportsPage, '/library': L.LibraryPage, '/sources': L.SourcesPage, '/settings': SettingsPage,
   '/search': SearchPage, '/notifications': NotificationsPage, '/ra': L.RaPage, '/certs': CE.CertsPage, '/certs/hub': CE.CertHubPage, '/certs/improve': CE.CertImprovePage, '/certs/schedule': CE.CertSchedulePage, '/certs/history': CE.CertHistoryPage,

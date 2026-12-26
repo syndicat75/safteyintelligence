@@ -1,5 +1,11 @@
 # PROJECT_STATUS — 현재 진행 상황
 
+## 2026-12-26 8단계 1차 — 8-A 진단·공통 집계기준·안전보건 종합상황실(작업 브랜치 `feature/phase8-command-center`, 운영 미반영)
+- 기준 커밋 `e8b7d11`(운영 main). 문서 5종: [계획](docs/PHASE8_PLAN.md)·[요구사항](docs/PHASE8_REQUIREMENTS.md)·[진단](docs/PHASE8_SYSTEM_AUDIT.md)·[진행 기록](docs/PHASE8_PROGRESS.md)·[인수인계](docs/PHASE8_HANDOVER.md).
+- 새 화면 `/command` '안전보건 종합상황실'(홈 메뉴 첫 항목): 서버 집계 카드 7종(근거 자료·계산식 펼침), 규칙 브리핑 → 확인 업무 등록(중복 409 안내), 오늘 처리할 업무, 사업장별 미처리(사업장명 순, 업무 없음 ≠ 안전), 업무 진행현황·경영진 보고서 바로가기. 기존 대시보드 `/`는 유지.
+- 공통 집계기준 `shared/command8.js`(예시 자료 범위를 화면·서버 공용으로 이동, 분모 0 = '대상 없음'), API `GET /api/cc8/overview`·`/api/cc8/sites`(볼 수 있는 자료만, 사업장 계정은 자기 사업장 강제·다른 사업장 404, 권한·자료 버전 캐시).
+- 시험: `phase8-unit` 3건·`phase8-cc`(포트 3384) 1건·화면 `ui-command8`(포트 3385) 20항목 통과, 전체 332/332 통과(새 에뮬레이터). 실제 AI 호출 없음. **main 병합·운영 배포는 승인 대기.**
+
 ## 2026-12-26 7.5단계 운영 배포
 - 운영 백업 다운로드 완료(2026-12-26, 사용자 직접 — 설정 → 데이터 관리). 7.5단계 배포 후속 확인 모두 끝.
 - 운영 배포 완료(2026-12-26 KST, main `24f6d1c`, 빨리 감기 병합): 운영 번들 `index-BMd6K0zh.js` = 로컬 빌드(바이트 동일), `/api/health` 200(Firestore·Storage ok), `/api/ppt/selftest`·`/api/creative/selftest` 통과, 새 API 비로그인 401. 운영 로그인 화면 확인·운영 백업 다운로드는 사용자 확인 대기(계정 재설정 필요). 운영에서 사진 등록·AI 비교 시험은 하지 않음.

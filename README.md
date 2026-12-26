@@ -1,3 +1,4 @@
+> 2026-12-26 · 8단계(AI 안전보건 종합상황실·지능형 업무관제) 1차 개발 중(`feature/phase8-command-center`, 운영 미반영) — 새 화면 `/command` 안전보건 종합상황실, [계획](docs/PHASE8_PLAN.md)·[인수인계](docs/PHASE8_HANDOVER.md).
 > 2026-12-26 · 7.5단계(AI 개선 전후 비교·개선조치 검증·지능형 현장 안전관리) 개발·모의 검증 완료, 운영 배포 완료(main `24f6d1c`) — [최종 보고](docs/PHASE75_FINAL_REPORT.md), [시험 보고](docs/PHASE75_TEST_REPORT.md), [사용 안내](docs/PHASE75_COMPARISON_GUIDE.md). 실제 AI 비교 품질·실제 휴대폰은 미검증. 7단계는 운영 배포됨(main `3dd581c`).
 
 > 2026-12-25 · 7단계(AI 현장점검 — 사진·영상 위험요인 분석·결과물 자동 제작) 개발·모의 검증 완료, 작업 브랜치 `feature/phase7-ai-inspection`, 운영 배포 승인 대기 — [최종 보고](docs/PHASE7_FINAL_REPORT.md), [시험 보고](docs/PHASE7_TEST_REPORT.md). 실제 AI 분석 품질·실제 휴대폰은 미검증.

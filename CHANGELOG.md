@@ -1,5 +1,10 @@
 # CHANGELOG — 변경 이력
 
+## 2026-12-26 8단계 1차 — 안전보건 종합상황실·공통 집계기준(작업 브랜치, 운영 미반영)
+- 새 파일: `shared/command8.js`(공통 집계기준·종합현황·사업장별 미처리), `server/command8.js`(`/api/cc8/overview`·`/api/cc8/sites`, 캐시), `client/src/pages/Command8.jsx`·`Command8.css`(`/command`), 시험 `test/phase8-unit.test.js`·`test/phase8-cc.test.js`(포트 3384)·`test/ui-command8.mjs`(포트 3385).
+- 바뀐 파일: `client/src/store.jsx`(예시 자료 범위 계산을 공통 함수 `resolveStatsScope`로 — 동작 동일), `client/src/App.jsx`(경로), `shared/schema.js`(홈 메뉴 첫 항목), `shared/menuAccess.js`·`server/access.js`(사업장 계정 허용), `server/app.js`(라우트 등록), `client/src/components/ScreenHelp.jsx`(도움말).
+- 문서: `docs/PHASE8_PLAN.md`·`REQUIREMENTS`·`SYSTEM_AUDIT`·`PROGRESS`·`HANDOVER` 추가.
+
 ## 2026-12-26 7.5단계 운영 배포
 - 운영 백업 다운로드 완료(2026-12-26, 사용자 직접 — 설정 → 데이터 관리). 7.5단계 배포 후속 확인 모두 끝.
 - 운영 배포 완료(2026-12-26 KST, main `24f6d1c`, 빨리 감기 병합): 운영 번들 `index-BMd6K0zh.js` = 로컬 빌드(바이트 동일), `/api/health` 200(Firestore·Storage ok), `/api/ppt/selftest`·`/api/creative/selftest` 통과, 새 API 비로그인 401. 운영 로그인 화면 확인·운영 백업 다운로드는 사용자 확인 대기(계정 재설정 필요). 운영에서 사진 등록·AI 비교 시험은 하지 않음.

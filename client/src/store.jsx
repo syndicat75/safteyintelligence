@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
 import { menuVisible } from '@shared/menuAccess.js';
+import { resolveStatsScope } from '@shared/command8.js';
 
 // ───────── 라우터 (History API) ─────────
 // 5.5-N 저장 안 한 변경이 있는 화면은 guard 로 이동을 확인하고, 뒤로 가기에서는 보던 위치를 되돌린다
@@ -50,7 +51,6 @@ export function setQuery(patch, { replace = true } = {}) {
 const Ctx = createContext(null);
 export const useStore = () => useContext(Ctx);
 
-const MAIN_TYPES = ['info', 'law_change', 'incident', 'task', 'content', 'ra', 'cert', 'checklist', 'doc'];
 
 export function StoreProvider({ children, onUnauthorized }) {
   const [boot, setBoot] = useState(null);
@@ -153,10 +153,9 @@ export function StoreProvider({ children, onUnauthorized }) {
     const userMap = new Map(boot.users.map((u) => [u.id, u]));
     const settings = boot.settings;
     // 집계 범위: 실제 데이터 등록이 시작되면 예시(DEMO) 데이터는 자동으로 제외
-    const hasReal = records.some((r) => !r.demo && MAIN_TYPES.includes(r.type) && !(r.type === 'checklist' && r.data.isTemplate));
+    // 8-R 서버 종합상황실(shared/command8.js)과 같은 판정을 쓴다
     const scopeSetting = scopeOverride || settings.statsScope || 'auto';
-    const scope = scopeSetting === 'auto' ? (hasReal ? 'real' : 'all') : scopeSetting;
-    const inScope = (r) => (scope === 'all' ? true : scope === 'real' ? !r.demo : r.demo);
+    const { scope, hasReal, inScope } = resolveStatsScope(records, scopeSetting);
     const user = boot.user;
     return {
       boot, user, settings, records, byType, files, collect, unread, scope, scopeSetting, hasReal, toasts,
