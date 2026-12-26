@@ -183,3 +183,76 @@ test('7.5-P 질문 해석: 기간·사업장·주제·의도, 이어서 묻기, 
   const c = checkAiNumbers(['미완료는 3건입니다.', '완료율은 75%입니다.', '조치가 필요합니다.', '33.3%가 완료되었습니다.'], new Set(['3', '33.3']));
   assert.deepEqual(c.kept, ['미완료는 3건입니다.', '조치가 필요합니다.', '33.3%가 완료되었습니다.']); assert.equal(c.dropped.length, 1);
 });
+
+// ───────── 7.5단계 5차(M·N·O) 순수 규칙 ─────────
+import { validateBest, bestTransition, BEST_STATES, BEST_NEXT, candidateReasons, cleanAiPicks, BEST_CRITERIA_KEYS, OUTPUTS, LAYOUTS, PER_PAGE, caseGrid, cellParts, fitBox, maskLabel, eduFlow, makeQuiz, webtoonScript, EDU_MODE_KEYS, EDU_KINDS } from '../shared/improve5.js';
+
+test('7.5-M 우수사례: 수치 효과는 근거 필수·발굴기준은 정해진 키만·승인은 전환표에 없음', () => {
+  assert.equal(BEST_CRITERIA_KEYS.length, 9);
+  assert.match(validateBest({ metrics: { saving: { value: 1000000 } } }).error, /근거/);
+  assert.match(validateBest({ metrics: { productivity: { value: 1500, basis: '측정표' } } }).error, /올바르지/);
+  assert.match(validateBest({ metrics: { saving: { value: -1, basis: 'x' } } }).error, /올바르지/);
+  assert.deepEqual(validateBest({ metrics: { saving: { value: '1200000', basis: ' 견적서 ' }, prevention: { value: '', basis: '' } } }).best.metrics, { saving: { value: 1200000, basis: '견적서' } }, '빈 항목은 저장 안 함');
+  assert.match(validateBest({ criteria: ['hazard', 'bogus'] }).error, /정해진/);
+  assert.deepEqual(validateBest({ criteria: ['hazard', 'hazard', 'tidy'] }).best.criteria, ['hazard', 'tidy']);
+  assert.match(validateBest({ title: '  ' }).error, /사례명/);
+  assert.match(validateBest({ title: 'x'.repeat(81) }).error, /80자/);
+  for (const s of BEST_STATES) assert.ok(BEST_NEXT[s], s);
+  for (const tos of Object.values(BEST_NEXT)) assert.ok(!tos.includes('우수사례 승인') && !tos.includes('반려'), '승인·반려는 별도 기능으로만');
+  assert.equal(bestTransition('작성 중', '검토 요청'), ''); assert.ok(bestTransition('작성 중', '우수사례 승인')); assert.ok(bestTransition('검토 요청', '보관'));
+});
+
+test('7.5-M 후보 사유: 등록 기록의 낱말·입력값에서만(추정 없음)', () => {
+  const r = candidateReasons({ approved: true, improveKind: '근본 개선', actualWork: '방호덮개 설치 — 근로자 제안 반영', riskRate: 66.7 });
+  const keys = r.map((x) => x.k); for (const k of ['hazard', 'remove', 'newgear', 'worker']) assert.ok(keys.includes(k), k);
+  assert.ok(r.some((x) => /66.7%/.test(x.why)));
+  assert.deepEqual(candidateReasons({}), [], '기록 없으면 사유 없음');
+  assert.ok(!candidateReasons({ approved: true, riskRate: 0 }).some((x) => /점수/.test(x.why)), '감소 없음은 사유 아님');
+  assert.ok(candidateReasons({ actualWork: '통로 적재 정리' }).some((x) => x.k === 'tidy'));
+});
+
+test('7.5-M AI 추천 정리: 없는 번호·중복·정해지지 않은 기준·숫자 효과 이유 제거', () => {
+  const out = cleanAiPicks([{ no: 1, criteria: ['newgear', 'x'], reason: '덮개 설치' }, { no: 1, criteria: ['tidy'], reason: '중복' }, { no: 2, criteria: ['remove'], reason: '비용 300만원 절감' },
+    { no: 3, criteria: ['bogus'], reason: '기준 없음' }, { no: 0, criteria: ['env'] }, { no: 9, criteria: ['env'] }, { no: '2.5', criteria: ['env'] }, null], 3);
+  assert.deepEqual(out.map((p) => p.no), [1, 2]); assert.deepEqual(out[0].criteria, ['newgear']); assert.match(out[1].reason, /표시하지 않음/);
+  assert.match(cleanAiPicks([{ no: 1, criteria: ['env'], reason: '사고 30% 감소' }], 1)[0].reason, /표시하지 않음/);
+  assert.deepEqual(cleanAiPicks('not array', 3), []);
+});
+
+test('7.5-N 결과물 목록·배치: 12종+우수사례 6종, 용지 5종×1/2/4건 칸이 여백 안·서로 겹치지 않음, 사진 비율 유지', () => {
+  assert.deepEqual(OUTPUTS.filter((o) => o.no).map((o) => o.no), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  assert.equal(OUTPUTS.length, 18); assert.ok(OUTPUTS.every((o) => o.formats.length >= 2));
+  assert.deepEqual(OUTPUTS.find((o) => o.k === 'sheet').formats.sort(), ['html', 'jpg', 'pdf', 'pptx', 'xlsx', 'zip']);
+  assert.deepEqual(Object.keys(LAYOUTS).sort(), ['A3L', 'A4L', 'A4P', 'PPT169', 'PPT43']);
+  for (const [k, L] of Object.entries(LAYOUTS)) for (const per of PER_PAGE) {
+    const m = 28; const cells = caseGrid(L.w, L.h, { per, margin: m }); assert.equal(cells.length, per, `${k} ${per}`);
+    for (const c of cells) {
+      assert.ok(c.x >= m - 0.01 && c.y >= m && c.x + c.w <= L.w - m + 0.01 && c.y + c.h <= L.h - m + 0.01, `${k} ${per} 여백 안`);
+      const p = cellParts(c); assert.ok(p.before.x + p.before.w <= p.after.x, '개선 전 왼쪽·개선 후 오른쪽'); assert.ok(p.text.y >= p.before.y + p.before.h, '글은 사진 아래');
+      assert.ok(p.text.y + p.text.h <= c.y + c.h + 0.01 && p.after.x + p.after.w <= c.x + c.w + 0.01, '칸 안');
+    }
+    for (let i = 0; i < cells.length; i++) for (let j = i + 1; j < cells.length; j++) { const a = cells[i], b = cells[j]; assert.ok(a.x + a.w <= b.x + 0.01 || b.x + b.w <= a.x + 0.01 || a.y + a.h <= b.y + 0.01 || b.y + b.h <= a.y + 0.01, `${k} ${per} 겹침 없음`); }
+  }
+  for (const [iw, ih] of [[4000, 3000], [1080, 1920], [500, 500]]) { const f = fitBox(iw, ih, 300, 200); assert.ok(Math.abs(f.w / f.h - iw / ih) < 1e-9, '비율 유지'); assert.ok(f.w <= 300.0001 && f.h <= 200.0001 && f.dx >= 0 && f.dy >= 0); }
+  assert.equal(maskLabel(0), 'A 사업장'); assert.equal(maskLabel(27), 'B1 사업장');
+});
+
+test('7.5-O 교육 흐름: 위험요인 찾기→개선 후 공개 순서·표준 정답 아님·없는 기록은 질문으로·TBM 짧게', () => {
+  assert.equal(EDU_MODE_KEYS.length, 8); assert.equal(EDU_KINDS.length, 10);
+  const c = { finding: '난간 틈', work: '난간 연결', category: '안전난간 상태', incidents: [{ type: '떨어짐', title: '추락 사례' }] };
+  const s = eduFlow(c, EDU_MODE_KEYS);
+  const iBefore = s.findIndex((x) => x.which === 'before'); const iAfter = s.findIndex((x) => x.which === 'after');
+  assert.ok(iBefore === 0 && iAfter > s.findIndex((x) => x.title === '개선방법 의견 모으기'), '토론 후 개선 후 사진 공개');
+  assert.equal(s[0].title, '이 사진에서 위험요인을 찾아보세요'); assert.match(s[0].note, /바로 알려주지 않습니다/);
+  assert.ok(s.at(-1).lines.some((l) => /표준 정답이 아닙니다/.test(l)));
+  assert.ok(s.some((x) => x.title === '관련 사고사례(등록 자료)'));
+  assert.ok(!eduFlow({ ...c, incidents: [] }, EDU_MODE_KEYS).some((x) => /사고사례/.test(x.title)), '사례 없으면 만들지 않음');
+  assert.match(s.find((x) => /남은 위험/.test(x.title)).note, /기록이 없어 질문/);
+  assert.equal(eduFlow(c, ['find']).filter((x) => x.title === '개선방법 의견 모으기').length, 0, '고르지 않은 모드 제외');
+  assert.ok(eduFlow(c, EDU_MODE_KEYS, { kind: 'tbm' }).length <= 4);
+  const q = makeQuiz([c, { ...c, category: '끼임 위험요인' }]); assert.equal(q.length, 4);
+  for (const x of q) { assert.ok(x.answer >= 1 && x.answer <= x.options.length); assert.equal(new Set(x.options).size, x.options.length, '보기 중복 없음'); }
+  assert.equal(q[0].options[q[0].answer - 1], '안전난간 상태'); assert.deepEqual(makeQuiz([c]), makeQuiz([c]), '같은 입력 같은 문제');
+  assert.equal(makeQuiz([{ finding: 'x' }]).length, 2, '분류 없으면 분류 문항 없음');
+  const w = webtoonScript(c); assert.equal(w.length, 6); assert.match(w[0].text, /가상 인물/); assert.match(w[4].text, /난간 연결/);
+});

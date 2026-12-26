@@ -550,3 +550,4 @@ export function registerImproveRoutes(app, { wrap }) {
     res.json({ item: impOut(req.user, { ...d, ...patch }, ins) });
   }));
 }
+export { reportRows, reportPdf, reportPptx, afterAnnotated, beforePhotos, loadImp };

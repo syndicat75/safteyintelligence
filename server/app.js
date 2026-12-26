@@ -48,6 +48,7 @@ import { registerInspect6Routes } from './inspect6.js';
 import { registerImproveRoutes } from './improve.js';
 import { registerImprove3Routes } from './improve3.js';
 import { registerImprove4Routes } from './improve4.js';
+import { registerImprove5Routes } from './improve5.js';
 import { registerExecReportRoutes } from './execreport.js';
 import { registerDocReviewRoutes } from './docReview.js';
 import { registerBundleRoutes } from './bundle.js';
@@ -713,6 +714,7 @@ registerGuardiansRoutes(app, { wrap, requireEditor, requireAdmin });
 registerPptRoutes(app, { wrap, requireEditor, requireAdmin });
 registerEduRoutes(app, { wrap, requireEditor }); // 5.5-I 강사용 대본·내레이션·자막 초안·SRT 교정·문장 다듬기
 registerCreativeRoutes(app, { wrap, requireEditor, requireAdmin });
+registerImprove5Routes(app, { wrap }); // 7.5단계 5차 우수 개선사례·결과물 12종·개선사례 교육자료
 registerImprove4Routes(app, { wrap }); // 7.5단계 4차 성과분석·우선순위·현장점검 비서(볼 수 있는 자료만 집계)
 registerImprove3Routes(app, { wrap }); // 7.5단계 3차 반복 위험요인·위험지도·설비·점검표(권한은 모듈 안에서 확인)
 registerImproveRoutes(app, { wrap }); // 7.5단계 개선 전후 비교·개선조치 검토(권한은 원래 점검의 공개 범위)

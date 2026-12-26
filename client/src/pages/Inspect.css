@@ -206,3 +206,33 @@
   .imp4-cards, .imp4-charts { grid-template-columns: 1fr; }
   .imp4-hrow { grid-template-columns: minmax(70px, 38%) 1fr auto; }
 }
+
+/* 7.5단계 5차: 우수 개선사례 · 결과물 제작 · 교육자료 */
+.imp5 .imp5-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; margin-top: 12px; align-items: start; }
+.imp5 .imp5-pair { display: flex; gap: 4px; }
+.imp5 .imp5-photos { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.imp5 .imp5-photos figure { margin: 0; }
+.imp5 .imp5-photos figcaption { font-weight: 700; font-size: 13px; margin-bottom: 4px; }
+.imp5 .imp5-big { width: 100%; max-height: 360px; object-fit: contain; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-3); display: block; }
+.imp5 .imp5-big.ph { display: flex; align-items: center; justify-content: center; height: 180px; color: var(--muted); font-size: 13px; }
+.imp5 .imp5-checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 10px; }
+.imp5 .imp5-metric { display: grid; grid-template-columns: 150px minmax(0, 0.6fr) minmax(0, 1.4fr); gap: 6px; align-items: center; margin-bottom: 4px; }
+.imp5 .imp5-kinds { display: grid; grid-template-columns: 1fr; gap: 2px; }
+.imp5 .imp5-kind { padding: 4px 6px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+.imp5 .imp5-kind.on { background: var(--blue-soft); font-weight: 700; }
+.imp5 .imp5-pick { display: grid; gap: 3px; max-height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; margin: 6px 0; }
+.imp5 .imp5-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 10px; align-items: end; }
+.imp5 .imp5-pv { margin-top: 10px; border-top: 1px dashed var(--border); padding-top: 8px; }
+.imp5 .imp5-pv .warn { color: var(--orange); }
+.imp5 .imp5-flow { padding-left: 20px; }
+.imp5 .imp5-flow li { margin-bottom: 4px; }
+.imp5 .imp5-note { color: #8a5a00; }
+.imp5 .imp5-hist { max-height: 180px; overflow: auto; }
+.imp5 .imp5-ai { margin: 8px 0; padding: 10px 12px; }
+.imp5 .imp5-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.imp5 h4 { margin: 12px 0 4px; font-size: 14px; }
+@media (max-width: 1024px) {
+  .imp5 .imp5-grid { grid-template-columns: minmax(0, 1fr); }
+  .imp5 .imp5-metric { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 640px) { .imp5 .imp5-photos { grid-template-columns: minmax(0, 1fr); } }

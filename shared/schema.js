@@ -1400,6 +1400,9 @@ export const MENU = [
     { label: '사업장별 성과분석', path: '/inspect/perf' },
     { label: '사고예방 우선순위', path: '/inspect/priority' },
     { label: '현장점검 비서', path: '/inspect/assistant' },
+    { label: '우수 개선사례', path: '/inspect/best' },
+    { label: '개선 결과물 제작', path: '/inspect/outputs' },
+    { label: '개선사례 교육자료', path: '/inspect/edu' },
     { label: '아차사고·양호사례', path: '/inspect/cases' },
   ] },
 ];
