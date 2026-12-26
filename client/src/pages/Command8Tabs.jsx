@@ -1,6 +1,6 @@
 // 8단계 2차: 종합상황실 탭(오늘의 업무·외부 동향·사업장 현황·현장점검 및 개선·성과 및 통계·경영진 보고).
 // 모든 수치는 서버(/api/cc8/*)의 프로그램 계산값. AI 호출 없음. 자료가 없으면 0이 아니라 '자료 없음'으로 표시한다.
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { navigate } from '../store.jsx';
 import { api } from '../api.js';
 import { fmtDate, kstToday, entityPath } from '../util.js';
@@ -11,7 +11,9 @@ export const qs = (o) => Object.entries(o).filter(([, v]) => v !== '' && v != nu
 
 export function useLoad(url) {
   const [d, setD] = useState(null); const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
-  const load = useCallback(async () => { setBusy(true); setError(''); try { setD(await api.get(url)); } catch (e) { setError(e.message); } finally { setBusy(false); } }, [url]);
+  // 응답 순서가 뒤바뀌어도(조건을 바꾼 직후 이전 조건의 응답이 늦게 도착) 마지막 요청의 결과만 반영한다
+  const seq = useRef(0);
+  const load = useCallback(async () => { const my = ++seq.current; setBusy(true); setError(''); try { const r = await api.get(url); if (my === seq.current) setD(r); } catch (e) { if (my === seq.current) setError(e.message); } finally { if (my === seq.current) setBusy(false); } }, [url]);
   useEffect(() => { load(); }, [load]);
   return { d, error, busy, load, setD };
 }

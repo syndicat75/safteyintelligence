@@ -56,4 +56,13 @@
 8단계 새 시험은 3384부터 쓴다.
 - 3384: `phase8-cc`
 - 3385: `ui-command8`
-- 다음 시험은 3386부터
+- 3386·3387: `phase8-cc2`·`ui-command8b`
+- 3388·3389: `phase8-cc3`·`ui-command8c`
+- 3390·3391: `phase8-cc4`·`ui-command8d`
+- 3392·3393: `phase8-cc5`·`ui-command8e`
+- 3394·3395·3396: `phase8-cc6`·`perf8`·`ui-command8f`
+- 3397·3398: `phase8-t`(시나리오)·`ui-command8g`
+- 다음 시험은 3399부터
+
+## 7. 진행 결과(2026-12-26)
+1~7차 모두 완료했다. 결과는 [최종 보고](PHASE8_FINAL_REPORT.md), 남은 일은 [오류·제약](PHASE8_ISSUES.md). 운영 배포는 사용자 승인 대기, 6·6.5단계는 보류.

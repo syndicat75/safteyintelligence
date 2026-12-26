@@ -17,6 +17,8 @@
 - 6차: `shared/diag8.js`(화면별 값 비교·자료 누락 8종)·`server/diag8.js`: `GET /api/cc8/diag`(관리자·본사, 읽기 전용 — 같은 조건 수치를 대시보드·종합상황실·사업장별·목표 지표·대형 모니터·법령 관제·현장점검 집계 경로로 비교). 계산 캐시 `server/command8.js` `calcCached`(키 = 사용자·역할·사업장 범위·기준일·`stateStamp`의 rev·설정·사용자 판·쓰기 순번, 60초, 최대 300) — 인사이트·질문·내 화면·`inspectSummaryC`·`priorityDataC`. 쓰기 순번은 `server/app.js`가 GET이 아닌 `/api` 요청 시작·끝에 올림(`READ_POST` 제외). 시험용 `CC8_NOCACHE=1`
 - 화면 `/command`(`client/src/pages/Command8.jsx`, 탭은 `Command8Tabs.jsx`·`Command8Tabs3.jsx`·`Command8Tabs4.jsx`(오늘의 업무 안 하위 보기 `w=plan|orders|insight|ask`)·`Command8Tabs6.jsx`(집계 점검)·`Command8Tabs5.jsx`(인사이트·데이터 질문·내 화면·대형 모니터 `/command/monitor`), 탭 9종, `?tab=`). 기존 `/` 대시보드는 유지. 상세는 [8단계 진행 기록](docs/PHASE8_PROGRESS.md).
 
+- 7차: 통합 시험(`test/phase8-t.test.js` 시나리오, `test/ui-command8g.mjs` 화면, `test/render8.mjs` 결과물 렌더). `Command8.css`는 전역 테마 변수만 쓴다(다크 모드). 8단계 구조 요약은 [8단계 구조](docs/PHASE8_ARCHITECTURE.md)
+
 ## 5.5단계 추가 구조(2026-12-25 운영 반영, main `584ebbc`)
 - 자동 분석 혼잡 대응(2026-12-25 운영 반영, main `285eb25`): Gemini 혼잡(500·503) 시 허용 목록(무료 Flash 계열, 관리자 설정 `aiAllowedModels`) 안의 다른 모델로 1회만 다시 요청(`server/ai.js` runGemini). 유료·Pro·preview 모델 제외, 사용량 한도(429)는 대체하지 않음. 혼잡으로 처리되지 않은 요청은 하루·월간 자동 분석 한도에서 돌려줌(`server/aiQuota.js` releaseGeneration, 대기열·영향 분석 자동 실행). 혼잡 실패는 재시도 횟수(aiTries)에 넣지 않음(기존과 같음). 시험 `test/phase55-aifallback.test.js`.
 - 규칙 모듈(`shared/`, AI 호출 없음):

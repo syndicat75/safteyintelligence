@@ -274,7 +274,7 @@ export function MonitorPage() {
       <button className="btn xs" onClick={full} data-testid="mon-full">전체화면</button>
       <a className="btn xs" href="/command" onClick={go('/command')}>상황실로</a>
     </div>
-    {error && <div className="mon-empty" role="alert">자료를 불러오지 못했습니다: {error}</div>}
+    {error && <div className="mon-empty" role="alert" data-testid="mon-error">자료를 불러오지 못했습니다: {error}{d ? ` — 마지막으로 받은 자료(${fmtTime(d.asOf)})를 계속 표시합니다. 다음 자동갱신 때 다시 시도합니다.` : ''}</div>}
     {!d && !error && <div className="mon-empty"><Spinner /> 불러오는 중…</div>}
     {d && cur && <main className="mon-body" data-testid={`mon-view-${cur[0]}`}>{MON_SECTIONS[cur[0]].map((k) => <MonBlock key={k} k={k} d={d} />)}</main>}
     {d && <footer className="mon-foot small" data-testid="mon-foot">마지막 갱신 {fmtTime(d.asOf)}{d.cache ? '(같은 자료 재사용)' : ''} · 범위 {d.scope} · 화면 {idx % Math.max(1, list.length) + 1}/{list.length}{paused ? ' · 일시정지' : ''} · {d.notice} · 실시간 자료가 아니며 표시 시각 기준입니다.</footer>}

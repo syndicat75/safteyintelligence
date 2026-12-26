@@ -1,5 +1,14 @@
 # CHANGELOG — 변경 이력
 
+## 2026-12-26 8단계 7차 — 8-T 통합 시험·실무 시나리오 7종·문서 19종 마감·최종 보고(작업 브랜치, 운영 미반영)
+- 수정(오류): `client/src/pages/Command8.css` — 전역 테마에 없는 변수(`--card`·`--line`·`--muted`·`--soft`)를 써서 다크 모드에서도 밝은 기본값이 적용되던 문제(카드가 흰 바탕에 밝은 글자). 전역 테마 변수(`--surface`·`--border`·`--text-3`·`--surface-2`)로 교체
+- 수정(오류): `client/src/pages/Command8Tabs.jsx` `useLoad` — 조건을 바꾼 직후 이전 조건의 늦은 응답이 새 결과를 덮어쓰던 경쟁 오류(내 화면 '기본값으로' 직후 이전 구성이 남음). 요청 순번으로 마지막 요청 결과만 반영
+- 보강: `client/src/pages/Command8Tabs5.jsx` — 대형 모니터 자동갱신 실패 시 마지막으로 받은 자료 시각과 '계속 표시·다음 갱신 때 재시도' 안내(`mon-error`)
+- 새 시험: `test/phase8-t.test.js`(포트 3397 — 실무 시나리오 1~6, 기기 간 설정 유지, 8단계 컬렉션 백업 → 복원, `P8T_SAMPLES=<폴더>`면 보고서 결과물 저장), `test/ui-command8g.mjs`(포트 3398 — 회사자료 미등록·역할별 첫 화면·키보드·다크 모드·네트워크 끊김·모니터 갱신 실패·모바일·9종 해상도), `test/render8.mjs`(결과물 렌더 점검)
+- 문서: 새 12종(ISSUES·ARCHITECTURE·DASHBOARD_GUIDE·DATA_QUALITY_REPORT·AI_QUALITY_REPORT·WORKFLOW_TEST·TEST_REPORT·COST_REPORT·SECURITY_REPORT·OPERATION_GUIDE·DEPLOYMENT_GUIDE·FINAL_REPORT), `PHASE8_PERF_REPORT.md` → `PHASE8_PERFORMANCE_REPORT.md`(지시서 문서명에 맞춤, 링크 갱신)
+- 시험 결과: 전체 360/360(새 에뮬레이터), 8단계 화면 7종 263항목, 일반회원 화면 34항목, 결과물 렌더 11항목 통과, INIT OK, 빌드 통과
+- 환경변수·보안 규칙·데이터 구조 변경 없음
+
 ## 2026-12-26 8단계 6차 — 집계 점검·계산 캐시·규모별 성능 모의시험·권한 전수 시험(작업 브랜치, 운영 미반영)
 - 새 파일: `shared/diag8.js`(화면별 값 비교·자료 누락 8종), `server/diag8.js`(`GET /api/cc8/diag`, 관리자·본사만, 읽기 전용), `client/src/pages/Command8Tabs6.jsx`(종합현황 아래 '집계 점검')
 - 바뀐 파일:
