@@ -174,7 +174,29 @@ function OrdersView({ store }) {
         <tbody>{d.orders.map((o) => <tr key={o.id} data-testid="cc8-order-row"><td><a href={`/command?tab=today&w=orders&order=${o.id}`} onClick={go(`/command?tab=today&w=orders&order=${o.id}`)}>{o.code}</a> {o.title}</td><td className="small">{o.orderKind || '-'}</td><td>{o.dueAt || '-'}</td>
           <td>{o.summary.total}</td><td>{o.summary.unconfirmed}</td><td>{o.summary.unsubmitted}</td><td>{o.summary.reviewWait}</td><td>{o.summary.by['완료']}</td><td style={{ color: o.summary.late ? '#b91c1c' : undefined }}>{o.summary.late}</td><td>{rate(o.summary.rate, o.summary.rateNote)}</td></tr>)}</tbody></table></div>
         : <Empty icon="📋">업무지시가 없습니다. 업무를 만든 뒤 업무 화면의 '사업장 배정'으로 여러 사업장에 지시하면 여기에서 사업장별 처리상태를 봅니다.</Empty>}
+      {d.byAssignee?.length > 0 && <AssigneeStats list={d.byAssignee} note={d.byAssigneeNotice} testid="cc8-orders-assignee" />}
     </div></section>;
+}
+// 8.5 L1 담당자별 통계(사업장 업무의 업무 담당자 기준)
+function AssigneeStats({ list, note, testid }) {
+  return <div className="mt-12" data-testid={testid}><b className="small">담당자별 처리현황</b> <span className="small muted">{note}</span>
+    <div className="table-wrap mt-4"><table className="tbl compact"><thead><tr><th>업무 담당자</th><th>사업장 업무</th>{list[0].orders !== undefined && <th>업무지시</th>}<th>완료</th><th>검토 대기</th><th>미제출</th><th>기한 초과</th><th>완료율</th></tr></thead>
+      <tbody>{list.map((g) => <tr key={g.key || '-'} data-testid="cc8-assignee-row"><td>{g.name}</td><td>{g.total}</td>{list[0].orders !== undefined && <td>{g.orders}</td>}<td>{g.done}</td><td>{g.reviewWait}</td><td>{g.unsubmitted}</td><td style={{ color: g.late ? '#b91c1c' : undefined }}>{g.late}</td><td>{rate(g.rate, g.rateNote)}</td></tr>)}</tbody></table></div></div>;
+}
+// 8.5 L1 사업장 제출 첨부 묶음 다운로드(한 번에 묶는 크기 상한을 넘으면 사업장별로 나눠 받음)
+function OrderFiles({ id, code, store }) {
+  const [f, setF] = useState(null); const [site, setSite] = useState(''); const [busy, setBusy] = useState(false);
+  const open = async () => { try { setF(await api.get(`/api/cc8/orders/${id}/files`)); } catch (e) { store.toast(e.message, 'error'); } };
+  if (!f) return <button className="btn xs" data-testid="cc8-order-files" onClick={open}>제출 첨부 묶음</button>;
+  const shown = site ? f.files.filter((x) => x.site === site) : f.files; const size = shown.reduce((n, x) => n + x.size, 0); const over = size > f.zipMax;
+  const zip = async () => { setBusy(true); try { const b = await api.blob('POST', `/api/cc8/orders/${id}/files/zip`, { fileIds: shown.map((x) => x.id) }); download(b, `${code}_업무지시_제출자료${site ? `_${site}` : ''}.zip`); } catch (e) { store.toast(e.message, 'error'); } finally { setBusy(false); } };
+  return <div className="card card-b mt-8" data-testid="cc8-order-filebox"><div className="small"><b>사업장 제출 첨부</b> {f.total}개 · {(f.size / 1e6).toFixed(1)}MB <span className="muted">{f.notice}</span></div>
+    {f.total ? <><div className="row mt-4" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+      <select className="input sm" style={{ width: 'auto' }} value={site} onChange={(e) => setSite(e.target.value)} aria-label="사업장 선택" data-testid="cc8-order-files-site"><option value="">전체 사업장</option>{f.sites.map((x) => <option key={x}>{x}</option>)}</select>
+      <button className="btn xs primary" disabled={busy || over || !shown.length} onClick={zip} data-testid="cc8-order-files-zip">{busy ? '묶는 중…' : `${shown.length}개 묶어 받기(${(size / 1e6).toFixed(1)}MB)`}</button>
+      {over && <span className="small" style={{ color: '#b91c1c' }} data-testid="cc8-order-files-over">한 번에 받을 수 있는 크기를 넘습니다. 사업장을 골라 나눠 받으세요.</span>}</div>
+      <ul className="small mt-4">{shown.slice(0, 50).map((x) => <li key={x.id}>{x.site} · {x.name}{x.version ? ` (제출 ${x.version}판)` : ''} · {(x.size / 1024).toFixed(0)}KB</li>)}{shown.length > 50 && <li className="muted">외 {shown.length - 50}개</li>}</ul></>
+      : <div className="small muted mt-4">사업장 업무에 첨부된 파일이 없습니다.</div>}</div>;
 }
 function OrderDetail({ store, id }) {
   const [filter, setFilter] = useState('all');
@@ -197,15 +219,17 @@ function OrderDetail({ store, id }) {
         {d.filters.map(([k, l]) => <button key={k} className={`btn xs${filter === k ? ' primary' : ''}`} onClick={() => setFilter(k)} data-testid={`cc8-order-f-${k}`}>{l}</button>)}
         <button className="btn xs" data-testid="cc8-order-xlsx" onClick={() => blob(`/api/cc8/orders/${id}/xlsx`, `${o.code}_업무지시_처리현황.xlsx`)}>처리현황 Excel</button>
         <button className="btn xs" data-testid="cc8-order-report" onClick={() => blob(`/api/cc8/orders/${id}/report`, '', true)}>처리결과 종합보고서</button>
+        <OrderFiles id={id} code={o.code} store={store} />
         {d.canEdit && s.by['제출'] + s.by['재제출'] > 0 && <button className="btn xs" data-testid="cc8-order-reviewall" onClick={() => call(() => api.post(`/api/cc8/orders/${id}/review-all`, {}), (r) => `제출 ${r.moved}건을 본사 검토 중으로 바꿨습니다.`)}>제출자료 일괄 확인</button>}
       </div>
-      {d.rows.length ? <div className="table-wrap"><table className="tbl compact cc8-wide"><thead><tr><th>사업장</th><th>진행상태</th><th>기한</th><th>제출 판</th><th>최근 제출 내용</th><th>검토의견</th>{d.canEdit && <th>기한 변경</th>}</tr></thead>
-        <tbody>{d.rows.map((r) => <tr key={r.id} data-testid="cc8-order-site"><td><a href={`/tasks/${r.id}`} onClick={go(`/tasks/${r.id}`)}>{r.siteName}</a><div className="small muted">{r.code}</div></td>
+      {d.rows.length ? <div className="table-wrap"><table className="tbl compact cc8-wide"><thead><tr><th>사업장</th><th>담당자</th><th>진행상태</th><th>기한</th><th>제출 판</th><th>최근 제출 내용</th><th>검토의견</th>{d.canEdit && <th>기한 변경</th>}</tr></thead>
+        <tbody>{d.rows.map((r) => <tr key={r.id} data-testid="cc8-order-site"><td><a href={`/tasks/${r.id}`} onClick={go(`/tasks/${r.id}`)}>{r.siteName}</a><div className="small muted">{r.code}</div></td><td className="small">{r.assignee || <span className="muted">미지정</span>}</td>
           <td><Badge cls={ORD_CLS[r.state] || 'gray'}>{r.state}</Badge>{r.late && <Badge cls="red">기한 초과 {r.lateDays}일</Badge>}</td><td>{r.dueAt || '-'}</td>
           <td>{r.versions ? <details><summary className="small">{r.versions}판</summary>{r.submissions.map((x) => <div key={x.version} className="small">v{x.version} {x.at.slice(0, 10)} {x.by}: {x.result}</div>)}</details> : '-'}</td>
           <td className="small">{r.submissions.slice(-1)[0]?.result || '-'}</td><td className="small">{r.reviews.map((x) => `${x.to}${x.note ? `: ${x.note}` : ''}`).join(' / ') || '-'}</td>
           {d.canEdit && <td><input type="checkbox" aria-label={`${r.siteName} 기한 변경 대상`} checked={due.pick.includes(r.site)} onChange={(e) => setDue({ ...due, pick: e.target.checked ? [...due.pick, r.site] : due.pick.filter((x) => x !== r.site) })} /></td>}</tr>)}</tbody></table></div>
         : <Empty icon="📋">조건에 맞는 사업장이 없습니다.</Empty>}
+      {d.byAssignee?.length > 1 && <AssigneeStats list={d.byAssignee.map(({ orders, ...g }) => g)} note="이 업무지시의 사업장 업무 기준" testid="cc8-order-assignee" />}
       <div className="small muted mt-8">보완요청·승인(최종 완료)·검토의견은 각 사업장 업무 화면의 이행 절차에서 기록합니다(기록이 이력으로 남음).</div>
       {d.canEdit && <div className="row mt-8" style={{ gap: 6, flexWrap: 'wrap' }} data-testid="cc8-order-due">
         <b className="small">제출기한 변경</b><input type="date" className="input sm" style={{ width: 'auto' }} value={due.dueAt} onChange={(e) => setDue({ ...due, dueAt: e.target.value })} aria-label="새 제출기한" />

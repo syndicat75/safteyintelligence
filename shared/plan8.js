@@ -246,6 +246,7 @@ export function orderRow(t, { today, siteName = '' }) {
   const late = !CLOSED.includes(state) && !!t.data.dueAt && t.data.dueAt < today;
   const subs = submissions(t);
   return { id: t.id, code: t.code, site: Number(t.data.site) || null, siteName, state, flow: t.data.flow || '', dueAt: t.data.dueAt || '', late, lateDays: late ? daysBetween(t.data.dueAt, today) : 0,
+    assignee: t.data.assignee ? String(t.data.assignee) : '', fileCount: [...new Set(subs.flatMap((s) => s.fileIds || []))].length,
     submittedAt: subs.length ? subs[subs.length - 1].at : '', versions: subs.length, lastReview: (reviews(t).slice(-1)[0]?.note) || t.data.reviewNote || '' };
 }
 export function orderSummary(rows) {
@@ -255,6 +256,18 @@ export function orderSummary(rows) {
   const done = by['완료'];
   return { total: rows.length, by, late: rows.filter((r) => r.late).length, unconfirmed: by['미확인'], unsubmitted: rows.filter((r) => ['미확인', '확인', '진행 중', '보완요청'].includes(r.state)).length,
     reviewWait: by['제출'] + by['재제출'] + by['검토 중'], rate: target ? Math.round((done / target) * 1000) / 10 : null, rateNote: target ? '완료 ÷ (대상 − 해당 없음)' : '대상 없음(분모 0)' };
+}
+// 8.5 L1 담당자별 통계: 사업장 업무의 '업무 담당자' 기준(지정 없으면 '담당자 미지정'). 완료율 분모는 해당 없음 제외, 0이면 표시하지 않음.
+export function orderAssigneeStats(rows, nameOf = (x) => x) {
+  const m = new Map();
+  for (const r of rows) {
+    const k = r.assignee || ''; const g = m.get(k) || { key: k, name: k ? nameOf(k) || '(이름 없음)' : '담당자 미지정', total: 0, done: 0, na: 0, late: 0, reviewWait: 0, unsubmitted: 0, orders: new Set() };
+    g.total += 1; if (r.state === '완료') g.done += 1; if (r.state === '해당 없음') g.na += 1; if (r.late) g.late += 1;
+    if (['제출', '재제출', '검토 중'].includes(r.state)) g.reviewWait += 1; if (['미확인', '확인', '진행 중', '보완요청'].includes(r.state)) g.unsubmitted += 1;
+    if (r.orderId) g.orders.add(r.orderId); m.set(k, g);
+  }
+  return [...m.values()].map((g) => { const target = g.total - g.na; return { ...g, orders: g.orders.size, rate: target ? Math.round((g.done / target) * 1000) / 10 : null, rateNote: target ? '완료 ÷ (대상 − 해당 없음)' : '대상 없음(분모 0)' }; })
+    .sort((a, b) => (a.key ? 0 : 1) - (b.key ? 0 : 1) || b.total - a.total || a.name.localeCompare(b.name));
 }
 export const ORDER_FILTERS = [['all', '전체'], ['unconfirmed', '미확인 사업장'], ['unsubmitted', '미제출 사업장'], ['review', '검토 대기'], ['late', '기한 초과'], ['done', '완료']];
 export function filterOrderRows(rows, f) {

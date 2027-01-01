@@ -136,7 +136,8 @@ try {
     await page.locator('[data-testid="cc8-plan-row"]', { hasText: '월간 안전교육' }).first().locator('[data-testid="cc8-plan-occ"]').click(); await tid('cc8-plan-occform').waitFor();
     await tid('cc8-plan-occ-save').click(); await page.waitForTimeout(800);
     ok('완료일 없이 완료 기록 거부(양식 유지)', await tid('cc8-plan-occform').count() === 1);
-    await tid('cc8-plan-occ-done').fill(`${Y}-01-07`); await tid('cc8-plan-occ-save').click(); await page.waitForTimeout(1500);
+    // 완료일은 오늘 이후 불가 — 1월 1~6일 실행 때의 날짜 의존 결함 수정(2027-01-01)
+    await tid('cc8-plan-occ-done').fill(`${Y}-01-07` <= today ? `${Y}-01-07` : today); await tid('cc8-plan-occ-save').click(); await page.waitForTimeout(1500);
     ok('회차 완료 표시', (await page.locator('[data-testid="cc8-plan-row"]', { hasText: '월간 안전교육' }).first().innerText()).includes('완료'));
     ok('요약에 진행률', (await tid('cc8-plan-summary').innerText()).includes('진행률'));
     await shot('cc8d-plan-month'); await overflow('cc8d-plan-month');

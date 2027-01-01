@@ -102,7 +102,9 @@ test('8단계 2차: 브리핑 상태·사업장 현황·외부 동향·목표관
 
   // ── 8-E KPI·목표관리 ──
   r = await call('GET', '/api/cc8/goal-meta', null, admin); assert.equal(r.status, 200); assert.ok(r.body.metrics.length >= 10 && r.body.metrics.every((m) => m.formula && m.num && m.den && m.source));
-  const g = async (body, tok = user) => call('POST', '/api/cc8/goals', { year: Number(today.slice(0, 4)), cycle: 'ytd', ...body }, tok);
+  // 목표 연도는 시험 자료(1~2일 전)가 속한 해 — 1월 1~2일 실행 때 자료가 지난해라 올해 누적 범위 밖이 되는 날짜 의존 결함 수정(2027-01-01)
+  const goalY = Number(addDays(today, -2).slice(0, 4));
+  const g = async (body, tok = user) => call('POST', '/api/cc8/goals', { year: goalY, cycle: 'ytd', ...body }, tok);
   const g1 = await g({ metric: 'taskDoneRate', target: 80, weight: 50, owner: '안전팀' }); assert.equal(g1.status, 200, JSON.stringify(g1.body));
   const g2 = (await g({ metric: 'overdueTasks', target: 0, weight: 50 })).body.goal;
   const g3 = (await g({ metric: 'inspections', target: 12, weight: 0 })).body.goal;
@@ -114,7 +116,7 @@ test('8단계 2차: 브리핑 상태·사업장 현황·외부 동향·목표관
   }
   assert.equal((await g({ metric: 'raDone', target: 1 }, viewer)).status, 403, '조회 전용 등록 불가');
   assert.equal((await g({ metric: 'raDone', target: 1, site: A }, siteU)).status, 403, '사업장 계정 등록 불가');
-  r = await call('GET', '/api/cc8/goals', null, admin); assert.equal(r.status, 200, JSON.stringify(r.body));
+  r = await call('GET', `/api/cc8/goals?year=${goalY}`, null, admin); assert.equal(r.status, 200, JSON.stringify(r.body));
   const row = (id) => r.body.goals.find((x) => x.goal.id === id);
   const r1 = row(g1.body.goal.id);
   assert.equal(r1.actual.value, 50); assert.equal(r1.actual.text, '50% (1/2)'); assert.equal(r1.eval.status, '미달'); assert.equal(r1.goal.owner, '안전팀');
@@ -125,21 +127,22 @@ test('8단계 2차: 브리핑 상태·사업장 현황·외부 동향·목표관
   assert.equal(row(g6.id).actual.value, 1); assert.equal(row(g6.id).eval.status, '달성'); assert.equal(row(g6.id).siteName, '[시험8] 가상 레미콘 사업장');
   assert.equal(r.body.overall.value, 0); assert.equal(r.body.overall.text, '0% (달성 가중치 0/100)');
   // 분기·월 평가 기간 바꿔 보기
-  const q = await call('GET', `/api/cc8/goals?period=m${today.slice(5, 7)}`, null, admin); assert.equal(q.status, 200); assert.ok(q.body.goals.every((x) => x.range.period === `m${today.slice(5, 7)}`));
+  const gm = addDays(today, -2).slice(5, 7);
+  const q = await call('GET', `/api/cc8/goals?year=${goalY}&period=m${gm}`, null, admin); assert.equal(q.status, 200); assert.ok(q.body.goals.length > 0 && q.body.goals.every((x) => x.range.period === `m${gm}`));
   // 수정 → 변경 이력(이전 값·이유) 보존, 달라진 것 없으면 이력 추가 안 함
   let u = await call('PUT', `/api/cc8/goals/${g1.body.goal.id}`, { target: 40, reason: '[시험8] 1차 목표 조정' }, user); assert.equal(u.status, 200, JSON.stringify(u.body));
   assert.equal(u.body.goal.revisions.length, 1); assert.deepEqual(u.body.goal.revisions[0].changes.target, [80, 40]); assert.equal(u.body.goal.revisions[0].reason, '[시험8] 1차 목표 조정');
   u = await call('PUT', `/api/cc8/goals/${g1.body.goal.id}`, { target: 40 }, user); assert.equal(u.body.changed, false);
   assert.equal((await call('PUT', `/api/cc8/goals/${g1.body.goal.id}`, { target: 30 }, viewer)).status, 403);
-  r = await call('GET', '/api/cc8/goals', null, admin);
+  r = await call('GET', `/api/cc8/goals?year=${goalY}`, null, admin);
   assert.equal(r.body.goals.find((x) => x.goal.id === g1.body.goal.id).eval.status, '달성'); assert.equal(r.body.overall.text, '50% (달성 가중치 50/100)');
   // 사업장 계정은 자기 사업장 목표만, 조회 전용은 전체(수정 불가)
-  r = await call('GET', '/api/cc8/goals', null, siteU); assert.equal(r.status, 200); assert.deepEqual(r.body.goals.map((x) => x.goal.id), [g6.id]); assert.equal(r.body.canEdit, false);
-  r = await call('GET', '/api/cc8/goals', null, viewer); assert.equal(r.body.goals.length, 6); assert.equal(r.body.canEdit, false);
+  r = await call('GET', `/api/cc8/goals?year=${goalY}`, null, siteU); assert.equal(r.status, 200); assert.deepEqual(r.body.goals.map((x) => x.goal.id), [g6.id]); assert.equal(r.body.canEdit, false);
+  r = await call('GET', `/api/cc8/goals?year=${goalY}`, null, viewer); assert.equal(r.body.goals.length, 6); assert.equal(r.body.canEdit, false);
   // 삭제(표시만) → 목록에서 빠짐, 두 번 삭제 404
   assert.equal((await call('DELETE', `/api/cc8/goals/${g3.id}`, { reason: '[시험8] 중복' }, user)).status, 200);
   assert.equal((await call('DELETE', `/api/cc8/goals/${g3.id}`, {}, user)).status, 404);
-  r = await call('GET', '/api/cc8/goals', null, admin); assert.equal(r.body.goals.length, 5);
+  r = await call('GET', `/api/cc8/goals?year=${goalY}`, null, admin); assert.equal(r.body.goals.length, 5);
   const fsDoc = await (await fetch(`http://${FS}/v1/projects/demo-safety/databases/(default)/documents/cc8_goals/${g3.id}`, { headers: { Authorization: 'Bearer owner' } })).json();
   assert.ok(fsDoc.fields?.deletedAt?.stringValue, '삭제 표시만(문서 보존)');
   // 백업에 목표 포함

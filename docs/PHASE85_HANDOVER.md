@@ -1,0 +1,25 @@
+# 8.5단계 인수인계
+
+갱신 2027-01-01(KST, 1차 완료). 작업 브랜치 `feature/phase8.5-refine`(기준점 main `dc48438`). **별도 승인 전 main 병합·운영 배포 금지.** 6·6.5단계 보류.
+
+## 먼저 읽을 것
+1. [계획](PHASE85_PLAN.md) — 범위(②+④)·제외·원칙
+2. [진행 기록](PHASE85_PROGRESS.md) — 차수별 변경 파일·시험
+3. [8단계 오류·제약](PHASE8_ISSUES.md) — G1·L1·P1 해결 표시, 남은 D2·I1·O1·63
+
+## 현재 상태
+- 1차(④ G1·L1·P1) 완료·push. 2차(② 메인 대시보드 서버 사전 집계·사업장 상세 점검 색인) 대기 — 사용자 '2차 진행' 지시 후 시작.
+- 데이터 구조: 새 컬렉션·환경변수·보안 규칙 변경 없음. 법령 변경 자료에 `lawStageManual`·`lawStageNote`·`lawStageBy`·`lawStageAt`(선택 필드, 없으면 자동 분류), 내 화면 설정 `widgets.<구성>.extra`(없으면 이전과 같음).
+
+## 주의
+- 법령 단계 지정값은 `updateRecord`의 `extra`로 저장한다. `sanitize`가 입력 항목 정의 밖 필드를 버리므로 patch로 넘기면 조용히 사라진다. 이력은 `addHistory(..., 'law-stage', ...)`로 직접 남긴다.
+- 첨부 묶음은 원본 합계 `ZIP_MAX`(4MB, `shared/bundle.js`)까지. Vercel 함수 응답 크기 제한 때문이며, 넘으면 사업장을 골라 나눠 받는다.
+- 묶음 요청(`POST /api/cc8/orders/:id/files/zip`)은 `READ_POST`에 있다 — 자료를 바꾸는 기능을 이 경로에 더하지 않는다.
+- 위젯 섞기는 역할이 원래 볼 수 있는 구성의 위젯만. `arrangeWidgets`는 역할이 없으면 추가 위젯을 붙이지 않는다(저장값이 있어도 권한 밖 위젯은 표시 안 함).
+- 날짜 의존 시험: 목표·기간 시험은 시험 자료 날짜가 속한 해로 목표를 만든다(1월 초 실행 실패 사례, 진행 기록 참조).
+
+## 시험
+- `node --test test/phase85-unit.test.js`(에뮬레이터 불필요)
+- `test/phase85-cc.test.js`(포트 3399, 에뮬레이터 전용)
+- 화면 `node test/ui-refine85.mjs <폴더>`(빌드 후, 포트 3400)
+- 전체는 새 에뮬레이터에서 파일 하나씩(`--test-concurrency=1`). 새 8.5 시험 포트는 3401부터.

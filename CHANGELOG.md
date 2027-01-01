@@ -1,5 +1,15 @@
 # CHANGELOG — 변경 이력
 
+## 2027-01-01 8.5단계 1차 — 법령 단계 직접 지정·업무지시 첨부 묶음·담당자별 통계·내 화면 위젯 섞기(작업 브랜치, 운영 미반영)
+- G1: 법령 진행 단계를 담당자가 근거와 함께 직접 지정·해제(`PUT /api/cc8/law/:id/stage`, 관리자·본사 담당자만, 변경 이력 남김). 지정값이 없으면 이전 자동 분류.
+- L1: 업무지시 사업장 제출 첨부 목록·묶음 내려받기(`GET /api/cc8/orders/:id/files`, `POST /api/cc8/orders/:id/files/zip` — 사업장 선택, 원본 4MB까지, 지시 밖 파일 거부, 처리현황 Excel 포함), 업무 담당자별 처리현황(목록·상세·Excel '담당자별' 시트, 분모 0이면 완료율 표시 안 함).
+- P1: 내 화면에 같은 역할이 볼 수 있는 다른 구성의 위젯을 최대 8개 추가(관리자 전용 위젯은 관리자만).
+- 바뀐 파일: `shared/watch8.js`·`shared/plan8.js`·`shared/my8.js`, `server/watch8.js`·`server/plan8.js`·`server/insight8.js`·`server/app.js`(`READ_POST`에 묶음 요청), `client/src/pages/Command8Tabs3.jsx`·`Command8Tabs4.jsx`·`Command8Tabs5.jsx`.
+- 새 시험: `test/phase85-unit.test.js`(3건), `test/phase85-cc.test.js`(포트 3399), 화면 `test/ui-refine85.mjs`(포트 3400) 23항목.
+- 시험 수정(날짜 의존 결함, 코드 오류 아님): `test/phase8-cc2.test.js`·`test/phase8-t.test.js`·`test/ui-command8b.mjs`(목표 연도를 시험 자료가 속한 해로), `test/ui-command8d.mjs`(회차 완료일이 오늘 이후가 되지 않게) — 1월 초 실행 때만 실패하던 것, main 코드에서도 같은 실패 확인. 검증 기준 완화 없음(월별 목표 조회는 '1건 이상' 확인 추가).
+- 시험 결과: 전체 365/365(새 에뮬레이터, 8단계 361 + 8.5 4), 화면 `ui-refine85` 23·`ui-command8b` 53·`8c` 45·`8d` 39·`8e` 53·`8g` 30항목, INIT OK, 빌드 통과.
+- 환경변수·보안 규칙·새 컬렉션 없음. 법령 변경 자료 선택 필드(`lawStageManual` 등)·내 화면 설정 `extra` 추가(없으면 이전 동작).
+
 ## 2026-12-26 8단계 배포 후 수정 — 법령 시행일 기준 통일(운영 배포 main `4eeb8dd`)
 - 수정(오류): `shared/watch8.js` — 법령 관제(30일·31~90일 시행 예정)·법령 시행 경보가 대표 시행일(`effectiveAt`)만 보고 조문별 시행일(`effectiveDates`)을 빠뜨려 메인 대시보드 '30일 이내 법령 시행'과 달랐던 문제. `lawDates`·`nextEffective` 추가, 목록에는 다음 시행일 표시. 경보 키는 그대로(`law_<id>`)라 기존 처리상태 유지.
 - 수정: `shared/insight8.js`(교육자료 최신성의 법령 수), `server/insight8.js`(데이터 질문 '시행 예정 법령' 표 — 기간 안 시행일 표시), `server/diag8.js`(집계 점검을 '정식 등록만' 같은 기준으로 비교하고 대시보드 카드의 초안 포함 수를 설명에 표시).

@@ -152,8 +152,10 @@ test('8단계 7차: 실무 통합 시나리오 1~6(감독계획·추락사고·�
   r = await call('GET', '/api/cc8/alerts', null, user); const lo = r.body.alerts.find((a) => a.type === 'longOpen');
   assert.ok(lo && lo.level === '긴급 확인', `긴급 확인 경보 ${JSON.stringify(r.body.alerts.map((a) => [a.type, a.level]))}`);
   assert.ok(!(await call('GET', '/api/cc8/alerts', null, siteB)).body.alerts.some((a) => a.key === lo.key), '다른 사업장 계정에는 경보 없음');
-  const goal = (await call('POST', '/api/cc8/goals', { year: Y, cycle: 'ytd', metric: 'improveDoneRate', target: 80, weight: 100 }, user)).body.goal; assert.ok(goal?.id);
-  const goalRow = async () => (await call('GET', '/api/cc8/goals', null, user)).body.goals.find((g) => g.goal.id === goal.id);
+  // 목표 연도는 점검(12일 전)이 속한 해 — 1월 초 실행 때의 날짜 의존 결함 수정(2027-01-01)
+  const goalY = Number(addDays(today, -12).slice(0, 4));
+  const goal = (await call('POST', '/api/cc8/goals', { year: goalY, cycle: 'ytd', metric: 'improveDoneRate', target: 80, weight: 100 }, user)).body.goal; assert.ok(goal?.id);
+  const goalRow = async () => (await call('GET', `/api/cc8/goals?year=${goalY}`, null, user)).body.goals.find((g) => g.goal.id === goal.id);
   const before = await goalRow(); assert.equal(before.actual.value, 0, JSON.stringify(before.actual)); assert.equal(before.eval.status, '미달');
   const state = async (st, tok) => { const y = await call('POST', `/api/improve/${imp}/state`, { state: st }, tok); assert.equal(y.status, 200, `${st}: ${JSON.stringify(y.body)}`); };
   await state('개선 요청', user); await state('계획 수립', siteA); await state('개선 진행 중', siteA);

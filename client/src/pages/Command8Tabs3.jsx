@@ -143,19 +143,35 @@ function LawView() {
       <div className="card"><div className="tbl-wrap"><table className="tbl" data-testid="cc8-lawtable"><thead><tr><th>관리번호</th><th>제목</th><th>단계</th><th>모니터링 대상</th><th>기한(3종 구분)</th><th>검토</th></tr></thead>
         <tbody>{rows.map((r) => <React.Fragment key={`${r.type}${r.id}`}>
           <tr data-testid={`cc8-lawrow-${r.id}`}><td><A to={r.link}>{r.code}</A></td><td>{r.title} {['긴급', '중요'].includes(r.priority) && <Badge v={r.priority} />}{r.type === 'law_change' && <button className="btn xs" onClick={() => setOpen(open === r.id ? null : r.id)} data-testid={`cc8-lawopen-${r.id}`}>연결 자료</button>}</td>
-            <td>{r.stage}{r.effectiveAt && <div className="small muted">시행 {fmtDate(r.effectiveAt)}</div>}</td><td className="small">{r.target}</td><td><Deadlines dl={r.dl} /></td><td className="small">{r.reviewStatus || '-'}{r.applicability && <div className="muted">{r.applicability}</div>}</td></tr>
-          {open === r.id && <tr><td colSpan={6}><LawDetail det={det} /></td></tr>}
+            <td>{r.stage}{r.stageManual && <span className="small muted" title={r.stageNote} data-testid={`cc8-lawstage-manual-${r.id}`}> (담당자 지정)</span>}{r.effectiveAt && <div className="small muted">시행 {fmtDate(r.effectiveAt)}</div>}</td><td className="small">{r.target}</td><td><Deadlines dl={r.dl} /></td><td className="small">{r.reviewStatus || '-'}{r.applicability && <div className="muted">{r.applicability}</div>}</td></tr>
+          {open === r.id && <tr><td colSpan={6}><LawDetail det={det} onStage={async (body) => { await api.put(`/api/cc8/law/${r.id}/stage`, body); setDet(await api.get(`/api/cc8/law/${r.id}`)); load(); }} /></td></tr>}
         </React.Fragment>)}</tbody></table></div>
         {!rows.length && <Empty>해당 자료가 없습니다.</Empty>}</div>
     </section>
   );
 }
-function LawDetail({ det }) {
+function LawStageEdit({ st, onStage }) {
+  const [stage, setStage] = useState(st.manual || ''); const [note, setNote] = useState(st.note || ''); const [msg, setMsg] = useState('');
+  const save = async (clear) => { setMsg(''); try { await onStage(clear ? { stage: '' } : { stage, note }); setMsg(clear ? '지정을 지웠습니다(자동 분류).' : '저장했습니다.'); if (clear) { setStage(''); setNote(''); } } catch (e) { setMsg(e.message); } };
+  return (
+    <div className="small" data-testid="cc8-lawstage"><b>진행 단계</b> {st.now}{st.manual ? <span className="muted"> (담당자 지정{st.by ? ` · ${st.by}` : ''}{st.at ? ` · ${fmtDate(st.at)}` : ''}{st.note ? ` · 근거: ${st.note}` : ''})</span> : <span className="muted"> (자동 분류)</span>}
+      {st.canEdit && <div className="row mt-4" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+        <select className="input sm" style={{ width: 'auto' }} value={stage} onChange={(e) => setStage(e.target.value)} aria-label="진행 단계 직접 지정" data-testid="cc8-lawstage-select"><option value="">자동 분류</option>{st.options.map((o) => <option key={o}>{o}</option>)}</select>
+        <input className="input sm" style={{ minWidth: 220, flex: 1 }} value={note} onChange={(e) => setNote(e.target.value)} placeholder="근거(공식 발표·공문 등)" aria-label="지정 근거" data-testid="cc8-lawstage-note" maxLength={300} />
+        <button className="btn xs primary" onClick={() => save(false)} disabled={!stage} data-testid="cc8-lawstage-save">단계 지정</button>
+        {st.manual && <button className="btn xs" onClick={() => save(true)} data-testid="cc8-lawstage-clear">지정 지우기</button>}
+        {msg && <span className="muted" data-testid="cc8-lawstage-msg">{msg}</span>}</div>}
+      <div className="muted">{st.help}</div>
+    </div>
+  );
+}
+function LawDetail({ det, onStage }) {
   if (!det) return <span className="small muted">불러오는 중…</span>;
   if (det.error) return <span className="small">{det.error}</span>;
   const L = det.links; const list = (t, items) => <div className="small"><b>{t}</b> {items.length ? items.map((x) => <A key={x.id} to={x.link}>{x.code} {x.title} </A>) : <span className="muted">연결 없음</span>}</div>;
   return (
     <div className="cc8-lawdetail" data-testid="cc8-lawdetail">
+      {det.stage && <LawStageEdit key={`${det.id}-${det.stage.manual}-${det.stage.at}`} st={det.stage} onStage={onStage} />}
       <div className="small"><b>변경 전후</b> {L.compare.before || L.compare.after ? <>개정 전: {L.compare.before.slice(0, 200) || '-'} / 개정 후: {L.compare.after.slice(0, 200) || '-'}</> : <span className="muted">{L.compare.compareNote || '비교 원문 없음'}</span>}</div>
       <div className="small"><b>공식 원문</b> {L.url ? <a href={L.url} target="_blank" rel="noreferrer noopener">원문 열기</a> : <span className="muted">등록 없음</span>}</div>
       <div className="small"><b>적용조건</b> {L.target || <span className="muted">등록 없음</span>} · <b>적용 예상 업종</b> {L.industries.join('·') || '미지정'} · <b>당사 적용</b> {L.applicability || '-'}{L.finalDecision ? `(최종 ${L.finalDecision})` : '(담당자 결정 전)'}</div>

@@ -1,7 +1,7 @@
 // 8단계 3차 API — 8-F 조기경보 · 8-G 법령·정책 관제 · 8-H 산업재해 분석 · 8-I 위험성평가 통합 · 8-J 교육 통합.
 // - 계산은 shared/watch8.js 규칙(AI 호출 없음). 사용자가 볼 수 있는 자료만 쓴다(canSee·사업장 범위).
 // - 저장: cc8_alerts(경보 처리상태·직접 등록 긴급사항), cc8_edu(교육계획·실시 기록). 서버 전용(보안 규칙 기본 거부), 백업 포함.
-import { allRecords, getRecord, getSettings, setSettings, now } from './store.js';
+import { allRecords, getRecord, getSettings, setSettings, now, updateRecord, addHistory, commit } from './store.js';
 import { fdb } from './firebase.js';
 import { userName, canSeeSite } from './improve3.js';
 import { canSee, isSiteUser, scopeOf } from './access.js';
@@ -10,7 +10,7 @@ import { kstToday } from '../shared/schema.js';
 import { resolveStatsScope } from '../shared/command8.js';
 import {
   ALERT_TYPES, ALERT_LEVELS, ALERT_STATUSES, ALERT_RULE_FIELDS, ALERT_RULES_DEFAULT, ALERT_NOTICE, mergeAlertRules, validateAlertRules, buildAlerts, applyAlertStates, alertCounts, validateManualAlert,
-  lawWatch, lawLinks, deadlinesOf, LAW_VIEWS, LAW_STAGES, incidentAnalysis, raOverview,
+  lawWatch, lawLinks, deadlinesOf, LAW_VIEWS, LAW_STAGES, incidentAnalysis, raOverview, lawStage, lawStageManual, validateLawStage,
   EDU_TYPES, EDU_TARGETS, EDU_SET_STATES, EDU_NOTICE, EDU_OUTPUTS, validateEduPlan, validateHeld, eduDiff, eduState, eduSummary, eduTopicCandidates, materialReady,
 } from '../shared/watch8.js';
 
@@ -122,7 +122,24 @@ export function registerWatch8Routes(app, { wrap }) {
     const r = getRecord(Number(req.params.id));
     if (!r || r.deletedAt || r.type !== 'law_change' || !canSee(req.user, r)) throw err(404, '법령 변경을 찾을 수 없습니다.');
     const lists = visibleLists(req.user);
-    res.json({ id: r.id, code: r.code, title: r.data.title, links: lawLinks(r, lists), deadlines: deadlinesOf(r, lists.task || []), notice: '적용조건·적용 업종은 등록값입니다. 공식 근거 없이 적용 의무를 확정하지 않습니다.' });
+    res.json({ id: r.id, code: r.code, title: r.data.title, links: lawLinks(r, lists), deadlines: deadlinesOf(r, lists.task || []), stage: { now: lawStage(r, kstToday()), manual: lawStageManual(r), note: r.data.lawStageNote || '', by: r.data.lawStageBy ? userName(r.data.lawStageBy) : '', at: r.data.lawStageAt || '', options: LAW_STAGES,
+        canEdit: ['admin', 'user'].includes(req.user?.role), help: '수집 자료에 표시가 없는 단계(예: 심의 및 검토)는 담당자가 근거와 함께 직접 지정합니다. 지정을 지우면 자동 분류로 돌아갑니다.' },
+      notice: '적용조건·적용 업종은 등록값입니다. 공식 근거 없이 적용 의무를 확정하지 않습니다.' });
+  }));
+  // 8.5 G1 진행 단계 직접 지정(관리자·본사 담당자). 빈 값이면 지정 해제 → 자동 분류. 기록 변경 이력은 updateRecord가 남긴다.
+  app.put('/api/cc8/law/:id/stage', wrap(async (req, res) => {
+    editor(req, '법령 진행 단계 지정');
+    const r = getRecord(Number(req.params.id));
+    if (!r || r.deletedAt || r.type !== 'law_change' || !canSee(req.user, r)) throw err(404, '법령 변경을 찾을 수 없습니다.');
+    const v = validateLawStage(req.body); if (v.error) throw err(400, v.error);
+    const patch = v.stage ? { lawStageManual: v.stage, lawStageNote: v.note, lawStageBy: req.user.uid, lawStageAt: now() } : { lawStageManual: '', lawStageNote: '', lawStageBy: req.user.uid, lawStageAt: now() };
+    // 정의된 입력 항목이 아니므로 extra로 저장하고(입력 정리에서 빠지지 않게) 변경 이력은 직접 남긴다
+    const before = lawStageManual(r) || '(자동 분류)';
+    updateRecord(r.id, {}, { userId: req.user.uid, extra: patch, noHistory: true });
+    addHistory(r.id, req.user.uid, 'law-stage', [{ field: 'lawStageManual', from: before, to: v.stage ? `${v.stage} — 근거: ${v.note}` : '(자동 분류)' }]);
+    await commit();
+    const after = getRecord(r.id);
+    res.json({ stage: lawStage(after, kstToday()), manual: lawStageManual(after) });
   }));
 
   // ═════════ 8-H 산업재해 분석 ═════════

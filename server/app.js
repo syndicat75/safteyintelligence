@@ -164,7 +164,7 @@ app.use('/api', wrap(async (req, res, next) => {
   next();
 }));
 // 8단계 6차: 쓰기 요청(시작·성공 응답)마다 종합상황실 계산 캐시의 쓰기 순번을 올린다(records 밖 컬렉션 변경도 같은 인스턴스에서 즉시 반영)
-const READ_POST = /^\/cc8\/ask$/; // 자료를 바꾸지 않는 POST(데이터 질문)는 캐시를 비우지 않는다
+const READ_POST = /^\/cc8\/(ask|orders\/\d+\/files\/zip)$/; // 자료를 바꾸지 않는 POST(데이터 질문·업무지시 첨부 묶음)는 캐시를 비우지 않는다
 app.use('/api', (req, res, next) => { if (req.method !== 'GET' && req.method !== 'HEAD' && !READ_POST.test(req.path)) { bumpWriteSeq(); res.on('finish', bumpWriteSeq); } next(); });
 app.use('/api', siteGuard); // 사업장 담당자: 허용 목록 외 API 차단
 

@@ -39,6 +39,14 @@ export const MY8_PRESETS = {
 // 역할별로 고를 수 있는 프리셋(첫 번째가 기본). 경영진 전용 권한은 따로 없어 조회 전용(viewer) 기본을 경영진 화면으로 둔다.
 export const MY8_ALLOWED = { admin: ['admin', 'hq', 'exec'], user: ['hq', 'exec'], site: ['site'], viewer: ['exec'] };
 export const presetsFor = (role) => MY8_ALLOWED[role] || [];
+// 8.5 P1 구성 간 위젯 섞기: 같은 역할이 고를 수 있는 다른 구성의 위젯을 추가할 수 있다(관리자 전용 위젯은 관리자만). 최대 8개.
+export const MY8_EXTRA_MAX = 8;
+export function mixableFor(role, preset) {
+  const own = new Set(MY8_PRESETS[preset]?.widgets || []);
+  const out = [];
+  for (const p of presetsFor(role)) for (const k of MY8_PRESETS[p].widgets) if (!own.has(k) && !out.includes(k) && (!MY8_WIDGETS[k].admin || role === 'admin')) out.push(k);
+  return out;
+}
 export const MY8_PERIODS = [['today', '오늘'], ['7d', '최근 7일'], ['30d', '최근 30일'], ['month', '이번 달']];
 export const MY8_FONTS = [['sm', '작게'], ['md', '보통'], ['lg', '크게'], ['xl', '아주 크게']];
 export const MY8_THEMES = [['light', '라이트'], ['dark', '다크'], ['system', '시스템 설정']];
@@ -59,10 +67,13 @@ export function validateMyPrefs(b = {}, { role, siteIds = null, statKeys = MY8_S
   const widgets = {};
   for (const [p, cfg] of Object.entries(w).slice(0, 8)) {
     if (!MY8_PRESETS[p] || !allowed.includes(p) || !cfg || typeof cfg !== 'object') continue;
-    const valid = new Set(MY8_PRESETS[p].widgets);
+    const mix = new Set(mixableFor(role, p));
+    const extra = [...new Set((Array.isArray(cfg.extra) ? cfg.extra : []).filter((k) => keyOk(k) && mix.has(k)))];
+    if (extra.length > MY8_EXTRA_MAX) return { error: `다른 구성에서 가져오는 위젯은 ${MY8_EXTRA_MAX}개까지입니다.` };
+    const valid = new Set([...MY8_PRESETS[p].widgets, ...extra]);
     const list = (arr) => [...new Set((Array.isArray(arr) ? arr : []).filter((k) => keyOk(k) && valid.has(k)))];
     const size = {}; for (const [k, v] of Object.entries(cfg.size || {})) if (valid.has(k) && MY8_SIZES.includes(v)) size[k] = v;
-    widgets[p] = { order: list(cfg.order), hidden: list(cfg.hidden), size };
+    widgets[p] = { order: list(cfg.order), hidden: list(cfg.hidden), size, extra };
   }
   out.widgets = widgets;
   out.favorites = [...new Set((Array.isArray(b.favorites) ? b.favorites : []).filter(pathOk))].slice(0, 12);
@@ -77,11 +88,14 @@ export function validateMyPrefs(b = {}, { role, siteIds = null, statKeys = MY8_S
   return { prefs: out };
 }
 // 프리셋 위젯 배치: 저장된 순서 → 남은 기본 순서, 숨김 제외
-export function arrangeWidgets(preset, cfg = {}) {
-  const base = MY8_PRESETS[preset]?.widgets || [];
+export function arrangeWidgets(preset, cfg = {}, role = '') {
+  const own = MY8_PRESETS[preset]?.widgets || [];
+  const mix = role ? new Set(mixableFor(role, preset)) : new Set();
+  const extra = (cfg.extra || []).filter((k) => mix.has(k)); // 역할이 바뀌어 못 쓰게 된 위젯은 빼고 보인다
+  const base = [...own, ...extra];
   const order = [...(cfg.order || []).filter((k) => base.includes(k)), ...base.filter((k) => !(cfg.order || []).includes(k))];
   const hidden = new Set(cfg.hidden || []);
-  return order.map((k) => ({ key: k, label: MY8_WIDGETS[k].label, path: MY8_WIDGETS[k].path, size: cfg.size?.[k] || 'm', hidden: hidden.has(k) }));
+  return order.map((k) => ({ key: k, label: MY8_WIDGETS[k].label, path: MY8_WIDGETS[k].path, size: cfg.size?.[k] || 'm', hidden: hidden.has(k), extra: !own.includes(k) }));
 }
 
 // ───────── 8-Q 대형 모니터 ─────────

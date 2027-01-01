@@ -3,7 +3,10 @@
 // - 업무지시: 기존 공통 업무 → 사업장별 업무(2-D)를 그대로 쓰고, 진행상태 10종·기한 초과·제출 판·일괄 처리·Excel·결과 보고·문안 초안을 더한다.
 // - 이메일·문자·메신저 발송 없음. 사업장 계정은 자기 사업장 계획만 조회(업무지시 관제 화면은 본사 전용).
 import { createRequire } from 'node:module';
-import { allRecords, getRecord, createRecord, updateRecord, addHistory, commit, now } from './store.js';
+import { allRecords, getRecord, createRecord, updateRecord, addHistory, commit, now, allFilesMeta } from './store.js';
+import { fbucket } from './firebase.js';
+import { zipSync } from 'fflate';
+import { ZIP_MAX } from '../shared/bundle.js';
 import { fdb } from './firebase.js';
 import { userName, canSeeSite } from './improve3.js';
 import { canSee, isSiteUser, scopeOf } from './access.js';
@@ -11,7 +14,7 @@ import { childrenOf, moveTask, allowedMoves } from './tasks.js';
 import { kstToday } from '../shared/schema.js';
 import {
   PLAN_CATEGORIES, PLAN_CYCLES, PLAN_IMPORTANCE, PLAN_ITEM_STATES, OCC_SET_STATES, PLAN_VIEWS, PLAN_NOTICE, validatePlan, planDiff, cycleOk, occurrences, occState, planRows, yearGrid, planSummary, planCompare, nextYearDrafts, isDate,
-  ORDER_KINDS, ORDER_STATES, ORDER_NOTICE, ORDER_FILTERS, orderRow, orderSummary, filterOrderRows, submissions, reviews, DRAFT_KINDS, orderDraft,
+  ORDER_KINDS, ORDER_STATES, ORDER_NOTICE, ORDER_FILTERS, orderRow, orderSummary, filterOrderRows, submissions, reviews, DRAFT_KINDS, orderDraft, orderAssigneeStats,
 } from '../shared/plan8.js';
 
 const requireCjs = createRequire(import.meta.url);
@@ -202,13 +205,15 @@ export function registerPlan8Routes(app, { wrap }) {
     hqOnly(req);
     const today = kstToday();
     const { kids, parents } = orderParents(req.user);
+    const allRows = [];
     const list = parents.map((p) => {
       const rows = rowsOf(req.user, kids.get(p.id) || [], today);
+      for (const r of rows) allRows.push({ ...r, orderId: p.id });
       return { id: p.id, code: p.code, title: p.data.title, orderKind: p.data.orderKind || '', dueAt: p.data.dueAt || '', createdAt: p.createdAt, summary: orderSummary(rows) };
     }).sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
     const f = req.query.filter;
     const shown = f === 'late' ? list.filter((x) => x.summary.late) : f === 'review' ? list.filter((x) => x.summary.reviewWait) : f === 'open' ? list.filter((x) => x.summary.total && x.summary.by['완료'] + x.summary.by['해당 없음'] < x.summary.total) : list;
-    res.json({ today, orders: shown.slice(0, 200), total: list.length, kinds: ORDER_KINDS, states: ORDER_STATES, filters: ORDER_FILTERS, drafts: DRAFT_KINDS, notice: ORDER_NOTICE, canEdit: ['admin', 'user'].includes(req.user.role) });
+    res.json({ today, orders: shown.slice(0, 200), total: list.length, byAssignee: orderAssigneeStats(allRows, userName), byAssigneeNotice: '사업장 업무의 업무 담당자 기준 · 전체 업무지시 합계(목록 필터와 무관) · 완료율 분모는 해당 없음 제외', kinds: ORDER_KINDS, states: ORDER_STATES, filters: ORDER_FILTERS, drafts: DRAFT_KINDS, notice: ORDER_NOTICE, canEdit: ['admin', 'user'].includes(req.user.role) });
   }));
   const getOrder = (req) => {
     hqOnly(req);
@@ -222,13 +227,13 @@ export function registerPlan8Routes(app, { wrap }) {
     const rows = rowsOf(req.user, kids, today);
     const byId = new Map(kids.map((c) => [c.id, c]));
     const full = rows.map((r) => { const c = byId.get(r.id); return { ...r, submissions: submissions(c).map((s) => ({ ...s, by: userName(s.by) })), reviews: reviews(c).map((x) => ({ ...x, by: userName(x.by) })), moves: allowedMoves(req.user, c) }; });
-    return { today, kids, rows: full, summary: orderSummary(rows) };
+    return { today, kids, rows: full.map((r) => ({ ...r, assignee: r.assignee ? userName(r.assignee) : '' })), summary: orderSummary(rows), byAssignee: orderAssigneeStats(rows, userName) };
   };
   app.get('/api/cc8/orders/:id', wrap(async (req, res) => {
     const p = getOrder(req); const d = detail(req, p);
     const f = ORDER_FILTERS.some(([k]) => k === req.query.filter) ? req.query.filter : 'all';
     res.json({ order: { id: p.id, code: p.code, title: p.data.title, orderKind: p.data.orderKind || '', background: p.data.background || p.data.cause || '', details: p.data.details || '', relatedLaw: p.data.relatedLaw || '', needDocs: p.data.needDocs || '', submitForm: p.data.submitForm || '', mustCheck: p.data.mustCheck || '', dueAt: p.data.dueAt || '', incidentRefs: p.data.incidentRefs || [] },
-      filter: f, rows: filterOrderRows(d.rows, f), summary: d.summary, today: d.today, states: ORDER_STATES, filters: ORDER_FILTERS, drafts: DRAFT_KINDS, notice: ORDER_NOTICE, canEdit: ['admin', 'user'].includes(req.user.role) });
+      filter: f, rows: filterOrderRows(d.rows, f), summary: d.summary, byAssignee: d.byAssignee, today: d.today, states: ORDER_STATES, filters: ORDER_FILTERS, drafts: DRAFT_KINDS, notice: ORDER_NOTICE, canEdit: ['admin', 'user'].includes(req.user.role) });
   }));
   // 제출기한 변경(전체 또는 선택 사업장). 사유 필수, 업무별 변경 이력
   app.put('/api/cc8/orders/:id/due', wrap(async (req, res) => {
@@ -253,22 +258,65 @@ export function registerPlan8Routes(app, { wrap }) {
     for (const c of kids) { await moveTask(getRecord(c.id), { to: '본사 검토 중', note: String(req.body?.note || '').slice(0, 500) }, req.user); moved.push(c.id); }
     res.json({ moved: moved.length });
   }));
-  app.get('/api/cc8/orders/:id/xlsx', wrap(async (req, res) => {
-    const p = getOrder(req); const d = detail(req, p);
+  const orderXlsx = async (p, d) => {
     const ExcelJS = requireCjs('exceljs');
     const wb = new ExcelJS.Workbook(); wb.creator = 'Safety Intelligence';
     const ws = wb.addWorksheet('처리현황');
     ws.addRow([`업무지시: ${p.code} ${p.data.title}`]); ws.addRow([`기준일: ${d.today} · 완료율 ${d.summary.rate === null ? '대상 없음(분모 0)' : `${d.summary.rate}%`} (${d.summary.rateNote}) · 기한 초과 ${d.summary.late}`]); ws.addRow([]);
-    const head = ws.addRow(['사업장', '관리번호', '진행상태', '기한 초과', '제출기한', '최근 제출', '제출 판', '최근 검토의견']); head.font = { bold: true };
-    for (const r of d.rows) ws.addRow([r.siteName, r.code, r.state, r.late ? `초과 ${r.lateDays}일` : '', r.dueAt, r.submittedAt ? r.submittedAt.slice(0, 10) : '', r.versions, r.lastReview]);
-    ws.columns.forEach((c, i) => { c.width = [16, 14, 10, 10, 12, 12, 8, 40][i] || 12; });
+    const head = ws.addRow(['사업장', '관리번호', '진행상태', '기한 초과', '제출기한', '최근 제출', '제출 판', '최근 검토의견', '업무 담당자', '첨부 수']); head.font = { bold: true };
+    for (const r of d.rows) ws.addRow([r.siteName, r.code, r.state, r.late ? `초과 ${r.lateDays}일` : '', r.dueAt, r.submittedAt ? r.submittedAt.slice(0, 10) : '', r.versions, r.lastReview, r.assignee || '미지정', r.fileCount]);
+    ws.columns.forEach((c, i) => { c.width = [16, 14, 10, 10, 12, 12, 8, 40, 14, 8][i] || 12; });
+    const ws3 = wb.addWorksheet('담당자별');
+    const h3 = ws3.addRow(['업무 담당자', '사업장 업무', '완료', '해당 없음', '검토 대기', '미제출', '기한 초과', '완료율']); h3.font = { bold: true };
+    for (const g of d.byAssignee) ws3.addRow([g.name, g.total, g.done, g.na, g.reviewWait, g.unsubmitted, g.late, g.rate === null ? g.rateNote : `${g.rate}%`]);
+    ws3.columns.forEach((c, i) => { c.width = [16, 10, 8, 10, 10, 8, 10, 18][i] || 10; });
     const ws2 = wb.addWorksheet('제출 이력');
     const h2 = ws2.addRow(['사업장', '판', '제출 시각(UTC)', '제출자', '조치결과', '실제 완료일']); h2.font = { bold: true };
     for (const r of d.rows) for (const s of r.submissions) ws2.addRow([r.siteName, s.version, s.at.slice(0, 16).replace('T', ' '), s.by, s.result, s.doneAt]);
-    const buf = Buffer.from(await wb.xlsx.writeBuffer());
+    return Buffer.from(await wb.xlsx.writeBuffer());
+  };
+  app.get('/api/cc8/orders/:id/xlsx', wrap(async (req, res) => {
+    const p = getOrder(req); const d = detail(req, p);
+    const buf = await orderXlsx(p, d);
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`${p.code}_업무지시_처리현황.xlsx`)}`);
     res.send(buf);
+  }));
+  // 8.5 L1 사업장 제출 첨부 묶음: 볼 수 있는 사업장 업무에 붙은 파일(삭제 제외). 제출 판에 연결된 파일은 판 번호를 표시.
+  const orderFiles = (req, d) => {
+    const byTask = new Map(d.kids.map((c) => [c.id, c])); const rowById = new Map(d.rows.map((r) => [r.id, r]));
+    return allFilesMeta().filter((f) => !f.deleted && byTask.has(Number(f.record_id))).map((f) => {
+      const c = byTask.get(Number(f.record_id)); const r = rowById.get(c.id);
+      const sub = submissions(c).filter((x) => (x.fileIds || []).map(Number).includes(Number(f.id))).slice(-1)[0];
+      return { id: f.id, taskId: c.id, code: c.code, site: r?.siteName || '사업장 미지정', name: f.original_name, size: Number(f.size) || 0, uploadedAt: f.uploaded_at || '', version: sub ? sub.version : null, path: f.storage_path };
+    }).sort((x, y) => x.site.localeCompare(y.site) || String(x.uploadedAt).localeCompare(String(y.uploadedAt)));
+  };
+  const zipName = (v) => String(v).replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').replace(/^\.+/, '_').slice(0, 120) || 'file';
+  app.get('/api/cc8/orders/:id/files', wrap(async (req, res) => {
+    const p = getOrder(req); const d = detail(req, p);
+    const files = orderFiles(req, d).map(({ path, ...f }) => f);
+    res.json({ files, total: files.length, size: files.reduce((n, f) => n + f.size, 0), zipMax: ZIP_MAX, sites: [...new Set(files.map((f) => f.site))],
+      notice: `한 번에 묶을 수 있는 원본 크기는 ${Math.round(ZIP_MAX / 1e6)}MB입니다. 넘으면 사업장별로 나눠 받으세요. 묶음에는 처리현황 Excel이 함께 들어갑니다.` });
+  }));
+  app.post('/api/cc8/orders/:id/files/zip', wrap(async (req, res) => {
+    const p = getOrder(req); const d = detail(req, p);
+    const all = orderFiles(req, d); const byId = new Map(all.map((f) => [Number(f.id), f]));
+    const want = [...new Set((Array.isArray(req.body?.fileIds) ? req.body.fileIds : all.map((f) => f.id)).map(Number))];
+    if (!want.length) throw err(400, '묶을 첨부파일이 없습니다.');
+    if (want.some((id) => !byId.has(id))) throw err(403, '이 업무지시에서 볼 수 없는 파일이 포함되어 있습니다.');
+    const total = want.reduce((n, id) => n + byId.get(id).size, 0);
+    if (total > ZIP_MAX) throw err(413, `선택한 파일이 한 번에 묶을 수 있는 크기(${Math.round(ZIP_MAX / 1e6)}MB)를 넘습니다. 사업장별로 나눠 받으세요.`);
+    const entries = {};
+    for (const id of want) {
+      const f = byId.get(id); const [buf] = await fbucket().file(f.path).download();
+      const dir = zipName(`${f.site}_${f.code}`); let name = `${dir}/${f.version ? `제출${f.version}판_` : ''}${zipName(f.name)}`;
+      if (entries[name]) name = `${dir}/${id}_${zipName(f.name)}`;
+      entries[name] = new Uint8Array(buf);
+    }
+    entries['처리현황.xlsx'] = new Uint8Array(await orderXlsx(p, d));
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`${zipName(p.code)}_업무지시_제출자료.zip`)}`);
+    res.send(Buffer.from(zipSync(entries, { level: 1 })));
   }));
   // 처리결과 종합보고서(인쇄용 HTML) — 시스템 기록만, 자동 평가 문장 없음
   app.get('/api/cc8/orders/:id/report', wrap(async (req, res) => {

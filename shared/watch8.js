@@ -231,8 +231,17 @@ export const watchTargetOf = (r) => {
   if ((r.data.infoTypes || []).includes('안전보건 기술지침')) return '안전보건기술지침';
   return (LAW_TARGETS.find(([, re]) => re.test(t)) || ['기타'])[0];
 };
+// 8.5 G1: 담당자가 직접 지정한 진행 단계(수집 자료에 '심의 및 검토' 등 표시가 없을 때). 지정값이 있으면 자동 분류보다 우선한다.
+export const lawStageManual = (r) => (r?.type === 'law_change' && LAW_STAGES.includes(r.data?.lawStageManual) ? r.data.lawStageManual : '');
+export function validateLawStage(body) {
+  const stage = String(body?.stage ?? '').trim(); const note = String(body?.note ?? '').trim().slice(0, 300);
+  if (stage && !LAW_STAGES.includes(stage)) return { error: `진행 단계는 ${LAW_STAGES.join('·')} 중에서 고르세요.` };
+  if (stage && stage !== '신규 발표' && !note) return { error: '직접 지정할 때는 근거(공식 발표·공문 등)를 적어 주세요.' };
+  return { stage, note };
+}
 export function lawStage(r, today = kstToday()) {
   if (r.type === 'info') return '신규 발표';
+  const manual = lawStageManual(r); if (manual) return manual;
   const ls = r.data.lawStatus || ''; const ef = r.data.effectiveAt || '';
   if (/정정/.test(T(r))) return '정정';
   if (ls === '폐지' || r.data.changeType === '폐지') return '폐지';
@@ -261,7 +270,7 @@ export function deadlinesOf(r, tasks) {
 export function lawWatch(lists, { today = kstToday(), nowMs = Date.now() } = {}) {
   const tasks = (lists.task || []).filter(live);
   const laws = (lists.law_change || []).filter((r) => live(r) && formal(r)); const infos = (lists.info || []).filter((r) => live(r) && formal(r));
-  const row = (r) => ({ id: r.id, type: r.type, code: r.code, title: T(r), link: rp(r), stage: lawStage(r, today), target: watchTargetOf(r), priority: r.data.priority || '일반', effectiveAt: nextEffective(r, today) || r.data.effectiveAt || '', effectiveMain: r.data.effectiveAt || '', effectiveDates: lawDates(r), createdAt: kd(r.createdAt),
+  const row = (r) => ({ id: r.id, type: r.type, code: r.code, title: T(r), link: rp(r), stage: lawStage(r, today), stageManual: !!lawStageManual(r), stageNote: lawStageManual(r) ? String(r.data.lawStageNote || '') : '', target: watchTargetOf(r), priority: r.data.priority || '일반', effectiveAt: nextEffective(r, today) || r.data.effectiveAt || '', effectiveMain: r.data.effectiveAt || '', effectiveDates: lawDates(r), createdAt: kd(r.createdAt),
     reviewStatus: r.data.reviewStatus || '', applicability: r.data.applicability || '', dl: r.type === 'law_change' ? deadlinesOf(r, tasks) : null });
   const created = (r) => new Date(r.createdAt || 0).getTime();
   const both = [...laws, ...infos];

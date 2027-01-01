@@ -16,7 +16,7 @@ import { ACC_TO_HAZARD, matchAsk } from '../shared/improve4.js';
 import { occurrences as planOccs, orderState } from '../shared/plan8.js';
 import { buildInsights, applyInsightStates, insightCounts, INSIGHT_TYPES, INSIGHT_CHOICES, INSIGHT_STATUS, INSIGHT_NOTICE, addDays, daysBetween } from '../shared/insight8.js';
 import { parseAsk8, ASK8_QUERIES, ASK8_NOTICE, barOf } from '../shared/ask8.js';
-import { MY8_PRESETS, MY8_WIDGETS, MY8_PERIODS, MY8_FONTS, MY8_THEMES, MY8_INTERESTS, MY8_STATS, presetsFor, validateMyPrefs, arrangeWidgets, MON_MODES, MON_FORMATS, MON_REFRESH_MIN, MON_PUBLIC_NOTICE, publicSafe } from '../shared/my8.js';
+import { MY8_PRESETS, MY8_WIDGETS, MY8_PERIODS, MY8_FONTS, MY8_THEMES, MY8_INTERESTS, MY8_STATS, presetsFor, validateMyPrefs, arrangeWidgets, mixableFor, MY8_EXTRA_MAX, MON_MODES, MON_FORMATS, MON_REFRESH_MIN, MON_PUBLIC_NOTICE, publicSafe } from '../shared/my8.js';
 
 const err = (status, message) => Object.assign(new Error(message), { status });
 const INS = () => fdb().collection('cc8_insights');
@@ -429,7 +429,7 @@ export function registerInsight8Routes(app, { wrap }) {
   // ── 8-P ──
   app.get('/api/cc8/my/prefs', wrap(async (req, res) => {
     const p = await readPrefs(req.user.uid);
-    res.json({ prefs: p || null, presets: presetsFor(req.user.role).map((k) => ({ k, label: MY8_PRESETS[k].label, widgets: MY8_PRESETS[k].widgets.map((w) => ({ k: w, label: MY8_WIDGETS[w].label })) })), defaultPreset: defaultPreset(req.user.role),
+    res.json({ prefs: p || null, presets: presetsFor(req.user.role).map((k) => ({ k, label: MY8_PRESETS[k].label, widgets: MY8_PRESETS[k].widgets.map((w) => ({ k: w, label: MY8_WIDGETS[w].label })), mixable: mixableFor(req.user.role, k).map((w) => ({ k: w, label: MY8_WIDGETS[w].label })) })), extraMax: MY8_EXTRA_MAX, defaultPreset: defaultPreset(req.user.role),
       periods: MY8_PERIODS, fonts: MY8_FONTS, themes: MY8_THEMES, interests: MY8_INTERESTS, stats: MY8_STATS, sites: visibleSites(req.user).map((s) => ({ id: s.id, name: s.data.name })) });
   }));
   app.put('/api/cc8/my/prefs', wrap(async (req, res) => {
@@ -444,7 +444,7 @@ export function registerInsight8Routes(app, { wrap }) {
     const allowed = presetsFor(req.user.role);
     const preset = allowed.includes(req.query.preset) ? req.query.preset : allowed.includes(p.preset) ? p.preset : defaultPreset(req.user.role);
     if (!preset) throw err(403, '이 계정은 사내 상황실을 쓰지 않습니다.');
-    const layout = arrangeWidgets(preset, p.widgets?.[preset]);
+    const layout = arrangeWidgets(preset, p.widgets?.[preset], req.user.role);
     const visible = new Set(visibleSites(req.user).map((s) => s.id));
     const sites = (p.sites || []).filter((s) => visible.has(Number(s))).map(Number);
     const data = await widgetData(req.user, layout.filter((w) => !w.hidden).map((w) => w.key), { sites, period: p.period || '7d', stats: p.stats || [] });

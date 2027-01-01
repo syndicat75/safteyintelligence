@@ -169,9 +169,13 @@ export function MyPanel({ store, onDefaults }) {
   if (!d) return error ? <State error={error} busy={busy} d={d} load={load} /> : <div className="card small"><Spinner /> 내 화면 불러오는 중…</div>;
   const startEdit = () => { const p = meta?.prefs || {}; setForm({ preset: p.preset || d.preset, widgets: p.widgets || {}, favorites: p.favorites || [], period: p.period || '7d', sites: p.sites || [], interests: p.interests || [], stats: p.stats || [], font: p.font || '', theme: p.theme || '' }); setEdit(true); };
   const cfg = form?.widgets?.[form.preset] || {};
-  const pw = meta?.presets.find((x) => x.k === form?.preset)?.widgets || [];
+  const pm = meta?.presets.find((x) => x.k === form?.preset); const mixable = pm?.mixable || [];
+  const extra = (cfg.extra || []).filter((k) => mixable.some((w) => w.k === k)); // 8.5 P1 다른 구성에서 가져온 위젯
+  const pw = [...(pm?.widgets || []), ...mixable.filter((w) => extra.includes(w.k)).map((w) => ({ ...w, extra: true }))];
   const order = form ? [...(cfg.order || []).filter((k) => pw.some((w) => w.k === k)), ...pw.map((w) => w.k).filter((k) => !(cfg.order || []).includes(k))] : [];
-  const setCfg = (c) => setForm({ ...form, widgets: { ...form.widgets, [form.preset]: { order, hidden: cfg.hidden || [], size: cfg.size || {}, ...c } } });
+  const setCfg = (c) => setForm({ ...form, widgets: { ...form.widgets, [form.preset]: { order, hidden: cfg.hidden || [], size: cfg.size || {}, extra, ...c } } });
+  const addExtra = (k) => { if (!k || extra.includes(k)) return; setCfg({ extra: [...extra, k], order: [...order, k] }); };
+  const dropExtra = (k) => setCfg({ extra: extra.filter((x) => x !== k), order: order.filter((x) => x !== k), hidden: (cfg.hidden || []).filter((x) => x !== k) });
   const move = (k, dir) => { const o = [...order]; const i = o.indexOf(k); const j = i + dir; if (j < 0 || j >= o.length) return; [o[i], o[j]] = [o[j], o[i]]; setCfg({ order: o }); };
   const toggle = (arr, v) => (arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
   const save = async () => { try { const r = await api.put('/api/cc8/my/prefs', form); setMeta({ ...meta, prefs: r.prefs }); applyLook(r.prefs); setEdit(false); setPreset(form.preset); applied.current = false; store.toast('내 화면 설정을 계정에 저장했습니다(다른 기기에서도 같은 구성).'); load(); } catch (e) { store.toast(e.message, 'error'); } };
@@ -198,10 +202,14 @@ export function MyPanel({ store, onDefaults }) {
         </div>
         <div className="mt-8"><b>위젯</b> <span className="muted">(순서·크기·표시)</span>
           <ul className="cc8-wedit">{order.map((k, i) => { const w = pw.find((x) => x.k === k); const hid = (cfg.hidden || []).includes(k); return <li key={k} data-testid={`cc8-my-wd-${k}`}>
-            <label><input type="checkbox" checked={!hid} onChange={() => setCfg({ hidden: toggle(cfg.hidden || [], k) })} data-testid={`cc8-my-show-${k}`} /> {w?.label}</label>
+            <label><input type="checkbox" checked={!hid} onChange={() => setCfg({ hidden: toggle(cfg.hidden || [], k) })} data-testid={`cc8-my-show-${k}`} /> {w?.label}{w?.extra && <span className="muted"> (다른 구성)</span>}</label>
             <select className="input xs" value={cfg.size?.[k] || 'm'} onChange={(e) => setCfg({ size: { ...(cfg.size || {}), [k]: e.target.value } })} aria-label={`${w?.label} 크기`}><option value="s">작게</option><option value="m">보통</option><option value="l">크게</option></select>
             <button className="btn xs" disabled={i === 0} onClick={() => move(k, -1)} aria-label="위로">▲</button><button className="btn xs" disabled={i === order.length - 1} onClick={() => move(k, 1)} aria-label="아래로">▼</button>
-          </li>; })}</ul></div>
+            {w?.extra && <button className="btn xs" onClick={() => dropExtra(k)} aria-label={`${w.label} 빼기`} data-testid={`cc8-my-drop-${k}`}>빼기</button>}
+          </li>; })}</ul>
+          {mixable.length > 0 && <div className="row mt-4" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><span>다른 구성의 위젯 추가</span>
+            <select className="input sm" style={{ width: 'auto' }} value="" onChange={(e) => addExtra(e.target.value)} disabled={extra.length >= (meta.extraMax || 8)} aria-label="다른 구성의 위젯 추가" data-testid="cc8-my-add-extra"><option value="">위젯 고르기</option>{mixable.filter((w) => !extra.includes(w.k)).map((w) => <option key={w.k} value={w.k}>{w.label}</option>)}</select>
+            <span className="muted">내 역할이 볼 수 있는 구성의 위젯만, 최대 {meta.extraMax || 8}개</span></div>}</div>
         {meta.sites.length > 1 && <div className="mt-8"><b>기본 사업장</b> {meta.sites.map((s) => <label key={s.id} className="mr-8"><input type="checkbox" checked={form.sites.includes(s.id)} onChange={() => setForm({ ...form, sites: toggle(form.sites, s.id) })} /> {s.name}</label>)}</div>}
         <div className="mt-8"><b>관심분야</b> {meta.interests.map((x) => <label key={x} className="mr-8"><input type="checkbox" checked={form.interests.includes(x)} onChange={() => setForm({ ...form, interests: toggle(form.interests, x) })} /> {x}</label>)}</div>
         <div className="mt-8"><b>KPI 위젯 표시 통계</b> <span className="muted">(고르지 않으면 전체)</span> {meta.stats.map((x) => <label key={x} className="mr-8"><input type="checkbox" checked={form.stats.includes(x)} onChange={() => setForm({ ...form, stats: toggle(form.stats, x) })} /> {x}</label>)}</div>
