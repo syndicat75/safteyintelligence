@@ -101,6 +101,13 @@ function RecordForm({ type, record, defaults = {}, links = [], onClose, onSaved,
     return () => clearTimeout(t);
   }, [data, draftKey]);
 
+  // 5.5-R 저장 전에 브라우저를 닫아도 마지막 입력까지 임시 저장한다
+  useEffect(() => {
+    const flush = () => { if (dirty.current) localStorage.setItem(draftKey, JSON.stringify({ data, at: new Date().toISOString() })); };
+    window.addEventListener('pagehide', flush);
+    return () => window.removeEventListener('pagehide', flush);
+  }, [data, draftKey]);
+
   const set = (k, v) => { dirty.current = true; setData((d) => ({ ...d, [k]: v })); };
 
   const groups = useMemo(() => {

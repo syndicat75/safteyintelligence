@@ -1,5 +1,6 @@
 // 3-1 위험성평가 인정·재인정 심사관리 API
 // 원칙: 공식 심사기준에 등록된 배점만 사용, AI는 '검토 후보'만 제안, 실제 실시·서명·참여는 문서만으로 확정하지 않음.
+import { sealTags } from '../shared/fence.js';
 import ExcelJS from 'exceljs';
 import { OPT, kstToday, daysBetween } from '../shared/schema.js';
 import { mockItemsFrom, mockSummary } from '../shared/cert.js';
@@ -97,7 +98,7 @@ export function registerCertRoutes(app, { wrap, requireEditor }) {
     }).join('\n\n');
     const system = `당신은 위험성평가 우수사업장 인정심사 준비를 돕는 검토 도우미입니다. 각 심사항목에 대해 제공된 문서 발췌만 근거로 증빙 충족 여부를 '후보'로 판단합니다.\n${AI_RULES}`;
     const schema = `{"items":[{"id":"항목 id","aiStatus":"충족 근거 확인|일부 충족|미흡 가능성|증빙 부족|확인 불가|해당 여부 검토 필요","opinion":"판단 근거(발췌 위치 표시)","missingEvidence":"부족해 보이는 증빙","recommend":"개선 권장사항","score":"배점이 숫자로 주어진 경우에만 0~배점 사이 예상 점수, 배점 미확인이면 null","refs":["(관리번호 / 파일 / 위치)"]}]}`;
-    const r = await aiJson({ kind: 'cert', system, input: `<자료>\n${blocks}\n</자료>`, schema });
+    const r = await aiJson({ kind: 'cert', system, input: sealTags(`<자료>\n${blocks}\n</자료>`), schema });
     const got = new Map((r.data.items || []).map((x) => [String(x.id), x]));
     const all = m.data.items.map((x) => {
       const a = got.get(x.id); if (!a) return x;
@@ -200,7 +201,7 @@ export function registerCertRoutes(app, { wrap, requireEditor }) {
       const system = `당신은 위험성평가 인정심사 준비서류를 점검하는 도우미입니다. 문서에 적힌 내용의 형식적 일관성만 점검하고, 실제 실시·참여·서명 여부를 확정하지 않습니다.\n${AI_RULES}`;
       const schema = `{"checks":[{"check":"작성일·실시일 일치|문서 간 날짜 관계|참여자 기록 누락|확인·승인란 작성|위험요인-개선대책 연결|개선 전후 위험성 일관성|감소대책 완료 증빙|결과 공유기록|관련 문서 간 내용 불일치|최신 기준 반영","result":"확인됨|불일치 의심|누락 의심|확인 불가","detail":"근거(문서 위치 포함)"}],"summary":"요약","suggestStatus":"등록 완료|최신성 확인 필요|내용 보완 필요|기준 확인 필요"}`;
       const input = `<자료>\n[점검 대상] ${d.code} ${d.data.docType}\n문서 기재 작성일: ${d.data.writtenAt || '미입력'} / 실시일: ${d.data.conductedAt || '미입력'} / 승인일: ${d.data.approvedAt || '미입력'}\n${usable.map((t) => `--- ${t.name}\n${unitsToText(t.units, 5000)}`).join('\n')}\n[관련 준비서류 발췌]\n${rel.join('\n').slice(0, 3000)}\n</자료>`;
-      ai = await aiJson({ kind: 'certdoc', system, input, schema, confirmedLarge: req.body?.confirmLarge === true });
+      ai = await aiJson({ kind: 'certdoc', system, input: sealTags(input), schema, confirmedLarge: req.body?.confirmLarge === true });
     }
     const lines = [
       `[점검일 ${kstToday()}] ※ 문서 기재 내용의 형식 점검 결과이며 실제 실시·참여·서명 사실을 확정하지 않습니다.`,
@@ -224,7 +225,7 @@ export function registerCertRoutes(app, { wrap, requireEditor }) {
     if (/\.xlsx$/i.test(f.original_name)) return res.json({ items: itemsFromSheetUnits(t.units), status: t.status, note: 'Excel 열 이름(항목번호·평가항목·평가기준·배점 등)으로 해석했습니다. 원문과 대조 후 저장하세요.' });
     const system = `당신은 공식 심사기준 문서에서 심사항목 표를 옮겨 적는 도우미입니다. 문서에 실제로 적힌 항목·기준·배점만 옮기고, 배점이 문서에 없으면 null로 둡니다. 해석·요약·추가하지 않습니다.\n${AI_RULES}`;
     const schema = `{"items":[{"no":"항목번호","area":"평가영역","item":"평가항목","criteria":"세부 평가기준(원문)","points":"숫자 또는 null","required":"원문에 필수 표시가 있으면 true","evidence":"확인 증빙(원문)","loc":"문서 위치"}]}`;
-    const r = await aiJson({ kind: 'cert', system, input: `<자료>\n${unitsToText(t.units, 11000)}\n</자료>`, schema });
+    const r = await aiJson({ kind: 'cert', system, input: sealTags(`<자료>\n${unitsToText(t.units, 11000)}\n</자료>`), schema });
     res.json({ items: (r.data.items || []).map((x) => ({ ...x, points: x.points === null || x.points === '' || !Number.isFinite(Number(x.points)) ? null : Number(x.points), note: x.loc ? `원문 위치: ${x.loc}` : '' })), status: t.status, cached: r.cached, note: 'AI가 옮겨 적은 초안입니다. 반드시 원문과 대조하고 확인한 항목만 저장하세요.' });
   }));
 }

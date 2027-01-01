@@ -1,19 +1,22 @@
-import { ENTITIES, OPT, kstToday, daysBetween, titleOf, isOverdue, taskProgress, checklistRate, taskStats, ROLE_LABEL, FLOW_CLOSED } from '@shared/schema.js';
+import { ENTITIES, OPT, kstToday, kstDateOf, daysBetween, titleOf, isOverdue, taskProgress, checklistRate, taskStats, ROLE_LABEL, FLOW_CLOSED } from '@shared/schema.js';
 
 export { kstToday, daysBetween, titleOf, isOverdue, taskProgress, checklistRate, taskStats, ROLE_LABEL, FLOW_CLOSED };
 
 const KST = 'Asia/Seoul';
+// 9단계: 날짜 형식기는 한 번만 만든다. 호출마다 새로 만들면 자료 1만 건 화면에서 1초 이상 걸렸다(메인 대시보드 월별 그래프).
+const KST_DT = new Intl.DateTimeFormat('ko-KR', { timeZone: KST, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+const kstDay = kstDateOf; // shared/schema.js: UTC+9 바로 계산
 export function fmtDate(v) {
   if (!v) return '';
   if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v.replace(/-/g, '.');
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: KST }).format(new Date(v)).replace(/-/g, '.');
+  return kstDay(v).replace(/-/g, '.');
 }
 export function fmtDateTime(v) {
   if (!v) return '';
-  return new Date(v).toLocaleString('ko-KR', { timeZone: KST, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+  return KST_DT.format(new Date(v));
 }
 export function kstDate(iso) {
-  return iso ? new Intl.DateTimeFormat('sv-SE', { timeZone: KST }).format(new Date(iso)) : '';
+  return iso ? kstDay(iso) : '';
 }
 export function addDays(ymd, n) {
   const d = new Date(ymd + 'T00:00:00Z');

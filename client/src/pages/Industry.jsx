@@ -51,8 +51,9 @@ export default function IndustryPage({ industry }) {
         <MiniList title="관련 산업재해 사례" items={incidents} more={`/incidents?industries=${enc}`} render={(r) => `${r.data.accidentType || ''} · ${fmtDate(r.data.occurredAt)}`} />
         <MiniList title="관련 법령 변경사항" items={changes} more={`/changes?industries=${enc}`} render={(r) => `시행 ${fmtDate(r.data.effectiveAt) || '-'}`} />
         <MiniList title="위험성평가 참고자료" items={ra} more={`/ra?industries=${enc}`} render={(r) => `${r.data.section} · ${r.data.topic || ''}`} />
-        <MiniList title="업종별 교육 콘텐츠" items={contents} more={`/contents?industries=${enc}`} render={(r) => `${r.data.contentType || ''} · ${r.data.status}`} />
-        <MiniList title="안전보건 기술자료(자료실)" items={docs} more={`/library?industries=${enc}`} render={(r) => `${r.data.category || ''} · ${r.data.version || ''}`} />
+        {/* 5.5-B 콘텐츠·자료실은 본사 내부 자료 — 볼 수 없는 계정(사업장)에는 늘 0건으로 보이므로 표시하지 않음 */}
+        {store.canGo('/contents') && <MiniList title="업종별 교육 콘텐츠" items={contents} more={`/contents?industries=${enc}`} render={(r) => `${r.data.contentType || ''} · ${r.data.status}`} />}
+        {store.canGo('/library') && <MiniList title="안전보건 기술자료(자료실)" items={docs} more={`/library?industries=${enc}`} render={(r) => `${r.data.category || ''} · ${r.data.version || ''}`} />}
       </div>
     </div>
   );
@@ -79,7 +80,7 @@ function FocusView({ industry }) {
     const sites = store.list('site').filter((s) => (!s.data.industry || industry === '공통' || s.data.industry === industry) && (!eq || holdState(s, eq.data.name) !== '미보유(확인됨)'));
     return {
       incidents, laws: [...L('law_change'), ...L('law')], guides: L('info'), checklists: L('checklist'), contents: L('content'), ra: L('ra'),
-      tasks: L('task').filter((t) => (t.data.flow ? !FLOW_CLOSED.includes(t.data.flow) : !['완료', '보류'].includes(t.data.status))),
+      tasks: L('task').filter((t) => (t.data.flow ? !FLOW_CLOSED.includes(t.data.flow) : !['완료', '보류', '해당 없음'].includes(t.data.status))),
       hazards: [...hzNames.keys()], accTypes: [...accTypes.entries()].sort((a, b) => b[1] - a[1]),
       sites: sites.map((s) => ({ s, eq: eq ? holdState(s, eq.data.name) : null, pr: pr ? processState(s, pr.data.name) : null })),
       lawText: sel.filter((m) => m.data.laws).map((m) => [m.data.name, m.data.laws]),

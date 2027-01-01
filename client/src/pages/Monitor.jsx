@@ -1,13 +1,19 @@
 // 자동 정보 모니터링 화면: 자동 정보 수집함, 수집 자료 상세(AI 분석), 중요 정보 브리핑, 대시보드 위젯, 수집처 상태, 키워드·AI 설정
+import { briefDelta } from '@shared/briefDelta.js';
+import { availableLabel } from '@shared/aiAvailable.js';
 import { methodType, AutomationBadge } from '../components/sourceMeta.jsx';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useStore, useRoute, navigate, setQuery } from '../store.jsx';
 import { api } from '../api.js';
 import { nextEffective, fmtDate, fmtDateTime, kstToday, kstDate, addDays, weekStart, daysBetween, dday, entityPath, OPT } from '../util.js';
 import { Badge, Empty, PageHead, Spinner, Tabs, Link, Modal, TagInput } from '../components/ui.jsx';
-import { HistoryPanel, LinkedList } from '../components/Panels.jsx';
+import { HistoryPanel, LinkedList, RelationNote } from '../components/Panels.jsx';
 import { RecBriefCard, useRecs, recLink } from './Recs.jsx';
 import { recCounts, isOpenRec } from '@shared/recs.js';
+import { aiStateOf, aiStateCounts } from '@shared/aiState.js';
+const PENDING_AI = ['wait', 'quota', 'setup', 'changed'];
+import { sourceHealth, healthSummary, SOURCE_HEALTH } from '@shared/sourceHealth.js';
+import { FOCUS } from '@shared/collectDiag.js';
 
 const LAW_CATS = ['법령 변경', '입법·행정예고', '고시·지침'];
 const PRI = { 긴급: 4, 중요: 3, 일반: 2, 참고: 1 };
@@ -16,9 +22,11 @@ const isPendingReview = (r) => ['검토 대기', '신규'].includes(r.data.statu
 
 // 서버 수집·AI 상태 (값이 아닌 설정 여부만)
 export function useCollectStatus() {
+  const store = useStore();
   const [st, setSt] = useState(null);
   const [err, setErr] = useState('');
-  const load = useCallback(async () => { try { setSt(await api.get('/api/collect/status')); setErr(''); } catch (e) { setErr(e.message); } }, []);
+  // 사업장 계정은 수집 상태 API 권한이 없음 — 호출하지 않음(3.5-B)
+  const load = useCallback(async () => { if (store.isSiteUser) { setErr('사업장 계정은 수집 상태를 볼 수 없습니다.'); return; } try { setSt(await api.get('/api/collect/status')); setErr(''); } catch (e) { setErr(e.message); } }, [store.isSiteUser]);
   useEffect(() => { load(); }, [load]);
   return [st, load, err];
 }
@@ -45,7 +53,7 @@ export function useCollectActions(reload) {
     setBusy('ai');
     try {
       const r = await api.post('/api/ai/queue/run', max ? { max } : {});
-      store.toast(`AI 분석 ${r.analyzed || 0}건 완료${r.reused ? ` · 기존 결과 재사용 ${r.reused}건` : ''}${r.failed ? ` · 실패 ${r.failed}건` : ''}${r.stoppedBy ? ` — ${r.stoppedBy}` : ''}`, r.analyzed || r.reused ? 'ok' : 'error');
+      store.toast(`AI 분석 ${r.analyzed || 0}건 완료${r.reused ? ` · 기존 결과 재사용 ${r.reused}건` : ''}${r.failed ? ` · 실패 ${r.failed}건` : ''}${r.stoppedBy ? ` — ${r.stoppedBy}` : ''}${r.availableAt ? ` (다음 사용 가능 ${availableLabel(r.availableAt)})` : ''}`, r.analyzed || r.reused ? 'ok' : 'error');
       await store.sync(); reload?.();
     } catch (e) { store.toast(e.message, 'error'); }
     setBusy('');
@@ -64,6 +72,13 @@ function StatusLine({ st }) {
         {' · '}<b>다음 정기 수집</b> {st.meta?.nextCronAt ? fmtDateTime(st.meta.nextCronAt) : '-'}
         {' · '}<b>AI 분석</b> {!ai.enabled ? <Badge cls="gray">미연동</Badge> : !ai.autoEnabled ? <Badge cls="gray">자동 분석 꺼짐</Badge> : <>오늘 자동 {today.auto || 0}/{ai.dailyLimit}건 · 대기 {ai.waiting}건</>}
         {ai.usage?.blockedUntil && ai.usage.blockedUntil > new Date().toISOString() && <> · <Badge cls="orange">무료 사용량 초과 — {fmtDateTime(ai.usage.blockedUntil)}까지 대기</Badge></>}
+        {ai.completed === 0 && (ai.waiting || ai.ineligible || ai.failed) > 0 && (
+          <div className="small mt-4">수집함 분석 완료 0건 · 대기 {ai.waiting}건 · 미대상 {ai.ineligible}건 · 실패 {ai.failed}건.
+            {!ai.enabled ? ' AI 연결을 확인하세요.' : !ai.autoEnabled ? ' 일반 및 자동 모니터링 설정에서 자동 분석 허용 여부를 확인하세요.' :
+              (today.auto || 0) >= ai.dailyLimit ? ' 오늘 자동 분석 한도에 도달했습니다.' :
+              ' 법령·신규·누적을 번갈아 처리합니다. 미대상 자료는 관련성 및 원문 유무를 확인하세요.'}
+          </div>
+        )}
         <div className="small muted mt-4">{st.schedule}</div>
       </div>
     </div>
@@ -76,13 +91,14 @@ const TABS = [
   { key: 'important', label: '중요', f: (r) => r.data.important && r.data.status !== '제외' },
   { key: 'law', label: '법령 변경', f: (r) => LAW_CATS.includes(r.data.category) && r.data.status !== '제외' },
   { key: 'incident', label: '재해사례', f: (r) => r.data.category === '재해사례' && r.data.status !== '제외' },
-  { key: 'aiwait', label: 'AI 분석 대기', f: (r) => r.data.aiStatus === '대기' && r.data.status !== '제외' },
+  { key: 'aiwait', label: 'AI 분석 대기', f: (r) => PENDING_AI.includes(aiStateOf(r.data)) },
   { key: 'aifail', label: 'AI 분석 실패', f: (r) => r.data.aiStatus === '실패' && r.data.status !== '제외' },
   { key: 'aidone', label: 'AI 분석 완료', f: (r) => r.data.aiStatus === '완료' && r.data.status !== '제외' },
   { key: 'pending', label: '검토 대기', f: (r) => isPendingReview(r) },
   { key: 'reviewed', label: '검토 완료', f: (r) => ['검토 완료', '정식 등록'].includes(r.data.status) },
   { key: 'low', label: '관련성 낮음', f: (r) => r.data.relevance === '낮음' && r.data.status !== '제외' },
   { key: 'changed', label: '기존 자료 변경', f: (r) => r.data.changed && r.data.status !== '제외' },
+  { key: 'rel', label: '정정·후속·중복 후보', f: (r) => (!!r.data.relKind || !!r.data.correctedBy) && r.data.status !== '제외' }, // 5.5-E
   { key: 'excluded', label: '제외', f: (r) => r.data.status === '제외' },
   { key: 'all', label: '전체', f: () => true },
 ];
@@ -93,7 +109,11 @@ function InboxBadges({ r }) {
       {r.data.category && <Badge cls="outline">{r.data.category}</Badge>}
       {r.data.priority && <Badge v={r.data.priority} />}
       {r.data.important && <Badge cls="orange">중요 후보</Badge>}
-      {r.data.changed && <Badge cls="indigo">원문 변경</Badge>}
+      {r.data.changed && <Badge cls="indigo">{r.data.changeImportant ? '원문 중요 변경' : '원문 변경'}</Badge>}
+      {r.data.relKind === 'correction' && <Badge cls="red">정정 보도</Badge>}
+      {r.data.relKind === 'followup' && <Badge cls="blue">후속 보도</Badge>}
+      {r.data.relKind === 'duplicate' && <Badge cls="orange">중복 후보</Badge>}
+      {r.data.correctedBy && <Badge cls="red">정정 보도 있음</Badge>}
       {r.data.aiStatus === '완료' && <Badge cls="ai">AI 분석(검토 전)</Badge>}
       {r.data.aiStatus === '대기' && <Badge cls="gray">AI 대기</Badge>}
       {r.data.aiStatus === '실패' && <Badge cls="red">AI 실패</Badge>}
@@ -136,7 +156,7 @@ function ReflectPanel({ onDone }) {
   const [prog, setProg] = useState(null);
   const [hist, setHist] = useState(null);
   const [open, setOpen] = useState(false);
-  const load = useCallback(async () => { try { setHist(await api.get('/api/collect/reflect-runs')); } catch { setHist({ runs: [], meta: {} }); } }, []);
+  const load = useCallback(async () => { if (store.isSiteUser) { setHist({ runs: [], meta: {} }); return; } try { setHist(await api.get('/api/collect/reflect-runs')); } catch { setHist({ runs: [], meta: {} }); } }, [store.isSiteUser]);
   useEffect(() => { load(); }, [load]);
   async function run() {
     if (!window.confirm('수집함의 모든 자료를 다시 분류해 02 메뉴(전체 정보·법령·고시·정책·공지·재해사례·기술지침·AI·위험성평가)에 "검토 전 초안"으로 반영합니다.\n이미 연결된 자료는 중복 생성하지 않고, 담당자가 수정·정식 등록한 자료는 덮어쓰지 않습니다. 진행할까요?')) return;
@@ -224,6 +244,7 @@ export function InboxPage() {
       <PageHead crumb="02. 산업안전보건 정보 모니터링" title="자동 정보 수집함" desc="공식 RSS·Open API·공개 게시판에서 자동 수집한 자료입니다. 수집 즉시 분류되어 02 메뉴에 '검토 전 초안'으로 반영되고, AI 분석 초안이 함께 연결됩니다. 담당자가 검토 후 정식 등록해야 확정 정보가 됩니다.">
         {store.canEdit && <button className="btn primary" disabled={!!busy} onClick={runAll}>{busy === 'collect' ? <><Spinner /> 수집 중…</> : '지금 전체 수집'}</button>}
         {store.canEdit && st?.ai?.enabled && <button className="btn" disabled={!!busy} onClick={() => runAi(5)} title="대기 중인 자료를 중요도 순으로 최대 5건 분석">{busy === 'ai' ? <><Spinner /> 분석 중…</> : 'AI 분석 실행(5건)'}</button>}
+        {store.isAdmin && <button className="btn" onClick={()=>navigate('/ai-center')}>AI 자동 분석 관리센터</button>}
         {store.canEdit && <button className="btn" onClick={() => setAddUrl(true)}>URL로 추가</button>}
         <Link className="btn" to="/briefing">중요 정보 브리핑</Link>
         <Link className="btn" to="/sources">수집처 관리</Link>
@@ -292,6 +313,14 @@ function List({ items }) { return items?.length ? <ul style={{ margin: '4px 0 0 
 function AiBlock({ rec, onChange }) {
   const store = useStore();
   const ai = rec.data.ai;
+  const [previous,setPrevious]=useState(null);
+  async function compare(){
+    try{
+      const {history}=await api.get('/api/records/'+rec.id+'/history');
+      const change=history.flatMap(x=>x.changes||[]).find(x=>x.field==='_aiPrevious');
+      setPrevious({id:rec.id,reason:change?.to,old:change?JSON.parse(change.from).analysis:null});
+    }catch(e){store.toast(e.message,'error')}
+  }
   const [busy, setBusy] = useState(false);
   async function analyze() {
     setBusy(true);
@@ -305,12 +334,15 @@ function AiBlock({ rec, onChange }) {
     <div className="card-h"><h2>AI 분석</h2>
       <div className="row">
         {ai && <Badge cls={ai.reviewed ? 'green' : 'ai'}>{ai.reviewed ? `담당자 검토 확인 (${ai.reviewedBy || ''})` : 'AI 초안 — 검토 전'}</Badge>}
-        {store.canEdit && <button className="btn sm" disabled={busy || rec.data.imageOnly} onClick={analyze}>{busy ? <><Spinner /> 분석 중…</> : ai ? '다시 분석' : 'AI 분석'}</button>}
+        {/* 5.5-B AI 미연동이면 누르면 실패하는 버튼 대신 사유 표시 */}
+        {store.canEdit && (store.boot?.ai?.enabled
+          ? <button className="btn sm" disabled={busy || rec.data.imageOnly} onClick={analyze}>{busy ? <><Spinner /> 분석 중…</> : ai ? '다시 분석' : 'AI 분석'}</button>
+          : <span className="small muted" title="GEMINI_API_KEY가 설정되지 않아 AI 분석을 실행할 수 없습니다.">AI 미연동 — 분석 실행 불가</span>)}
       </div>
     </div>
   );
   if (!ai) {
-    return <div className="card">{head}<div className="card-b small muted">{rec.data.imageOnly ? '이 자료는 원문 내용이 이미지로 게시되어 AI 분석 대상이 아닙니다. 원문에서 직접 확인하세요.' : rec.data.aiStatus === '대기' ? 'AI 분석 대기열에 있습니다. 정기 수집 후 무료 사용량 범위 안에서 중요도 순으로 분석됩니다.' : rec.data.aiStatus === '실패' ? `AI 분석 실패: ${rec.data.aiError || ''}` : 'AI 분석 결과가 없습니다.'}</div></div>;
+    return <div className="card">{head}<div className="card-b small muted">{rec.data.imageOnly ? '이 자료는 원문 내용이 이미지로 게시되어 AI 분석 대상이 아닙니다. 원문에서 직접 확인하세요.' : rec.data.aiStatus === '대기' ? 'AI 분석 대기열에 있습니다. 07:30·11:30·16:30 정기 분석에서 한도 안에 신규 중요자료와 누적자료를 순환 처리합니다.' : rec.data.aiStatus === '실패' ? `AI 분석 실패: ${rec.data.aiError || ''}` : 'AI 분석 결과가 없습니다.'}</div></div>;
   }
   const ir = ai.industryRelevance || {};
   return (
@@ -319,6 +351,11 @@ function AiBlock({ rec, onChange }) {
       <div className="card-b">
         <div className="notice warn mb-8 small">AI가 공개 원문을 바탕으로 만든 분석 초안입니다. 법적 의무나 확정 사실이 아니며, 원문과 대조해 담당자가 검토한 뒤 활용하세요. 모델: {ai.model || '-'} · {fmtDateTime(ai.at)}{ai.reusedFrom ? ' · 같은 원문의 기존 분석 재사용' : ''}</div>
         <p style={{ whiteSpace: 'pre-wrap' }}>{ai.summary}</p>
+        <button className="btn sm" onClick={compare}>이전 분석과 비교</button>
+        {previous?.id===rec.id&&(previous.old?<div className="table-wrap"><p>{previous.reason} · 이전 검토 {previous.old.reviewed?'확인':'미확인'}</p>
+        <table className="tbl"><thead><tr><th>항목</th><th>이전</th><th>현재</th></tr></thead><tbody>
+        {Object.entries({at:'분석일',model:'모델',contentHash:'원문 버전',summary:'요약',importance:'중요도',industryRelevance:'업종',legalObligations:'법적 의무',companyActions:'권장 조치',effectiveAt:'시행일',dueAt:'기한',followups:'추천',evidence:'근거'}).map(([k,label])=><tr key={k}><th>{label}</th>{[previous.old,ai].map((v,i)=><td key={i} style={{overflowWrap:'anywhere'}}>{typeof v[k]==='object'?JSON.stringify(v[k]):v[k]||'—'}</td>)}</tr>)}
+        </tbody></table></div>:<p>이전 분석 보관 기록 없음</p>)}
         <div className="kv-grid">
           <KV k="중요도(AI 판단)" v={<><Badge v={ai.importance} /> <span className="small muted">{ai.importanceReason}</span></>} />
           <KV k="산업안전보건 관련성" v={ai.safetyRelevance} />
@@ -360,6 +397,14 @@ export function InboxDetail({ id }) {
   const [body, setBody] = useState(null);
   const [showHist, setShowHist] = useState(false);
   useEffect(() => { if (rec) api.get(`/api/inbox/${rec.id}/body`).then((r) => setBody(r.body || '')).catch(() => setBody('')); }, [rec?.id, rec?.data.contentHash]);
+  // 5.5-B 방금 수집된 자료(알림 링크 등)는 화면에 아직 없을 수 있어 서버와 한 번 맞춘 뒤 판단한다
+  const [checking, setChecking] = useState(!rec);
+  useEffect(() => {
+    let alive = true;
+    Promise.resolve(store.freshen?.(store.get(id) ? 5000 : 0)).catch(() => {}).finally(() => { if (alive) setChecking(false); });
+    return () => { alive = false; };
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!rec && checking) return <Empty>자료를 확인하는 중입니다…</Empty>;
   if (!rec || rec.type !== 'inbox') return <Empty>자료를 찾을 수 없습니다.</Empty>;
   const d = rec.data;
   const src = store.get(d.sourceId);
@@ -386,6 +431,8 @@ export function InboxDetail({ id }) {
       </PageHead>
       <div className="mb-8"><InboxBadges r={rec} /> <Badge v={d.status} /></div>
       {d.changed && <div className="notice warn mb-16">원문 또는 첨부자료가 이전 수집 이후 변경되었습니다({rec.data.changeCount || 1}회). 아래 "변경 이력"에서 바뀐 내용을 확인하세요.</div>}
+      {d.changed && (d.changeImportant || d.lastAttAdded?.length > 0) && <div className="notice danger mb-16 small" data-testid="change-important"><b>중요 변경</b>{d.changeNote ? ` — ${d.changeNote}` : ''}</div>}
+      {(d.relKind || d.correctedBy) && <div className="card card-b mb-16"><RelationNote rec={rec} /></div>}
       {store.canEdit && (
         <div className="card mb-16"><div className="card-b row" style={{ flexWrap: 'wrap', gap: 6 }}>
           <b className="small">바로 만들기:</b>
@@ -487,6 +534,26 @@ export function computeBriefing(store, from, to, today) {
   return { periodInbox, imp, lawInbox, lawChanges, upcoming, incidents, ra, cert, industry, review, followups, topics };
 }
 
+// 4.5-K 기간 비교·업무 요약(집계만, AI 없음)
+function BriefDeltaCard({ view, from, to, today, label }) {
+  const store = useStore();
+  const d = useMemo(() => briefDelta((t) => store.scoped(t), { view, from, to, today }), [store.records, view, from, to, today]); // eslint-disable-line react-hooks/exhaustive-deps
+  const prevLabel = { day: '전일', week: '전주 같은 구간', month: '전월 같은 구간' }[view];
+  const T = (t) => <li key={t.id} onClick={() => navigate(entityPath(t))}><div className="wt"><div className="t">{t.data.title}</div><div className="small muted">{t.data.status} · 기한 {fmtDate(t.data.dueAt || t.data.legalDue) || '-'}</div></div></li>;
+  return (
+    <div className="card mb-16" data-testid="brief-delta"><div className="card-h"><h2>{label} 변화와 업무</h2><span className="small muted">비교: {prevLabel} ({fmtDate(d.prev[0])}{d.prev[0] !== d.prev[1] ? ` ~ ${fmtDate(d.prev[1])}` : ''})</span></div>
+      <div className="card-b">
+        <div className="kpis mb-8">{d.metrics.map((m) => <div key={m.label} className="kpi"><div className="k">{m.label}</div><div className="v">{m.cur}</div><div className="small muted">{prevLabel} {m.prev} · {m.diff >= 0 ? '+' : ''}{m.diff}{m.pct != null ? ` (${m.pct >= 0 ? '+' : ''}${m.pct}%)` : m.prev === 0 ? ' (이전 0건 — 증감률 없음)' : ''}</div></div>)}</div>
+        <div className="grid g3">
+          <div><b className="small">{view === 'day' ? '오늘 처리할 업무' : `${label} 완료 업무`} {view === 'day' ? d.work.today.length : d.work.done.length}건</b><ul className="wlist">{(view === 'day' ? d.work.today : d.work.done).slice(0, 8).map(T)}</ul></div>
+          <div><b className="small">미처리 업무 {d.work.open}건 · 기한 초과 {d.work.overdue}건</b><div className="small muted">업무 화면에서 전체 확인</div><Link className="btn xs mt-4" to="/tasks?open=1">미처리 업무</Link></div>
+          <div><b className="small">{view === 'month' ? '다음 30일' : '다음 7일'} 업무계획 {d.work.next.length}건</b><ul className="wlist">{d.work.next.slice(0, 8).map(T)}</ul></div>
+        </div>
+        {view !== 'day' && <div className="small mt-8"><b>교육·점검 추천 근거</b>: {d.hazards.length ? d.hazards.map(([k, n]) => `${k} ${n}건`).join(' · ') + ' — 같은 유형의 TBM·특별점검을 검토하세요(권장).' : '이 기간 재해 유형이 기록된 사고사례가 없습니다.'}</div>}
+      </div>
+    </div>
+  );
+}
 export function BriefingPage() {
   const store = useStore();
   const { query } = useRoute();
@@ -499,8 +566,9 @@ export function BriefingPage() {
     <div>
       <PageHead crumb="01. 통합 대시보드" title="중요 정보 브리핑" desc={`${label} (${fmtDate(from)}${from !== to ? ` ~ ${fmtDate(to)}` : ''}) 자동 수집된 정보 ${b.periodInbox.length}건을 바탕으로 정리했습니다. AI 판단과 추천은 검토 전 초안입니다.`}>
         <div className="btn-group">{[['day', '일간'], ['week', '주간'], ['month', '월간']].map(([k, l]) => <button key={k} className={`btn sm ${view === k ? 'on' : ''}`} onClick={() => setQuery({ view: k })}>{l}</button>)}</div>
-        <Link className="btn" to="/inbox">자동 정보 수집함</Link>
+        {store.canGo('/inbox') && <Link className="btn" to="/inbox">자동 정보 수집함</Link>}
       </PageHead>
+      <BriefDeltaCard view={view} from={from} to={to} today={today} label={label} />
       <div className="grid g3">
         <BSection title={`${label}의 핵심 정보`} items={b.imp} render={(r) => <BItem key={r.id} r={r} sub={sub(r)} right={<Badge v={r.data.priority} />} />} />
         <BSection title="신규 법령·고시 변경" items={[...b.lawChanges, ...b.lawInbox.filter((r) => !b.lawChanges.some((c) => c.id === r.data.lawChangeId))]} render={(r) => <BItem key={r.id} r={r} sub={r.type === 'law_change' ? `${r.data.changeType || ''} · ${r.data.lawStatus || ''} · 시행 ${fmtDate(r.data.effectiveAt) || '미확인'}` : `${r.data.category} · ${sub(r)}`} right={r.type === 'law_change' ? <Badge cls="indigo">변경사항</Badge> : r.data.category === '입법·행정예고' ? <Badge cls="gray">예고(미확정)</Badge> : null} />} />
@@ -510,7 +578,7 @@ export function BriefingPage() {
         <BSection title="인정·재인정 관련 정보" items={b.cert} render={(r) => <BItem key={r.id} r={r} sub={r.data.ai?.certImpact?.reason ? `AI(검토 전): ${r.data.ai.certImpact.reason}` : sub(r)} />} />
         <BSection title="레미콘·석산·아스콘 업종 이슈" items={b.industry} render={(r) => <BItem key={r.id} r={r} sub={`${(r.data.industries || []).join(', ')} · ${sub(r)}`} />} />
         <BSection title="회사 검토가 필요한 정보" note="검토 대기 상태의 중요 후보(기간 무관)" items={b.review} render={(r) => <BItem key={r.id} r={r} sub={sub(r)} right={<Badge v={r.data.priority} />} />} />
-        <RecBriefCard />
+        {store.canGo('/recs') && <RecBriefCard />}
         <BSection title="교육·콘텐츠 제작 주제" note="AI 제안(검토 전)" items={b.topics} render={(x, i) => <li key={`${x.r.id}-${i}`} onClick={() => navigate(`/inbox/${x.r.id}`)}><div className="wt"><div className="t">{x.t}</div><div className="small muted">근거: {x.r.data.title}</div></div></li>} />
       </div>
     </div>
@@ -547,7 +615,7 @@ export function MonitorDashboard() {
     { k: '신규 재해사례', v: recent.filter((r) => r.data.category === '재해사례').length, s: '최근 7일', to: '/inbox?tab=incident' },
     { k: '미검토 수집 정보', v: inbox.filter(isPendingReview).length, to: '/inbox?tab=pending', cls: 'warn' },
     { k: 'AI 분석 완료', v: inbox.filter((r) => r.data.aiStatus === '완료').length, to: '/inbox?tab=aidone' },
-    { k: 'AI 분석 대기', v: inbox.filter((r) => r.data.aiStatus === '대기').length, to: '/inbox?tab=aiwait' },
+    { k: 'AI 분석 대기', v: aiStateCounts(inbox).pending, s: '대기·한도 대기·재분석 필요 · 보류 제외', to: '/inbox?tab=aiwait' },
     { k: '후속조치 필요', v: openRecs.length, s: `전체 미처리 · 자료 ${recCounts(openRecs).sources}건 · 추천 ${openRecs.length}건`, to: recLink('open') },
     { k: '수집처 정상', v: st ? okSrc : '-', to: '/sources', cls: 'good' },
     { k: '수집처 실패', v: st ? failSrc : '-', s: setupSrc ? `추가 설정 필요 ${setupSrc}곳 별도` : '', to: '/sources', cls: failSrc ? 'alert' : '' },
@@ -586,7 +654,7 @@ export function MonitorDashboard() {
         </MiniWidget>
         <MiniWidget title="AI 추천 후속조치 (전체 미처리)" more={recLink('open')}>
           <div className="small muted" style={{ padding: '6px 16px 0' }}>자료 {recCounts(openRecs).sources}건 · 추천 업무 {openRecs.length}건</div>
-          <MList items={openRecs.slice(0, 6)} empty="미처리 추천 업무가 없습니다. 원인은 'AI 업무 추천 및 대응전략'에서 확인하세요." render={(r) => <li key={r.key} onClick={() => navigate(recLink('open', { key: r.key }))}><div className="wt"><div className="t">{r.title}</div><div className="small muted">{r.cats[0]} · {r.infoTitle}</div></div><div className="wm"><Badge v={r.priority} /></div></li>} />
+          <MList items={openRecs.slice(0, 6)} empty="미처리 추천 업무가 없습니다. 원인은 'AI 업무 대응센터'에서 확인하세요." render={(r) => <li key={r.key} onClick={() => navigate(recLink('open', { key: r.key }))}><div className="wt"><div className="t">{r.title}</div><div className="small muted">{r.cats[0]} · {r.infoTitle}</div></div><div className="wm"><Badge v={r.priority} /></div></li>} />
         </MiniWidget>
         <MiniWidget title="AI 추천 콘텐츠 주제 (검토 전)" more="/briefing?view=week">
           <MList items={topics} empty="AI 추천 콘텐츠 주제가 없습니다." render={(x) => <li key={`${x.r.id}-${x.i}`} onClick={() => navigate(`/inbox/${x.r.id}`)}><div className="wt"><div className="t">[{x.c.type}] {x.c.topic}</div><div className="small muted">{x.r.data.title}</div></div></li>} />
@@ -618,13 +686,22 @@ function orgBadge(g) {
   if (g.ok === g.on.length) return <Badge cls="green">정상 {g.ok}/{g.on.length}</Badge>;
   return <Badge cls="blue">정상 {g.ok}/{g.on.length} · 대기 {g.on.length - g.ok}</Badge>;
 }
-function connBadge(src, s) {
-  if (!src.data.active) return <Badge cls="gray">사용 안 함</Badge>;
-  if (!s?.auto) return <Badge cls="gray">{src.data.method === '수동 URL 등록' ? '수동 등록' : '수동 관리'}</Badge>;
-  if (s.needsSetup) return <Badge cls="orange">추가 설정 필요</Badge>;
-  if (s.lastOk === true) return <Badge cls="green">정상</Badge>;
-  if (s.lastOk === false) return <Badge cls="red">실패</Badge>;
-  return <Badge cls="blue">대기(미실행)</Badge>;
+function connBadge(src, s, st) {
+  const h = sourceHealth(src, s, { collectorEnabled: st?.collectorEnabled });
+  return <span data-testid="src-health" data-code={h.code} title={[h.cause, `해결: ${h.fix}`].filter(Boolean).join('\n')}><Badge cls={h.cls}>{h.label}</Badge></span>;
+}
+function HealthSummary({ st, sources, stMap }) {
+  const rows = sources.filter((x) => x.data.active).map((src) => sourceHealth(src, stMap.get(src.id), { collectorEnabled: st?.collectorEnabled }));
+  const sum = healthSummary(rows);
+  const bad = sources.map((src) => ({ src, h: sourceHealth(src, stMap.get(src.id), { collectorEnabled: st?.collectorEnabled }) })).filter((x) => ['auth', 'quota', 'structure', 'network', 'fail', 'setup'].includes(x.h.code));
+  return (
+    <div className="card-b" data-testid="src-health-summary" style={{ paddingBottom: 0 }}>
+      <div className="row" style={{ flexWrap: 'wrap', gap: 6 }}>{Object.entries(SOURCE_HEALTH).filter(([k]) => sum[k]).map(([k, v]) => <Badge key={k} cls={v.cls}>{v.label} {sum[k]}</Badge>)}</div>
+      {st?.meta?.running && <div className="notice info mt-8 small">수집 작업이 실행 중입니다{st.meta.running.since ? ` (${fmtDateTime(st.meta.running.since)} 시작)` : ''}. 끝나면 새로고침하세요.</div>}
+      {bad.length > 0 && <details className="mt-8" open><summary className="small"><b>조치가 필요한 수집처 {bad.length}곳</b> — 원인과 해결 방법</summary>
+        <ul className="plain small">{bad.map(({ src, h }) => <li key={src.id} className="mt-4"><Badge cls={h.cls}>{h.label}</Badge> <Link to={`/sources/${src.id}`}>{src.data.name}</Link> — <span className="muted">{String(h.cause).slice(0, 160)}</span><div>해결: {h.fix}</div></li>)}</ul></details>}
+    </div>
+  );
 }
 export function SourceStatusTable({ st, compact, onChanged }) {
   const store = useStore();
@@ -664,7 +741,8 @@ export function SourceStatusTable({ st, compact, onChanged }) {
   }
   return (
     <>
-      <table className="tbl compact">
+      {!compact && <HealthSummary st={st} sources={sources} stMap={stMap} />}
+      <div className="table-wrap"><table className="tbl compact">
         <thead><tr><th>수집처</th><th className="hide-sm">수집 방식</th>{!compact && <th className="hide-sm">자동화 검증</th>}<th>연결 상태</th><th className="hide-sm">마지막 성공</th>{!compact && <th className="hide-sm">다음 예정</th>}<th className="hide-sm">최근 결과</th>{!compact && store.canEdit && <th />}</tr></thead>
         <tbody>{sources.filter((s) => !compact || s.data.active).map((src) => {
           const s = stMap.get(src.id);
@@ -691,12 +769,12 @@ export function SourceStatusTable({ st, compact, onChanged }) {
           return (
             <tr key={src.id}>
               <td><Link to={`/sources/${src.id}`}><b>{src.data.name}</b></Link>{!compact && src.data.historyRange && <div className="small muted">과거 자료: {src.data.historyRange}</div>}</td>
-              <td className="hide-sm small"><Badge cls={methodType(src.data.method).cls}>{methodType(src.data.method).label}</Badge><div className="muted">{src.data.method || '수동'} · {s?.auto ? '자동 수집' : '자동 수집 없음'}</div></td>
+              <td className="hide-sm small"><Badge cls={methodType(src.data.method).cls}>{methodType(src.data.method).label}</Badge><div className="muted">{src.data.method || '수동'} · {s?.auto && src.data.active && st?.collectorEnabled!==false ? '정기 수집 대상' : '정기 수집 제외'}</div></td>
               {!compact && <td className="hide-sm small"><AutomationBadge src={src} />{src.data.automationNote && <div className="muted" style={{ maxWidth: 260 }}>{String(src.data.automationNote).slice(0, 90)}{String(src.data.automationNote).length > 90 ? '…' : ''}</div>}</td>}
-              <td>{connBadge(src, s)}{s?.structureAlert && <div className="mt-4"><span title={s.structureAlert}><Badge cls="red">구조 변경 의심</Badge></span></div>}</td>
+              <td>{connBadge(src, s, st)}{s?.structureAlert && <div className="mt-4"><span title={s.structureAlert}><Badge cls="red">구조 변경 의심</Badge></span></div>}</td>
               <td className="hide-sm small nowrap">{s?.lastSuccessAt ? fmtDateTime(s.lastSuccessAt) : '-'}</td>
               {!compact && <td className="hide-sm small nowrap">{s?.nextRunAt ? fmtDateTime(s.nextRunAt) : '-'}</td>}
-              <td className="hide-sm small" style={{ maxWidth: 380 }}>{s?.lastAttemptAt ? <>{fmtDateTime(s.lastAttemptAt)} · {s.lastOk ? `신규 ${s.lastNew ?? 0} · 변경 ${s.lastChanged ?? 0}` : ''} <span className="muted">{String(s.lastMessage || '').slice(0, compact ? 80 : 240)}</span></> : <span className="muted">{s?.auto ? '아직 실행되지 않음' : (src.data.memo || '').slice(0, 90)}</span>}</td>
+              <td className="hide-sm small" style={{ maxWidth: 380 }}>{s?.lastAttemptAt ? <>{fmtDateTime(s.lastAttemptAt)} · {s.lastOk ? `신규 ${s.lastNew ?? 0} · 변경 ${s.lastChanged ?? 0}${s.lastSkipped != null ? ` · 중복 제외 ${s.lastSkipped}` : ''}` : `연속 실패 ${s.failCount || 1}회`} <span className="muted">{String(s.lastMessage || '').slice(0, compact ? 80 : 240)}</span></> : <span className="muted">{s?.auto ? '아직 실행되지 않음' : (src.data.memo || '').slice(0, 90)}</span>}</td>
               {!compact && store.canEdit && (
                 <td className="nowrap" style={{ textAlign: 'right' }}>
                   {s?.auto && <>
@@ -709,11 +787,16 @@ export function SourceStatusTable({ st, compact, onChanged }) {
             </tr>
           );
         })}</tbody>
-      </table>
+      </table></div>
       {test && (
         <Modal title={`연결 테스트 — ${test.src.data.name}`} onClose={() => setTest(null)} footer={<button className="btn" onClick={() => setTest(null)}>닫기</button>}>
           {test.r.ok ? <>
             <div className="notice info mb-8">연결 성공 · 응답 {test.r.count}건 · {test.r.ms}ms {test.r.note ? `· ${test.r.note}` : ''} (저장하지 않음)</div>
+            {test.r.readCheck && <div className={`notice ${test.r.readCheck.missed || (test.r.readCheck.fetched && test.r.readCheck.invalid / test.r.readCheck.fetched >= 0.5) ? 'warn' : 'info'} mb-8 small`} data-testid="read-check">
+              <b>읽기 진단</b> — 읽은 항목 {test.r.readCheck.fetched}건 · 이미 저장 {test.r.readCheck.stored} · 새 자료 {test.r.readCheck.fresh} · 누락 의심 {test.r.readCheck.missed} · 제목 없음 {test.r.readCheck.invalid}
+              {test.r.readCheck.missed > 0 && <><div className="mt-4">마지막 성공 수집일보다 먼저 게시됐는데 저장되지 않은 항목입니다. [누락 재수집]을 누르면 다음 수집에서 다시 확인합니다.</div>
+                <ul className="plain mt-4">{test.r.readCheck.missedSamples.map((x, i) => <li key={i}>{x.postedAt} · {x.title}</li>)}</ul></>}
+            </div>}
             {test.r.samples?.length ? <ul>{test.r.samples.map((x, i) => <li key={i} className="small">{fmtDate(x.postedAt) || '게시일 미확인'} · {x.title}</li>)}</ul> : <Empty>응답에 항목이 없습니다.</Empty>}
             {!test.r.count && test.r.emptyBody && <div className="notice warn mt-4 small">응답에 항목이 없습니다. 응답 원문 앞부분(인증키 가림): <code>{test.r.emptyBody}</code></div>}
             {test.r.rawSample && <details className="mt-4"><summary className="small">응답 항목 원문(첫 건) — 공식 명세의 항목명과 비교</summary>
@@ -733,13 +816,109 @@ export function EnvStatus({ st }) {
     ['NAVER_CLIENT_ID', '네이버 뉴스 검색 API (선택)', '네이버 클라우드 콘솔 → NAVER API HUB → 검색 API 구독 → Application 등록 후 Client ID/Secret (IAM 키 아님). 기존 개발자센터 키도 호환'],
     ['NAVER_CLIENT_SECRET', '네이버 뉴스 검색 API (선택)', '위와 동일'],
     ['GEMINI_API_KEY', 'Gemini AI 분석', 'Google AI Studio에서 발급(무료 등급)'],
-    ['CRON_SECRET', '정기 작업 호출 보호 (권장)', '임의의 긴 문자열을 Vercel 환경변수로 등록'],
+    ['CRON_SECRET', '정기 분석 인증 (필수)', '임의의 긴 문자열을 Vercel 환경변수로 등록'],
   ];
   return (
     <table className="tbl compact">
       <thead><tr><th>환경변수</th><th>용도</th><th>상태</th><th className="hide-sm">발급 방법</th></tr></thead>
       <tbody>{rows.map(([k, use, how]) => <tr key={k}><td><code>{k}</code></td><td className="small">{use}</td><td>{st.env?.[k] ? <Badge cls="green">설정됨</Badge> : <Badge cls="orange">미설정</Badge>}</td><td className="hide-sm small muted">{how}</td></tr>)}</tbody>
     </table>
+  );
+}
+
+
+// 5.5-E 정보 수집 진단: 수집 요청 성공과 실제로 읽은 자료를 구분하고 누락 가능성·중복률·관련성·원문 링크·접근 제한·중점 기관 대응을 표시(저장값 집계)
+const LV_CLS = { 높음: 'red', 중간: 'orange', 낮음: 'green', '확인 불가': 'gray' };
+const READ_CLS = { ok: 'green', empty: 'blue', suspect: 'red', unknown: 'gray', none: 'gray' };
+const COV_CLS = { '자동 수집 중': 'green', '자동 수집 오류·미실행': 'orange', '수동 확인만': 'gray', '수집처 없음': 'red' };
+const FOCUS_LABEL = Object.fromEntries(FOCUS.map((f) => [f.key, f.label]));
+function linkSummary(l) {
+  if (!l.check) return <span className="muted">점검 전</span>;
+  const n = l.check.results?.length || 0; const ok = (l.check.results || []).filter((x) => x.verdict === '정상').length;
+  return <span title={(l.check.results || []).map((x) => `${x.verdict}${x.detail ? `(${x.detail})` : ''} · ${x.title}`).join('\n')}><Badge cls={ok === n ? 'green' : 'orange'}>정상 {ok}/{n}</Badge> <span className="muted">{fmtDate(l.check.at)}</span></span>;
+}
+export function CollectDiagnosis() {
+  const store = useStore();
+  const [d, setD] = useState(null); const [err, setErr] = useState(''); const [busy, setBusy] = useState(null); const [lvl, setLvl] = useState('');
+  const load = (fresh) => api.get(`/api/collect/diagnosis${fresh ? '?fresh=1' : ''}`).then((x) => { setD(x); setErr(''); }).catch((e) => setErr(e.message));
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  async function linkCheck(row) {
+    setBusy(row.id);
+    try {
+      const r = await api.post(`/api/sources/${row.id}/linkcheck`, {});
+      if (!r.ok) store.toast(`${row.name}: ${r.error}`, 'error');
+      else { const bad = r.linkCheck.results.filter((x) => x.verdict !== '정상').length; store.toast(`${row.name}: 원문 링크 ${r.linkCheck.results.length}건 점검 · 이상 ${bad}건`, bad ? 'error' : 'ok'); }
+      await load(true);
+    } catch (e) { store.toast(e.message, 'error'); }
+    setBusy(null);
+  }
+  const rows = (d?.rows || []).filter((r) => !lvl || r.missing.level === lvl);
+  return (
+    <div className="card mb-16" data-testid="collect-diag">
+      <div className="card-h"><h2>정보 수집 진단</h2><span className="small muted">수집 요청 성공과 실제로 읽은 자료를 구분합니다 · 저장된 수집 기록만 집계(외부 호출 없음)</span>
+        <div className="row"><button className="btn sm" onClick={() => load(true)}>다시 집계</button></div></div>
+      <div className="card-b">
+        {err && <div className="notice warn">{err}</div>}
+        {!d && !err && <Spinner />}
+        {d && <>
+          <div className="row mb-8" style={{ gap: 6, flexWrap: 'wrap', alignItems: 'center' }} data-testid="diag-summary">
+            {[['높음', d.summary.high], ['중간', d.summary.mid], ['낮음', d.summary.low], ['확인 불가', d.summary.na]].map(([k, n]) => <button key={k} className={`btn xs ${lvl === k ? 'primary' : ''}`} aria-pressed={lvl === k} onClick={() => setLvl(lvl === k ? '' : k)}>누락 가능성 {k} {n}</button>)}
+            <Badge cls={d.summary.readSuspect ? 'red' : 'green'}>읽기 이상 {d.summary.readSuspect}곳</Badge>
+            <Badge cls={d.summary.restricted ? 'orange' : 'green'}>접근 제한 {d.summary.restricted}곳</Badge>
+            {(d.relations || []).map((r) => <Link key={r.key} to="/inbox?tab=rel"><Badge cls="blue">{r.label} {r.count}</Badge></Link>)}
+          </div>
+          <details className="mb-8" open={d.summary.gaps.length > 0}>
+            <summary className="small"><b>중점 기관 수집 대응</b> — {d.summary.gaps.length ? <span className="text-danger">수집처 없음: {d.summary.gaps.join(', ')}</span> : '7개 기관 모두 수집처 있음'}{d.summary.manualOnly.length ? ` · 수동 확인만: ${d.summary.manualOnly.join(', ')}` : ''}</summary>
+            <div className="table-wrap"><table className="tbl compact" data-testid="diag-coverage"><thead><tr><th>기관</th><th>대응</th><th className="hide-sm">수집처</th></tr></thead>
+              <tbody>{d.coverage.map((c) => <tr key={c.key}><td>{c.label}</td><td><Badge cls={COV_CLS[c.state]}>{c.state}</Badge></td>
+                <td className="hide-sm small">{c.sources.length ? c.sources.map((x) => <span key={x.id} className="mr-8"><Link to={`/sources/${x.id}`}>{x.name}</Link>{!x.active ? ' (사용 안 함)' : x.auto ? '' : ' (수동)'}</span>) : <span className="muted">없음 — 공개 범위에서 수집처 추가 검토(로그인·접근 제한 우회 금지)</span>}</td></tr>)}</tbody></table></div>
+          </details>
+          {!rows.length ? <Empty>{lvl ? `누락 가능성 '${lvl}' 수집처가 없습니다.` : '등록된 수집처가 없습니다.'}</Empty> :
+          <div className="table-wrap"><table className="tbl compact" data-testid="diag-table"><thead><tr><th>수집처</th><th className="hide-sm">마지막 성공·주기</th><th>요청·읽은 자료</th><th className="hide-sm">최근 자료</th><th className="hide-sm">오류(30일)</th><th>누락 가능성</th><th className="hide-sm">중복률</th><th className="hide-sm">관련성</th><th className="hide-sm">원문 링크</th><th className="hide-sm">접근 제한</th></tr></thead>
+            <tbody>{rows.map((r) => <tr key={r.id} data-testid="diag-row">
+              <td><Link to={`/sources/${r.id}`}><b>{r.name}</b></Link>{r.official && <Badge cls="blue">공식기관</Badge>}{!r.active && <Badge cls="gray">사용 안 함</Badge>}
+                <div className="small muted">{[r.org, r.target, r.method].filter(Boolean).join(' · ')}</div>
+                {r.focus.length > 0 && <div className="small muted">중점: {r.focus.map((k) => FOCUS_LABEL[k]).join(', ')}</div>}</td>
+              <td className="hide-sm small nowrap">{r.lastSuccessAt ? fmtDateTime(r.lastSuccessAt) : '성공 기록 없음'}<div className="muted">{r.auto ? `${r.intervalHours}시간 주기` : '수동'}</div></td>
+              <td className="small"><Badge cls={r.request.ok === true ? 'green' : r.request.ok === false ? 'red' : 'gray'}>요청 {r.request.label}</Badge> <Badge cls={READ_CLS[r.read.code]}>{r.read.code === 'ok' ? '읽음' : r.read.code === 'empty' ? '0건' : r.read.code === 'suspect' ? '읽기 이상' : '판정 전'}</Badge>
+                <div className="muted" style={{ maxWidth: 260 }}>{r.read.label}</div></td>
+              <td className="hide-sm small" style={{ maxWidth: 240 }}>{r.recent.length ? r.recent.map((x) => <div key={x.id} className="ellipsis"><Link to={`/inbox/${x.id}`}>{fmtDate(x.date)} {x.title}</Link></div>) : <span className="muted">없음</span>}</td>
+              <td className="hide-sm small">{r.errors.count30 ? <span title={r.errors.last}><Badge cls="orange">{r.errors.count30}회</Badge></span> : <span className="muted">없음</span>}</td>
+              <td className="small" style={{ maxWidth: 280 }}><Badge cls={LV_CLS[r.missing.level]}>{r.missing.level}</Badge>
+                <ul className="plain muted mt-4">{r.missing.reasons.slice(0, 3).map((x, i) => <li key={i}>· {x.text}</li>)}</ul></td>
+              <td className="hide-sm small">{r.dupRate.pct == null ? <span className="muted">기록 전</span> : `${r.dupRate.pct}%`}{r.dupRate.estimated && <div className="muted">추정</div>}</td>
+              <td className="hide-sm small">{r.relevance.pct == null ? <span className="muted">—</span> : `${r.relevance.pct}%`}</td>
+              <td className="hide-sm small nowrap">{linkSummary(r.links)}{r.links.bad > 0 && <div className="text-danger">형식 오류 {r.links.bad}</div>}
+                {store.canEdit && r.links.recent > 0 && <div className="mt-4"><button className="btn xs" disabled={!!busy} onClick={() => linkCheck(r)} title="최근 자료 5건의 원문 주소를 robots.txt 확인 후 한 번씩 조회">{busy === r.id ? <Spinner /> : '링크 점검'}</button></div>}</td>
+              <td className="hide-sm small" style={{ maxWidth: 200 }}>{r.restricted || <span className="muted">없음</span>}</td>
+            </tr>)}</tbody></table></div>}
+          <p className="small muted mt-8">누락 가능성은 규칙 판정입니다: 성공 기록 없음·연속 실패·읽기 이상·구조 변경 의심·접근 제한 = 높음, 수집 공백·이월·링크 형식 오류 = 중간. 읽은 건수는 5.5 배포 후 실행부터 기록됩니다. 최근 수집 기록 {d.logWindow}건 기준 · 기준일 {d.asOf}{d.cached ? ' · 10분 내 집계 재사용' : ''}.</p>
+        </>}
+      </div>
+    </div>
+  );
+}
+
+// 4.5-E 수집처별 정보 품질: 유용성·관련성·수집 성공률·장기 미수집 경고(저장값 집계, AI 호출 없음)
+function SourceQuality() {
+  const [rows, setRows] = useState(null); const [err, setErr] = useState('');
+  useEffect(() => { api.get('/api/sources/quality').then((r) => setRows(r.rows)).catch((e) => setErr(e.message)); }, []);
+  const pct = (v) => (v == null ? '—' : `${v}%`);
+  return (
+    <div className="card mb-16" data-testid="source-quality">
+      <div className="card-h"><h2>수집처별 정보 품질</h2><span className="small muted">최근 90일 · 관련성 낮은 자료도 삭제하지 않고 수집함 '제외'·검색에서 확인할 수 있습니다</span></div>
+      <div className="card-b tight">
+        {err && <div className="notice warn">{err}</div>}
+        {!rows && !err && <Spinner />}
+        {rows && !rows.length && <Empty>등록된 수집처가 없습니다.</Empty>}
+        {rows && rows.length > 0 && <div className="table-wrap"><table className="tbl compact"><thead><tr><th>수집처</th><th>유용성</th><th className="hide-sm">관련성</th><th className="hide-sm">중요</th><th className="hide-sm">등록·검토</th><th>수집 성공률</th><th>최근 자료</th><th>경고</th></tr></thead>
+          <tbody>{rows.map((r) => <tr key={r.id}><td>{r.name}{r.official && <Badge cls="blue">공식기관</Badge>}{!r.active && <Badge cls="gray">사용 안 함</Badge>}</td>
+            <td><b>{r.usefulness ?? '—'}</b></td><td className="hide-sm">{pct(r.relevantPct)}</td><td className="hide-sm">{pct(r.importantPct)}</td><td className="hide-sm">{pct(r.usedPct)}</td>
+            <td>{r.successRate == null ? '기록 전' : `${r.successRate}% (${r.runs}회)`}</td><td className="nowrap">{r.lastItemAt || '—'}</td>
+            <td>{r.warn.length ? r.warn.map((w) => <Badge key={w} cls="orange">{w}</Badge>) : <span className="muted small">없음</span>}</td></tr>)}</tbody></table></div>}
+        <p className="small muted">유용성 = 관련성 있음 50% + 중요 자료 30% + 정식 등록·검토 완료 20% 비율(규칙 점수). 수집 성공률은 4.5 배포 후 실행부터 집계합니다.</p>
+      </div>
+    </div>
   );
 }
 
@@ -756,6 +935,8 @@ export function SourcesMonitor() {
         {st && <div className="card-b small muted" style={{ paddingBottom: 0 }}>{st.schedule} · 마지막 실행 {st.meta?.lastRunAt ? fmtDateTime(st.meta.lastRunAt) : '없음'} · 다음 정기 실행 {st.meta?.nextCronAt ? fmtDateTime(st.meta.nextCronAt) : '-'}{st.meta?.pending?.length ? ` · 다음 실행에서 이어서 처리할 수집처 ${st.meta.pending.length}곳` : ''}</div>}
         <div className="card-b tight"><SourceStatusTable st={st} onChanged={reload} /></div>
       </div>
+      <CollectDiagnosis />
+      <SourceQuality />
       <div className="card mb-16">
         <div className="card-h"><h2>API 인증값 연결 상태</h2><span className="small muted">값은 서버에만 저장되며 화면에는 설정 여부만 표시합니다</span></div>
         <div className="card-b tight"><EnvStatus st={st} /></div>
@@ -781,7 +962,7 @@ export function MonitorSettings() {
   if (!st || !kws) return <Spinner />;
   async function save(extra = {}) {
     try {
-      await api.put('/api/settings', { keywords: kws, excludeKeywords: exclude, aiAutoEnabled: aiAuto, aiDailyLimit: Math.max(0, Math.min(100, Number(limit) || 0)), impactDailyLimit: Math.max(0, Math.min(50, Number(impLimit) || 0)), aiAllowedModels: fams, collectorEnabled: col, ...extra });
+      await api.put('/api/settings', { keywords: kws, excludeKeywords: exclude, aiAutoEnabled: aiAuto, aiDailyLimit: Math.max(0, Math.min(15, Number(limit) || 0)), impactDailyLimit: Math.max(0, Math.min(50, Number(impLimit) || 0)), aiAllowedModels: fams, collectorEnabled: col, ...extra });
       await store.reload(); reload(); store.toast('자동 모니터링 설정을 저장했습니다.');
     } catch (e) { store.toast(e.message, 'error'); }
   }
@@ -817,8 +998,8 @@ export function MonitorSettings() {
       {!st.ai.enabled ? <div className="notice warn">GEMINI_API_KEY가 설정되지 않아 AI 분석을 사용할 수 없습니다. 자동 수집과 키워드 분류는 AI 없이 동작합니다.</div> : (
         <div className="small mb-8">오늘 사용: 자동 {usage?.today?.auto || 0}건 · 수동 {usage?.today?.manual || 0}건 · 실패 {usage?.today?.fail || 0}건 / 이번 달 {usage?.month?.calls || 0}건 · 최근 모델 {usage?.lastModel || '-'}{usage?.quotaHitAt ? ` · 마지막 사용량 초과 ${fmtDateTime(usage.quotaHitAt)}` : ''}</div>
       )}
-      <label className="row"><input type="checkbox" checked={aiAuto} onChange={(e) => setAiAuto(e.target.checked)} disabled={!store.isAdmin} /> 수집 후 자동 AI 분석 (중요도 높은 순)</label>
-      <label className="row mt-8">하루 최대 자동 분석 <input className="input sm" type="number" min={0} max={100} style={{ width: 80 }} value={limit} onChange={(e) => setLimit(e.target.value)} disabled={!store.isAdmin} /> 건 <span className="small muted">무료 등급 일일 한도(모델별 약 20회 내외)보다 낮게 유지하세요. 초과분은 대기열에 보관 후 다음 실행에서 우선 처리합니다.</span></label>
+      <label className="row"><input type="checkbox" checked={aiAuto} onChange={(e) => setAiAuto(e.target.checked)} disabled={!store.isAdmin} /> 정기 AI 분석 (수집과 별도 실행, 신규 중요자료 우선)</label>
+      <label className="row mt-8">하루 최대 자동 분석 <input className="input sm" type="number" min={0} max={15} style={{ width: 80 }} value={limit} onChange={(e) => setLimit(e.target.value)} disabled={!store.isAdmin} /> 건 <span className="small muted">앱 상한 15건이며 공급자 무료 할당량이 더 낮을 수 있습니다. 초과분은 대기열에 보관 후 다음 실행에서 우선 처리합니다.</span></label>
       <label className="row mt-8">그중 당사 영향 분석 최대 <input className="input sm" type="number" min={0} max={50} style={{ width: 80 }} value={impLimit} onChange={(e) => setImpLimit(e.target.value)} disabled={!store.isAdmin} /> 건 <span className="small muted">사업장이 등록되어 있고 규칙 비교로 관련성이 확인된 자료만 분석합니다. 같은 원문·같은 기준정보면 재분석하지 않습니다.</span></label>
       <div className="row mt-8" style={{ gap: 12 }}>
         <span className="small">허용 모델:</span>

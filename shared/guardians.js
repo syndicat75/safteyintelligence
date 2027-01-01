@@ -7,7 +7,7 @@ export const GX_SCHEMA = 'si-sg/1';
 // 관리 메뉴 11종
 export const GX_MENUS = [
   { key: 'hub', label: '연동 현황', path: '/guardians' },
-  { key: 'settings', label: '연동 설정·연결 시험', path: '/guardians/settings' },
+  { key: 'settings', label: '연동 설정·연결 시험', path: '/guardians/settings', adminOnly: true },
   { key: 'sites', label: '사업장 매핑', path: '/guardians/sites' },
   { key: 'map', label: '자료 ID 매핑', path: '/guardians/map' },
   { key: 'queue', label: '전송 승인 대기', path: '/guardians/outbox?status=' + encodeURIComponent('승인 대기') },
@@ -15,11 +15,11 @@ export const GX_MENUS = [
   { key: 'inbox', label: '수신 자료 검토', path: '/guardians/inbox' },
   { key: 'conflicts', label: '충돌 검토', path: '/guardians/inbox?status=' + encodeURIComponent('충돌 검토') },
   { key: 'errors', label: '오류·재시도', path: '/guardians/outbox?status=' + encodeURIComponent('전송 실패') },
-  { key: 'files', label: '파일 내보내기·가져오기', path: '/guardians/files' },
-  { key: 'log', label: '연동 기록·상대측 준비사항', path: '/guardians/log' },
+  { key: 'files', label: '파일 내보내기·가져오기', path: '/guardians/files', adminOnly: true },
+  { key: 'log', label: '연동 기록·상대측 준비사항', path: '/guardians/log', adminOnly: true },
 ];
 
-// 보내는 자료 11종 (세이프티 인텔리전스 → 세이프티 가디언스)
+// 보내는 자료 12종 (세이프티 인텔리전스 → 세이프티 가디언스) — 4.5-R 교육 PPT 안내 추가
 // fields: 전송 허용 필드(그 외는 보내지 않음). site: 대상 사업장 필드
 export const GX_SEND = {
   law_change_notice: { label: '법령·제도 변경 안내', entity: 'law_change', site: 'targetSites', fields: ['title', 'promulgationNo', 'articles', 'changeType', 'lawStatus', 'promulgatedAt', 'effectiveAt', 'companyApplyAt', 'keyChanges', 'obligations', 'workerItems', 'industries', 'url'] },
@@ -32,6 +32,12 @@ export const GX_SEND = {
   calendar_event: { label: '안전보건 일정', entity: 'event', fields: ['title', 'kind', 'date', 'endDate'] },
   cert_schedule: { label: '인정·재인정 심사 일정', entity: 'cert', site: 'site', fields: ['title', 'kind', 'status', 'validUntil', 'applyPlanAt', 'auditAt', 'nextPrepAt'] },
   regulation_notice: { label: '사내 규정 개정 안내', entity: 'docdraft', fields: ['title', 'kind', 'body'], when: (r) => r.data.status === '승인' },
+  // 4.5-R 교육 PPT 안내(검토 완료 이후만, 슬라이드 본문은 보내지 않고 안내 정보만)
+  edu_ppt_notice: { label: '교육 PPT 안내', entity: 'ppt', fields: ['title', 'target', 'purpose', 'audience', 'industries', 'durationMin', 'slideCount', 'status'], when: (r) => ['검토 완료', '자료실 등록'].includes(r.data.status) },
+  // 5-Q 법규 이행 항목(적용 여부가 정해진 항목만, 검토 의견·증빙 설명·확인자는 보내지 않음)
+  obligation_notice: { label: '법규 이행 항목 안내', entity: 'obligation', site: 'site', fields: ['title', 'status', 'lawName', 'article', 'basisText', 'sourceUrl', 'effectiveAt', 'cycle', 'legalDue', 'dueAt', 'action'], when: (r) => !['적용 여부 검토 필요', '자료 확인 필요'].includes(r.data.status) },
+  // 5-Q 위험성평가 작업표(행 단위, 담당자 이름·근로자 참여 기록은 보내지 않음)
+  ra_worksheet: { label: '위험성평가 작업표', entity: 'ra', site: 'site', fields: ['title', 'raMethod', 'freqMax', 'sevMax', 'bands', 'evalDate', 'sheetRows'], when: (r) => (r.data.sheetRows || []).length > 0 },
   safety_notice: { label: '안전보건 정보 공지', entity: 'info', fields: ['title', 'infoTypes', 'postedAt', 'effectiveAt', 'industries', 'summary', 'url'] },
 };
 
@@ -51,6 +57,8 @@ export const GX_RECV = {
 };
 
 // 개인정보로 보이는 키는 수신 시 무조건 버린다(화이트리스트에 실수로 들어가도 차단)
+// 5-Q 작업표 행에서 보낼 열(담당자 owner 등 사람 이름 열 제외)
+export const GX_RA_ROW_COLS = ['process', 'hazard', 'cause', 'current', 'freq', 'sev', 'grade3', 'check', 'risk', 'measures', 'dueAt', 'freqAfter', 'sevAfter', 'grade3After', 'riskAfter', 'doneAt'];
 export const GX_PII_KEYS = /name$|phone|email|birth|address|resident|signature|photo|victim|uid|account/i;
 const PII_OK = new Set(['name', 'templateName']); // 사업장명·양식명은 허용
 
@@ -80,4 +88,15 @@ export function cleanInbound(type, payload) {
     else dropped.push(k);
   }
   return { data: out, dropped };
+}
+
+// 5.5-S 유형별 필수 항목(없으면 전송 요청을 만들지 않는다). 나머지 필드는 선택 항목
+export const GX_REQUIRED = {
+  law_change_notice: ['title'], incident_lesson: ['title'], hazard_info: ['name'], checklist_template: ['title', 'items'],
+  ra_reference: ['title'], education_material: ['title'], action_request: ['title'], calendar_event: ['title', 'date'],
+  cert_schedule: ['title'], regulation_notice: ['title', 'body'], edu_ppt_notice: ['title'], obligation_notice: ['title'],
+  ra_worksheet: ['title', 'sheetRows'], safety_notice: ['title'],
+};
+export function missingRequired(type, payload = {}) {
+  return (GX_REQUIRED[type] || []).filter((k) => { const v = payload[k]; return v === undefined || v === null || v === '' || (Array.isArray(v) && !v.length); });
 }

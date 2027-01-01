@@ -27,6 +27,18 @@
     {
       "path": "/api/cron/daily",
       "schedule": "10 21 * * *"
+    },
+    {
+      "path": "/api/cron/analysis-morning",
+      "schedule": "30 22 * * *"
+    },
+    {
+      "path": "/api/cron/analysis-midday",
+      "schedule": "30 2 * * *"
+    },
+    {
+      "path": "/api/cron/analysis-afternoon",
+      "schedule": "30 7 * * *"
     }
   ],
   "headers": [

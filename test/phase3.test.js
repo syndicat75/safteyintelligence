@@ -2,11 +2,22 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { extractText, pickRelevant } from '../server/extract.js';
+import { extractText, pickRelevant, cmapDirOf } from '../server/extract.js';
 import { compareCriteria, applicableCriteria, mockSummary, mockItemsFrom, certAlertHits, suggestValidUntil } from '../shared/cert.js';
 import { itemsFromSheetUnits, dateChecks } from '../server/certs.js';
 
 const fx = (n) => fs.readFileSync(new URL(`./fixtures/docs/${n}`, import.meta.url));
+
+test('PDF 한글 CMap 경로: Windows 드라이브·한글·공백 경로와 외부 CMap 필요 PDF', async () => {
+  // Windows 경로는 Linux에서도 windows:true 로 같은 변환을 검사한다(실제 Windows 실행 검증은 별도).
+  assert.equal(cmapDirOf('file:///C:/projects/%EC%95%88%EC%A0%84%20%ED%8F%B4%EB%8D%94/server/extract.js', { windows: true }), 'C:/projects/안전 폴더/server/cmaps/');
+  assert.equal(cmapDirOf('file:///D:/a%20b/server/extract.js', { windows: true }), 'D:/a b/server/cmaps/');
+  assert.equal(cmapDirOf('file:///home/u/%EC%95%88%EC%A0%84%20a/server/extract.js', { windows: false }), '/home/u/안전 a/server/cmaps/');
+  // 글꼴을 넣지 않고 UniKS-UCS2-H CMap 으로만 읽을 수 있는 PDF(test/fixtures/mkcid.mjs 로 생성)
+  const r = await extractText(fx('cid-korean.pdf'), 'cid-korean.pdf');
+  assert.equal(r.status, '추출 완료');
+  assert.ok(r.units[0].text.includes('사업장 위험성평가에 관한 지침 제5조'), JSON.stringify(r.units));
+});
 
 test('문서 텍스트 추출: 형식별 위치 단위(페이지·슬라이드·조항·셀) 보존', async () => {
   const pdf = await extractText(fx('guide.pdf'), 'guide.pdf');

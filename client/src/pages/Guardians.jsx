@@ -14,25 +14,31 @@ const IN_CLS = { '검토 대기': 'orange', '충돌 검토': 'red', '반영 완�
 
 export function GxNav() {
   const { path, search } = useRoute();
+  const store = useStore();
   const cur = decodeURIComponent(path + (search || ''));
-  return <div className="row mb-16" style={{ gap: 6, flexWrap: 'wrap' }}>{GX_MENUS.map((m) => <button key={m.key} className={`btn xs ${cur === decodeURIComponent(m.path) ? 'primary' : ''}`} onClick={() => navigate(m.path)}>{m.label}</button>)}</div>;
+  // 5.5-B 관리자 전용 화면(연동 설정·파일·기록)은 관리자에게만 표시
+  return <div className="row mb-16" style={{ gap: 6, flexWrap: 'wrap' }}>{GX_MENUS.filter((m) => !m.adminOnly || store.isAdmin).map((m) => <button key={m.key} className={`btn xs ${cur === decodeURIComponent(m.path) ? 'primary' : ''}`} onClick={() => navigate(m.path)}>{m.label}</button>)}</div>;
 }
 
-function useGx(url, deps = []) {
+// 3.5-B: 가디언스 API는 편집 권한(담당자 이상) 전용 — 열람자·사업장 계정은 호출하지 않고 권한 안내만 표시(오류 알림 방지)
+const GX_DENIED = '세이프티 가디언스 연동 화면은 편집 권한(담당자 이상)이 필요합니다.';
+function useGx(url, deps = [], skip = false) {
   const store = useStore();
   const [data, setData] = useState(null);
-  const load = () => api.get(url).then(setData).catch((e) => { store.toast(e.message, 'error'); setData({ error: e.message }); });
-  useEffect(() => { setData(null); load(); }, deps); // eslint-disable-line react-hooks/exhaustive-deps
+  const denied = !store.canEdit;
+  const load = () => (skip ? Promise.resolve() : denied ? Promise.resolve(setData({ error: GX_DENIED, denied: true })) : api.get(url).then(setData).catch((e) => { store.toast(e.message, 'error'); setData({ error: e.message }); }));
+  useEffect(() => { setData(null); load(); }, [...deps, skip, denied]); // eslint-disable-line react-hooks/exhaustive-deps
   return [data, load];
 }
 
 function StateBox({ state }) {
+  const store = useStore();
   if (!state) return null;
   return (
     <div className="card card-b mb-16">
       <div className="row between"><b>연결 상태</b><Badge cls={LEVEL_CLS[state.level]}>{state.label}</Badge></div>
       <div className="small muted mt-8">상대 시스템 주소 {state.urlSet ? '설정됨' : '미설정'} · 공유 비밀키 {state.secretSet ? '설정됨' : '미설정'} (값은 서버에만 보관하며 화면에 표시하지 않습니다) · 연동 스위치 {state.enabled ? '켜짐' : '꺼짐'}</div>
-      {state.level !== 'ok' && <div className="small mt-8">연동이 확인되지 않은 동안에도 <Link to="/guardians/files">파일 내보내기·가져오기</Link>로 자료를 주고받을 수 있습니다.</div>}
+      {state.level !== 'ok' && <div className="small mt-8">연동이 확인되지 않은 동안에도 {store.isAdmin ? <Link to="/guardians/files">파일 내보내기·가져오기</Link> : '관리자의 파일 내보내기·가져오기'}로 자료를 주고받을 수 있습니다.</div>}
     </div>
   );
 }
@@ -51,8 +57,8 @@ export function GxHubPage() {
             .map(([l, v, to]) => <button key={l} className="kpi" onClick={() => navigate(to)}><div className="k">{l}</div><div className="v">{v ?? '-'}<small>건</small></div></button>)}
         </div>
         <div className="grid2">
-          <div className="card card-b"><h3 className="mb-8">보내는 자료 11종</h3><table className="tbl compact"><tbody>{d.sendTypes.map((t) => <tr key={t.type}><td>{t.label}</td><td className="small muted">{t.type}</td><td>{d.state.send[t.type] ? <Badge cls="blue">허용</Badge> : <Badge cls="gray">꺼짐</Badge>}</td></tr>)}</tbody></table></div>
-          <div className="card card-b"><h3 className="mb-8">받는 자료 10종</h3><table className="tbl compact"><tbody>{d.recvTypes.map((t) => <tr key={t.type}><td>{t.label}</td><td className="small muted">{t.apply ? `반영 대상: ${{ site: '사업장', task: '업무', event: '일정' }[t.apply]}` : '참고 보관'}</td><td>{d.state.recv[t.type] ? <Badge cls="blue">허용</Badge> : <Badge cls="gray">꺼짐</Badge>}</td></tr>)}</tbody></table></div>
+          <div className="card card-b"><h3 className="mb-8">보내는 자료 {d.sendTypes.length}종</h3><table className="tbl compact"><tbody>{d.sendTypes.map((t) => <tr key={t.type}><td>{t.label}</td><td className="small muted">{t.type}</td><td>{d.state.send[t.type] ? <Badge cls="blue">허용</Badge> : <Badge cls="gray">꺼짐</Badge>}</td></tr>)}</tbody></table></div>
+          <div className="card card-b"><h3 className="mb-8">받는 자료 {d.recvTypes.length}종</h3><table className="tbl compact"><tbody>{d.recvTypes.map((t) => <tr key={t.type}><td>{t.label}</td><td className="small muted">{t.apply ? `반영 대상: ${{ site: '사업장', task: '업무', event: '일정' }[t.apply]}` : '참고 보관'}</td><td>{d.state.recv[t.type] ? <Badge cls="blue">허용</Badge> : <Badge cls="gray">꺼짐</Badge>}</td></tr>)}</tbody></table></div>
         </div>
       </>}
     </div>
@@ -100,7 +106,7 @@ export function GxSitesPage() {
     <div>
       <PageHead crumb={CRUMB} title="사업장 매핑" desc="세이프티 인텔리전스 사업장과 세이프티 가디언스 사업장(workplaces 문서 ID)을 1:1로 연결합니다. 매핑을 지워도 양쪽 사업장 자료는 바뀌지 않습니다." />
       <GxNav />
-      {!d ? <div className="muted">불러오는 중…</div> : !d.sites?.length ? <Empty>등록된 사업장이 없습니다.</Empty> : (
+      {!d ? <div className="muted">불러오는 중…</div> : d.error ? <Empty>{d.error}</Empty> : !d.sites?.length ? <Empty>등록된 사업장이 없습니다.</Empty> : (
         <div className="card table-wrap"><table className="tbl"><thead><tr><th>사업장</th><th>업종</th><th>가디언스 사업장 ID</th><th>가디언스 사업장명</th><th>최근 동기화</th>{store.isAdmin && <th />}</tr></thead>
           <tbody>{d.sites.map((s) => { const e = edit[s.siteId]; return (
             <tr key={s.siteId}><td><Link to={`/sites/${s.siteId}`}>{s.demo && <span className="badge demo">DEMO</span>} {s.name}</Link><div className="small muted">{s.code}</div></td><td>{s.industry || '-'}</td>
@@ -122,7 +128,7 @@ export function GxMapPage() {
     <div>
       <PageHead crumb={CRUMB} title="자료 ID 매핑" desc="전송이 완료되면 상대 시스템이 돌려준 ID(sgId)를 원본 자료와 연결합니다. 이후 가디언스의 개선조치·일정 이행 보고가 이 연결로 해당 업무·일정에 반영됩니다." />
       <GxNav />
-      {!d ? <div className="muted">불러오는 중…</div> : !d.items?.length ? <Empty>아직 매핑된 자료가 없습니다(전송 완료된 자료가 없음).</Empty> : (
+      {!d ? <div className="muted">불러오는 중…</div> : d.error ? <Empty>{d.error}</Empty> : !d.items?.length ? <Empty>아직 매핑된 자료가 없습니다(전송 완료된 자료가 없음).</Empty> : (
         <div className="card table-wrap"><table className="tbl"><thead><tr><th>원본 자료</th><th>유형</th><th>가디언스 ID</th><th>최근 동기화</th>{store.isAdmin && <th />}</tr></thead>
           <tbody>{d.items.map((m) => <tr key={m.id}><td><Link to={`/${pathOf(store, m.siId)}`}>{m.siCode}</Link> {m.title}</td><td>{GX_SEND[m.sgType]?.label || m.sgType}</td><td>{m.sgId}</td><td className="small">{m.lastSyncedAt ? fmtDateTime(m.lastSyncedAt) : '-'}</td>{store.isAdmin && <td><button className="btn xs" onClick={() => del(m)}>매핑 해제</button></td>}</tr>)}</tbody></table></div>
       )}
@@ -160,7 +166,7 @@ export function GxOutboxPage() {
         {GX_OUT_STATUS.map((s) => <button key={s} className={`btn xs ${status === s ? 'primary' : ''}`} onClick={() => navigate('/guardians/outbox?status=' + encodeURIComponent(s))}>{s}</button>)}
         <div className="grow" />{store.isAdmin && <button className="btn sm" disabled={busy} onClick={sendAll}>승인된 자료 전송</button>}
       </div>
-      {!d ? <div className="muted">불러오는 중…</div> : !d.items?.length ? <Empty>해당하는 전송 요청이 없습니다.</Empty> : (
+      {!d ? <div className="muted">불러오는 중…</div> : d.error ? <Empty>{d.error}</Empty> : !d.items?.length ? <Empty>해당하는 전송 요청이 없습니다.</Empty> : (
         <div className="card table-wrap"><table className="tbl"><thead><tr><th>자료</th><th>유형</th><th>대상 사업장</th><th>상태</th><th>요청</th><th>승인</th><th>전송</th><th /></tr></thead>
           <tbody>{d.items.map((it) => (
             <tr key={it.id}><td><Link to={`/${pathOf(store, it.recordId)}`}>{it.recordCode}</Link><div className="small">{it.title}</div></td><td className="small">{it.label}</td>
@@ -214,7 +220,7 @@ export function GxInboxPage() {
         <button className={`btn xs ${!status ? 'primary' : ''}`} onClick={() => navigate('/guardians/inbox')}>전체</button>
         {GX_IN_STATUS.map((s) => <button key={s} className={`btn xs ${status === s ? 'primary' : ''}`} onClick={() => navigate('/guardians/inbox?status=' + encodeURIComponent(s))}>{s}</button>)}
       </div>
-      {!d ? <div className="muted">불러오는 중…</div> : !d.items?.length ? <Empty>해당하는 수신 자료가 없습니다.</Empty> : (
+      {!d ? <div className="muted">불러오는 중…</div> : d.error ? <Empty>{d.error}</Empty> : !d.items?.length ? <Empty>해당하는 수신 자료가 없습니다.</Empty> : (
         <div className="card table-wrap"><table className="tbl"><thead><tr><th>유형</th><th>가디언스 사업장</th><th>연결 사업장</th><th>상태</th><th>수신</th><th>경로</th><th /></tr></thead>
           <tbody>{d.items.map((it) => (
             <tr key={it.id}><td>{it.label}<div className="small muted">외부 ID {it.externalId}</div></td><td className="small">{it.sgWorkplaceId || '-'}</td><td className="small">{it.siteId ? store.get(it.siteId)?.data?.name || it.siteId : <span className="muted">미매핑</span>}</td>
@@ -280,7 +286,8 @@ export function GxFilesPage() {
 
 export function GxLogPage() {
   const store = useStore();
-  const [d] = useGx('/api/guardians/log');
+  // 연동 기록 API는 관리자 전용 — 다른 권한은 호출하지 않고 안내만(3.5-B: 오류 알림이 뜨던 문제)
+  const [d] = useGx('/api/guardians/log', [], !store.isAdmin);
   const [s] = useGx('/api/guardians/status');
   const ACT = { settings: '설정 변경', test: '연결 시험', request: '전송 요청', approve: '승인', reject: '반려', 'send-ok': '전송 완료', 'send-fail': '전송 실패', receive: '수신', 'inbound-reject': '수신 거부(인증)', 'inbox-apply': '수신 반영', 'inbox-keep': '참고 보관', 'inbox-ignore': '반영 안 함', 'site-map': '사업장 매핑', 'site-unmap': '사업장 매핑 해제', 'record-unmap': 'ID 매핑 해제', 'export-mark': '파일로 전달' };
   return (
@@ -290,7 +297,7 @@ export function GxLogPage() {
       {s?.todo && <div className="card card-b mb-16"><h3 className="mb-8">세이프티 가디언스 쪽에서 필요한 작업</h3>
         <p className="small muted">확인 결과: 세이프티 가디언스는 브라우저가 Firestore에 직접 저장하는 구조이며, 다른 시스템이 호출할 서버 간 연동 API가 아직 없습니다. 아래 작업이 상대 시스템에 구현되어야 서버 연동이 동작합니다(그 전까지는 파일 방식 사용).</p>
         <ol className="small">{s.todo.map((t) => <li key={t}>{t}</li>)}</ol><p className="small muted">표준 규격: {s.schema}</p></div>}
-      {!d ? <div className="muted">불러오는 중…</div> : d.error ? <Empty>{d.error}</Empty> : !d.items?.length ? <Empty>기록이 없습니다.</Empty> : (
+      {!store.isAdmin ? <Empty>연동 기록은 관리자만 볼 수 있습니다.</Empty> : !d ? <div className="muted">불러오는 중…</div> : d.error ? <Empty>{d.error}</Empty> : !d.items?.length ? <Empty>기록이 없습니다.</Empty> : (
         <div className="card table-wrap"><table className="tbl compact"><thead><tr><th>일시</th><th>작업</th><th>처리자</th><th>내용</th></tr></thead>
           <tbody>{d.items.map((x) => <tr key={x.id}><td className="small">{fmtDateTime(x.at)}</td><td>{ACT[x.action] || x.action}</td><td className="small">{x.by === 'guardians' ? '가디언스(서버)' : store.userName(x.by) || x.by}</td><td className="small" style={{ wordBreak: 'break-all' }}>{Object.entries(x.detail || {}).map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join('/') : typeof v === 'object' ? JSON.stringify(v) : v}`).join(' · ')}</td></tr>)}</tbody></table></div>
       )}

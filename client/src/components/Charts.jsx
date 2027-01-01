@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 
 // 월별 추이: 묶은 막대 (두 계열). 계열 색상은 검증된 기본 팔레트 1·2번 슬롯 사용.
-export function GroupedBars({ data, series, height = 220 }) {
+export function GroupedBars({ data, series, height = 220, ariaLabel = '월별 정보 수집 및 업무 처리 추이', unit = '건', firstCol = '월' }) {
   const [hover, setHover] = useState(null);
   const W = 720; const H = height; const pad = { l: 34, r: 8, t: 12, b: 28 };
   const max = Math.max(1, ...data.flatMap((d) => series.map((s) => d[s.key])));
@@ -13,7 +13,7 @@ export function GroupedBars({ data, series, height = 220 }) {
   return (
     <div style={{ position: 'relative' }}>
       <div className="legend mb-8">{series.map((s) => <span key={s.key}><i style={{ background: s.color }} />{s.label}</span>)}</div>
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="월별 정보 수집 및 업무 처리 추이" onMouseLeave={() => setHover(null)}>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={ariaLabel} onMouseLeave={() => setHover(null)}>
         {ticks.map((t) => <g key={t}><line x1={pad.l} x2={W - pad.r} y1={y(t)} y2={y(t)} stroke="var(--border)" strokeWidth="1" /><text x={pad.l - 6} y={y(t) + 4} fontSize="11" textAnchor="end" fill="var(--text-3)">{t}</text></g>)}
         {data.map((d, i) => {
           const x0 = pad.l + i * band + (band - bw * series.length - 2 * (series.length - 1)) / 2;
@@ -35,11 +35,11 @@ export function GroupedBars({ data, series, height = 220 }) {
       {hover !== null && (
         <div className="chart-tip" style={{ left: `${((pad.l + hover * band + band / 2) / W) * 100}%`, top: 24, transform: hover > data.length / 2 ? 'translateX(-105%)' : 'translateX(5%)' }}>
           <b>{data[hover].full || data[hover].label}</b>
-          {series.map((s) => <div key={s.key}><i style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: s.color, marginRight: 5 }} />{s.label} <b>{data[hover][s.key]}</b>건</div>)}
+          {series.map((s) => <div key={s.key}><i style={{ display: 'inline-block', width: 8, height: 8, borderRadius: 2, background: s.color, marginRight: 5 }} />{s.label} <b>{data[hover][s.key]}</b>{unit}</div>)}
         </div>
       )}
       <details className="small muted mt-8"><summary>표로 보기</summary>
-        <table className="tbl compact mt-8"><thead><tr><th>월</th>{series.map((s) => <th key={s.key}>{s.label}</th>)}</tr></thead><tbody>{data.map((d) => <tr key={d.label}><td>{d.full || d.label}</td>{series.map((s) => <td key={s.key}>{d[s.key]}</td>)}</tr>)}</tbody></table>
+        <table className="tbl compact mt-8"><thead><tr><th>{firstCol}</th>{series.map((s) => <th key={s.key}>{s.label}</th>)}</tr></thead><tbody>{data.map((d) => <tr key={d.label}><td>{d.full || d.label}</td>{series.map((s) => <td key={s.key}>{d[s.key]}</td>)}</tr>)}</tbody></table>
       </details>
     </div>
   );

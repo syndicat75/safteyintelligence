@@ -1,11 +1,14 @@
 // 3-1 위험성평가 인정·재인정 심사관리 화면
 // 원칙: 공식 기준에 등록된 배점만 사용 · AI 결과는 '검토 전 초안' · 모의심사는 내부 참고용(인정 보장 아님)
+import { useUnsaved } from '../ux.js';
 import React, { useMemo, useState } from 'react';
 import { useStore, useRoute, navigate } from '../store.jsx';
 import { api, postLarge } from '../api.js';
 import { OPT, titleOf, fmtDate, kstToday, dday, daysBetween, download } from '../util.js';
 import RecordList from '../components/RecordList.jsx';
 import { PageHead, Badge, Progress, Link, Empty, DemoBadge, Modal } from '../components/ui.jsx';
+import { siteReadiness, READINESS_NOTE } from '@shared/certReadiness.js';
+import { raContext } from '@shared/raSheet.js';
 import { CERT_CLOSED, compareCriteria, sitePrepFromDiff, applicableCriteria, mockSummary, suggestValidUntil, certAlertHits, ALL_ALERT_DAYS } from '@shared/cert.js';
 
 const CRUMB = '03. 위험성평가 · 인정·재인정 심사';
@@ -80,8 +83,27 @@ export function CertHubPage() {
           )}
         </div>
       </div>
+      <SiteReadiness />
     </div>
   );
+}
+
+// 5-I 사업장별 준비 항목 비교(건수·누락만, 점수·순위 없음)
+function SiteReadiness() {
+  const store = useStore(); const today = kstToday();
+  const sites = store.list('site');
+  const rows = useMemo(() => siteReadiness(sites, { cert: store.list('cert'), mock: store.list('mock'), certdoc: store.list('certdoc'), criteria: store.list('criteria'), ra: store.list('ra'), obligation: store.list('obligation'), raCtx: (r) => raContext(store.linked(r.id), store.filesOf(r.id).length) }, today), [store, sites, today]);
+  const n = (v) => (v == null ? <span className="muted">-</span> : v);
+  return <div className="card mt-12" data-testid="cert-readiness"><div className="card-h"><h3>사업장별 준비 항목 비교</h3></div>
+    <div className="card-b table-wrap"><p className="small muted">{READINESS_NOTE}</p>
+      {!rows.length ? <Empty>등록된 사업장이 없습니다.</Empty> : <table className="tbl compact"><thead><tr><th>사업장</th><th>다음 심사</th><th>적용 기준</th><th>최근 모의심사</th><th className="num">필수 미충족·미평가</th><th className="num">증빙 부족</th><th className="num">개선 미완료</th><th className="num">준비서류</th><th className="num" title="작업표가 있는 평가 수(품질검토 12종 의견 수)">작업표 평가(검토 의견)</th><th className="num">이행 기한 경과</th><th>확인 필요</th></tr></thead>
+        <tbody>{rows.map((r) => <tr key={r.site}><td>{r.name}</td>
+          <td>{r.auditAt ? <>{fmtDate(r.auditAt)} {r.dday != null && <Badge cls={r.dday < 0 ? 'red' : r.dday <= 30 ? 'orange' : ''}>{r.dday < 0 ? `D+${-r.dday}` : `D-${r.dday}`}</Badge>}</> : <span className="muted">-</span>}<div className="small muted">{r.certTitle}</div></td>
+          <td className="small">{r.criteriaState || '-'}</td><td className="small">{r.mockAt ? fmtDate(r.mockAt) : '-'}</td>
+          <td className="num">{n(r.requiredUnmet)}</td><td className="num">{n(r.evidenceShort)}</td><td className="num">{n(r.openFix)}</td>
+          <td className="num">{r.docsTotal ? `${r.docsDone}/${r.docsTotal}` : '-'}</td><td className="num">{r.raSheets ? `${r.raSheets}(${r.raIssues})` : '-'}</td><td className="num">{r.oblTotal ? r.oblLate : '-'}</td>
+          <td className="small">{r.gaps.length ? r.gaps.join(' · ') : <span className="muted">등록된 범위에서 누락 없음</span>}</td></tr>)}</tbody></table>}
+    </div></div>;
 }
 
 // ───────── 사업장별 인정현황 ─────────
@@ -343,6 +365,7 @@ export function CriteriaPanel({ rec }) {
   const store = useStore();
   const [rows, setRows] = useState(() => (rec.data.items || []).map((x) => ({ ...x })));
   const [dirty, setDirty] = useState(false);
+  useUnsaved(dirty);
   const [imp, setImp] = useState(null);
   const [busy, setBusy] = useState(false);
   const files = store.filesOf(rec.id);

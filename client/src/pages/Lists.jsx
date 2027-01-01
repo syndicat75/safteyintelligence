@@ -15,7 +15,7 @@ export function InfoPage() {
   return (
     <div>
       <PageHead crumb="02. 산업안전보건 정보 모니터링" title={t === '위험성평가' ? '위험성평가 관련 정보' : t || '전체 정보'} desc="자동 수집 자료는 정보 유형별로 자동 분류되어 '자동 반영(검토 전 초안)'으로 표시되며, 하나의 자료가 관련된 여러 메뉴에 함께 나타납니다. 담당자가 확인하면 '정식 등록'으로 바뀝니다. 수동 등록·URL 등록·엑셀 일괄 등록도 지원합니다.">
-        <Link className="btn" to="/inbox">수집 임시보관함 {inbox > 0 && <Badge cls="orange">{inbox}</Badge>}</Link>
+        {store.canGo('/inbox') && <Link className="btn" to="/inbox">수집 임시보관함 {inbox > 0 && <Badge cls="orange">{inbox}</Badge>}</Link>}
         <Link className="btn" to="/incidents">재해사례 DB</Link>
       </PageHead>
       <DraftStrip type="info" filter={(r) => !t || (r.data.infoTypes || []).includes(t)} />
@@ -58,12 +58,31 @@ function RelatedIncidents({ ra }) {
   );
 }
 
+// 재해사례 정리할 일: 발생 시점 없음·날짜 없음·유형 후보만 있음 → 목록 필터로 이동
+function IncidentGaps() {
+  const store = useStore(); const rows = store.list('incident');
+  const hasTime = (d) => d.occurredAt || /^\d{4}-\d{2}$/.test(d.occurredMonth || '');
+  const notime = rows.filter((r) => !hasTime(r.data)).length;
+  const nodate = rows.filter((r) => !hasTime(r.data) && !r.data.disclosedAt).length;
+  const hint = rows.filter((r) => r.data.accidentTypeHint && (!r.data.accidentType || r.data.accidentType === '미확인')).length;
+  if (!notime && !hint) return null;
+  const go = (k) => (e) => { e.preventDefault(); navigate(`/incidents?${k}=1`); };
+  return <div className="card card-b mb-16 stat-strip" data-testid="incident-gaps">
+    <span>정리할 사례</span>
+    <span><a href="/incidents?notime=1" onClick={go('notime')}>발생 시점 없음</a><b>{notime}</b></span>
+    <span><a href="/incidents?nodate=1" onClick={go('nodate')}>그중 게시일도 없음(동향 집계 제외)</a><b>{nodate}</b></span>
+    <span><a href="/incidents?typehint=1" onClick={go('typehint')}>유형 후보만 있음</a><b>{hint}</b></span>
+    <span className="small muted" style={{ alignSelf: 'center' }}>원문에 있는 날짜·유형만 입력하세요(추정 금지). 연·월만 있으면 '발생 연·월'에 2021-03 형식.</span>
+  </div>;
+}
+
 export function IncidentsPage() {
   return (
     <div>
       <PageHead crumb="02. 산업안전보건 정보 모니터링" title="중대재해 및 산업재해 사례" desc="자동 수집된 재해 자료는 발생일·업종·공정·설비·재해 유형·원인·예방대책 등으로 자동 구조화되어 초안으로 등록됩니다. 원문에 없는 항목은 추정하지 않고 '미확인'으로 표시하며, 원인이 공식 확정되지 않은 사례는 '추정'·'조사 중'·'미확인'으로 표시합니다." />
       <DraftStrip type="incident" />
-      <RecordList type="incident" columns={['title', 'draftState', 'accidentType', 'industries', 'occurredAt', 'disclosedAt', 'causeStatus', 'raReview']} defaultSort="occurredAt" />
+      <IncidentGaps />
+      <RecordList type="incident" columns={['title', 'draftState', 'accidentType', 'industries', 'occurredAt', 'occurredMonth', 'disclosedAt', 'causeStatus', 'raReview']} defaultSort="occurredAt" />
     </div>
   );
 }
@@ -124,14 +143,18 @@ function LawBackfillButton() {
 
 export function TasksPage() {
   const { query } = useRoute();
+  const store = useStore();
+  // 5.5-B 안내는 권한에 맞게: 카드 끌기 상태 변경은 편집 권한(관리자·담당자)만 가능
+  const desc = `완료 예정일이 지난 미완료 업무는 자동으로 '기한 초과'로 표시됩니다. ${store.canEdit ? '칸반 보기에서 카드를 끌어 상태를 변경할 수 있습니다.' : store.isSiteUser ? '배정된 업무는 상세 화면의 진행 단계에서 접수·조치결과를 등록합니다.' : '조회 전용 계정은 상태를 바꿀 수 없습니다.'}`;
   return (
     <div>
-      <PageHead crumb="07" title="업무 및 후속조치 관리" desc="완료 예정일이 지난 미완료 업무는 자동으로 '기한 초과'로 표시됩니다. 칸반 보기에서 카드를 끌어 상태를 변경할 수 있습니다.">
+      <PageHead crumb="07" title="업무 및 후속조치 관리" desc={desc}>
         <div className="btn-group">
           <button className={`btn sm ${!query.open && !query.overdue ? 'on' : ''}`} onClick={() => navigate('/tasks')}>전체</button>
           <button className={`btn sm ${query.open ? 'on' : ''}`} onClick={() => navigate('/tasks?open=1')}>미완료</button>
           <button className={`btn sm ${query.overdue ? 'on' : ''}`} onClick={() => navigate('/tasks?overdue=1')}>기한 초과</button>
         </div>
+        <Link className="btn sm" to="/tasks/followup">후속관리</Link>
       </PageHead>
       <RecordList type="task" kanbanField="status" defaultSort="dueAt" columns={['title', 'taskType', 'priority', 'assignee', 'status', 'progress', 'dueAt']}
         cardExtra={(r) => <Progress value={taskProgress(r.data)} cls={r.data.status === '완료' ? 'green' : ''} />} />
@@ -146,7 +169,7 @@ export function ContentsPage() {
     <div>
       <PageHead crumb="06. 안전보건 콘텐츠 제작" title={t || (query.status === '주제 발굴' ? '콘텐츠 제작 주제' : '전체 콘텐츠 제작 과제')} desc="수집 정보·재해사례·법령 변경사항 상세화면에서 콘텐츠 제작 과제를 바로 등록할 수 있습니다.">
         <Link className="btn" to="/contents/plan">정기교육 연간계획</Link>
-        {KIND_OF_CONTENT_TYPE[t] && <Link className="btn" to={`/creative/new?kind=${encodeURIComponent(KIND_OF_CONTENT_TYPE[t])}`}>{KIND_OF_CONTENT_TYPE[t]} 만들기</Link>}
+        {KIND_OF_CONTENT_TYPE[t] && store.canGo('/creative/new') && <Link className="btn" to={`/creative/new?kind=${encodeURIComponent(KIND_OF_CONTENT_TYPE[t])}`}>{KIND_OF_CONTENT_TYPE[t]} 만들기</Link>}
       </PageHead>
       <RecordList type="content" kanbanField="status" newDefaults={t ? { contentType: t } : query.status ? { status: query.status } : undefined} defaultSort="dueAt" columns={['title', 'contentType', 'status', 'priority', 'dueAt']} />
     </div>
@@ -254,13 +277,13 @@ export function SourcesPage() {
         <button className="btn" onClick={async () => setLogs((await api.get('/api/collect/logs')).logs)}>전체 수집 기록</button>
         <Link className="btn" to="/inbox">자동 정보 수집함</Link>
       </PageHead>
-      <div className="notice info mb-16"><div><b>자동 수집 안내</b> — 매일 06:10(KST) 정기 작업이 '사용' 상태의 자동 수집처를 수집 주기에 맞춰 확인합니다(Vercel Hobby 요금제는 하루 1회). 마지막 성공 이후 자료만 가져오고, 처음에는 '최초 수집 대상 기간'만큼 과거 자료를 확인합니다. 시간이 부족하면 남은 작업을 다음 실행에서 이어서 처리합니다. 공식 RSS·Open API를 우선 사용하며, 로그인·접근제한이 있는 사이트는 수집하지 않습니다. 자동 수집 자료는 검토 없이 확정 정보로 처리되지 않습니다.</div></div>
+      <div className="notice info mb-16"><div><b>자동 수집 안내</b> — 매일 06:10(KST) 정기 작업이 '사용' 상태의 자동 수집처를 수집 주기에 맞춰 확인합니다(수집 하루 1회, AI 분석은 별도 예약). 마지막 성공 이후 자료만 가져오고, 처음에는 '최초 수집 대상 기간'만큼 과거 자료를 확인합니다. 시간이 부족하면 남은 작업을 다음 실행에서 이어서 처리합니다. 공식 RSS·Open API를 우선 사용하며, 로그인·접근제한이 있는 사이트는 수집하지 않습니다. 자동 수집 자료는 검토 없이 확정 정보로 처리되지 않습니다.</div></div>
       <SourcesMonitor />
       <RecordList type="source" columns={['name', 'category', 'method', 'automation', 'active']} allowImport
         cardExtra={(r) => { const c = store.collect.find((x) => x.id === r.id) || {}; return <span className="small muted">마지막 성공: {c.lastSuccessAt ? fmtDateTime(c.lastSuccessAt) : '없음'}{c.lastOk === false && <> · <Badge cls="red">최근 실패</Badge></>}</span>; }} />
       {logs && (
         <div className="card mt-16"><div className="card-h"><h2>수집 기록 (최근 200건)</h2><button className="btn sm ghost" onClick={() => setLogs(null)}>닫기</button></div>
-          {logs.length ? <table className="tbl compact"><thead><tr><th>일시</th><th>수집처</th><th>결과</th><th>신규</th><th>변경</th><th>메시지</th></tr></thead><tbody>{logs.map((l) => <tr key={l.id}><td className="small nowrap">{fmtDateTime(l.at)}</td><td>{store.get(l.source_id)?.data.name || '-'}</td><td>{l.ok ? <Badge cls="green">성공</Badge> : <Badge cls="red">실패</Badge>}</td><td>{l.new_count}</td><td>{l.changed_count}</td><td className="small">{l.message}</td></tr>)}</tbody></table> : <Empty>수집 기록이 없습니다.</Empty>}
+          {logs.length ? <div className="table-wrap"><table className="tbl compact"><thead><tr><th>일시</th><th>수집처</th><th>결과</th><th>신규</th><th>변경</th><th>메시지</th></tr></thead><tbody>{logs.map((l) => <tr key={l.id}><td className="small nowrap">{fmtDateTime(l.at)}</td><td>{store.get(l.source_id)?.data.name || '-'}</td><td>{l.ok ? <Badge cls="green">성공</Badge> : <Badge cls="red">실패</Badge>}</td><td>{l.new_count}</td><td>{l.changed_count}</td><td className="small">{l.message}</td></tr>)}</tbody></table></div> : <Empty>수집 기록이 없습니다.</Empty>}
         </div>
       )}
     </div>

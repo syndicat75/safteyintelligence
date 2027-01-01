@@ -1,3 +1,4 @@
+import { rememberList } from '../ux.js';
 import React, { useMemo, useState, useEffect } from 'react';
 import { nextEffective, ENTITIES, OPT, titleOf, fmtDate, isOverdue, taskProgress, checklistRate, kstToday, weekStart, kstDate, recordText, matchQuery, download, dday, daysBetween } from '../util.js';
 import { useStore, navigate, setQuery, useRoute } from '../store.jsx';
@@ -15,11 +16,15 @@ export function specialMatch(rec, q, today = kstToday()) {
   if (q.important === '1' && !['긴급', '중요'].includes(d.priority)) return false;
   if (q.unreviewed === '1' && !['신규 등록', '검토 예정'].includes(d.reviewStatus)) return false;
   if (q.overdue === '1' && !isOverdue(rec, today)) return false;
-  if (q.open === '1' && rec.type === 'task' && ['완료', '보류'].includes(d.status)) return false;
+  if (q.open === '1' && rec.type === 'task' && ['완료', '보류', '해당 없음'].includes(d.status)) return false;
   if (q.active === '1' && rec.type === 'content' && (DONE_CONTENT.includes(d.status) || d.status === '주제 발굴')) return false;
   if (q.upcoming === '1' && !nextEffective(rec, today)) return false;
   if (q.demo === '1' && !rec.demo) return false;
   if (q.real === '1' && rec.demo) return false;
+  // 재해사례 정리용: 발생 시점 없음(발생일·발생 연월 모두 없음), 날짜 없음(게시일도 없음), 유형 후보만 있음
+  if (q.notime === '1' && (d.occurredAt || /^\d{4}-\d{2}$/.test(d.occurredMonth || ''))) return false;
+  if (q.nodate === '1' && (d.occurredAt || /^\d{4}-\d{2}$/.test(d.occurredMonth || '') || d.disclosedAt)) return false;
+  if (q.typehint === '1' && !(d.accidentTypeHint && (!d.accidentType || d.accidentType === '미확인'))) return false;
   if (q.from && kstDate(rec.createdAt) < q.from) return false;
   if (q.to && kstDate(rec.createdAt) > q.to) return false;
   return true;
@@ -156,8 +161,9 @@ function BulkModal({ type, ids, onClose }) {
  */
 export default function RecordList({ type, preFilter, columns, extraTools, newDefaults, kanbanField, kanbanOptions, cardExtra, defaultSort = 'updatedAt', defaultDir = 'desc', mapRecord, colLabels = {}, allowImport = true, hideFilters = [], emptyText }) {
   const store = useStore();
-  const { query } = useRoute();
+  const { query, path: listPath, search: listSearch } = useRoute();
   const ent = ENTITIES[type];
+  useEffect(() => { rememberList(listPath, listSearch); }, [listPath, listSearch]); // 5.5-N 상세에서 목록으로 돌아올 때 검색조건 유지
   const viewKey = `si:view:${type}`;
   const [view, setView] = useState(() => localStorage.getItem(viewKey) || (window.innerWidth < 720 ? 'card' : 'table'));
   const [sort, setSort] = useState({ key: defaultSort, dir: defaultDir });
@@ -215,8 +221,8 @@ export default function RecordList({ type, preFilter, columns, extraTools, newDe
     try { await api.post('/api/records/bulk-delete', { ids: [...sel] }); store.toast('삭제되었습니다. (휴지통에서 복구 가능)'); setSel(new Set()); await store.sync(); } catch (e) { store.toast(e.message, 'error'); }
   }
 
-  const activeFilterCount = filterFields.filter((f) => query[f.key]).length + ['fav', 'since', 'important', 'unreviewed', 'overdue', 'open', 'active', 'upcoming', 'from', 'to', 'demo', 'real'].filter((k) => query[k]).length;
-  const SPECIAL_LABEL = { fav: '즐겨찾기', since: query.since === 'week' ? '금주 신규' : '금월 신규', important: '중요 정보', unreviewed: '미검토', overdue: '기한 초과', open: '미완료', active: '제작 진행 중', upcoming: '시행 예정', demo: '예시 데이터만', real: '실제 데이터만' };
+  const activeFilterCount = filterFields.filter((f) => query[f.key]).length + ['fav', 'since', 'important', 'unreviewed', 'overdue', 'open', 'active', 'upcoming', 'from', 'to', 'demo', 'real', 'notime', 'nodate', 'typehint'].filter((k) => query[k]).length;
+  const SPECIAL_LABEL = { fav: '즐겨찾기', since: query.since === 'week' ? '금주 신규' : '금월 신규', important: '중요 정보', unreviewed: '미검토', overdue: '기한 초과', open: '미완료', active: '제작 진행 중', upcoming: '시행 예정', demo: '예시 데이터만', real: '실제 데이터만', notime: '발생 시점 없음', nodate: '발생일·게시일 모두 없음', typehint: '유형 후보만 있음(미확인)' };
 
   return (
     <div className="card">

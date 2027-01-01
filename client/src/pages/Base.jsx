@@ -109,7 +109,7 @@ export function SitesPage() {
     <div>
       <PageHead crumb={CRUMB} title="사업장 관리" desc="사업장별 업종·인원·공정·보유설비를 등록합니다. 시스템은 사업장이나 담당자를 자동으로 만들지 않습니다. 엑셀로 여러 사업장을 한 번에 등록·수정할 수 있습니다(관리번호가 있으면 수정).">
         <button className={`btn ${showInactive ? 'on' : ''}`} onClick={() => navigate(showInactive ? '/sites' : '/sites?inactive=1')}>비활성 사업장 {showInactive ? '숨기기' : '포함'}</button>
-        <Link className="btn" to="/base/legal">법정관리 대상</Link>
+        {store.canGo('/base/legal') && <Link className="btn" to="/base/legal">법정관리 대상</Link>}
       </PageHead>
       <div className="card card-b mb-16 stat-strip">
         {OPT.siteIndustries.map((i) => <span key={i}>{i}<b>{sites.filter((s) => s.data.industry === i && isActiveSite(s)).length}</b></span>)}
@@ -197,7 +197,7 @@ export function LegalPage() {
   const [edit, setEdit] = useState(null);
   const sites = store.list('site').filter(isActiveSite);
   const siteKey = sites.map((s) => `${s.id}:${s.updatedAt}`).join(',');
-  useEffect(() => { api.get('/api/base/legal').then(setData).catch((e) => store.toast(e.message, 'error')); }, [siteKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (store.isSiteUser) return; api.get('/api/base/legal').then(setData).catch((e) => store.toast(e.message, 'error')); }, [siteKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const sel = query.site ? sites.filter((s) => String(s.id) === query.site) : sites;
   const rowsOf = (s) => data?.sites.find((x) => x.id === s.id)?.rows || [];
   return (
@@ -206,6 +206,7 @@ export function LegalPage() {
         <select className="input" style={{ width: 220 }} value={query.site || ''} onChange={(e) => navigate(e.target.value ? `/base/legal?site=${e.target.value}` : '/base/legal')}><option value="">전체 사업장</option>{sites.map((s) => <option key={s.id} value={s.id}>{s.data.name}</option>)}</select>
       </PageHead>
       {!sites.length ? <div className="card"><EmptyReason reason="기준정보 미등록" fix="운영 중인 사업장이 없습니다. 사업장을 등록하면 항목별 검토 의견이 표시됩니다." to="/sites" toLabel="사업장 관리" /></div>
+        : store.isSiteUser ? <div className="card"><Empty>본사 담당자 전용 화면입니다(사업장 계정은 조회 권한 없음).</Empty></div>
         : !data ? <div className="card card-b muted">불러오는 중…</div> : (
           <div className="card"><div className="table-wrap sticky-head" style={{ maxHeight: '70vh' }}>
             <table className="tbl compact">
@@ -233,7 +234,8 @@ export function SiteLegal({ site }) {
   const [edit, setEdit] = useState(null);
   const store = useStore();
   const load = () => api.get('/api/base/legal').then((d) => setData(d.sites.find((x) => x.id === site.id)?.rows || [])).catch((e) => store.toast(e.message, 'error'));
-  useEffect(() => { load(); }, [site.id, site.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!store.isSiteUser) load(); }, [site.id, site.updatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (store.isSiteUser) return <Empty>법정관리 대상 판정은 본사 담당자가 관리합니다(사업장 계정은 조회 권한 없음).</Empty>;
   if (!data) return <div className="muted">불러오는 중…</div>;
   return (
     <div>
@@ -356,7 +358,7 @@ export function SiteReview({ site }) {
   const gaps = siteGaps(site);
   const legal = site.data.legal || {};
   const undecided = OPT.legalItems.filter((i) => !legal[i] || ['미등록', '확인 필요'].includes(legal[i].status));
-  const tasks = store.list('task').filter((t) => String(t.data.site) === String(site.id) && !['완료', '보류', '최종 완료', '취소', '해당 없음 승인'].includes(t.data.status));
+  const tasks = store.list('task').filter((t) => String(t.data.site) === String(site.id) && !['완료', '보류', '해당 없음', '최종 완료', '취소', '해당 없음 승인'].includes(t.data.status));
   const impacts = store.list('impact').filter((r) => (r.data.siteIds || []).includes(site.id) && r.data.reviewStatus !== '검토 완료');
   const exp = site.data.certValidUntil;
   const today = kstToday();

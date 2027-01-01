@@ -6,11 +6,16 @@ import crypto from 'node:crypto';
 import { unzipSync, inflateSync, strFromU8 } from 'fflate';
 import CFB from 'cfb';
 import ExcelJS from 'exceljs';
-import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // 한글 CID 글꼴 PDF용 CMap(pdf.js, Apache-2.0) — 한국어 관련 파일만 포함
-const CMAP_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), 'cmaps') + path.sep;
+// PDF.js는 Windows에서도 경로 끝에 /를 요구한다(getFactoryUrlProp). Node에서는 이 문자열에 파일 이름을 붙여 fs.readFile로 읽는다.
+// 한글·공백 경로는 fileURLToPath가 %XX를 원래 글자로 되돌리고, Windows 드라이브 경로(C:\\...)는 / 로 바꾼다.
+export function cmapDirOf(baseUrl, { windows } = {}) {
+  const p = fileURLToPath(new URL('./cmaps/', baseUrl), windows === undefined ? undefined : { windows }).replaceAll('\\', '/');
+  return p.endsWith('/') ? p : p + '/';
+}
+const CMAP_DIR = cmapDirOf(import.meta.url);
 
 export const EXTRACT_MAX_BYTES = 30 * 1024 * 1024;
 const MAX_CHARS = 600000;

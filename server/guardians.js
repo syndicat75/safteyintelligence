@@ -10,7 +10,7 @@
 import crypto from 'node:crypto';
 import ExcelJS from 'exceljs';
 import { OPT, ENTITIES, kstToday } from '../shared/schema.js';
-import { GX_SCHEMA, GX_SEND, GX_RECV, GX_OUT_STATUS, GX_IN_STATUS, cleanInbound, scrubText } from '../shared/guardians.js';
+import { GX_RA_ROW_COLS, GX_SCHEMA, GX_SEND, GX_RECV, GX_OUT_STATUS, GX_IN_STATUS, cleanInbound, scrubText, missingRequired } from '../shared/guardians.js';
 import { fdb } from './firebase.js';
 import { getSettings, setSettings, getRecord, allRecords, createRecord, updateRecord, addHistory, commit, now } from './store.js';
 import { safeFetch } from './netguard.js';
@@ -93,6 +93,7 @@ async function recordMapBySg(sgType, sgId) {
 // ───────── 보내기 자료 만들기 ─────────
 function valueOut(f, v) {
   if (v === undefined || v === null || v === '') return undefined;
+  if (f?.type === 'rows' && f.key === 'sheetRows') return (v || []).slice(0, 300).map((row) => Object.fromEntries(GX_RA_ROW_COLS.filter((k) => row[k] !== undefined && row[k] !== null && row[k] !== '').map((k) => [k, typeof row[k] === 'string' ? scrubText(row[k]).slice(0, 1000) : row[k]]))); // 5-Q
   if (f?.type === 'checkitems') return (v || []).map((it) => ({ category: scrubText(it.category || it.group || ''), text: scrubText(it.text || it.title || '') })).filter((x) => x.text).slice(0, 300);
   if (Array.isArray(v)) return v.map((x) => (typeof x === 'string' ? scrubText(x) : x)).filter((x) => typeof x === 'string' || typeof x === 'number');
   if (typeof v === 'string') return scrubText(v).slice(0, 8000);
@@ -129,6 +130,8 @@ async function previewFor(rec, type) {
   if (rec.demo) warnings.push('예시(DEMO) 자료는 전송할 수 없습니다.');
   if (targets.some((t) => !t.mapped)) warnings.push('대상 사업장 중 가디언스 사업장과 매핑되지 않은 곳이 있습니다(사업장 매핑에서 연결).');
   if (!Object.keys(payload).length) warnings.push('보낼 내용이 없습니다.');
+  const miss = missingRequired(type, payload);
+  if (miss.length) warnings.push(`필수 항목이 비어 있습니다: ${miss.join(', ')}`);
   return { type, label: GX_SEND[type].label, payload, targets, warnings, excluded: '비공개 필드·메모·담당자 개인정보는 보내지 않습니다.' };
 }
 
@@ -172,12 +175,22 @@ async function sendItems(items, by) {
     if (!['승인됨', '전송 실패'].includes(it.status)) { results.push({ id: it.id, result: 'skip', reason: `상태가 ${it.status}입니다.` }); continue; }
     if (!st.send[it.type]) { results.push({ id: it.id, result: 'skip', reason: '이 유형은 전송 허용이 꺼져 있습니다.' }); continue; }
     let r; let error = '';
-    try { r = await signedFetch('POST', '/si/v1/inbound', envelope(it)); } catch (e) { error = e.message; }
+    // 5.5-S 보내기 직전 사업장 매핑을 다시 확인한다. 매핑이 빠진 사업장이 있으면 상대에 보내지 않는다
+    if (GX_SEND[it.type]?.site && (it.targets || []).length) {
+      const maps = await siteMaps();
+      it.targets = it.targets.map((t) => { const m = maps.find((x) => Number(x.siteId) === Number(t.siteId)); return { ...t, sgId: m?.sgId || '', mapped: !!m }; });
+      const un = it.targets.filter((t) => !t.mapped);
+      if (un.length) error = `가디언스 사업장과 매핑되지 않은 사업장이 있어 보내지 않았습니다: ${un.map((t) => t.siteName || t.siteId).join(', ')}. 사업장 매핑 후 다시 전송하세요.`;
+    }
+    if (!error) {
+      try { r = await signedFetch('POST', '/si/v1/inbound', envelope(it)); }
+      catch (e) { error = e.name === 'AbortError' || /abort/i.test(e.message) ? '상대 서버 응답 시간 초과(15초). 잠시 후 다시 전송하세요.' : /fetch failed|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ECONNRESET/i.test(`${e.message} ${e.cause?.code || ''}`) ? '상대 서버에 연결할 수 없습니다. 주소·서버 상태를 확인한 뒤 다시 전송하세요.' : e.message; }
+    }
     const one = r?.json?.results?.find((x) => x.idempotencyKey === it.idempotencyKey) || r?.json;
     const accepted = r && r.ok && r.verified && one && ['accepted', 'duplicate'].includes(one.result);
     if (!error && r && !r.verified) error = '상대 시스템 응답 서명을 확인하지 못했습니다.';
     if (!error && r && !accepted) error = `상대 시스템이 거부했습니다(${r.status}${one?.reason ? `: ${one.reason}` : ''}).`;
-    const patch = { attempts: (it.attempts || 0) + 1, lastTriedAt: now(), lastTriedBy: by };
+    const patch = { attempts: (it.attempts || 0) + 1, lastTriedAt: now(), lastTriedBy: by, targets: it.targets || [] };
     if (accepted) {
       Object.assign(patch, { status: '전송 완료', sentAt: now(), lastError: '', sgId: String(one.sgId || ''), sgResult: one.result });
       if (one.sgId) await fdb().collection(COL.map).doc(`rec__${it.recordId}__${it.type}`).set({ kind: 'record', siId: String(it.recordId), siCode: it.recordCode, siType: getRecord(it.recordId)?.type || '', sgType: it.type, sgId: String(one.sgId), lastSyncedAt: now(), by, at: now() }, { merge: true });
@@ -388,6 +401,8 @@ export function registerGuardiansRoutes(app, { wrap, requireEditor, requireAdmin
     const pv = await previewFor(rec, type);
     if (rec.demo) return bad(res, '예시(DEMO) 자료는 전송할 수 없습니다.');
     if (!Object.keys(pv.payload).length) return bad(res, '보낼 내용이 없습니다.');
+    const miss = missingRequired(type, pv.payload);
+    if (miss.length) return bad(res, `필수 항목이 비어 있어 보낼 수 없습니다: ${miss.join(', ')}`);
     const hash = sha(JSON.stringify(pv.payload)).slice(0, 16);
     const idempotencyKey = `si:${type}:${rec.id}:${hash}`;
     const id = sha(idempotencyKey).slice(0, 32);

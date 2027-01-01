@@ -4,15 +4,21 @@
 // - 같은 본문(contentHash)의 분석 결과는 재사용하고, 원문이 바뀐 경우에만 다시 분석한다.
 // - 분석 대상은 공개 출처에서 수집한 자료뿐이며, 개인정보로 보이는 값은 가린 뒤 전송한다.
 // - 분석 결과는 '검토 전 AI 초안'으로만 저장한다(법적 의무·확정 사실로 처리하지 않음).
+import { sealTags } from '../../shared/fence.js';
 import { fdb } from '../firebase.js';
+import { monthLeft, reserveGeneration, releaseGeneration } from '../aiQuota.js';
 import { allRecords, getRecord, updateRecord, getSettings, commit, now } from '../store.js';
-import { aiStatus, runGeminiJson, recordAiUsage, recordAiReuse, maskPII } from '../ai.js';
+import { aiStatus, singleAutoAttempt, runGeminiJson, recordAiUsage, recordAiReuse, maskPII } from '../ai.js';
 import { getBody } from './runner.js';
-import { kstToday } from '../../shared/schema.js';
+import { kstToday, kstDateOf } from '../../shared/schema.js';
 import { reflectInbox } from './reflect.js';
+import { aiStateCounts } from '../../shared/aiState.js';
+import { availableAt } from '../../shared/aiAvailable.js';
 
 const PRI = { 긴급: 4, 중요: 3, 일반: 2, 참고: 1 };
 export const DEFAULT_AI_LIMIT = 15;
+// 4.5-B 분석 기준(프롬프트·출력 형식) 버전. 바꾸면 이전 결과는 '재검토 권장'으로 집계된다(자동 재호출 없음).
+export const PROMPT_VER = '4.5-1';
 
 export function allowFor(settings) {
   const fams = settings.aiAllowedModels?.length ? settings.aiAllowedModels : ['flash', 'flash-lite'];
@@ -24,13 +30,14 @@ export function allowFor(settings) {
   };
 }
 
-export async function aiUsage() {
+export async function aiUsage(internal=false) {
   const s = await fdb().doc('meta/ai_usage').get();
   const u = s.exists ? s.data() : {};
   const d = kstToday();
   const days = u.days || {}; const months = u.months || {};
-  const recentDays = Object.keys(days).sort().slice(-31).map((k) => ({ date: k, ...days[k] }));
-  return { today: days[d] || { calls: 0 }, month: months[d.slice(0, 7)] || { calls: 0 }, recentDays, blockedUntil: u.blockedUntil || null, quotaHitAt: u.quotaHitAt || null, lastLimit: u.lastLimit || null, lastModel: u.lastModel || null, lastAt: u.lastAt || null };
+  const visible=({pendingIds=[], ...usage})=>({...usage,pendingCount:pendingIds.length});
+  const recentDays = Object.keys(days).sort().slice(-31).map((k) => ({ date: k, ...visible(days[k]) }));
+  return { today: internal ? (days[d]||{calls:0}) : visible(days[d]||{calls:0}), month: months[d.slice(0, 7)] || { calls: 0 }, recentDays, blockedUntil: u.blockedUntil || null, quotaHitAt: u.quotaHitAt || null, lastLimit: u.lastLimit || null, lastModel: u.lastModel || null, lastAt: u.lastAt || null };
 }
 
 const SYSTEM = `당신은 레미콘·석산·아스콘 업종 기업의 산업안전보건 담당자를 돕는 분석 도우미입니다.
@@ -75,10 +82,27 @@ export async function analyzeInbox(rec, { budgetMs } = {}) {
   const body = (await getBody(rec.id)) || rec.data.summary || '';
   const src = rec.data.sourceId ? getRecord(rec.data.sourceId) : null;
   const isIncident = rec.data.category === '재해사례';
-  const user = `다음 공개 자료를 분석해 JSON으로 답하세요.\n형식:\n${SCHEMA}\n${isIncident ? INCIDENT_SCHEMA : '"incident"는 null로 두세요.'}\n\n<원문>\n제목: ${rec.data.title}\n출처: ${src?.data.name || rec.data.sourceOrg || '미확인'}\n원문 URL: ${rec.data.url || '미확인'}\n게시일: ${rec.data.publishedAt || '미확인'}\n${rec.data.effectiveAt ? `시행일: ${rec.data.effectiveAt}\n` : ''}본문:\n${maskPII(body).slice(0, 12000)}\n</원문>`;
+  const user = sealTags(`다음 공개 자료를 분석해 JSON으로 답하세요.\n형식:\n${SCHEMA}\n${isIncident ? INCIDENT_SCHEMA : '"incident"는 null로 두세요.'}\n\n<원문>\n제목: ${rec.data.title}\n출처: ${src?.data.name || rec.data.sourceOrg || '미확인'}\n원문 URL: ${rec.data.url || '미확인'}\n게시일: ${rec.data.publishedAt || '미확인'}\n${rec.data.effectiveAt ? `시행일: ${rec.data.effectiveAt}\n` : ''}본문:\n${maskPII(body).slice(0, 12000)}\n</원문>`);
   const out = await runGeminiJson(SYSTEM, user, { allow: allowFor(settings), budgetMs });
   const j = parseJson(out.output);
   if (!j) { const e = new Error('AI 응답을 해석하지 못했습니다(JSON 형식 아님).'); e.badOutput = true; throw e; }
+  return inboxResult(rec,body,j,out);
+}
+
+async function analyzePair(rec, other, budgetMs) {
+  const articles = [rec,other].map((r,i)=>({id:String(i+1), title:maskPII(r.data.title),
+    body:maskPII(r.data.summary), date:r.data.publishedAt}));
+  const user = '두 보도의 공통 사건을 검토하되 각 기사에 명시된 내용만 독립적으로 분석하세요. 다른 기사 근거를 옮기지 마세요. ' +
+    '각 id별 형식: '+SCHEMA+(rec.data.category==='재해사례'?INCIDENT_SCHEMA:'')+
+    '\n응답은 {"1":{...},"2":{...}} 형식의 JSON입니다.\n'+sealTags('<원문>'+JSON.stringify(articles)+'</원문>');
+  const out = await runGeminiJson(SYSTEM,user,{allow:allowFor(getSettings()),budgetMs});
+  const j=parseJson(out.output);
+  if (![1,2].every(k=>typeof j?.[k]?.summary==='string' && j[k].summary.trim())) throw new Error('묶음 응답 오류');
+  return [rec,other].map((r,i)=>inboxResult(r,r.data.summary,j[i+1],out));
+}
+
+function inboxResult(rec,body,j,out) {
+  const isIncident = rec.data.category === '재해사례';
   const result = {
     summary: String(j.summary || '').slice(0, 2000),
     importance: oneOf(j.importance, ['긴급', '중요', '일반', '참고'], '일반'), importanceReason: String(j.importanceReason || '').slice(0, 500),
@@ -89,7 +113,7 @@ export async function analyzeInbox(rec, { budgetMs } = {}) {
     followups: (j.followups || []).slice(0, 7).filter((x) => x && x.title), eduTopics: (j.eduTopics || []).slice(0, 6).map(String),
     contentTopics: (j.contentTopics || []).slice(0, 6).filter((x) => x && x.topic), evidence: (j.evidence || []).slice(0, 6).filter((x) => x && x.quote),
     incident: isIncident && j.incident && typeof j.incident === 'object' ? j.incident : null,
-    sourceUrl: rec.data.url || '', model: out.model, tokens: out.tokens, at: now(), contentHash: rec.data.contentHash || null, reviewed: false,
+    sourceUrl: rec.data.url || '', model: out.model, tokens: out.tokens, at: now(), contentHash: rec.data.contentHash || null, reviewed: false, promptVer: PROMPT_VER,
   };
   // 근거 문장이 원문에 실제로 있는지 확인(없으면 표시)
   const flat = body.replace(/\s+/g, '');
@@ -130,7 +154,7 @@ export async function analyzeLawChange(chg, { budgetMs } = {}) {
   const law = d.lawId ? getRecord(d.lawId) : null;
   const facts = `법령명: ${law?.data.name || d.title}\n개정 유형: ${d.changeType || '확인 필요'}\n진행 단계(공식 API 기준): ${d.lawStatus || '확인 필요'}\n공포·발령일: ${d.promulgatedAt || '확인 필요'}\n시행일: ${d.effectiveAt || '확인 필요'}\n조문 비교 상태: ${d.compareState || '확인 필요'}\n공식 원문 URL: ${d.url || '확인 필요'}`;
   const body = [`[변경 조문 목록] ${d.articles || '없음'}`, `[개정 전 조문]\n${d.before || '(직전 버전 미확보 — 비교 불가)'}`, `[개정 후 조문]\n${d.after || '(비교 불가)'}`, `[부칙·별표·서식]\n${d.annexChanges || ''}\n${d.transition || ''}`, `[제·개정이유]\n${d.purpose || ''}`].join('\n\n');
-  const user = `다음 법령 개정 자료를 분석해 JSON으로 답하세요.\n형식:\n${LAW_SCHEMA}\n\n<원문>\n${facts}\n\n${body.slice(0, 16000)}\n</원문>`;
+  const user = sealTags(`다음 법령 개정 자료를 분석해 JSON으로 답하세요.\n형식:\n${LAW_SCHEMA}\n\n<원문>\n${facts}\n\n${body.slice(0, 16000)}\n</원문>`);
   const out = await runGeminiJson(LAW_SYSTEM, user, { allow: allowFor(settings), budgetMs });
   const j = parseJson(out.output);
   if (!j) { const e = new Error('AI 응답을 해석하지 못했습니다(JSON 형식 아님).'); e.badOutput = true; throw e; }
@@ -144,7 +168,7 @@ export async function analyzeLawChange(chg, { budgetMs } = {}) {
     industryImpact: j.industryImpact && typeof j.industryImpact === 'object' ? j.industryImpact : {},
     raImpact: String(j.raImpact || ''), certImpact: String(j.certImpact || ''), ruleChange: String(j.ruleChange || ''), formChange: String(j.formChange || ''), eduNeed: String(j.eduNeed || ''),
     actions: (j.actions || []).slice(0, 10).map(String), followups: (j.followups || []).slice(0, 6).filter((x) => x && x.title), contentTopics: (j.contentTopics || []).slice(0, 4).filter((x) => x && x.topic),
-    raNeed: oneOf(j.raNeed, ['필요', '검토 필요', '불필요'], '검토 필요'), model: out.model, tokens: out.tokens, at: now(),
+    raNeed: oneOf(j.raNeed, ['필요', '검토 필요', '불필요'], '검토 필요'), model: out.model, tokens: out.tokens, at: now(), promptVer: PROMPT_VER,
   };
 }
 
@@ -178,41 +202,28 @@ export function lawSuggestions(r, chg) {
   for (const f of r.followups || []) out.push({ kind: 'task', title: String(f.title).slice(0, 200), taskType: OPT_TASK.includes(f.type) ? f.type : '법령 적용 검토', priority: ['긴급', '중요', '일반', '참고'].includes(f.priority) ? f.priority : '중요' });
   for (const c of r.contentTopics || []) out.push({ kind: 'content', title: String(c.topic).slice(0, 200), type: c.type || 'TBM' });
   if (['필요', '검토 필요'].includes(r.raNeed)) out.push({ kind: 'ra', title: '위험성평가 반영 검토', reason: String(r.raImpact || '').slice(0, 300), raType: '' });
-  return out;
+  const key=x=>JSON.stringify([x.kind,x.title,x.date||'']);
+  const decisions=new Map((cd.aiSuggestions||[]).filter(x=>x.acceptedId||x.dismissedAt).map(x=>[key(x),x]));
+  const proposals=new Map(out.map(x=>[key(x),x]));
+  for(const [k,x] of decisions)proposals.set(k,x);
+  return [...proposals.values()];
 }
 const OPT_TASK = ['법령 적용 검토', '사내 기준 개정', '안전보건 서식 개정', '위험성평가 반영', '재인정심사 준비', '사업장 안내', '교육자료 제작', '안전보건 콘텐츠 제작', '현장 적용 검토', '추가 정보 조사', '지속 모니터링'];
 
-async function processLawQueue({ remaining, started, budgetMs }) {
-  const queue = allRecords({ type: 'law_change' }).filter((r) => r.data.aiStatus === '대기')
-    .sort((a, b) => (PRI[b.data.priority] || 0) - (PRI[a.data.priority] || 0) || String(b.data.promulgatedAt || '').localeCompare(String(a.data.promulgatedAt || '')));
-  let analyzed = 0; let failed = 0; let stoppedBy = null; let used = 0;
-  for (const chg of queue) {
-    if (remaining - used <= 0) break;
-    const callMs = budgetMs - (Date.now() - started) - 10000;
-    if (callMs < 45000) { stoppedBy = '이번 실행 시간 한도 도달 — 다음 실행에서 이어서 분석'; break; }
-    used++;
-    try {
-      const r = await analyzeLawChange(chg, { budgetMs: callMs });
-      await recordAiUsage({ ok: true, kind: 'auto', model: r.model, tokens: r.tokens });
-      updateRecord(chg.id, lawAiPatch(chg, r), { action: 'ai-auto', extra: { lawAi: r, aiSuggestions: lawSuggestions(r, chg), aiError: null } });
-      analyzed++;
-    } catch (e) {
-      await recordAiUsage({ ok: false, kind: 'auto', quota: !!e.quota });
-      if (e.quota || e.status === 429) { stoppedBy = '무료 사용량 초과 — 남은 자료는 대기열에 보관 후 다음 실행에서 처리'; break; }
-      failed++;
-      const tries = (chg.data.aiTries || 0) + 1;
-      updateRecord(chg.id, tries >= 3 ? { aiStatus: '실패' } : {}, { action: 'ai-auto', extra: { aiTries: tries, aiError: String(e.message).slice(0, 300) } });
-      if (e.status === 503) { stoppedBy = 'Gemini 서버 혼잡 — 다음 실행에서 재시도'; break; }
-    }
-    await commit();
-  }
-  return { analyzed, failed, used, stoppedBy };
-}
+import { plan, order, limitOf, reuseKey, related, slotAllowance, SLOT_ORDER } from './plan.js';
+
+// 호출 전에 같은 문서에 예약한다. 동시 실행·실패·함수 종료에도 차감된 자리는 되돌리지 않는다.
+// 자동 요청의 일일·월간 예약은 aiQuota.js에서 처리한다.
 
 // 대기열 처리. 반환: { analyzed, reused, failed, stoppedBy }
 const AI_CONCURRENCY = 3;
+
+export function hasPendingContent(batch, rec) {
+  const hash = rec.data.contentHash;
+  return !!hash && batch.some((item) => item.data.contentHash === hash);
+}
 // AI 분석 대기열 실행 잠금: 정기 작업과 수동 실행(또는 여러 서버 인스턴스)이 겹쳐 같은 자료를 두 번 분석하거나 하루 한도를 넘지 않도록 한다
-async function aiLease(ms, owner) {
+export async function aiLease(ms, owner) {
   const ref = fdb().doc('meta/ai_lock');
   return fdb().runTransaction(async (tx) => {
     const s = await tx.get(ref);
@@ -221,79 +232,192 @@ async function aiLease(ms, owner) {
     return true;
   });
 }
-async function aiRelease(owner) {
+export async function aiRelease(owner) {
   const ref = fdb().doc('meta/ai_lock');
   await fdb().runTransaction(async (tx) => { const s = await tx.get(ref); if (s.exists && s.data().owner === owner) tx.delete(ref); }).catch(() => {});
 }
-export async function processAiQueue(opts = {}) {
-  if (!aiStatus().enabled) return { stoppedBy: 'AI 미연동(GEMINI_API_KEY 없음)', analyzed: 0 };
-  const owner = `${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-  if (!(await aiLease((opts.budgetMs || 120000) + 60000, owner))) return { stoppedBy: '다른 AI 분석 작업이 실행 중 — 중복 실행하지 않음', analyzed: 0, busy: true };
-  try { return await processAiQueueInner(opts); } finally { await aiRelease(owner); }
-}
-async function processAiQueueInner({ budgetMs = 120000, max = null } = {}) {
-  const settings = getSettings();
-  if (!aiStatus().enabled) return { stoppedBy: 'AI 미연동(GEMINI_API_KEY 없음)', analyzed: 0 };
-  if (settings.aiAutoEnabled === false || settings.limits3?.autoAnalyze === false) return { stoppedBy: 'AI 자동 분석 사용 안 함(관리자 설정)', analyzed: 0 };
+export async function trackedQueue(mode, fn, budgetMs = 200000) {
+  const owner = crypto.randomUUID();
   const started = Date.now();
-  const usage = await aiUsage();
-  if (usage.blockedUntil && usage.blockedUntil > now()) return { stoppedBy: `무료 사용량 초과로 ${usage.blockedUntil.slice(11, 16)}(UTC)까지 대기`, analyzed: 0 };
-  const limit = Number(settings.aiDailyLimit ?? DEFAULT_AI_LIMIT);
-  let remaining = Math.max(0, limit - (usage.today.auto || 0));
-  const byMax = max != null && max < remaining;
-  if (max != null) remaining = Math.min(remaining, max);
-  // 법령·제도 변경사항을 먼저(중요도 높음) 분석하고, 남은 한도로 수집 자료를 분석
-  const lawRun = await processLawQueue({ remaining, started, budgetMs });
-  remaining -= lawRun.used;
-  const queue = allRecords({ type: 'inbox' }).filter((r) => r.data.aiStatus === '대기' && r.data.status !== '제외')
-    .sort((a, b) => (PRI[b.data.priority] || 0) - (PRI[a.data.priority] || 0) || (b.data.score || 0) - (a.data.score || 0) || String(b.data.publishedAt || '').localeCompare(String(a.data.publishedAt || '')));
-  // 같은 본문 분석 결과 재사용
-  const done = new Map(allRecords({ type: 'inbox' }).filter((r) => r.data.ai && r.data.ai.contentHash).map((r) => [r.data.ai.contentHash, r.data.ai]));
-  let analyzed = lawRun.analyzed; let reused = 0; let failed = lawRun.failed; let stoppedBy = lawRun.stoppedBy;
-  // 무료 등급 응답이 1~3분 걸리기도 하므로 최대 AI_CONCURRENCY건을 동시에 요청한다(분당 요청 한도보다 충분히 적음).
-  // 각 요청의 제한 시간은 이번 실행의 남은 시간으로 맞춰 함수가 중간에 끊기지 않게 한다.
+  const ref = fdb().doc('meta/ai_queue');
+  const locked = await aiLease(budgetMs + 60000, owner);
+  const entry = { owner, mode, at:now(), deadline:new Date(started+budgetMs+60000).toISOString() };
+  async function save(result) {
+    const waiting = aiStateCounts(allRecords({ type:'inbox' })).pending; // 4.5-D 공통 집계
+    const {confirmedIds, ...publicResult}=result;
+    const row = { ...entry, waiting, ...publicResult, seconds:Math.round((Date.now()-started)/1000) };
+    await fdb().runTransaction(async tx => {
+      const rows = (await tx.get(ref)).data()?.runs || [];
+      if(confirmedIds?.length){
+        const usage=fdb().doc('meta/ai_usage'),date=kstDateOf(entry.at);
+        const ids=(await tx.get(usage)).data()?.days?.[date]?.pendingIds||[];
+        if(ids.length)tx.update(usage,{['days.'+date+'.pendingIds']:ids.filter(id=>!confirmedIds.includes(id))});
+      }
+      const runs = [row, ...rows.filter(x => x.owner !== owner)].slice(0,100);
+      tx.set(ref, { runs, lastRunAt:row.at, waiting, stoppedBy:row.stoppedBy || null,
+        analyzed:row.analyzed || 0, failed:row.failed || 0, reused:row.reused || 0 }, {merge:true});
+    });
+  }
+  try {
+    if (!locked) {
+      const busy = { stoppedBy:'다른 분석 작업 실행 중', analyzed:0, busy:true };
+      await save(busy);
+      return busy;
+    }
+    await save({ running:true });
+    const result = await fn();
+    await save(result);
+    delete result.confirmedIds;
+    return result;
+  } catch (e) {
+    await save({ stoppedBy:'처리 오류 — 서버 기록 확인 필요' }).catch(() => {});
+    throw e;
+  } finally { if (locked) await aiRelease(owner); }
+}
+
+// 관리자 '작업 중지': 실행 중인 분석은 다음 묶음 전에 멈춘다(이미 보낸 요청은 끝까지 받는다). 묶음마다 문서 1건만 읽는다.
+async function stopRequested(since) {
+  const s = await fdb().doc('meta/ai_queue').get().catch(() => null);
+  const at = s?.data()?.stopRequestedAt;
+  return !!at && at > since;
+}
+export async function requestAiStop() { await fdb().doc('meta/ai_queue').set({ stopRequestedAt: now() }, { merge: true }); }
+
+export async function processAiQueue(opts = {}) {
+  const r = await trackedQueue(opts.trigger || opts.mode || 'all', () => processAiQueueInner(opts), opts.budgetMs);
+  // 5.5-C 한도로 멈춘 경우 다음 사용 가능 시점(한국시간 기준 초기화 시각)을 함께 알린다
+  if (r?.stoppedBy && /한도|무료/.test(r.stoppedBy)) {
+    const at = availableAt(r.stoppedBy, { blockedUntil: /무료/.test(r.stoppedBy) ? (await aiUsage().catch(() => ({}))).blockedUntil || null : null });
+    if (at) return { ...r, availableAt: at };
+  }
+  return r;
+}
+
+async function processAiQueueInner({budgetMs=120000,max=null,mode='all',reserve=0,onlyIds=null,trigger,slot=null}={}) {
+  const settings = getSettings();
+  const started = Date.now();
+  const result = { analyzed:0, law:0, fresh:0, backlog:0, reused:0, failed:0, stoppedBy:null };
+  const stop = reason => ({ ...result, stoppedBy:reason });
+  if (budgetMs < 55000) return stop('실행 시간 부족 — 다음 실행에서 계속');
+  if (!aiStatus().enabled) return stop('AI 미연동');
+  if (settings.aiAutoEnabled === false || settings.limits3?.autoAnalyze === false) return stop('관리자 설정으로 자동 분석 중지');
+  const usage = await aiUsage(true);
+  if (usage.blockedUntil > now()) return stop('무료 한도 초과 대기 중');
+  const limit = limitOf(settings);
+  // 3.5-H 월간 AI 호출 한도(모든 기능 합계, 0·빈 값 = 미설정)
+  const mLeft = monthLeft(settings, usage);
+
+  if (mLeft <= 0) return stop('월간 AI 한도 도달');
+  const available = Math.max(0, Math.min(mLeft, limit - (usage.today.auto || 0)) - reserve);
+  const scheduled = !!trigger && trigger !== 'select';
+  let remaining = Math.min(max ?? available,available);
+  const inbox = allRecords({type:'inbox'});
+  const {lanes,hold} = plan(inbox,allRecords({type:'law_change'}),undefined,{interest:settings.aiInterest||undefined});
+  // 4.5-C 정기 실행은 시간대 배분(누적 상한·이월·긴급 예비)을 넘지 않는다
+  const slotKey = slot || (SLOT_ORDER.includes(trigger) ? trigger : null);
+  if (slotKey && !onlyIds) {
+    const urgentWaiting = Object.values(lanes).reduce((n,l)=>n+l.filter(r=>r.data.priority==='긴급').length,0);
+    const used = usage.today.auto||0;
+    const cap = slotAllowance(slotKey,{settings,used,urgentWaiting});
+    // 시간대 몫이 없고 긴급자료 때문에만 남은 경우: 긴급자료만 처리한다
+    if (!slotAllowance(slotKey,{settings,used,urgentWaiting:0}) && cap > 0)
+      for (const k of Object.keys(lanes)) lanes[k] = lanes[k].filter(r=>r.data.priority==='긴급');
+    if (cap < remaining) { remaining = cap; result.slotCap = cap; }
+    if (!remaining) return stop('이번 시간대 배분 소진 — 다음 시간대로 이월');
+  }
+  // 관리자 선택 분석: 고른 자료만 남긴다(법령 분야 제외, 선택 순서와 관계없이 우선순위 정렬 유지)
+  if (onlyIds) { const pick = new Set(onlyIds.map(Number)); for (const k of Object.keys(lanes)) lanes[k] = k === 'law' ? [] : lanes[k].filter(r => pick.has(r.id)); }
+  const uncertain=new Set(usage.today.pendingIds||[]);
+  if(scheduled&&uncertain.size){
+    for(const key of Object.keys(lanes))lanes[key]=lanes[key].filter(r=>!uncertain.has(r.id));
+  }
+  const queue = order(lanes, usage.today.slots, mode, scheduled);
+  if(!queue.length&&scheduled&&uncertain.size)return stop('이전 요청 결과 미확인 · 자동 재시도 대기');
+  const runStarted = now();
+  const done = new Map();
+  for (const {data:d,demo} of inbox) {
+    if (!demo && d.ai?.contentHash && d.ai.contentHash === d.contentHash && d.aiStatus === '완료') done.set(reuseKey(d),d.ai);
+  }
+  async function finish(rec,ai,reused=false) {
+    const patch = {aiStatus:'완료'};
+    if ((PRI[ai.importance] || 0) >= 3) patch.important = true;
+    const saved = reused ? {...ai,sourceUrl:rec.data.url || '',contentHash:rec.data.contentHash || null,reviewed:false,reusedFrom:true,reusedAt:now()} : ai;
+    const updated = updateRecord(rec.id,patch,{action:'ai-auto',extra:{ai:saved,aiError:null,aiTries:0}});
+    await reflectInbox(updated).catch(() => {result.reflectFailed = (result.reflectFailed||0)+1;});
+  }
   let i = 0;
-  while (i < queue.length && !stoppedBy) {
+  while (i < queue.length && !result.stoppedBy) {
+    if (Date.now()-started > budgetMs-10000) { result.stoppedBy='실행 시간 부족'; break; }
+    if (i > 0 && await stopRequested(runStarted)) { result.stoppedBy='관리자 중지 요청 — 남은 자료는 대기 유지'; break; }
     const batch = [];
     while (i < queue.length && batch.length < AI_CONCURRENCY) {
-      const rec = queue[i];
-      const cached = rec.data.contentHash && done.get(rec.data.contentHash);
-      if (cached) { const u = updateRecord(rec.id, { aiStatus: '완료' }, { action: 'ai-auto', extra: { ai: { ...cached, reusedFrom: true } } }); await reflectInbox(u).catch((e) => console.error('reflect', e.message)); reused++; i++; continue; }
-      if (remaining - batch.length <= 0) { if (!batch.length) stoppedBy = byMax ? `이번 실행 요청 건수(${max}건) 처리 — 남은 자료는 다음 실행에서 분석` : `하루 최대 분석 건수(${limit}건) 도달 — 남은 자료는 다음 실행에서 우선 분석`; break; }
-      batch.push(rec); i++;
-    }
-    if (!batch.length) break;
-    const callMs = budgetMs - (Date.now() - started) - 10000;
-    if (callMs < 45000) { stoppedBy = '이번 실행 시간 한도 도달 — 다음 실행에서 이어서 분석'; break; }
-    const settled = await Promise.allSettled(batch.map((rec) => analyzeInbox(rec, { budgetMs: callMs })));
-    for (let k = 0; k < batch.length; k++) {
-      const rec = batch[k]; const s = settled[k];
-      remaining--;
-      if (s.status === 'fulfilled') {
-        const result = s.value;
-        await recordAiUsage({ ok: true, kind: 'auto', model: result.model, tokens: result.tokens });
-        const patch = { aiStatus: '완료' };
-        // AI 판단은 참고값으로 별도 저장하고, 규칙 기반 중요도보다 높으면 중요 후보로 표시
-        if ((PRI[result.importance] || 0) >= 3 && !rec.data.important) patch.important = true;
-        const u = updateRecord(rec.id, patch, { action: 'ai-auto', extra: { ai: result } });
-        await reflectInbox(u).catch((e) => console.error('reflect', e.message)); // 분석 결과를 반영된 정보·재해사례 초안에 연동
-        if (result.contentHash) done.set(result.contentHash, result);
-        analyzed++;
+      const {rec,lane} = queue[i];
+      const key = lane === 'law' ? null : reuseKey(rec.data);
+      if (key && done.has(key)) {
+        await finish(rec,done.get(key),true);
+        result.reused++; i++;
+        if (result.reused % 10 === 0) { await commit(); break; }
         continue;
       }
-      const e = s.reason;
-      await recordAiUsage({ ok: false, kind: 'auto', quota: !!e.quota });
-      if (e.quota || e.status === 429) { stoppedBy = '무료 사용량 초과 — 남은 자료는 대기열에 보관 후 다음 실행에서 처리'; continue; }
-      if (e.status === 503 && /허용 목록/.test(e.message)) { stoppedBy = e.message; continue; }
-      failed++;
-      const tries = (rec.data.aiTries || 0) + 1;
-      updateRecord(rec.id, tries >= 3 ? { aiStatus: '실패' } : {}, { action: 'ai-auto', extra: { aiTries: tries, aiError: String(e.message).slice(0, 300) } });
-      if (e.status === 503 && !stoppedBy) stoppedBy = 'Gemini 서버 혼잡 — 다음 실행에서 재시도';
+      if (batch.length >= remaining || (key && batch.some(b=>b.key===key || (b.other && reuseKey(b.other.data)===key)))) break;
+      let other;
+      if (lane!=='law' && max==null && (rec.data.naverLink || rec.data.category==='뉴스')) {
+        const match=queue.findIndex((b,n)=>n>i && b.lane===lane && related(rec.data,b.rec.data)
+          && (!key || reuseKey(b.rec.data)!==key) && !done.has(reuseKey(b.rec.data))
+          && !batch.some(x=>x.key===reuseKey(b.rec.data) || (x.other && reuseKey(x.other.data)===reuseKey(b.rec.data))));
+        if(match>=0) other=queue.splice(match,1)[0].rec;
+      }
+      batch.push({rec,lane,key,other}); i++;
     }
+    if (!batch.length) {
+      if (i < queue.length && !remaining) {
+        if (max != null && max < available) result.stoppedBy = '이번 실행 요청 건수 도달';
+        else if (reserve) result.stoppedBy = '영향 분석 배정분 확보 또는 일일 한도 도달';
+        else if (result.slotCap != null) result.stoppedBy = '이번 시간대 배분 도달 — 남은 몫은 다음 시간대로 이월';
+        else result.stoppedBy = mLeft <= available ? '월간 AI 한도 도달' : '하루 자동 분석 한도 도달';
+      }
+      continue;
+    }
+    const callMs=budgetMs-(Date.now()-started)-10000;
+    if (callMs < (scheduled ? 80000 : 45000)) { result.stoppedBy='실행 시간 부족 — 다음 실행에서 계속'; break; }
+    const ids=batch.flatMap(b=>b.other?[b.rec.id,b.other.id]:[b.rec.id]);
+    result.stoppedBy = await reserveGeneration(batch.map(b=>b.lane), limit, ids);
+    if (result.stoppedBy) break;
+    result.calls = (result.calls || 0) + batch.length;
+    remaining-=batch.length;
+    const busyLanes=[];
+    const responses=await Promise.allSettled(batch.map(({rec,lane,other})=>
+      singleAutoAttempt(() => other?analyzePair(rec,other,callMs):(lane==='law'?analyzeLawChange:analyzeInbox)(rec,{budgetMs:callMs}))));
+    for (const [k,{rec,lane,key,other}] of batch.entries()) {
+      const s=responses[k];
+      if (s.status==='fulfilled') {
+        const ai=other?s.value[0]:s.value;
+        await recordAiUsage({ok:true,kind:'auto',model:ai.model,tokens:ai.tokens});
+        if (lane==='law') updateRecord(rec.id,lawAiPatch(rec,ai),{action:'ai-auto',extra:{lawAi:ai,aiSuggestions:lawSuggestions(ai,rec),aiError:null,aiTries:0}});
+        else { await finish(rec,ai); if(key) done.set(key,ai); }
+        result.analyzed++; result[lane]++;
+        if(other) {
+          await finish(other,s.value[1]);
+          if(reuseKey(other.data)) done.set(reuseKey(other.data),s.value[1]);
+          result.analyzed++; result[lane]++; result.pairs=(result.pairs||0)+1;
+        }
+      } else {
+        const e=s.reason, quota=!!e.quota || e.status===429;
+        await recordAiUsage({ok:false,kind:'auto',quota});
+        result.failed++;
+        if (quota) { result.stoppedBy='무료 사용량 초과 — 대기열 보존'; continue; }
+        if (e.status===503) { result.stoppedBy ||= 'Gemini 혼잡 또는 허용 모델 확인 필요'; busyLanes.push(lane); continue; } // 예약은 묶음 항목(짝 분석 포함) 1건당 1회
+        const tries=(rec.data.aiTries||0)+1;
+        updateRecord(rec.id,tries>=3?{aiStatus:'실패'}:{},{action:'ai-auto',extra:{aiTries:tries,aiError:'분석 요청 실패 — 원문과 연결 상태 확인'}});
+      }
+    }
+    if (busyLanes.length) { await releaseGeneration(busyLanes); result.busyReleased=(result.busyReleased||0)+busyLanes.length; }
     await commit();
+    (result.confirmedIds ||= []).push(...ids);
   }
   await commit();
-  if (reused) await recordAiReuse(reused);
-  await fdb().doc('meta/ai_queue').set({ lastRunAt: now(), analyzed, reused, failed, stoppedBy, waiting: allRecords({ type: 'inbox' }).filter((r) => r.data.aiStatus === '대기').length }, { merge: true });
-  return { analyzed, reused, failed, stoppedBy };
+  if(result.reused) await recordAiReuse(result.reused);
+  if (!queue.length) return stop(hold.length?'처리 대상 없음 · 보류 자료 확인':'해당 대기 자료 없음');
+  if (result.failed) result.stoppedBy ||= '일부 실패 · 재시도 대상 확인';
+  return result;
 }
