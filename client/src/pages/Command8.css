@@ -58,6 +58,8 @@
 .cc8-new { background: rgba(234, 88, 12, .06); }
 .cc8-lawdetail { display: grid; gap: 4px; padding: 6px 2px; }
 .cc8-lawdetail a { margin-right: 6px; }
+/* 8.5단계 3차: 좁은 화면에서 법령 표가 가로로 넘칠 때 상세(단계 지정 버튼 포함)는 보이는 폭 안에 고정 — 가로 스크롤 없이 저장 버튼에 닿음 */
+@media (max-width: 1024px) { .cc8-lawdetail { position: sticky; left: 0; max-width: calc(100vw - 56px); } .cc8-lawdetail .input { min-width: 0 !important; } }
 @media (max-width: 480px) { .cc8-grid2 { grid-template-columns: minmax(0, 1fr); } .cc8-thumb { width: 56px; height: 42px; } }
 .cc8-law .tbl, .cc8-incidents .tbl, .cc8-edu .tbl { min-width: 640px; }
 .cc8-ra .tbl { min-width: 900px; } /* 좁은 화면에서는 표 안에서 가로 이동(글자 한 자씩 줄바꿈 방지) */

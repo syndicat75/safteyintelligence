@@ -1,5 +1,11 @@
 # CHANGELOG — 변경 이력
 
+## 2027-01-01 8.5단계 3차 — 통합 시험·문서·최종 보고(작업 브랜치, 운영 미반영)
+- 새 시험 `test/phase85-t.test.js`(포트 3402) 실무 시나리오 7종, 화면 `ui-refine85` 44항목(다크 모드 명암비·좁은 화면 버튼 위치 추가).
+- 수정: 1024px 이하에서 법령 상세가 표 가로 스크롤 영역에 묶여 '단계 지정' 버튼이 화면 밖에 있던 문제(`client/src/pages/Command8.css`).
+- 문서: `docs/PHASE85_FINAL_REPORT.md`·`docs/PHASE85_TEST_REPORT.md`·`docs/PHASE85_DEPLOYMENT_GUIDE.md` 새로 작성.
+- 시험 결과: 전체 367/367(새 에뮬레이터), 화면 11종 446항목, INIT OK, 빌드 통과.
+
 ## 2027-01-01 8.5단계 2차 — 메인 대시보드 서버 집계·사업장 상세 점검 사업장별 색인(작업 브랜치, 운영 미반영)
 - 새 `GET /api/cc8/dash`: 메인 대시보드 상단(핵심 지표·브리핑·오늘 업무·법령 일정·사업장 이행현황·업종 동향)을 `shared/dashboard.js` 같은 규칙으로 서버에서 계산, 자료는 번호만, 화면에 그리는 건수만(`dashView`), 계산 캐시, 사업장 계정 허용(`server/access.js`).
 - `client/src/pages/DashTop.jsx`: 서버 값 사용, 실패·1.5초 초과·조건 변경 직후는 브라우저 계산, 출처 표시(`dash-source`).

@@ -1,4 +1,4 @@
-// 8.5단계 화면 점검(브라우저): [2차] 메인 대시보드 서버 집계·연결 실패 시 브라우저 계산 · [1차] G1 법령 진행 단계 직접 지정·해제 · L1 업무지시 담당자별 처리현황·제출 첨부 묶음(사업장 선택·내려받기) ·
+// 8.5단계 화면 점검(브라우저): [3차] 다크 모드 가독성 · [2차] 메인 대시보드 서버 집계·연결 실패 시 브라우저 계산 · [1차] G1 법령 진행 단계 직접 지정·해제 · L1 업무지시 담당자별 처리현황·제출 첨부 묶음(사업장 선택·내려받기) ·
 // P1 내 화면에 다른 구성 위젯 추가·빼기 · 해상도별 가로 넘침. AI 호출 없음. 자료는 모두 [시험85] 가상 자료.
 // 사용: npm run build 후 에뮬레이터 실행 상태에서 node test/ui-refine85.mjs [캡처 폴더]
 import { spawn } from 'node:child_process';
@@ -191,6 +191,44 @@ try {
     await shot('p85-my-extra');
     await tid('cc8-my-edit').click(); await tid('cc8-my-drop-kpi').click(); await tid('cc8-my-save').click(); await page.waitForTimeout(2500);
     ok('빼기 후 사라짐', await tid('cc8-w-kpi').count() === 0);
+  });
+
+  await step('3차 다크 모드 가독성(대시보드 출처·법령 지정 배지·첨부 목록·담당자별 표)', async () => {
+    // 글자색과 실제 배경색(투명이면 부모로 올라감)의 명암비 — 4.5 이상이면 읽기 쉬움(WCAG AA)
+    const ratio = (sel) => page.evaluate((q) => {
+      const el = document.querySelector(q); if (!el) return null;
+      const rgb = (s) => (s.match(/[\d.]+/g) || []).map(Number);
+      const bgOf = (e) => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.length >= 3 && (c[3] ?? 1) > 0.5) return c; } return [255, 255, 255]; };
+      const L = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
+      const a = L(rgb(getComputedStyle(el).color)), b = L(bgOf(el)); return Math.round(((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)) * 10) / 10;
+    }, sel);
+    await page.evaluate(() => { localStorage.setItem('si:theme', 'dark'); dispatchEvent(new Event('si:theme')); });
+    await go('/'); await page.waitForFunction(() => /서버 집계/.test(document.querySelector('[data-testid="dash-source"]')?.innerText || ''), null, { timeout: 30000 });
+    ok('다크 테마 적용', await page.evaluate(() => document.documentElement.dataset.theme) === 'dark');
+    let c = await ratio('[data-testid="dash-source"]'); ok('다크: 대시보드 출처 표시 읽힘', c >= 4.5, String(c));
+    c = await ratio('.kpis .kpi .v'); ok('다크: 지표 숫자 읽힘', c >= 4.5, String(c));
+    await shot('p85-dark-dash'); await overflow('p85-dark-dash');
+    await go('/command?tab=trends&view=law'); await tid('cc8-law').waitFor({ timeout: 30000 });
+    await tid('cc8-lawview-reviewWait').click(); await tid(`cc8-lawopen-${L.id}`).click(); await tid('cc8-lawstage').waitFor({ timeout: 15000 });
+    await tid('cc8-lawstage-select').selectOption('심의 및 검토'); await tid('cc8-lawstage-note').fill('[시험85] 다크 모드 확인'); await tid('cc8-lawstage-save').click();
+    await tid(`cc8-lawstage-manual-${L.id}`).waitFor({ timeout: 15000 });
+    c = await ratio(`[data-testid="cc8-lawstage-manual-${L.id}"]`); ok('다크: 법령 목록 지정 배지 읽힘', c >= 4.5, String(c));
+    c = await ratio('[data-testid="cc8-lawstage"]'); ok('다크: 단계 지정 상자 읽힘', c >= 4.5, String(c));
+    // 좁은 화면: 단계 지정 버튼이 가로 스크롤 없이 화면 안에 보임
+    for (const [w, h] of [[390, 844], [360, 800], [768, 1024]]) {
+      await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(400);
+      const bx = await tid('cc8-lawstage-save').boundingBox();
+      ok(`${w}px: 단계 지정 버튼이 화면 안`, !!bx && bx.x >= 0 && bx.x + bx.width <= w, JSON.stringify(bx));
+    }
+    await page.setViewportSize({ width: 1366, height: 768 });
+    await shot('p85-dark-law'); await overflow('p85-dark-law');
+    await tid('cc8-lawstage-clear').click(); await page.waitForTimeout(1500);
+    await go(`/command?tab=today&w=orders&order=${O.id}`); await tid('cc8-order').waitFor({ timeout: 30000 });
+    c = await ratio('[data-testid="cc8-order-assignee"]'); ok('다크: 담당자별 표 읽힘', c >= 4.5, String(c));
+    await tid('cc8-order-files').click(); await tid('cc8-order-filebox').waitFor({ timeout: 15000 });
+    c = await ratio('[data-testid="cc8-order-filebox"]'); ok('다크: 첨부 목록 읽힘', c >= 4.5, String(c));
+    await shot('p85-dark-order'); await overflow('p85-dark-order');
+    await page.evaluate(() => { localStorage.setItem('si:theme', 'light'); dispatchEvent(new Event('si:theme')); });
   });
 
   await step('사업장 계정: 섞기 후보 없음·대시보드 범위', async () => {

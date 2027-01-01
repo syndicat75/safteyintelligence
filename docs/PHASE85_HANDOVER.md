@@ -1,6 +1,6 @@
 # 8.5단계 인수인계
 
-갱신 2027-01-01(KST, 2차 완료). 작업 브랜치 `feature/phase8.5-refine`(기준점 main `dc48438`). **별도 승인 전 main 병합·운영 배포 금지.** 6·6.5단계 보류.
+갱신 2027-01-01(KST, 3차 완료 — 8.5단계 개발·시험·문서 마감). 작업 브랜치 `feature/phase8.5-refine`(기준점 main `dc48438`). **별도 승인 전 main 병합·운영 배포 금지.** 6·6.5단계 보류.
 
 ## 먼저 읽을 것
 1. [계획](PHASE85_PLAN.md) — 범위(②+④)·제외·원칙
@@ -8,7 +8,7 @@
 3. [8단계 오류·제약](PHASE8_ISSUES.md) — G1·L1·P1 해결 표시, 남은 D2·I1·O1·63
 
 ## 현재 상태
-- 1차(④ G1·L1·P1)·2차(② 메인 대시보드 서버 집계 `GET /api/cc8/dash`·사업장 상세 점검 사업장별 색인) 완료·push. 3차(통합 시험·문서·최종 보고) 대기 — 사용자 '3차 진행' 지시 후 시작.
+- 1~3차 완료·push([최종 보고](PHASE85_FINAL_REPORT.md)·[시험 보고](PHASE85_TEST_REPORT.md)·[배포 안내](PHASE85_DEPLOYMENT_GUIDE.md)). 남은 것은 운영 배포(별도 승인)뿐.
 - 데이터 구조: 새 컬렉션·환경변수·보안 규칙 변경 없음. 법령 변경 자료에 `lawStageManual`·`lawStageNote`·`lawStageBy`·`lawStageAt`(선택 필드, 없으면 자동 분류), 내 화면 설정 `widgets.<구성>.extra`(없으면 이전과 같음).
 
 ## 주의
@@ -24,6 +24,7 @@
 - `node --test test/phase85-unit.test.js`(에뮬레이터 불필요)
 - `test/phase85-cc.test.js`(포트 3399, 에뮬레이터 전용)
 - `test/phase85-cc2.test.js`(포트 3401, 에뮬레이터 전용 — 대시보드 서버 집계·점검 색인 일치)
-- 화면 `node test/ui-refine85.mjs <폴더>`(빌드 후, 포트 3400) 31항목
+- `test/phase85-t.test.js`(포트 3402, 에뮬레이터 전용 — 실무 시나리오 7종·백업 포함)
+- 화면 `node test/ui-refine85.mjs <폴더>`(빌드 후, 포트 3400) 44항목(다크 모드 명암비·좁은 화면 버튼 위치 포함)
 - 규모 비교 `PERF8_SCALES=100x10x10000x1000x5000,1000x50x50000x5000x25000 node test/perf8.mjs <결과.md>`(에뮬레이터 전용, 자료를 지우고 대량 생성)
-- 전체는 새 에뮬레이터에서 파일 하나씩(`--test-concurrency=1`). 새 8.5 시험 포트는 3402부터.
+- 전체는 새 에뮬레이터에서 파일 하나씩(`--test-concurrency=1`). 새 8.5 시험 포트는 3403부터.
