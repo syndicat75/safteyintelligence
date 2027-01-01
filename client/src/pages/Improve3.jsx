@@ -9,6 +9,7 @@ import { download, fmtDateTime, kstDate } from '../util.js';
 import { PageHead, Badge, Empty, Spinner, Link } from '../components/ui.jsx';
 import { useAuthImage, decodeImage, drawPrepared, toBlob, uploadXhr, PriorityBadge } from './Inspect.jsx';
 import { PIN_COLORS, CL_RESULTS, CL_BAD, BASIS_KINDS, SCORE_METHODS, clScore, clProgress, clDiff } from '@shared/improve3.js';
+import { isPdf, openPdf, renderPage } from '../pdfPlan.js';
 import './Inspect.css';
 
 const CRUMB = '10. AI 현장점검';
@@ -243,45 +244,110 @@ function useBoxDraw(ref, enabled, onDone) {
     onPointerUp: (e) => { if (!st.current) return; const b = box(st.current, pt(e)); st.current = null; setDraft(null); onDone(b); },
   } };
 }
+const clampN = (v) => Math.max(0, Math.min(1000, Math.round(v)));
+const zoneBody = (z) => ({ id: z.id, name: z.name, x: z.x, y: z.y, w: z.w, h: z.h, equipId: z.equipId });
 export function MapDetail({ id }) {
   const [d, setD] = useState(null); const [err, setErr] = useState(''); const [msg, setMsg] = useState(''); const [mode, setMode] = useState(''); const [sel, setSel] = useState(null); const [hz, setHz] = useState(null); const [pinAt, setPinAt] = useState(null); const [filter, setFilter] = useState('');
-  const ref = useRef(null); const fileRef = useRef(null);
+  const [live, setLive] = useState(null); // 끌고 있는 핀·구역의 화면 위치 { kind, id, x, y, w, h }
+  const [undo, setUndo] = useState([]); const [pdf, setPdf] = useState(null); const [busy, setBusy] = useState('');
+  const ref = useRef(null); const fileRef = useRef(null); const drag = useRef(null); const keyT = useRef(null);
   const load = () => api.get(`/api/ims/maps/${id}`).then((r) => setD(r.item)).catch((e) => setErr(e.message));
   useEffect(() => { load(); }, [id]);
   const imgSrc = useAuthImage(d?.hasImage ? `/api/ims/maps/${id}/image?u=${d.updatedAt}` : null);
+  const pushUndo = (u) => setUndo((a) => [...a.slice(-19), u]);
+  const saveZones = async (zones, act, prev) => { try { const r = await api.patch(`/api/ims/maps/${id}`, { zones: zones.map(zoneBody), act }); setD(r.item); if (prev) pushUndo({ kind: 'zones', zones: prev, label: act }); return true; } catch (e) { setErr(e.message); return false; } };
+  const savePin = async (pid, body, prev, label) => { try { const r = await api.patch(`/api/ims/maps/${id}/pins/${pid}`, body); setD(r.item); if (prev) pushUndo({ kind: 'pin', id: pid, body: prev, label }); return true; } catch (e) { setErr(e.message); load(); return false; } };
   const { draft, handlers } = useBoxDraw(ref, mode === 'zone', async (b) => {
     if (b.w < 20 || b.h < 20) return; const name = window.prompt('구역 이름', `구역 ${(d.zones.length || 0) + 1}`); if (!name) return;
-    try { const r = await api.patch(`/api/ims/maps/${id}`, { zones: [...d.zones.map(({ id: zid, name: n, x, y, w, h, equipId }) => ({ id: zid, name: n, x, y, w, h, equipId })), { name, ...b }] }); setD(r.item); } catch (e) { setErr(e.message); }
+    saveZones([...d.zones, { name, ...b }], '구역 추가', d.zones.map(zoneBody));
   });
+  useEffect(() => () => clearTimeout(keyT.current), []);
   if (err && !d) return <div><PageHead title="위험지도" crumb={CRUMB} /><Err e={err} /></div>;
   if (!d) return <Spinner />;
+  const at = (e) => { const r = ref.current.getBoundingClientRect(); return { x: ((e.clientX - r.left) / r.width) * 1000, y: ((e.clientY - r.top) / r.height) * 1000 }; };
   const onMapClick = async (e) => {
-    if (mode !== 'pin') return; const r = ref.current.getBoundingClientRect();
-    setPinAt({ x: Math.round(((e.clientX - r.left) / r.width) * 1000), y: Math.round(((e.clientY - r.top) / r.height) * 1000) });
+    if (mode !== 'pin') return; const p = at(e);
+    setPinAt({ x: clampN(p.x), y: clampN(p.y) });
     if (!hz) try { setHz((await api.get(`/api/ims/maps/${id}/hazards`)).items); } catch (x) { setErr(x.message); }
   };
-  const addPin = async (o) => { try { const r = await api.post(`/api/ims/maps/${id}/pins`, { ...pinAt, ...(o ? { photoId: o.photoId, hid: o.hid } : {}), note: o ? '' : window.prompt('메모(위험요인 연결 없이 위치만 표시)') || '' }); setD(r.item); setPinAt(null); setHz(null); setMsg('핀을 등록했습니다.'); } catch (x) { setErr(x.message); } };
-  const delPin = async (pid) => { if (!window.confirm('핀을 삭제할까요?')) return; try { const r = await api.del(`/api/ims/maps/${id}/pins/${pid}`); setD(r.item); setSel(null); } catch (x) { setErr(x.message); } };
-  const delZone = async (zid) => { if (!window.confirm('구역을 삭제할까요?')) return; try { const r = await api.patch(`/api/ims/maps/${id}`, { zones: d.zones.filter((z) => z.id !== zid).map(({ id: a, name, x, y, w, h, equipId }) => ({ id: a, name, x, y, w, h, equipId })) }); setD(r.item); } catch (x) { setErr(x.message); } };
-  const upPlan = async (file) => {
-    try { const img = await decodeImage(file); const fd = new FormData(); fd.append('file', await toBlob(drawPrepared(img, [], 2400), 0.85), 'plan.jpg'); const r = await uploadXhr(`/api/ims/maps/${id}/image`, fd, () => {}); setD(r.item); setMsg('도면을 등록했습니다(위치 정보 제거).'); }
-    catch (x) { setErr(/decode|image/i.test(x.message) ? '이미지를 읽지 못했습니다. PDF 도면은 이미지(JPG·PNG)로 바꾼 뒤 등록하세요.' : x.message); }
+  // ── 끌어 옮기기(옮기기 모드): 핀·구역 몸통은 옮기고, 구역 오른쪽 아래 손잡이는 크기 조절
+  const startDrag = (e, kind, obj, resize = false) => {
+    if (mode !== 'move' || !d.canEdit) return; e.stopPropagation(); e.preventDefault();
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    drag.current = { kind, id: obj.id, resize, p0: at(e), o: { x: obj.x, y: obj.y, w: obj.w, h: obj.h }, moved: false };
+    setLive({ kind, id: obj.id, x: obj.x, y: obj.y, w: obj.w, h: obj.h });
   };
+  const moveDrag = (e) => {
+    const g = drag.current; if (!g) return; const p = at(e); const dx = p.x - g.p0.x, dy = p.y - g.p0.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) g.moved = true;
+    if (g.kind === 'pin') setLive({ kind: 'pin', id: g.id, x: clampN(g.o.x + dx), y: clampN(g.o.y + dy) });
+    else if (g.resize) setLive({ kind: 'zone', id: g.id, x: g.o.x, y: g.o.y, w: Math.max(20, Math.min(1000 - g.o.x, Math.round(g.o.w + dx))), h: Math.max(20, Math.min(1000 - g.o.y, Math.round(g.o.h + dy))) });
+    else setLive({ kind: 'zone', id: g.id, x: Math.max(0, Math.min(1000 - g.o.w, Math.round(g.o.x + dx))), y: Math.max(0, Math.min(1000 - g.o.h, Math.round(g.o.y + dy))), w: g.o.w, h: g.o.h });
+  };
+  const endDrag = async () => {
+    const g = drag.current; drag.current = null; const l = live; if (!g) return;
+    if (!g.moved || !l) { setLive(null); if (g.kind === 'pin') setSel(g.id); return; }
+    if (g.kind === 'pin') { await savePin(g.id, { x: l.x, y: l.y }, { x: g.o.x, y: g.o.y }, '핀 옮김'); setSel(g.id); setMsg('핀을 옮겼습니다.'); }
+    else { const prev = d.zones.map(zoneBody); await saveZones(d.zones.map((z) => (z.id === g.id ? { ...z, x: l.x, y: l.y, w: l.w, h: l.h } : z)), g.resize ? '구역 크기 변경' : '구역 옮김', prev); setMsg(g.resize ? '구역 크기를 바꿨습니다.' : '구역을 옮겼습니다.'); }
+    setLive(null);
+  };
+  // 방향키(옮기기 모드, 고른 핀): 1칸=0.5%, Shift=2%. 멈춘 뒤 0.7초에 저장
+  const onKey = (e) => {
+    if (mode !== 'move' || !sel || !d.canEdit) return; const k = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!k) return;
+    e.preventDefault(); const p = d.pins.find((x) => x.id === sel); if (!p) return; const stp = e.shiftKey ? 20 : 5;
+    const base = live?.kind === 'pin' && live.id === sel ? live : { ...p, o: { x: p.x, y: p.y } };
+    const nx = { kind: 'pin', id: sel, x: clampN(base.x + k[0] * stp), y: clampN(base.y + k[1] * stp), o: base.o || { x: p.x, y: p.y } }; setLive(nx);
+    clearTimeout(keyT.current); keyT.current = setTimeout(async () => { await savePin(sel, { x: nx.x, y: nx.y }, nx.o, '핀 옮김'); setLive(null); setMsg('핀을 옮겼습니다.'); }, 700);
+  };
+  const doUndo = async () => {
+    const u = undo[undo.length - 1]; if (!u) return; setUndo(undo.slice(0, -1));
+    const ok = u.kind === 'pin' ? await savePin(u.id, u.body) : await saveZones(u.zones, '되돌리기');
+    if (ok) setMsg(`되돌렸습니다(${u.label}).`);
+  };
+  const addPin = async (o) => { try { const r = await api.post(`/api/ims/maps/${id}/pins`, { ...pinAt, ...(o ? { photoId: o.photoId, hid: o.hid } : {}), note: o ? '' : window.prompt('메모(위험요인 연결 없이 위치만 표시)') || '' }); setD(r.item); setPinAt(null); setHz(null); setMsg('핀을 등록했습니다.'); } catch (x) { setErr(x.message); } };
+  const delPin = async (pid) => { if (!window.confirm('핀을 삭제할까요?')) return; try { const r = await api.del(`/api/ims/maps/${id}/pins/${pid}`); setD(r.item); setSel(null); setUndo((a) => a.filter((u) => u.id !== pid)); } catch (x) { setErr(x.message); } };
+  const editNote = async (p) => { const v = window.prompt('핀 메모', p.note || ''); if (v === null) return; if (await savePin(p.id, { note: v }, { note: p.note || '' }, '핀 메모 수정')) setMsg('메모를 고쳤습니다.'); };
+  const delZone = async (zid) => { if (!window.confirm('구역을 삭제할까요?')) return; saveZones(d.zones.filter((z) => z.id !== zid), '구역 삭제', d.zones.map(zoneBody)); };
+  const renameZone = async (z) => { const v = window.prompt('구역 이름', z.name); if (!v || v === z.name) return; if (await saveZones(d.zones.map((x) => (x.id === z.id ? { ...x, name: v } : x)), '구역 이름 변경', d.zones.map(zoneBody))) setMsg('구역 이름을 바꿨습니다.'); };
+  const upImage = async (src, label) => { const fd = new FormData(); fd.append('file', await toBlob(drawPrepared(src, [], 2400), 0.85), 'plan.jpg'); const r = await uploadXhr(`/api/ims/maps/${id}/image`, fd, () => {}); setD(r.item); setMsg(`${label}을 등록했습니다(위치 정보 제거).`); };
+  const upPlan = async (file) => {
+    setErr(''); setMsg('');
+    if (isPdf(file)) { setBusy('PDF 여는 중'); try { const doc = await openPdf(file); setPdf({ doc, n: doc.numPages, page: 1, name: file.name, preview: null }); } catch (x) { setErr(x.message); } setBusy(''); return; }
+    try { setBusy('도면 올리는 중'); await upImage(await decodeImage(file), '도면'); }
+    catch (x) { setErr(/decode|image|사진을 읽을/i.test(x.message) ? '이미지를 읽지 못했습니다. JPG·PNG 또는 PDF 도면을 올려 주세요.' : x.message); }
+    setBusy('');
+  };
+  const pdfPreview = async (page) => { setPdf((p) => ({ ...p, page, preview: null })); try { const c = await renderPage(pdf.doc, page, 480); setPdf((p) => (p && p.page === page ? { ...p, preview: c.toDataURL('image/jpeg', 0.7) } : p)); } catch (x) { setErr('이 쪽을 그리지 못했습니다.'); } };
+  const pdfRegister = async () => { setBusy('PDF 쪽을 이미지로 바꾸는 중'); try { await upImage(await renderPage(pdf.doc, pdf.page, 2400), `PDF ${pdf.page}쪽 도면`); pdf.doc.close(); setPdf(null); } catch (x) { setErr(x.message || '도면을 등록하지 못했습니다.'); } setBusy(''); };
   const aspect = d.hasImage && d.imgW && d.imgH ? `${d.imgW} / ${d.imgH}` : '5 / 3';
   const pins = d.pins.filter((p) => !filter || p.status === filter);
   const sp = sel && d.pins.find((p) => p.id === sel);
+  const pos = (o, kind) => (live && live.kind === kind && live.id === o.id ? { ...o, ...live } : o);
+  const moving = mode === 'move';
   return (
     <div>
       <PageHead title={d.name} crumb={`${CRUMB} › 위험지도`} desc={`${d.siteName} · ${d.kind}${d.floor ? ` · ${d.floor}` : ''} · ${{ private: '나만 보기', staff: '본사 공유', site: '사업장 공유' }[d.scope]}`}>
         <button className="btn sm" onClick={() => navigate('/inspect/maps')}>목록</button>
         {d.canEdit && <>
-          <button className={`btn sm${mode === 'zone' ? ' primary' : ''}`} onClick={() => setMode(mode === 'zone' ? '' : 'zone')} data-testid="map-mode-zone">구역 그리기</button>
-          <button className={`btn sm${mode === 'pin' ? ' primary' : ''}`} onClick={() => { setMode(mode === 'pin' ? '' : 'pin'); setPinAt(null); }} data-testid="map-mode-pin">핀 추가</button>
-          <button className="btn sm" onClick={() => fileRef.current?.click()} data-testid="map-plan">도면 {d.hasImage ? '바꾸기' : '등록'}</button>
-          <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => { if (e.target.files[0]) upPlan(e.target.files[0]); e.target.value = ''; }} data-testid="map-plan-file" />
+          <button className={`btn sm${mode === 'zone' ? ' primary' : ''}`} onClick={() => setMode(mode === 'zone' ? '' : 'zone')} aria-pressed={mode === 'zone'} data-testid="map-mode-zone">구역 그리기</button>
+          <button className={`btn sm${mode === 'pin' ? ' primary' : ''}`} onClick={() => { setMode(mode === 'pin' ? '' : 'pin'); setPinAt(null); }} aria-pressed={mode === 'pin'} data-testid="map-mode-pin">핀 추가</button>
+          <button className={`btn sm${moving ? ' primary' : ''}`} onClick={() => { setMode(moving ? '' : 'move'); setPinAt(null); }} aria-pressed={moving} data-testid="map-mode-move">옮기기</button>
+          <button className="btn sm" onClick={doUndo} disabled={!undo.length} title={undo.length ? `되돌리기: ${undo[undo.length - 1].label}` : '되돌릴 변경 없음'} data-testid="map-undo">되돌리기{undo.length ? ` (${undo.length})` : ''}</button>
+          <button className="btn sm" onClick={() => fileRef.current?.click()} disabled={!!busy} data-testid="map-plan">도면 {d.hasImage ? '바꾸기' : '등록'}</button>
+          <input ref={fileRef} type="file" accept="image/*,application/pdf,.pdf" hidden onChange={(e) => { if (e.target.files[0]) upPlan(e.target.files[0]); e.target.value = ''; }} data-testid="map-plan-file" />
         </>}
       </PageHead>
-      <Err e={err} />{msg && <div className="notice ok">{msg}</div>}
+      <Err e={err} />{msg && <div className="notice ok" data-testid="map-msg">{msg}</div>}{busy && <div className="small muted" data-testid="map-busy">{busy}…</div>}
+      {pdf && <div className="card" data-testid="map-pdf"><b>PDF 도면 — {pdf.name}</b> <span className="small muted">전체 {pdf.n}쪽. 고른 쪽만 이미지로 바꿔 올립니다(PDF 파일은 올리지 않음).</span>
+        <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 6 }}>
+          <label className="small">등록할 쪽 <select className="input sm" value={pdf.page} onChange={(e) => pdfPreview(Number(e.target.value))} data-testid="map-pdf-page">{Array.from({ length: Math.min(pdf.n, 200) }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}쪽</option>)}</select></label>
+          <button className="btn sm" onClick={() => pdfPreview(pdf.page)} data-testid="map-pdf-preview">미리 보기</button>
+          <button className="btn sm primary" onClick={pdfRegister} disabled={!!busy} data-testid="map-pdf-ok">이 쪽을 도면으로 등록</button>
+          <button className="btn sm" onClick={() => { pdf.doc.close(); setPdf(null); }}>취소</button>
+        </div>
+        {pdf.n > 200 && <div className="small muted">200쪽까지만 고를 수 있습니다.</div>}
+        {pdf.preview && <img src={pdf.preview} alt={`${pdf.page}쪽 미리 보기`} style={{ maxWidth: 320, marginTop: 6, border: '1px solid var(--border)' }} data-testid="map-pdf-img" />}
+      </div>}
       <div className="notice small" data-testid="map-notice">{d.notice}</div>
       <div className="row" style={{ gap: 6, flexWrap: 'wrap', margin: '6px 0' }} data-testid="map-legend">
         <button className={`btn xs${!filter ? ' primary' : ''}`} onClick={() => setFilter('')}>전체</button>
@@ -289,16 +355,19 @@ export function MapDetail({ id }) {
       </div>
       {mode === 'zone' && <div className="small muted">도면 위에서 끌어 구역을 그리세요.</div>}
       {mode === 'pin' && <div className="small muted">도면 위 위치를 누르고, 연결할 위험요인을 고르세요.</div>}
-      <div ref={ref} className="ims-map" style={{ aspectRatio: aspect, cursor: mode ? 'crosshair' : 'default' }} onClick={onMapClick} {...handlers} data-testid="map-canvas">
+      {moving && <div className="small muted" data-testid="map-move-help">핀·구역을 끌어 옮기세요. 구역 오른쪽 아래 손잡이(◢)를 끌면 크기가 바뀝니다. 핀을 고른 뒤 방향키로도 옮길 수 있습니다(Shift: 크게). 잘못 옮기면 [되돌리기].</div>}
+      <div ref={ref} className={`ims-map${moving ? ' moving' : ''}`} style={{ aspectRatio: aspect, cursor: mode && !moving ? 'crosshair' : 'default' }} onClick={onMapClick} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={() => { drag.current = null; setLive(null); }} onKeyDown={onKey} tabIndex={moving ? 0 : undefined} {...handlers} data-testid="map-canvas">
         {imgSrc ? <img src={imgSrc} alt="도면" draggable={false} /> : <div className="ims-map-blank">{d.hasImage ? '도면 불러오는 중' : '도면 없음 — 구역만 표시합니다(오류 아님)'}</div>}
-        {d.zones.map((z) => <div key={z.id} className={`ims-zone${z.dense ? ' dense' : ''}${!z.total ? ' empty' : ''}`} style={{ left: `${z.x / 10}%`, top: `${z.y / 10}%`, width: `${z.w / 10}%`, height: `${z.h / 10}%` }} data-testid="map-zone"><span>{z.name}{z.dense ? ' ⚠ 위험밀집' : ''}<br /><small>{z.label}</small></span></div>)}
+        {d.zones.map((z0) => { const z = pos(z0, 'zone'); return <div key={z.id} className={`ims-zone${z.dense ? ' dense' : ''}${!z.total ? ' empty' : ''}${live?.id === z.id ? ' dragging' : ''}`} style={{ left: `${z.x / 10}%`, top: `${z.y / 10}%`, width: `${z.w / 10}%`, height: `${z.h / 10}%` }} onPointerDown={(e) => startDrag(e, 'zone', z0)} data-testid="map-zone"><span>{z.name}{z.dense ? ' ⚠ 위험밀집' : ''}<br /><small>{z.label}</small></span>{moving && d.canEdit && <i className="ims-zone-h" onPointerDown={(e) => startDrag(e, 'zone', z0, true)} aria-label={`${z.name} 크기 조절`} data-testid="map-zone-resize">◢</i>}</div>; })}
         {draft && <div className="ims-zone draft" style={{ left: `${draft.x / 10}%`, top: `${draft.y / 10}%`, width: `${draft.w / 10}%`, height: `${draft.h / 10}%` }} />}
-        {pins.map((p) => { const c = PIN_COLORS[p.status]; return <button key={p.id} className={`ims-pin${sel === p.id ? ' on' : ''}`} style={{ left: `${p.x / 10}%`, top: `${p.y / 10}%`, '--c': c.color }} title={`${c.label}${p.info ? ` — ${p.info.name}` : ''}`} aria-label={`${c.label} ${p.info?.name || p.note || ''}`} onClick={(e) => { e.stopPropagation(); setSel(p.id); }} data-testid="map-pin">{c.icon}</button>; })}
+        {pins.map((p0) => { const p = pos(p0, 'pin'); const c = PIN_COLORS[p.status]; return <button key={p.id} className={`ims-pin${sel === p.id ? ' on' : ''}${live?.id === p.id ? ' dragging' : ''}`} style={{ left: `${p.x / 10}%`, top: `${p.y / 10}%`, '--c': c.color }} title={`${c.label}${p.info ? ` — ${p.info.name}` : ''}`} aria-label={`${c.label} ${p.info?.name || p.note || ''}`} onPointerDown={(e) => startDrag(e, 'pin', p0)} onClick={(e) => { e.stopPropagation(); if (!moving) setSel(p.id); }} data-testid="map-pin" data-pin={p.id}>{c.icon}</button>; })}
         {pinAt && <span className="ims-pin draft" style={{ left: `${pinAt.x / 10}%`, top: `${pinAt.y / 10}%`, '--c': '#111' }}>+</span>}
       </div>
       {pinAt && <div className="card" data-testid="map-pick"><b>핀으로 연결할 위험요인</b> <button className="btn xs" onClick={() => addPin(null)}>연결 없이 위치만</button> <button className="btn xs" onClick={() => setPinAt(null)}>취소</button>
         {!hz ? <Spinner /> : !hz.length ? <Empty>연결할 수 있는 이 사업장 점검 위험요인이 없습니다.</Empty> : <ul className="small">{hz.map((o) => <li key={o.key}><button className="btn xs" onClick={() => addPin(o)} data-testid="map-pick-item">연결</button> <PriorityBadge p={o.priority} /> {o.date} {o.name} — {o.equipName || [o.area, o.equipment].filter(Boolean).join(' / ') || '위치 미기재'} · {o.state || '개선 검토 전'}</li>)}</ul>}</div>}
-      {sp && <div className="card" data-testid="map-pin-info"><div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><PinMark k={sp.status} /><b>{sp.info?.name || sp.note || '위치 메모'}</b>{d.canEdit && <button className="btn xs danger" style={{ marginLeft: 'auto' }} onClick={() => delPin(sp.id)}>핀 삭제</button>}<button className="btn xs" onClick={() => setSel(null)}>닫기</button></div>
+      {sp && <div className="card" data-testid="map-pin-info"><div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><PinMark k={sp.status} /><b>{sp.info?.name || sp.note || '위치 메모'}</b>
+        {d.canEdit && <><button className="btn xs" style={{ marginLeft: 'auto' }} onClick={() => editNote(sp)} data-testid="map-pin-note">메모 고치기</button><button className="btn xs danger" onClick={() => delPin(sp.id)}>핀 삭제</button></>}<button className="btn xs" style={d.canEdit ? undefined : { marginLeft: 'auto' }} onClick={() => setSel(null)}>닫기</button></div>
+        {sp.note && sp.info && <div className="small">메모: {sp.note}</div>}
         {sp.hiddenNote && <div className="small muted">{sp.hiddenNote}</div>}
         {sp.info && <div className="row" style={{ gap: 10, flexWrap: 'wrap', marginTop: 6 }}><AuthImg url={sp.info.thumb} alt={sp.info.name} style={{ width: 160, height: 110, objectFit: 'cover', borderRadius: 6 }} />
           <dl className="small" style={{ display: 'grid', gridTemplateColumns: '90px 1fr', gap: 3, margin: 0 }}>{[['발견일', sp.info.date], ['최초 발견', sp.firstAt], ['위험유형', sp.info.category], ['개선 상태', sp.info.state || '개선 검토 전'], ['담당자', sp.info.assigneeName], ['완료 예정일', sp.info.dueAt], ['반복 묶음', sp.recur.map((g) => `${g.title}(${g.count}건)`).join(', ')]].map(([k, v]) => <React.Fragment key={k}><dt className="muted">{k}</dt><dd style={{ margin: 0 }}>{v || '-'}</dd></React.Fragment>)}</dl>
@@ -306,10 +375,11 @@ export function MapDetail({ id }) {
       </div>}
       <div className="card"><h3>구역별 현황</h3>
         {!d.zones.length ? <Empty>등록된 구역이 없습니다. [구역 그리기]로 추가하세요(도면 없이도 가능).</Empty> : <table className="tbl" data-testid="map-zones"><thead><tr><th>구역</th><th>현황</th><th>위험밀집</th><th></th></tr></thead><tbody>
-          {d.zones.map((z) => <tr key={z.id}><td>{z.name}</td><td>{z.label}</td><td>{z.dense ? <Badge v="⚠ 밀집(미완료 3건 이상)" cls="red" /> : '-'}</td><td>{d.canEdit && <button className="btn xs" onClick={() => delZone(z.id)}>삭제</button>}</td></tr>)}
+          {d.zones.map((z) => <tr key={z.id}><td>{z.name}</td><td>{z.label}</td><td>{z.dense ? <Badge v="⚠ 밀집(미완료 3건 이상)" cls="red" /> : '-'}</td><td>{d.canEdit && <><button className="btn xs" onClick={() => renameZone(z)} data-testid="map-zone-rename">이름</button> <button className="btn xs" onClick={() => delZone(z.id)}>삭제</button></>}</td></tr>)}
         </tbody></table>}
         <div className="small muted">위험밀집은 실제 등록된 미완료 핀이 3건 이상인 구역입니다. 점검 자료가 없는 구역은 '미점검'이며 안전하다는 뜻이 아닙니다.</div>
       </div>
+      {d.history?.length > 0 && <details className="card" data-testid="map-history"><summary>변경 기록(최근 {d.history.length}건)</summary><ul className="small">{d.history.map((h, i) => <li key={i}>{fmtDateTime(h.at)} · {h.by || '-'} · {h.act}</li>)}</ul></details>}
     </div>
   );
 }

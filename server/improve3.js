@@ -414,6 +414,7 @@ export function registerImprove3Routes(app, { wrap }) {
     const zones = (m.zones || []).map((z) => ({ ...z, equipName: '', ...zoneSummary(z, pins) }));
     return { id: m.id, name: m.name, floor: m.floor || '', kind: m.kind, site: m.site, siteName: siteName(m.site), scope: m.scope, hasImage: !!m.imagePath, imgW: m.imgW || 0, imgH: m.imgH || 0, zones, pins,
       owner: userName(m.owner), mine: m.owner === u.uid, canEdit: canEditMap(u, m), legend: PIN_COLORS, updatedAt: m.updatedAt,
+      history: (m.history || []).slice(-20).reverse().map((h) => ({ at: h.at, by: userName(h.by), act: h.act })),
       notice: '위험밀집 표시는 실제 등록된 점검 자료로만 계산합니다. 점검 자료가 없는 구역은 안전한 구역이 아니라 미점검(정보 부족)입니다. 도면은 외부 지도 서비스나 AI로 보내지 않습니다.' };
   }
   app.get('/api/ims/maps', wrap(async (req, res) => {
@@ -435,9 +436,13 @@ export function registerImprove3Routes(app, { wrap }) {
     const b = req.body || {}; const patch = { updatedAt: now() };
     if ('name' in b) patch.name = str(b.name, 80) || m.name; if ('floor' in b) patch.floor = str(b.floor, 40); if ('kind' in b && MAP_KINDS.includes(b.kind)) patch.kind = b.kind;
     if ('scope' in b) { if (m.owner !== req.user.uid) throw err(403, '공유 범위는 작성자만 바꿉니다.'); if (!SCOPES.includes(b.scope)) throw err(400, '공유 범위가 올바르지 않습니다.'); patch.scope = b.scope; }
-    if ('zones' in b) { patch.zones = cleanZones(b.zones); patch.pins = (m.pins || []).map((p) => ({ ...p, zoneId: zoneAt(patch.zones, p.x, p.y) })); }
-    patch.history = hist(m, req.user.uid, '지도 수정');
-    await MP().doc(m.id).set(patch, { merge: true }); res.json({ item: await mapOut(req.user, { ...m, ...patch }) });
+    const out = await changePins(m, (cur) => {
+      const p2 = { ...patch };
+      if ('zones' in b) { p2.zones = cleanZones(b.zones); p2.pins = (cur.pins || []).map((p) => ({ ...p, zoneId: zoneAt(p2.zones, p.x, p.y) })); }
+      p2.history = hist(cur, req.user.uid, str(b.act, 20) && ['구역 옮김', '구역 크기 변경', '구역 이름 변경', '구역 추가', '구역 삭제', '되돌리기'].includes(b.act) ? b.act : '지도 수정');
+      return { patch: p2 };
+    });
+    res.json({ item: await mapOut(req.user, out) });
   }));
   app.delete('/api/ims/maps/:id', writer, wrap(async (req, res) => {
     const m = await loadMap(req.user, req.params.id); if (m.owner !== req.user.uid) throw err(403, '작성자만 삭제할 수 있습니다.');
@@ -469,32 +474,49 @@ export function registerImprove3Routes(app, { wrap }) {
     }
     return p;
   }
+  // 10단계: 핀 변경은 지도 문서를 트랜잭션으로 다시 읽어 고친다(동시 등록·옮김에서 다른 사람 변경을 덮어쓰지 않음)
+  async function changePins(m, fn) {
+    const ref = MP().doc(m.id); let out = null;
+    await fdb().runTransaction(async (tx) => {
+      const s = await tx.get(ref); const cur = { id: m.id, ...s.data() }; if (!s.exists || cur.deletedAt) throw err(404, '위험지도를 찾을 수 없습니다.');
+      const r = fn(cur); tx.set(ref, r.patch, { merge: true }); out = { ...cur, ...r.patch };
+    });
+    return out;
+  }
   app.post('/api/ims/maps/:id/pins', writer, wrap(async (req, res) => {
     const m = await loadMap(req.user, req.params.id); if (!canEditMap(req.user, m)) throw err(403, '이 지도를 고칠 권한이 없습니다.');
     const b = req.body || {}; const x = n1000(b.x), y = n1000(b.y); if (x == null || y == null) throw err(400, '위치를 지정하세요.');
     if ((m.pins || []).length >= 300) throw err(409, '핀은 300개까지 등록합니다.');
-    const pin = { id: newId().slice(-10), x, y, zoneId: zoneAt(m.zones || [], x, y), note: str(b.note, 300), by: req.user.uid, at: now(), ...(await pinLink(req.user, b, m.site)) };
-    if (pin.photoId && (m.pins || []).some((p) => p.photoId === pin.photoId && p.hid === pin.hid)) throw err(409, '같은 위험요인의 핀이 이미 있습니다.');
-    const pins = [...(m.pins || []), pin];
-    await MP().doc(m.id).set({ pins, updatedAt: now(), history: hist(m, req.user.uid, '핀 등록') }, { merge: true }); res.json({ item: await mapOut(req.user, { ...m, pins }) });
+    const link = await pinLink(req.user, b, m.site);
+    const out = await changePins(m, (cur) => {
+      if ((cur.pins || []).length >= 300) throw err(409, '핀은 300개까지 등록합니다.');
+      const pin = { id: newId().slice(-10), x, y, zoneId: zoneAt(cur.zones || [], x, y), note: str(b.note, 300), by: req.user.uid, at: now(), ...link };
+      if (pin.photoId && (cur.pins || []).some((p) => p.photoId === pin.photoId && p.hid === pin.hid)) throw err(409, '같은 위험요인의 핀이 이미 있습니다.');
+      return { patch: { pins: [...(cur.pins || []), pin], updatedAt: now(), history: hist(cur, req.user.uid, '핀 등록') } };
+    });
+    res.json({ item: await mapOut(req.user, out) });
   }));
   app.patch('/api/ims/maps/:id/pins/:pid', writer, wrap(async (req, res) => {
     const m = await loadMap(req.user, req.params.id); if (!canEditMap(req.user, m)) throw err(403, '이 지도를 고칠 권한이 없습니다.');
-    const b = req.body || {}; let found = false;
-    const pins = await Promise.all((m.pins || []).map(async (p) => {
-      if (p.id !== req.params.pid) return p; found = true; const q = { ...p };
-      if ('x' in b || 'y' in b) { q.x = n1000(b.x) ?? p.x; q.y = n1000(b.y) ?? p.y; q.zoneId = zoneAt(m.zones || [], q.x, q.y); }
-      if ('note' in b) q.note = str(b.note, 300);
-      if ('photoId' in b) Object.assign(q, { photoId: null, hid: null, improveId: null }, await pinLink(req.user, b, m.site));
-      return q;
-    }));
-    if (!found) throw err(404, '핀을 찾을 수 없습니다.');
-    await MP().doc(m.id).set({ pins, updatedAt: now() }, { merge: true }); res.json({ item: await mapOut(req.user, { ...m, pins }) });
+    const b = req.body || {}; const link = 'photoId' in b ? { photoId: null, hid: null, improveId: null, ...(await pinLink(req.user, b, m.site)) } : null;
+    const out = await changePins(m, (cur) => {
+      const acts = []; let found = false;
+      const pins = (cur.pins || []).map((p) => {
+        if (p.id !== req.params.pid) return p; found = true; const q = { ...p };
+        if ('x' in b || 'y' in b) { q.x = n1000(b.x) ?? p.x; q.y = n1000(b.y) ?? p.y; q.zoneId = zoneAt(cur.zones || [], q.x, q.y); if (q.x !== p.x || q.y !== p.y) acts.push('핀 옮김'); }
+        if ('note' in b) { q.note = str(b.note, 300); if (q.note !== (p.note || '')) acts.push('핀 메모 수정'); }
+        if (link) { Object.assign(q, link); acts.push('핀 연결 변경'); }
+        return q;
+      });
+      if (!found) throw err(404, '핀을 찾을 수 없습니다.');
+      return { patch: { pins, updatedAt: now(), ...(acts.length ? { history: hist(cur, req.user.uid, acts.join('·'), { pin: req.params.pid }) } : {}) } };
+    });
+    res.json({ item: await mapOut(req.user, out) });
   }));
   app.delete('/api/ims/maps/:id/pins/:pid', writer, wrap(async (req, res) => {
     const m = await loadMap(req.user, req.params.id); if (!canEditMap(req.user, m)) throw err(403, '이 지도를 고칠 권한이 없습니다.');
-    const pins = (m.pins || []).filter((p) => p.id !== req.params.pid);
-    await MP().doc(m.id).set({ pins, updatedAt: now(), history: hist(m, req.user.uid, '핀 삭제') }, { merge: true }); res.json({ item: await mapOut(req.user, { ...m, pins }) });
+    const out = await changePins(m, (cur) => ({ patch: { pins: (cur.pins || []).filter((p) => p.id !== req.params.pid), updatedAt: now(), history: hist(cur, req.user.uid, '핀 삭제') } }));
+    res.json({ item: await mapOut(req.user, out) });
   }));
   // 핀으로 연결할 위험요인 후보(같은 사업장, 볼 수 있는 점검)
   app.get('/api/ims/maps/:id/hazards', wrap(async (req, res) => {
