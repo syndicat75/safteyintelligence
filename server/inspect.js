@@ -575,7 +575,9 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
     const have = new Set(list.map((p) => p.id));
     if (ids.length !== list.length || new Set(ids).size !== ids.length || ids.some((x) => !have.has(x))) throw err(409, '사진 목록이 바뀌었습니다. 화면을 새로 고친 뒤 다시 옮겨 주세요.');
     const byId = new Map(list.map((p) => [p.id, p])); const b = fdb().batch(); let n = 0;
-    ids.forEach((pid, i) => { if ((byId.get(pid).order || 0) !== i + 1) { b.set(PH().doc(pid), { order: i + 1, updatedAt: now() }, { merge: true }); n++; } });
+    ids.forEach((pid, i) => { if ((byId.get(pid).order || 0) !== i + 1) n++; });
+    // 바뀐 게 있으면 모든 사진 번호를 한 묶음으로 쓴다 — 동시에 온 두 순서 요청이 섞여 번호가 겹치지 않고 마지막 요청 하나로 끝난다
+    if (n) ids.forEach((pid, i) => b.set(PH().doc(pid), { order: i + 1, ...((byId.get(pid).order || 0) !== i + 1 ? { updatedAt: now() } : {}) }, { merge: true }));
     if (n) { b.set(INS().doc(ins.id), { updatedAt: now(), history: [...(ins.history || []), { at: now(), by: req.user.uid, act: '사진 순서 변경', n }].slice(-100) }, { merge: true }); await b.commit(); }
     res.json({ ok: true, changed: n });
   }));

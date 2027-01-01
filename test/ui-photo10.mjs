@@ -199,6 +199,19 @@ try {
     await shot('mobile');
     await ctx.close(); page = admin;
   });
+  await step('해상도 7종: 가로 넘침·도구 단추·손그림 위치', async () => {
+    for (const [w, h] of [[320, 640], [375, 812], [768, 1024], [1024, 768], [1280, 800], [1440, 900], [1920, 1080]]) {
+      await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(500);
+      await page.evaluate(() => document.querySelector('[data-testid="ins-stage"]').scrollIntoView({ block: 'center' })); await page.waitForTimeout(200);
+      ok(`${w}px 가로 넘침 없음`, await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+      ok(`${w}px 손그림·여러 사진 단추 보임`, (await tid('ins-add-free').isVisible()) && (await tid('ins-pick').isVisible()));
+      // 손그림 영역이 사진 틀 안에 있는지(화면 크기가 바뀌어도 같은 비율 위치)
+      const rel = await page.evaluate(() => { const st = document.querySelector('[data-testid="ins-stage"]').getBoundingClientRect(); const pg = document.querySelector('[data-testid="ins-poly"]')?.getBoundingClientRect(); return pg ? [(pg.left - st.left) / st.width, (pg.top - st.top) / st.height] : null; });
+      ok(`${w}px 손그림 위치 비율 유지`, rel && Math.abs(rel[0] - 0.1) < 0.03 && Math.abs(rel[1] - 0.1) < 0.03, JSON.stringify(rel));
+      if (w === 320 || w === 1920) await shot(`w${w}`);
+    }
+    await page.setViewportSize({ width: 1366, height: 860 }); await page.waitForTimeout(300);
+  });
   await step('열람자: 손그림 보기만·순서·설명 단추 없음', async () => {
     const admin = page; page = await login('v10@example.com', 'view1234');
     await go(`/inspect/${ins.id}`); await tid('ins-stage').waitFor({ timeout: 20000 });
