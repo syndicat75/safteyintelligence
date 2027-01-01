@@ -1,10 +1,12 @@
 // 2-E — 통합 대시보드 상단: 핵심 지표(기간 선택)·오늘의 핵심 브리핑·오늘 처리할 업무·업종별 동향·법령 시행 일정·사업장 이행현황·운영 현황
-// 모두 브라우저 캐시 자료로 계산(조회 시 Firestore 추가 읽기·AI 호출 없음). 카드 클릭 → 같은 조건의 상세 목록(/dash/:kpi).
-import React, { useMemo, useState } from 'react';
+// 8.5단계 2차: 서버가 같은 규칙(shared/dashboard.js)으로 집계한 값을 쓰고(/api/cc8/dash, 자료는 번호만 받아 브라우저에 있는 자료로 그림),
+// 서버 응답이 없거나(오류·1.5초 초과) 브라우저에 아직 없는 자료를 가리키면 이전처럼 브라우저 캐시 자료로 계산한다. AI 호출 없음. 카드 클릭 → 같은 조건의 상세 목록(/dash/:kpi).
+import React, { useEffect, useMemo, useState } from 'react';
+import { api } from '../api.js';
 import { useStore, navigate, useRoute, setQuery } from '../store.jsx';
 import { titleOf, fmtDate, fmtDateTime, kstToday, entityPath, ENTITIES, daysBetween } from '../util.js';
 import { Badge, DemoBadge, Empty, PageHead, Link } from '../components/ui.jsx';
-import { PERIODS, periodRange, KPIS, kpiItems, kpiValue, briefing, todayWork, industryTrend, lawSchedule, sitePerformance } from '@shared/dashboard.js';
+import { PERIODS, periodRange, KPIS, kpiItems, kpiValue, briefing, todayWork, industryTrend, lawSchedule, sitePerformance, dashView, SCHED_BUCKETS } from '@shared/dashboard.js';
 import { useCollectStatus } from './Monitor.jsx';
 import { todayBrief } from '@shared/todayBrief.js';
 import { aiStateCounts, sideQueues } from '@shared/aiState.js';
@@ -25,6 +27,33 @@ function PeriodPicker({ p, onChange }) {
   );
 }
 
+// 서버 응답의 {$r: 번호}를 브라우저 자료로 바꾼다. 하나라도 없으면(동기화 전) null → 브라우저 계산으로
+function hydrate(v, get) {
+  let miss = false;
+  const walk = (x) => {
+    if (Array.isArray(x)) return x.map(walk);
+    if (x && typeof x === 'object') {
+      if (Object.keys(x).length === 1 && '$r' in x) { const r = get(x.$r); if (!r) miss = true; return r; }
+      const o = {}; for (const [k, y] of Object.entries(x)) o[k] = walk(y); return o;
+    }
+    return x;
+  };
+  const out = walk(v); return miss ? null : out;
+}
+function useServerDash(key, url, records) {
+  const [st, setSt] = useState({ key: '', data: null, failed: false });
+  const [late, setLate] = useState('');
+  useEffect(() => {
+    let on = true;
+    const t = setTimeout(() => { api.get(url).then((data) => on && setSt({ key, data, failed: false })).catch(() => on && setSt({ key, data: null, failed: true })); }, 200);
+    const l = setTimeout(() => on && setLate(key), 1500);
+    return () => { on = false; clearTimeout(t); clearTimeout(l); };
+  }, [key, records]); // eslint-disable-line react-hooks/exhaustive-deps
+  const mine = st.key === key;
+  // 조건을 바꾼 직후(이전 응답이 있을 때)는 빈 화면 대신 브라우저 계산을 잠시 보여 준다
+  return { data: mine ? st.data : null, failed: mine && st.failed, late: late === key || (!mine && !!st.key) };
+}
+
 export function DashTop() {
   const store = useStore();
   const today = kstToday();
@@ -32,18 +61,27 @@ export function DashTop() {
   const [ind, setInd] = useState('레미콘');
   const range = periodRange(p.period, { today, from: p.from, to: p.to });
   const list = (t) => store.scoped(t);
-  const d = useMemo(() => ({
-    kpis: Object.keys(KPIS).map((k) => { const items = kpiItems(k, list, { today, range }); return { k, items, ...kpiValue(k, items) }; }),
+  const srvKey = `${qs(p)}&ind=${encodeURIComponent(ind)}`;
+  const srv = useServerDash(srvKey, `/api/cc8/dash?${srvKey}`, store.records);
+  const fromSrv = useMemo(() => (srv.data && srv.data.range?.from === range.from && srv.data.range?.to === range.to ? hydrate({ kpis: srv.data.kpis, brief: srv.data.brief, work: srv.data.work, sched: srv.data.sched, schedN: srv.data.schedN, sites: srv.data.sites, trend: srv.data.trend }, store.get) : null),
+    [srv.data, store.records]); // eslint-disable-line react-hooks/exhaustive-deps
+  const useLocal = !fromSrv && (srv.failed || srv.late || !!srv.data);
+  const local = useMemo(() => (useLocal ? dashView({
+    kpis: Object.keys(KPIS).map((k) => { const items = kpiItems(k, list, { today, range }); return { k, n: items.length, ...kpiValue(k, items) }; }),
     brief: briefing(list, { today }),
     work: todayWork(list, { today }),
     sched: lawSchedule(list, { today }),
     sites: sitePerformance(list, { today }),
-  }), [store, today, range.from, range.to]); // eslint-disable-line react-hooks/exhaustive-deps
-  const trend = useMemo(() => industryTrend(list, ind, { range, today }), [store, ind, range.from, range.to]); // eslint-disable-line react-hooks/exhaustive-deps
+    trend: industryTrend(list, ind, { range, today }),
+  }) : null), [useLocal, store, today, range.from, range.to, ind]); // eslint-disable-line react-hooks/exhaustive-deps
+  const d = fromSrv || local;
+  const source = fromSrv ? `서버 집계 · ${fmtDateTime(srv.data.asOf)} 기준` : local ? (srv.failed ? '브라우저 계산(서버 집계 연결 실패)' : '브라우저 계산(서버 집계 대기 중)') : '';
+  if (!d) return <div className="mb-16"><div className="card"><div className="card-b small muted" data-testid="dash-loading">핵심 지표를 집계하고 있습니다…</div></div></div>;
+  const trend = d.trend;
   const periodLabel = `${fmtDate(range.from)} ~ ${fmtDate(range.to)}`;
   return (
     <div className="mb-16">
-      <div className="row mb-8" style={{ gap: 8 }}><h2 style={{ fontSize: 16, margin: 0 }}>오늘 우선 확인</h2><span className="small muted">기간 지표: {periodLabel}</span><Link className="btn sm primary" to="/today" data-testid="dash-today">오늘의 업무비서 열기</Link><div className="grow" /><PeriodPicker p={p} onChange={setP} /></div>
+      <div className="row mb-8" style={{ gap: 8 }}><h2 style={{ fontSize: 16, margin: 0 }}>오늘 우선 확인</h2><span className="small muted">기간 지표: {periodLabel}</span><span className="small muted" data-testid="dash-source">{source}</span><Link className="btn sm primary" to="/today" data-testid="dash-today">오늘의 업무비서 열기</Link><div className="grow" /><PeriodPicker p={p} onChange={setP} /></div>
       <div className="kpis">
         {d.kpis.map((x) => <button key={x.k} className={`kpi ${['urgent', 'overdue'].includes(x.k) && x.v ? 'alert' : ['newImportant', 'fatal', 'highImpact'].includes(x.k) && x.v ? 'warn' : ''}`} title={KPIS[x.k].desc} onClick={() => navigate(`/dash/${x.k}?${qs(p)}`)}>
           <div className="k">{KPIS[x.k].label}</div><div className="v">{x.v}<small>{x.unit}</small></div><div className="s">{x.sub || (KPIS[x.k].period ? periodLabel : '현재 기준')}</div></button>)}
@@ -68,13 +106,13 @@ export function DashTop() {
 
       <div className="grid g2 mb-16">
         <div className="card"><div className="card-h"><h2>오늘 처리해야 할 업무</h2></div><div className="card-b tight">
-          <table className="tbl compact"><tbody>{d.work.map(([label, items]) => (
-            <tr key={label}><td className="nowrap"><b>{label}</b></td><td className="small">{items.length ? items.slice(0, 4).map((r) => <div key={r.id}><Link to={r.type === 'inbox' ? `/inbox/${r.id}` : entityPath(r)}>{r.code}</Link> {titleOf(r)}</div>) : <span className="muted">없음</span>}{items.length > 4 && <div className="muted">외 {items.length - 4}건</div>}</td><td className="nowrap">{items.length ? <Badge cls={/초과|재제출/.test(label) ? 'red' : 'blue'}>{items.length}</Badge> : null}</td></tr>
+          <table className="tbl compact"><tbody>{d.work.map(([label, items, n]) => (
+            <tr key={label}><td className="nowrap"><b>{label}</b></td><td className="small">{n ? items.map((r) => <div key={r.id}><Link to={r.type === 'inbox' ? `/inbox/${r.id}` : entityPath(r)}>{r.code}</Link> {titleOf(r)}</div>) : <span className="muted">없음</span>}{n > 4 && <div className="muted">외 {n - 4}건</div>}</td><td className="nowrap">{n ? <Badge cls={/초과|재제출/.test(label) ? 'red' : 'blue'}>{n}</Badge> : null}</td></tr>
           ))}</tbody></table></div></div>
         <div className="card"><div className="card-h"><h2>업종별 안전보건 동향</h2><div className="row" style={{ gap: 4 }}>{['레미콘', '석산', '아스콘', '공통'].map((x) => <button key={x} className={`btn xs ${ind === x ? 'primary' : ''}`} onClick={() => setInd(x)}>{x}</button>)}</div></div><div className="card-b tight">
           <table className="tbl compact"><tbody>
-            {[['신규 정보', trend.info], ['중대재해', trend.fatal], ['주요 사고사례', trend.incidents], ['관련 법령 변경', trend.laws], ['관련 기술지침', trend.guides], ['미완료 조치', trend.openTasks]].map(([k, items]) => (
-              <tr key={k}><td className="nowrap"><b>{k}</b></td><td className="small">{items.slice(0, 2).map((r) => <div key={r.id}><Link to={entityPath(r)}>{titleOf(r)}</Link></div>)}{!items.length && <span className="muted">없음</span>}</td><td className="nowrap">{items.length}</td></tr>))}
+            {[['신규 정보', trend.info], ['중대재해', trend.fatal], ['주요 사고사례', trend.incidents], ['관련 법령 변경', trend.laws], ['관련 기술지침', trend.guides], ['미완료 조치', trend.openTasks]].map(([k, { top: items, n }]) => (
+              <tr key={k}><td className="nowrap"><b>{k}</b></td><td className="small">{items.slice(0, 2).map((r) => <div key={r.id}><Link to={entityPath(r)}>{titleOf(r)}</Link></div>)}{!n && <span className="muted">없음</span>}</td><td className="nowrap">{n}</td></tr>))}
             <tr><td><b>주요 위험요인</b></td><td className="small" colSpan={2}>{trend.hazards.length ? trend.hazards.map(([h, n]) => `${h}(${n})`).join(', ') : <span className="muted">기간 내 사고사례 재해 유형 없음</span>}</td></tr>
           </tbody></table>
           <div className="small muted mt-8">{periodLabel} · <Link to={`/industry/${ind}`}>{ind} 업종 정보 전체 보기 →</Link></div></div></div>
@@ -82,7 +120,7 @@ export function DashTop() {
 
       <div className="grid g2 mb-16">
         <div className="card"><div className="card-h"><h2>법령 시행 일정</h2><span className="small muted">조문별 시행일과 당사 준비기한 구분</span></div><div className="card-b tight">
-          {d.sched.length ? ['7일 이내', '30일 이내', '60일 이내', '90일 이내', '이후 일정'].map((bk) => { const rows = d.sched.filter((r) => r.bucket === bk); return rows.length ? <div key={bk} className="mb-8"><b className="small">{bk} ({rows.length})</b>
+          {d.sched.length ? SCHED_BUCKETS.map((bk) => { const rows = d.sched.filter((r) => r.bucket === bk); return rows.length ? <div key={bk} className="mb-8"><b className="small">{bk} ({d.schedN[bk]})</b>
             <table className="tbl compact"><tbody>{rows.slice(0, 5).map((r, i) => <tr key={i}><td className="nowrap small">{fmtDate(r.date)}{r.multi ? <span className="badge outline">조문별</span> : null}</td><td className="small"><Link to={entityPath(r.rec)}>{titleOf(r.rec)}</Link></td><td className="small nowrap">{r.prep ? <>준비기한 {fmtDate(r.prep)}</> : <span className="muted">준비기한 미정</span>}</td></tr>)}</tbody></table></div> : null; }) : <Empty>시행 예정 법령 변경사항이 없습니다.</Empty>}
         </div></div>
         <div className="card"><div className="card-h"><h2>사업장별 이행현황</h2><span className="small muted">사업장명 순 · 건수로 안전수준을 평가하지 않음</span></div><div className="card-b tight">

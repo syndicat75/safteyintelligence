@@ -9,7 +9,7 @@ import { userName } from './improve3.js';
 import { canSee, isSiteUser, scopeOf } from './access.js';
 import { kstToday } from '../shared/schema.js';
 import { basisList, ccOverview, siteBoard, parseSites, groupSites, siteDetail, sumInspect, trends, briefItems, orderBrief, shapeBrief, BRIEF_STATES, BRIEF_LENGTHS, SITE_DETAIL_TYPES } from '../shared/command8.js';
-import { periodRange } from '../shared/dashboard.js';
+import { periodRange, KPIS, kpiItems, kpiValue, briefing, todayWork, industryTrend, lawSchedule, sitePerformance, dashView } from '../shared/dashboard.js';
 import { METRICS, DIRECTIONS, GOAL_PERIODS, goalRange, metricValue, evaluateGoal, overallScore, validateGoal, goalDiff } from '../shared/kpi8.js';
 
 const err = (status, message) => Object.assign(new Error(message), { status });
@@ -61,6 +61,24 @@ export function visibleBase(user, siteIds) { // 8단계 4차 경영진 보고에
   return basisList(recs, { siteIds, statsScope: getSettings().statsScope || 'auto' });
 }
 
+// 8.5단계 2차: 메인 대시보드 서버 집계. 브라우저와 같은 규칙(shared/dashboard.js)을 서버가 볼 수 있는 자료(canSee·집계 범위)로 계산한다.
+// 응답의 자료는 번호만({$r: id}) 보내고 화면이 이미 받은 자료로 그린다(응답 크기 최소화·표시 방식 유지).
+const isRec = (v) => v && typeof v === 'object' && Number.isInteger(v.id) && typeof v.type === 'string' && v.data && typeof v.data === 'object' && 'createdAt' in v;
+export function recRefs(v) {
+  if (isRec(v)) return { $r: v.id };
+  if (Array.isArray(v)) return v.map(recRefs);
+  if (v && typeof v === 'object') { const o = {}; for (const [k, x] of Object.entries(v)) o[k] = recRefs(x); return o; }
+  return v;
+}
+export const DASH_INDUSTRIES = ['레미콘', '석산', '아스콘', '공통'];
+export function dashTop(list, { today, range, ind }) {
+  return recRefs(dashView({
+    kpis: Object.keys(KPIS).map((k) => { const items = kpiItems(k, list, { today, range }); return { k, n: items.length, ...kpiValue(k, items) }; }),
+    brief: briefing(list, { today }), work: todayWork(list, { today }), sched: lawSchedule(list, { today }), sites: sitePerformance(list, { today }),
+    trend: industryTrend(list, ind, { range, today }),
+  }));
+}
+
 function cached(key, fn) {
   if (CACHE.has(key)) { hits++; const v = CACHE.get(key); CACHE.delete(key); CACHE.set(key, v); return { ...v, cache: true }; }
   misses++; const v = fn(); CACHE.set(key, v); if (CACHE.size > CACHE_MAX) CACHE.delete(CACHE.keys().next().value);
@@ -69,6 +87,17 @@ function cached(key, fn) {
 
 const PERIODS = new Set(['today', '7d', '30d', 'month', 'lastMonth', 'custom']);
 export function registerCommand8Routes(app, { wrap }) {
+  // 8.5단계 2차: 메인 대시보드 상단(핵심 지표·브리핑·오늘 업무·업종 동향·법령 일정·사업장 이행현황) 서버 집계. 읽기 전용, 계산 캐시 사용
+  app.get('/api/cc8/dash', wrap(async (req, res) => {
+    const today = kstToday(); const period = PERIODS.has(req.query.period) ? req.query.period : '7d';
+    const range = periodRange(period, { today, from: req.query.from, to: req.query.to });
+    const ind = DASH_INDUSTRIES.includes(req.query.ind) ? req.query.ind : '레미콘';
+    const out = await calcCached('dash', req.user, `${period}|${range.from}|${range.to}|${ind}|${today}`, () => {
+      const base = visibleBase(req.user, []);
+      return { ...dashTop(base.list, { today, range, ind }), scope: base.scope, asOf: new Date().toISOString() };
+    });
+    res.json({ ...out, today, period, range, ind });
+  }));
   app.get('/api/cc8/overview', wrap(async (req, res) => {
     const period = PERIODS.has(req.query.period) ? req.query.period : '7d';
     const sel = resolveSites(req.user, req.query.sites);

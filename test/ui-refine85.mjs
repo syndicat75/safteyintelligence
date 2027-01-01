@@ -1,4 +1,4 @@
-// 8.5단계 1차 화면 점검(브라우저): G1 법령 진행 단계 직접 지정·해제 · L1 업무지시 담당자별 처리현황·제출 첨부 묶음(사업장 선택·내려받기) ·
+// 8.5단계 화면 점검(브라우저): [2차] 메인 대시보드 서버 집계·연결 실패 시 브라우저 계산 · [1차] G1 법령 진행 단계 직접 지정·해제 · L1 업무지시 담당자별 처리현황·제출 첨부 묶음(사업장 선택·내려받기) ·
 // P1 내 화면에 다른 구성 위젯 추가·빼기 · 해상도별 가로 넘침. AI 호출 없음. 자료는 모두 [시험85] 가상 자료.
 // 사용: npm run build 후 에뮬레이터 실행 상태에서 node test/ui-refine85.mjs [캡처 폴더]
 import { spawn } from 'node:child_process';
@@ -115,6 +115,28 @@ try {
   };
   page = await login('p85uiuser@example.com', 'p85pass1234');
 
+  await step('2차 메인 대시보드 서버 집계·실패 시 브라우저 계산', async () => {
+    const kpis = async () => page.evaluate(() => [...document.querySelectorAll('.kpis .kpi')].map((e) => `${e.querySelector('.k')?.innerText}=${e.querySelector('.v')?.innerText}`));
+    await go('/'); await tid('dash-source').waitFor({ timeout: 30000 }); await page.waitForFunction(() => /서버 집계/.test(document.querySelector('[data-testid="dash-source"]')?.innerText || ''), null, { timeout: 15000 });
+    const k1 = await kpis();
+    ok('지표 출처 표시(서버 집계)', /서버 집계 · .*기준/.test(await tid('dash-source').innerText()), await tid('dash-source').innerText());
+    ok('핵심 지표 카드 표시', k1.length >= 6, k1.join(','));
+    const b1 = await page.locator('main.content').innerText();
+    ok('오늘 처리 업무·사업장 이행현황 표시', b1.includes('오늘 처리해야 할 업무') && b1.includes('[시험85] 가상 레미콘 사업장'));
+    await shot('p85-dash-server');
+    await page.route('**/api/cc8/dash*', (r) => r.fulfill({ status: 500, body: '{"error":"x"}', contentType: 'application/json' }));
+    errs.length = 0; const n5 = api5.length;
+    await page.reload(); await page.waitForSelector('main.content'); await page.waitForFunction(() => /브라우저 계산/.test(document.querySelector('[data-testid="dash-source"]')?.innerText || ''), null, { timeout: 30000 });
+    api5.length = n5; // 일부러 만든 500 응답은 오류로 세지 않음
+    ok('연결 실패 → 브라우저 계산 안내', /연결 실패/.test(await tid('dash-source').innerText()));
+    const k2 = await kpis();
+    ok('서버 집계와 브라우저 계산의 지표 같음', JSON.stringify(k1) === JSON.stringify(k2), `${k1.join(',')} | ${k2.join(',')}`);
+    await page.unroute('**/api/cc8/dash*');
+    await page.selectOption('select[aria-label="기간 선택"]', '30d'); await page.waitForFunction(() => /서버 집계/.test(document.querySelector('[data-testid="dash-source"]')?.innerText || ''), null, { timeout: 15000 });
+    ok('기간 바꾸면 다시 서버 집계', /서버 집계/.test(await tid('dash-source').innerText()));
+    await overflow('p85-dash');
+  });
+
   await step('G1 법령 진행 단계 직접 지정', async () => {
     await go('/command?tab=trends&view=law'); await tid('cc8-law').waitFor({ timeout: 30000 });
     await tid('cc8-lawview-reviewWait').click(); await tid(`cc8-lawopen-${L.id}`).click(); await tid('cc8-lawstage').waitFor({ timeout: 15000 });
@@ -171,8 +193,11 @@ try {
     ok('빼기 후 사라짐', await tid('cc8-w-kpi').count() === 0);
   });
 
-  await step('사업장 계정: 섞기 후보 없음', async () => {
+  await step('사업장 계정: 섞기 후보 없음·대시보드 범위', async () => {
     page = await login('p85uisite@example.com', 'p85pass1234');
+    await go('/'); await page.waitForFunction(() => /서버 집계/.test(document.querySelector('[data-testid="dash-source"]')?.innerText || ''), null, { timeout: 30000 });
+    const bt = await page.locator('main.content').innerText();
+    ok('사업장 계정 대시보드: 자기 사업장만', bt.includes('[시험85] 가상 레미콘 사업장') && !bt.includes('[시험85] 가상 석산 사업장'));
     await go('/command'); await tid('cc8-my').waitFor({ timeout: 30000 }); await tid('cc8-my-edit').click(); await tid('cc8-my-form').waitFor();
     ok('다른 구성 위젯 추가 없음', await tid('cc8-my-add-extra').count() === 0);
   });

@@ -51,20 +51,39 @@ const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sh
 const attach = (res, type, name) => res.set({ 'Content-Type': type, 'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(name)}` });
 
 // ───────── 공통: 볼 수 있는 점검의 위험요인(발견 기록) ─────────
+// 8.5단계 2차 사업장별 색인: 사업장 하나를 물으면 점검 컬렉션 전체 대신 그 사업장 점검만 조회한다(site 단일 필드 색인, 자동 생성).
+// 숫자·문자 두 형태를 함께 찾는다(복원 자료 대비). 권한(canSeeInspection)은 이전과 같이 문서마다 확인한다.
+// 결과 순서는 전체 읽기와 같게 문서 번호 순(Firestore 기본 정렬)으로 맞춘다.
+const byDocId = (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+export async function inspectionsOfSite(site) {
+  const n = Number(site);
+  return (await docs(INS, (c) => c.where('site', 'in', [n, String(n)]))).sort(byDocId);
+}
+// 값 목록(30개씩)으로 나눠 조회하고 합친다(중복 제거, 문서 번호 순)
+async function docsIn(col, field, op, values) {
+  const out = new Map(); const vals = [...new Set(values)];
+  const parts = []; for (let i = 0; i < vals.length; i += 30) parts.push(vals.slice(i, i + 30));
+  for (let i = 0; i < parts.length; i += 5) {
+    const got = await Promise.all(parts.slice(i, i + 5).map((v) => docs(col, (c) => c.where(field, op, v))));
+    for (const list of got) for (const d of list) out.set(d.id, d);
+  }
+  return [...out.values()].sort(byDocId);
+}
 export async function visibleInspections(u, { site } = {}) {
-  return (await docs(INS)).filter((x) => canSeeInspection(u, x) && (!site || Number(x.site) === Number(site)));
+  return (site ? await inspectionsOfSite(site) : await docs(INS)).filter((x) => canSeeInspection(u, x) && (!site || Number(x.site) === Number(site)));
 }
 // goodOut(선택): 우선순위 '양호' 부위를 따로 모을 배열(성과분석의 양호사례 수)
 export async function occurrences(u, { site, from, goodOut } = {}) {
-  const allIns = await docs(INS);
+  const allIns = site ? await inspectionsOfSite(site) : await docs(INS);
   const ins = allIns.filter((x) => canSeeInspection(u, x) && (!site || Number(x.site) === Number(site))).filter((x) => !from || (x.date || '') >= from);
   const insMap = new Map(ins.map((x) => [x.id, x]));
-  const eqs = await docs(EQ); const eqOfIns = new Map();
+  // 사업장 하나: 그 점검에 연결된 설비·개선 문서만(전체 읽기와 같은 결과 — 연결 필드로 찾고 문서 번호 순)
+  const eqs = site ? await docsIn(EQ, 'linkedIns', 'array-contains-any', ins.map((x) => x.id)) : await docs(EQ); const eqOfIns = new Map();
   for (const e of eqs) for (const id of e.linkedIns || []) if (!eqOfIns.has(id)) eqOfIns.set(id, e);
   const photos = [];
   // 8단계 6차: 볼 수 있는 점검이 전체의 절반 이상(본사·관리자)이면 사진 컬렉션을 한 번에 읽는다(읽는 문서 수는 비슷하고 왕복은 1회 —
   // 점검 2,000건이면 200회 왕복 → 1회). 그 밖(사업장 계정·사업장 하나)은 이전과 같이 점검별로 10개씩 동시에 읽는다. 볼 수 있는 점검의 사진만 남긴다(insMap).
-  if (ins.length >= 30 && ins.length * 2 >= allIns.length) {
+  if (!site && ins.length >= 30 && ins.length * 2 >= allIns.length) {
     for (const p of (await PH().get()).docs) { const d = { id: p.id, ...p.data() }; if (!d.deletedAt && insMap.has(d.inspectionId)) photos.push(d); }
   } else {
     for (let i = 0; i < ins.length; i += 10) {
@@ -73,7 +92,7 @@ export async function occurrences(u, { site, from, goodOut } = {}) {
     }
   }
   { const ord = new Map(ins.map((x, i) => [x.id, i])); photos.sort((a, b) => ord.get(a.inspectionId) - ord.get(b.inspectionId)); } // 이전과 같은 순서(점검 순서, 점검 안에서는 문서 순서)
-  const imps = new Map(); for (const d of await docs(IMP)) imps.set(`${d.photoId}:${d.hid}`, d);
+  const imps = new Map(); for (const d of (site ? await docsIn(IMP, 'insId', 'in', ins.map((x) => x.id)) : await docs(IMP))) imps.set(`${d.photoId}:${d.hid}`, d);
   const tasks = new Map(); for (const r of allRecords({ type: 'task' })) if (r.data.inspectHid) tasks.set(`${r.data.inspectPhoto}:${r.data.inspectHid}`, r);
   const out = [];
   for (const p of photos) {

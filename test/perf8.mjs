@@ -96,6 +96,21 @@ async function firstScreen() {
   return { name: '종합상황실 첫 화면(로그인→카드 표시, 브라우저)', feature: '', first: Math.round(ms[0]), median: Math.round(med(ms.slice(1))), bytes, status: 200, imageCount: images };
 }
 
+// 8.5단계 2차: 메인 대시보드(로그인 → 핵심 지표 카드 표시, 브라우저). 서버 집계 전(main)과 후를 같은 방법으로 잰다
+async function mainScreen() {
+  const browser = await chromium.launch(); const ms = []; let src = '';
+  try {
+    for (let i = 0; i < 3; i++) {
+      const ctx = await browser.newContext(); const page = await ctx.newPage();
+      await page.goto(`${BASE}/`); await page.fill('#account-id', 'admin@example.com'); await page.fill('#account-password', 'admin1234');
+      const t0 = performance.now(); await page.getByRole('button', { name: '로그인', exact: true }).last().click();
+      await page.locator('.kpis .kpi').first().waitFor({ timeout: 300000 }); ms.push(performance.now() - t0);
+      src = await page.locator('[data-testid="dash-source"]').first().innerText().catch(() => '(표시 없음 — 브라우저 계산)'); await ctx.close();
+    }
+  } finally { await browser.close(); }
+  return { name: `메인 대시보드 첫 화면(로그인→지표 카드, 브라우저) — ${src.replace(/ · .*$/, '')}`, feature: '', first: Math.round(ms[0]), median: Math.round(med(ms.slice(1))), bytes: 0, status: 200 };
+}
+
 async function runOne(sc, siteIds, nocache) {
   const proc = await startServer(nocache ? { CC8_NOCACHE: '1' } : {});
   try {
@@ -114,6 +129,7 @@ async function runOne(sc, siteIds, nocache) {
     rows.push(await measure('종합현황', 'GET /cc8/overview', () => call('GET', '/api/cc8/overview?period=30d', null, at)));
     rows.push(await measure('사업장 현황(비교표)', 'GET /cc8/sites', () => call('GET', '/api/cc8/sites', null, at)));
     rows.push(await measure('사업장 상세(상세화면 진입)', 'GET /cc8/site/:id', (i) => call('GET', `/api/cc8/site/${siteIds[i % siteIds.length]}`, null, at)));
+    rows.push(await measure('메인 대시보드 상단(서버 집계, 8.5)', 'GET /cc8/dash', () => call('GET', '/api/cc8/dash?period=7d', null, at)));
     rows.push(await measure('현장점검·개선 집계', 'GET /cc8/inspect', () => call('GET', '/api/cc8/inspect?period=30d', null, at)));
     rows.push(await measure('인사이트', 'GET /cc8/insights', () => call('GET', '/api/cc8/insights', null, at)));
     rows.push(await measure('데이터 질문(지연 사업장)', 'POST /cc8/ask', () => call('POST', '/api/cc8/ask', { q: '이번 달 개선조치가 지연되고 있는 사업장을 보여줘.' }, at)));
@@ -134,6 +150,7 @@ async function runOne(sc, siteIds, nocache) {
     const ai = (await call('GET', '/api/admin/usage', null, at)).body?.ai;
     const screen = await firstScreen().catch((e) => ({ name: '종합상황실 첫 화면(브라우저)', first: null, median: null, bytes: 0, status: 0, note: String(e.message).slice(0, 80) }));
     rows.push(screen);
+    rows.push(await mainScreen().catch((e) => ({ name: '메인 대시보드 첫 화면(브라우저)', first: null, median: null, bytes: 0, status: 0, note: String(e.message).slice(0, 80) })));
     return { rows, cache: diag.cache, photoPath: `${checked.length - photoPathBad}/${checked.length}`, mismatch: (diag.rows || []).filter((x) => x.ok === false).length, aiToday: ai?.today?.calls ?? ai?.todayCalls ?? null };
   } finally { proc.kill(); await sleep(800); }
 }

@@ -184,3 +184,17 @@ export function sitePerformance(list, { today = kstToday() } = {}) {
     return { site: s, assigned: st.total, done: st.done, inProgress: st.accepted + st.inProgress + st.submitted + st.reviewing + st.notAccepted, overdue: st.overdue, supplement: st.supplement, rate: st.rate };
   }).sort((a, b) => titleOf(a.site).localeCompare(titleOf(b.site), 'ko'));
 }
+
+// 8.5단계 2차: 메인 대시보드 상단에 실제로 그리는 만큼만 남긴다(서버 응답 크기 줄이기 — 서버 집계·브라우저 계산 모두 같은 모양).
+// 건수(n)는 줄이기 전 전체 건수. 화면은 오늘 업무 4건·업종 동향 2건·법령 일정 구간별 5건까지만 보여 준다.
+export const TREND_KEYS = ['info', 'fatal', 'incidents', 'laws', 'guides', 'openTasks'];
+export const SCHED_BUCKETS = ['7일 이내', '30일 이내', '60일 이내', '90일 이내', '이후 일정'];
+export function dashView({ work, trend, sched, ...rest }) {
+  const schedN = Object.fromEntries(SCHED_BUCKETS.map((b) => [b, sched.filter((r) => r.bucket === b).length]));
+  return {
+    ...rest,
+    work: work.map(([label, items]) => [label, items.slice(0, 4), items.length]),
+    trend: { ...Object.fromEntries(TREND_KEYS.map((k) => [k, { top: (trend[k] || []).slice(0, 2), n: (trend[k] || []).length }])), hazards: trend.hazards || [] },
+    sched: SCHED_BUCKETS.flatMap((b) => sched.filter((r) => r.bucket === b).slice(0, 5)), schedN,
+  };
+}
