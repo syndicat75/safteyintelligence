@@ -258,3 +258,20 @@
 .imp6-editor fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
 .imp6-editor label.check { display: flex; gap: 6px; align-items: center; margin: 8px 0; }
 .imp6-editor .field { display: block; margin-bottom: 6px; }
+/* 10단계: 손그림(자유영역) 위험부위 — 영역은 SVG 다각형, 단추는 번호만 보이는 투명 바깥 사각형 */
+.ins-box.poly { border: 0; box-shadow: none; background: transparent; }
+.ins-box.poly.on { box-shadow: 0 0 0 1px rgba(255, 255, 255, .6); background: transparent; }
+.ins-notes polygon { pointer-events: none; }
+/* 10단계: 사진 순서·여러 사진 설명 */
+.ins-thumbs-tools { display: flex; flex-direction: column; gap: 4px; }
+.ins-pick-box { display: flex; flex-direction: column; gap: 4px; border: 1px solid var(--border); border-radius: 8px; padding: 6px; background: var(--surface-2, var(--surface)); }
+.ins-thumb-wrap { position: relative; display: flex; flex-direction: column; }
+.ins-thumb-wrap[draggable="true"] { cursor: grab; }
+.ins-thumb-wrap.dragging { opacity: .5; outline: 2px dashed var(--primary, #2563eb); border-radius: 8px; }
+.ins-thumb-move { position: absolute; top: 6px; right: 6px; display: flex; gap: 2px; }
+.ins-thumb-move .btn { padding: 0 6px; min-height: 24px; opacity: .9; }
+.ins-pick-chk { position: absolute; top: 6px; left: 8px; z-index: 1; background: var(--surface); border-radius: 4px; padding: 2px; }
+.ins-pick-chk input { width: 18px; height: 18px; }
+.ins-thumb-note { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+@media (pointer: coarse) { .ins-thumb-move .btn { min-height: 32px; padding: 0 10px; } .ins-pick-chk input { width: 24px; height: 24px; } }
+@media (max-width: 900px) { .ins-thumbs-tools { flex: 0 0 180px; } .ins-thumb-wrap { flex: 0 0 110px; } }

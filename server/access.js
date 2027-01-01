@@ -84,7 +84,7 @@ const SITE_ALLOW = [
   ['DELETE', /^\/api\/ims\/(recur|maps|cl)\/[\w]+$/], ['DELETE', /^\/api\/ims\/maps\/[\w]+\/pins\/[\w]+$/], ['DELETE', /^\/api\/ims\/cl\/[\w]+\/items\/[\w]+\/photo\/[\w]+$/],
   ['POST', /^\/api\/inspect\/actions\/\d+\/(state|photo)$/], ['PUT', /^\/api\/inspect\/photos\/[\w]+\/refs$/],
   ['POST', /^\/api\/inspect(\/[\w]+\/photos|\/photos\/[\w]+\/(analyze|privacy-ok))?$/],
-  ['PATCH', /^\/api\/inspect\/(photos\/)?[\w]+$/], ['PUT', /^\/api\/inspect\/photos\/[\w]+\/hazards$/], ['DELETE', /^\/api\/inspect\/(photos\/)?[\w]+$/], // 5.5-H 자기 사업장 위험성평가표 Excel/PPTX 내려받기(canSee 확인)
+  ['PATCH', /^\/api\/inspect\/(photos\/)?[\w]+$/], ['PUT', /^\/api\/inspect\/photos\/[\w]+\/hazards$/], ['PUT', /^\/api\/inspect\/[\w]+\/photo-order$/], ['POST', /^\/api\/inspect\/[\w]+\/photo-note$/], // 10단계 2차: 작성자만(server/inspect.js loadIns edit) ['DELETE', /^\/api\/inspect\/(photos\/)?[\w]+$/], // 5.5-H 자기 사업장 위험성평가표 Excel/PPTX 내려받기(canSee 확인)
   ['POST', /^\/api\/tasks\/\d+\/flow$/],
   ['GET', /^\/api\/cc8\/(overview|sites|site\/\d+|trends|inspect|brief|goals|goal-meta|dash)$/], ['PUT', /^\/api\/cc8\/brief\/\d+$/], ['GET', /^\/api\/cc8\/(plan|plan\/compare)$/], ['GET', /^\/api\/cc8\/(alerts|alert-rules|law|law\/\d+|incidents|ra|edu|edu\/candidates)$/], ['PUT', /^\/api\/cc8\/alerts\/[^/]+$/], ['POST', /^\/api\/cc8\/alerts\/manual$/], ['GET', /^\/api\/cc8\/(insights|ask\/catalog|ask\/xlsx|my|my\/prefs|monitor)$/], ['PUT', /^\/api\/cc8\/(insights\/[^/]+|my\/prefs)$/], ['POST', /^\/api\/cc8\/ask$/], ['DELETE', /^\/api\/cc8\/my\/prefs$/], // 8단계 5차: 자기 사업장 범위로 계산(server/insight8.js) // 8단계 종합상황실: 자기 사업장 자료만(server/command8.js resolveSites·canSee)
   ['GET', /^\/api\/sites\/\d+\/tasks$/],

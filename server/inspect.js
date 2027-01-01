@@ -123,6 +123,18 @@ async function refreshCounts(insId) {
 }
 
 // ───────── 위험부위 표시본(SVG → PNG) ─────────
+// 10단계: 자유영역(손그림 다각형) 점 — [{x,y},...] 0~1000 정수 3~80개. 맞지 않으면 null
+// (Firestore는 배열 안 배열을 저장하지 못해 점을 객체로 둔다)
+const num = (n) => (typeof n === 'number' || (typeof n === 'string' && n.trim() !== '')) && Number.isFinite(Number(n));
+export function cleanPts(v) {
+  if (!Array.isArray(v)) return null;
+  const pts = v.slice(0, 80).map((p) => (p && typeof p === 'object' && num(p.x) && num(p.y) ? { x: Math.max(0, Math.min(1000, Math.round(Number(p.x)))), y: Math.max(0, Math.min(1000, Math.round(Number(p.y)))) } : null));
+  if (pts.some((p) => !p) || pts.length < 3) return null;
+  const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);
+  if (Math.max(...xs) - Math.min(...xs) < 5 || Math.max(...ys) - Math.min(...ys) < 5) return null;
+  return pts;
+}
+export const ptsBox = (pts) => { const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y); const x = Math.min(...xs), y = Math.min(...ys); return { x, y, w: Math.max(5, Math.max(...xs) - x), h: Math.max(5, Math.max(...ys) - y) }; };
 function escXml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c])); }
 export function overlaySvg(jpegBuf, size, hazards, { masks = [], notes = [] } = {}) {
   const { w: W, h: H } = size; const sx = W / 1000, sy = H / 1000; const lw = Math.max(3, Math.round(Math.min(W, H) / 220)); const fs = Math.max(18, Math.round(Math.min(W, H) / 32));
@@ -132,7 +144,8 @@ export function overlaySvg(jpegBuf, size, hazards, { masks = [], notes = [] } = 
   for (const hz of hazards) {
     if (!hz.box) continue;
     const c = PRIORITY[hz.priority]?.color || PRIORITY.unknown.color; const x = hz.box.x * sx, y = hz.box.y * sy, w = hz.box.w * sx, h = hz.box.h * sy;
-    if (hz.shape === 'circle') parts.push(`<ellipse cx="${x + w / 2}" cy="${y + h / 2}" rx="${w / 2}" ry="${h / 2}" fill="none" stroke="${c}" stroke-width="${lw}"/>`);
+    if (hz.shape === 'poly' && Array.isArray(hz.pts) && hz.pts.length >= 3) parts.push(`<polygon points="${hz.pts.map((p) => `${p.x * sx},${p.y * sy}`).join(' ')}" fill="${c}" fill-opacity="0.18" stroke="${c}" stroke-width="${lw}" stroke-linejoin="round"/>`);
+    else if (hz.shape === 'circle') parts.push(`<ellipse cx="${x + w / 2}" cy="${y + h / 2}" rx="${w / 2}" ry="${h / 2}" fill="none" stroke="${c}" stroke-width="${lw}"/>`);
     else if (hz.shape === 'highlight') parts.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${c}" fill-opacity="0.28" stroke="${c}" stroke-width="${Math.max(2, lw / 2)}"/>`);
     else parts.push(`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="none" stroke="${c}" stroke-width="${lw}"/>`);
     const r = fs * 0.75; const cx = Math.min(W - r, Math.max(r, x)), cy = Math.min(H - r, Math.max(r, y));
@@ -524,15 +537,16 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
     if (!src) throw err(400, '위험요인 목록이 없습니다.');
     const orig = new Map((ph.aiOriginal?.hazards || []).map((h) => [h.no, h]));
     const hazards = src.map((h, i) => {
-      const box = h.box && [h.box.x, h.box.y, h.box.w, h.box.h].every((n) => Number.isFinite(n)) ? { x: Math.max(0, Math.min(1000, Math.round(h.box.x))), y: Math.max(0, Math.min(1000, Math.round(h.box.y))), w: Math.max(5, Math.min(1000, Math.round(h.box.w))), h: Math.max(5, Math.min(1000, Math.round(h.box.h))) } : null;
+      const pts = cleanPts(h.pts);
+      const box = pts && h.shape === 'poly' ? ptsBox(pts) : h.box && [h.box.x, h.box.y, h.box.w, h.box.h].every((n) => Number.isFinite(n)) ? { x: Math.max(0, Math.min(1000, Math.round(h.box.x))), y: Math.max(0, Math.min(1000, Math.round(h.box.y))), w: Math.max(5, Math.min(1000, Math.round(h.box.w))), h: Math.max(5, Math.min(1000, Math.round(h.box.h))) } : null;
       const source = h.source === 'ai' ? 'ai' : 'user';
       const o = source === 'ai' ? orig.get(Number(h.aiNo || h.no)) : null;
       const out = { no: i + 1, aiNo: o ? o.no : null, name: str(h.name, 80) || `위험요인 ${i + 1}`, category: HAZARD_ITEMS.includes(h.category) ? h.category : '기타 사용자 지정 항목', location: str(h.location, 120), fact: str(h.fact, 300),
         accidentType: str(h.accidentType, 60), scenario: str(h.scenario, 300), conditions: (h.conditions || []).map((x) => str(x)).filter(Boolean).slice(0, 8), priority: PRIORITY_KEYS.includes(h.priority) ? h.priority : 'check',
-        improvement: str(h.improvement, 300), moreShots: !!h.moreShots, fieldChecks: (h.fieldChecks || []).map((x) => str(x)).filter(Boolean).slice(0, 8), box, shape: box ? (['circle', 'highlight'].includes(h.shape) ? h.shape : 'rect') : null, located: !!box,
+        improvement: str(h.improvement, 300), moreShots: !!h.moreShots, fieldChecks: (h.fieldChecks || []).map((x) => str(x)).filter(Boolean).slice(0, 8), box, shape: box ? (['circle', 'highlight'].includes(h.shape) || (h.shape === 'poly' && pts) ? h.shape : 'rect') : null, located: !!box, ...(pts && box ? { pts } : {}),
         source: o ? 'ai' : 'user', review: REVIEW_STATES.includes(h.review) ? h.review : '미검토',
         hid: validHid(h.hid) ? h.hid : newHid(), refs: (Array.isArray(h.refs) ? h.refs : []).map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 12) };
-      if (o) out.edited = ['name', 'priority', 'fact', 'improvement', 'category', 'accidentType', 'scenario', 'location'].some((k) => (out[k] || '') !== (o[k] || '')) || JSON.stringify(out.fieldChecks || []) !== JSON.stringify(o.fieldChecks || []) || JSON.stringify(out.box) !== JSON.stringify(o.box);
+      if (o) out.edited = ['name', 'priority', 'fact', 'improvement', 'category', 'accidentType', 'scenario', 'location'].some((k) => (out[k] || '') !== (o[k] || '')) || JSON.stringify(out.fieldChecks || []) !== JSON.stringify(o.fieldChecks || []) || JSON.stringify(out.box) !== JSON.stringify(o.box) || out.shape === 'poly';
       return out;
     });
     const review = REVIEW_STATES.includes(req.body?.review) ? req.body.review : ph.review || '미검토';
@@ -552,6 +566,36 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
     if ('exclude' in b) patch.state = b.exclude ? '분석 제외' : (ph.analysis ? '분석 완료' : '분석 대기');
     await PH().doc(ph.id).set(patch, { merge: true }); await refreshCounts(ins.id);
     res.json({ photo: photoOut({ ...ph, ...patch }) });
+  }));
+  // 10단계: 사진 순서 바꾸기 — 지워지지 않은 사진 전체 번호를 새 순서로 받는다(빠지거나 다른 점검 사진이면 거절)
+  app.put('/api/inspect/:id/photo-order', writer, wrap(async (req, res) => {
+    const ins = await loadIns(req.user, req.params.id, { edit: true });
+    const list = (await PH().where('inspectionId', '==', ins.id).get()).docs.map((d) => ({ id: d.id, ...d.data() })).filter((p) => !p.deletedAt);
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String) : [];
+    const have = new Set(list.map((p) => p.id));
+    if (ids.length !== list.length || new Set(ids).size !== ids.length || ids.some((x) => !have.has(x))) throw err(409, '사진 목록이 바뀌었습니다. 화면을 새로 고친 뒤 다시 옮겨 주세요.');
+    const byId = new Map(list.map((p) => [p.id, p])); const b = fdb().batch(); let n = 0;
+    ids.forEach((pid, i) => { if ((byId.get(pid).order || 0) !== i + 1) { b.set(PH().doc(pid), { order: i + 1, updatedAt: now() }, { merge: true }); n++; } });
+    if (n) { b.set(INS().doc(ins.id), { updatedAt: now(), history: [...(ins.history || []), { at: now(), by: req.user.uid, act: '사진 순서 변경', n }].slice(-100) }, { merge: true }); await b.commit(); }
+    res.json({ ok: true, changed: n });
+  }));
+  // 10단계: 여러 사진에 같은 설명 — replace(바꾸기)·append(뒤에 덧붙이기), 사진별 500자
+  app.post('/api/inspect/:id/photo-note', writer, wrap(async (req, res) => {
+    const ins = await loadIns(req.user, req.params.id, { edit: true });
+    const note = str(req.body?.note, 500); const mode = req.body?.mode === 'append' ? 'append' : 'replace';
+    const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(String))].slice(0, 300);
+    if (!ids.length) throw err(400, '설명을 넣을 사진을 고르세요.');
+    if (!note && mode === 'append') throw err(400, '덧붙일 설명을 입력하세요.');
+    const list = new Map((await PH().where('inspectionId', '==', ins.id).get()).docs.map((d) => ({ id: d.id, ...d.data() })).filter((p) => !p.deletedAt).map((p) => [p.id, p]));
+    if (ids.some((x) => !list.has(x))) throw err(404, '이 점검의 사진이 아닌 것이 있습니다.');
+    const b = fdb().batch(); const out = [];
+    for (const pid of ids) {
+      const ph = list.get(pid); const next = mode === 'append' ? [ph.note || '', note].filter(Boolean).join(' / ').slice(0, 500) : note;
+      if (next === (ph.note || '')) continue;
+      b.set(PH().doc(pid), { note: next, updatedAt: now(), history: [...(ph.history || []), { at: now(), by: req.user.uid, act: mode === 'append' ? '공통 설명 덧붙임' : '공통 설명 적용' }] }, { merge: true }); out.push(pid);
+    }
+    if (out.length) await b.commit();
+    res.json({ ok: true, changed: out.length, truncated: mode === 'append' && ids.some((pid) => [list.get(pid).note || '', note].filter(Boolean).join(' / ').length > 500) });
   }));
   app.delete('/api/inspect/photos/:pid', writer, wrap(async (req, res) => {
     const { ph, ins } = await loadPhoto(req.user, req.params.pid, { edit: true });

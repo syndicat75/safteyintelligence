@@ -136,6 +136,28 @@ function useDrawBox(ref, onDone, enabled, { point = false } = {}) {
   return { draft, handlers };
 }
 
+// 10단계: 손그림(자유영역) — 누른 채 그린 선을 닫힌 다각형 점으로(0~1000, 최대 80점)
+export function simplifyPts(raw, max = 80) {
+  const pts = []; for (const p of raw) { const l = pts[pts.length - 1]; if (!l || Math.hypot(p[0] - l[0], p[1] - l[1]) >= 6) pts.push(p); }
+  const out = pts.length > max ? Array.from({ length: max }, (_, i) => pts[Math.round((i * (pts.length - 1)) / (max - 1))]) : pts;
+  return out.map(([x, y]) => ({ x: Math.round(x), y: Math.round(y) }));
+}
+export const polyBox = (pts) => { const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y); const x = Math.min(...xs), y = Math.min(...ys); return { x, y, w: Math.max(5, Math.max(...xs) - x), h: Math.max(5, Math.max(...ys) - y) }; };
+function useFreeDraw(ref, onDone, enabled, onTiny) {
+  const [draft, setDraft] = useState(null); const acc = useRef(null);
+  const pt = (e) => { const r = ref.current.getBoundingClientRect(); return [Math.max(0, Math.min(1000, ((e.clientX - r.left) / r.width) * 1000)), Math.max(0, Math.min(1000, ((e.clientY - r.top) / r.height) * 1000))]; };
+  const handlers = enabled ? {
+    onPointerDown: (e) => { e.preventDefault(); ref.current.setPointerCapture?.(e.pointerId); acc.current = [pt(e)]; setDraft([...acc.current]); },
+    onPointerMove: (e) => { if (!acc.current) return; acc.current.push(pt(e)); setDraft([...acc.current]); },
+    onPointerUp: () => {
+      const raw = acc.current; acc.current = null; setDraft(null);
+      if (!raw) return; const pts = simplifyPts(raw); const b = pts.length >= 3 ? polyBox(pts) : null;
+      if (b && b.w > 8 && b.h > 8) onDone(pts, b); else onTiny?.();
+    },
+  } : {};
+  return { draft, handlers };
+}
+
 // ───────── 대시보드 ─────────
 export function InspectDashboard() {
   const store = useStore(); const { search } = useRoute();
@@ -459,7 +481,7 @@ export function InspectWork({ id }) {
       {photos.length > 0 && <InspectEduPanel ins={ins} photos={photos} reload={load} />}
       {!photos.length ? <Empty icon="📷">등록된 사진이 없습니다.</Empty> : (
         <div className="ins-layout">
-          <aside className="ins-thumbs" aria-label="사진 목록">{photos.map((p, i) => <Thumb key={p.id} p={p} i={i} on={p.id === sel} onClick={() => setSel(p.id)} />)}</aside>
+          <ThumbStrip ins={ins} photos={photos} sel={sel} setSel={setSel} reload={load} />
           {cur && <PhotoPanel key={`${cur.id}-${cur.analysis?.at || ''}-${cur.analysis?.cached ? 'c' : ''}`} ph={cur} ins={ins} meta={meta} onSaved={load} />}
         </div>
       )}
@@ -502,12 +524,61 @@ export function InspectWork({ id }) {
     </div>
   );
 }
+// 10단계: 사진 목록 — 끌어 옮기기·위아래 단추로 순서 바꾸기, 여러 장 골라 같은 설명 넣기
+function ThumbStrip({ ins, photos, sel, setSel, reload }) {
+  const [order, setOrder] = useState(null); // 옮기는 중 임시 순서(id 배열)
+  const [drag, setDrag] = useState(null); const [busy, setBusy] = useState(false); const [msg, setMsg] = useState('');
+  const [pick, setPick] = useState(null); // null | Set(id) — 공통 설명 고르기
+  const [text, setText] = useState(''); const [mode, setMode] = useState('replace');
+  const ids = order || photos.map((p) => p.id); const byId = new Map(photos.map((p) => [p.id, p]));
+  const list = ids.map((x) => byId.get(x)).filter(Boolean);
+  const canMove = ins.canEdit && photos.length > 1 && !pick;
+  const saveOrder = async (next) => {
+    if (next.join() === photos.map((p) => p.id).join()) { setOrder(null); return; }
+    setOrder(next); setBusy(true); setMsg('');
+    try { await api.put(`/api/inspect/${ins.id}/photo-order`, { ids: next }); await reload(); setMsg('사진 순서를 저장했습니다. 보고서·결과물도 이 순서로 나옵니다.'); }
+    catch (e) { setMsg(e.message); await reload(); }
+    setOrder(null); setBusy(false);
+  };
+  const move = (i, d) => { const j = i + d; if (j < 0 || j >= ids.length) return; const n = [...ids]; [n[i], n[j]] = [n[j], n[i]]; saveOrder(n); };
+  const applyNote = async () => {
+    setBusy(true); setMsg('');
+    try { const r = await api.post(`/api/inspect/${ins.id}/photo-note`, { ids: [...pick], note: text, mode }); await reload(); setMsg(`${pick.size}장 중 ${r.changed}장의 설명을 바꿨습니다.${r.truncated ? ' 500자를 넘는 설명은 잘렸습니다.' : ''}`); setPick(null); setText(''); }
+    catch (e) { setMsg(e.message); }
+    setBusy(false);
+  };
+  return (
+    <aside className="ins-thumbs" aria-label="사진 목록" data-testid="ins-thumbs">
+      {ins.canEdit && photos.length > 0 && <div className="ins-thumbs-tools">
+        {!pick ? <button className="btn xs" onClick={() => { setPick(new Set()); setMsg(''); }} data-testid="ins-pick">여러 사진 설명 넣기</button> : <div className="ins-pick-box" data-testid="ins-pick-box">
+          <div className="small"><b>{pick.size}장</b> 고름 <button className="btn xs ghost" onClick={() => setPick(new Set(photos.map((p) => p.id)))} data-testid="ins-pick-all">전체</button><button className="btn xs ghost" onClick={() => setPick(new Set())}>해제</button></div>
+          <textarea className="input sm" rows={2} maxLength={500} placeholder="고른 사진에 넣을 설명(예: 2호기 배치플랜트 상부)" value={text} onChange={(e) => setText(e.target.value)} data-testid="ins-pick-text" />
+          <div className="small row" style={{ gap: 8 }}><label><input type="radio" checked={mode === 'replace'} onChange={() => setMode('replace')} /> 바꾸기</label><label><input type="radio" checked={mode === 'append'} onChange={() => setMode('append')} data-testid="ins-pick-append" /> 뒤에 덧붙이기</label></div>
+          {mode === 'replace' && !text.trim() && pick.size > 0 && <div className="small muted">설명을 비우고 바꾸면 고른 사진의 설명이 지워집니다.</div>}
+          <div className="row" style={{ gap: 4 }}><button className="btn xs primary" disabled={busy || !pick.size || (mode === 'append' && !text.trim())} onClick={applyNote} data-testid="ins-pick-apply">{pick.size}장에 적용</button><button className="btn xs" onClick={() => setPick(null)}>닫기</button></div>
+        </div>}
+        {canMove && <div className="small muted">끌어 놓거나 ▲▼로 순서를 바꿉니다.</div>}
+      </div>}
+      {msg && <div className="small" role="status" data-testid="ins-thumbs-msg">{msg}</div>}
+      {list.map((p, i) => (
+        <div key={p.id} className={`ins-thumb-wrap${drag === p.id ? ' dragging' : ''}`} data-pid={p.id}
+          draggable={canMove && !busy} onDragStart={(e) => { setDrag(p.id); e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', p.id); }}
+          onDragOver={(e) => { if (!drag || drag === p.id) return; e.preventDefault(); const n = ids.filter((x) => x !== drag); n.splice(n.indexOf(p.id) + (ids.indexOf(drag) < ids.indexOf(p.id) ? 1 : 0), 0, drag); setOrder(n); }}
+          onDrop={(e) => { e.preventDefault(); }} onDragEnd={() => { const n = order; setDrag(null); if (n) saveOrder(n); }}>
+          {pick && <label className="ins-pick-chk"><input type="checkbox" checked={pick.has(p.id)} onChange={(e) => { const n = new Set(pick); if (e.target.checked) n.add(p.id); else n.delete(p.id); setPick(n); }} aria-label={`${p.name} 고르기`} data-testid="ins-pick-chk" /></label>}
+          <Thumb p={p} i={i} on={p.id === sel} onClick={() => (pick ? setPick((s0) => { const n = new Set(s0); if (n.has(p.id)) n.delete(p.id); else n.add(p.id); return n; }) : setSel(p.id))} />
+          {canMove && <span className="ins-thumb-move"><button className="btn xs" disabled={busy || i === 0} onClick={() => move(i, -1)} aria-label={`${p.name} 앞으로`} data-testid="ins-move-up">▲</button><button className="btn xs" disabled={busy || i === list.length - 1} onClick={() => move(i, 1)} aria-label={`${p.name} 뒤로`} data-testid="ins-move-down">▼</button></span>}
+        </div>
+      ))}
+    </aside>
+  );
+}
 function Thumb({ p, i, on, onClick }) {
   const src = useAuthImage(`/api/inspect/photos/${p.id}/image?kind=thumb`);
   return (
     <button className={`ins-thumb ${on ? 'on' : ''}`} onClick={onClick} aria-pressed={on} data-testid="ins-thumb">
       {src ? <img src={src} alt="" /> : <div className="ins-thumb-ph" />}
-      <span className="small">{i + 1}. {p.source === 'video' ? '🎞 ' : ''}{p.name}</span><span className="small muted">{p.state}{p.hazards.length ? ` · ${p.hazards.length}건` : ''}</span>
+      <span className="small">{i + 1}. {p.source === 'video' ? '🎞 ' : ''}{p.name}</span><span className="small muted">{p.state}{p.hazards.length ? ` · ${p.hazards.length}건` : ''}</span>{p.note && <span className="small muted ins-thumb-note" data-testid="ins-thumb-note">{p.note}</span>}
     </button>
   );
 }
@@ -564,7 +635,7 @@ function LibCard({ x }) {
   );
 }
 
-const SHAPES = { rect: '사각형', circle: '원', highlight: '강조' };
+const SHAPES = { rect: '사각형', circle: '원', highlight: '강조' }; const POLY_LABEL = '손그림';
 const lines = (v) => String(v || '').split('\n').map((x) => x.trim()).filter(Boolean);
 
 function PhotoPanel({ ph, ins, meta, onSaved }) {
@@ -582,16 +653,23 @@ function PhotoPanel({ ph, ins, meta, onSaved }) {
   const commit = (next) => { setHist({ past: [...hist.past, doc].slice(-50), future: [] }); setDoc({ ...doc, ...next }); };
   const undo = () => { if (!hist.past.length) return; setHist({ past: hist.past.slice(0, -1), future: [doc, ...hist.future] }); setDoc(hist.past[hist.past.length - 1]); };
   const redo = () => { if (!hist.future.length) return; setHist({ past: [...hist.past, doc], future: hist.future.slice(1) }); setDoc(hist.future[0]); };
+  const freeTool = tool === 'free' || (typeof tool === 'string' && tool.startsWith('f:'));
   const canDraw = tool !== null && ins.canEdit && rot === 0 && (tool !== 'text' || noteText.trim());
-  const { draft, handlers } = useDrawBox(box, (b, ln) => {
+  const free = useFreeDraw(box, (pts, b) => {
+    if (tool === 'free') commit({ hz: [...hz, { name: '사용자 추가 위험요인', priority: 'check', box: b, pts, located: true, shape: 'poly', source: 'user', review: '추가 위험요인 발견', fieldChecks: [], category: '기타 사용자 지정 항목' }] });
+    else { const k = Number(tool.slice(2)); commit({ hz: hz.map((h, i) => (i === k ? { ...h, box: b, pts, located: true, shape: 'poly' } : h)) }); }
+    setTool(null); setMsg('');
+  }, canDraw && freeTool, () => setMsg('그린 영역이 너무 작거나 납작합니다. 위험부위 둘레를 크게 따라 그려 주세요.'));
+  const rectDraw = useDrawBox(box, (b, ln) => {
     if (tool === 'text') commit({ notes: [...notes, { kind: 'text', x1: ln.x1, y1: ln.y1, x2: ln.x1, y2: ln.y1, text: noteText.trim(), color: noteColor }] });
     else if (tool === 'arrow' || tool === 'line') { if (Math.hypot(ln.x2 - ln.x1, ln.y2 - ln.y1) > 15) commit({ notes: [...notes, { kind: tool, ...ln, text: '', color: noteColor }] }); }
     else if (b.w > 8 && b.h > 8) {
       if (tool === 'box') commit({ hz: [...hz, { name: '사용자 추가 위험요인', priority: 'check', box: b, located: true, shape: 'rect', source: 'user', review: '추가 위험요인 발견', fieldChecks: [], category: '기타 사용자 지정 항목' }] });
-      else commit({ hz: hz.map((h, i) => (i === tool ? { ...h, box: b, located: true, shape: h.shape || 'rect' } : h)) });
+      else commit({ hz: hz.map((h, i) => { if (i !== tool) return h; const { pts: _p, ...rest } = h; return { ...rest, box: b, located: true, shape: h.shape && h.shape !== 'poly' ? h.shape : 'rect' }; }) });
     }
     if (tool !== 'text' && tool !== 'arrow' && tool !== 'line') setTool(null);
-  }, canDraw, { point: tool === 'text' });
+  }, canDraw && !freeTool, { point: tool === 'text' });
+  const { draft, handlers } = freeTool ? { draft: null, handlers: free.handlers } : rectDraw;
   const upd = (i, patch) => commit({ hz: hz.map((h, k) => (k === i ? { ...h, ...patch } : h)) });
   const save = async (complete) => {
     setBusy('save'); setMsg('');
@@ -620,7 +698,7 @@ function PhotoPanel({ ph, ins, meta, onSaved }) {
         <div className="ins-tools row" style={{ gap: 6, flexWrap: 'wrap' }}>
           <label className="small"><input type="checkbox" checked={overlay} onChange={(e) => setOverlay(e.target.checked)} data-testid="ins-overlay" /> 분석 표시 보기</label>
           {ins.canEdit && <>
-            {toolBtn('box', '+ 위험부위(드래그)', 'ins-add-box')}
+            {toolBtn('box', '+ 위험부위(드래그)', 'ins-add-box')}{toolBtn('free', '+ 위험부위(손그림)', 'ins-add-free')}
             {toolBtn('arrow', '화살표', 'ins-tool-arrow')}{toolBtn('line', '선', 'ins-tool-line')}{toolBtn('text', '글자', 'ins-tool-text')}
             {(tool === 'text' || tool === 'arrow' || tool === 'line') && <>
               {tool === 'text' && <input className="input sm" style={{ width: 140 }} placeholder="표시할 글자 입력 후 사진 클릭" value={noteText} onChange={(e) => setNoteText(e.target.value)} data-testid="ins-note-text" />}
@@ -638,6 +716,7 @@ function PhotoPanel({ ph, ins, meta, onSaved }) {
           <button className="btn xs" onClick={() => dl('png')} disabled={!ph.hazards.length && !(ph.notes || []).length}>표시본 PNG</button>
           <button className="btn xs" onClick={() => dl('jpg')} disabled={!ph.hazards.length && !(ph.notes || []).length} data-testid="ins-dl-jpg">JPG</button>
         </div>
+        {freeTool && <div className="small muted" data-testid="ins-free-help">사진 위를 누른 채 위험부위 둘레를 따라 그린 뒤 손을 떼면 닫힌 영역으로 저장됩니다(처음과 끝을 자동으로 잇습니다).</div>}
         {rot !== 0 && <div className="small muted">회전 보기 중({rot}°): 표시 위치는 사진 기준으로 그대로 유지됩니다. 그리기는 회전을 0°로 되돌린 뒤 할 수 있습니다.</div>}
         <div className="ins-zoom">
           <div className={`ins-rot ${sideways ? 'side' : ''}`} style={{ width: `${zoom * 100}%`, aspectRatio: sideways ? `${ph.height} / ${ph.width}` : `${ph.width} / ${ph.height}` }}>
@@ -645,7 +724,7 @@ function PhotoPanel({ ph, ins, meta, onSaved }) {
               style={{ cursor: canDraw ? 'crosshair' : 'default', ...(sideways ? { width: `${(ph.width / ph.height) * 100}%` } : {}), transform: rot ? `translate(-50%, -50%) rotate(${rot}deg)` : undefined, ...(rot ? { position: 'absolute', left: '50%', top: '50%' } : {}), aspectRatio: `${ph.width} / ${ph.height}` }}>
               {src ? <img src={src} alt={`점검 사진 ${ph.name}`} draggable={false} /> : <Spinner />}
               {overlay && hz.map((h, i) => h.box && (
-                <button key={i} className={`ins-box ${active === i ? 'on' : ''} ${h.shape === 'circle' ? 'circle' : ''} ${h.shape === 'highlight' ? 'hl' : ''}`} style={{ '--c': (PRIORITY[h.priority] || PRIORITY.unknown).color, left: `${h.box.x / 10}%`, top: `${h.box.y / 10}%`, width: `${h.box.w / 10}%`, height: `${h.box.h / 10}%` }}
+                <button key={i} className={`ins-box ${active === i ? 'on' : ''} ${h.shape === 'circle' ? 'circle' : ''} ${h.shape === 'highlight' ? 'hl' : ''} ${h.shape === 'poly' && h.pts ? 'poly' : ''}`} style={{ '--c': (PRIORITY[h.priority] || PRIORITY.unknown).color, left: `${h.box.x / 10}%`, top: `${h.box.y / 10}%`, width: `${h.box.w / 10}%`, height: `${h.box.h / 10}%` }}
                   onClick={(e) => { e.stopPropagation(); setActive(i); document.getElementById(`ins-hz-${i}`)?.scrollIntoView({ block: 'nearest' }); }} aria-label={`${i + 1}번 ${h.name}`} data-testid="ins-box">
                   <span className="ins-no">{i + 1}</span>
                 </button>
@@ -653,6 +732,8 @@ function PhotoPanel({ ph, ins, meta, onSaved }) {
               {overlay && <svg className="ins-notes" viewBox="0 0 1000 1000" preserveAspectRatio="none" aria-hidden="true">
                 <defs>{['#d92d20', '#f79009', '#1d4ed8', '#111111'].map((c) => <marker key={c} id={`ah${c.slice(1)}`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill={c} /></marker>)}</defs>
                 {notes.filter((n) => n.kind !== 'text').map((n, i) => <line key={i} x1={n.x1} y1={n.y1} x2={n.x2} y2={n.y2} stroke={n.color} strokeWidth="6" vectorEffect="non-scaling-stroke" markerEnd={n.kind === 'arrow' ? `url(#ah${n.color.slice(1)})` : undefined} data-testid="ins-note-line" />)}
+                {hz.map((h, i) => h.shape === 'poly' && h.pts && <polygon key={`p${i}`} points={h.pts.map((p) => `${p.x},${p.y}`).join(' ')} fill={(PRIORITY[h.priority] || PRIORITY.unknown).color} fillOpacity={active === i ? 0.3 : 0.16} stroke={(PRIORITY[h.priority] || PRIORITY.unknown).color} strokeWidth={active === i ? 6 : 4} strokeLinejoin="round" vectorEffect="non-scaling-stroke" data-testid="ins-poly" />)}
+                {free.draft && <polyline points={free.draft.map((p) => p.join(',')).join(' ')} fill="none" stroke="#fff" strokeWidth="3" strokeDasharray="6 5" vectorEffect="non-scaling-stroke" data-testid="ins-free-draft" />}
                 {draft && (tool === 'arrow' || tool === 'line') && <line x1={draft.x1} y1={draft.y1} x2={draft.x2} y2={draft.y2} stroke={noteColor} strokeWidth="4" strokeDasharray="8 6" vectorEffect="non-scaling-stroke" />}
               </svg>}
               {overlay && notes.filter((n) => n.kind === 'text').map((n, i) => <span key={i} className="ins-note-text" style={{ left: `${n.x1 / 10}%`, top: `${n.y1 / 10}%`, color: n.color, borderColor: n.color }} data-testid="ins-note-label">{n.text}</span>)}
@@ -709,7 +790,8 @@ function PhotoPanel({ ph, ins, meta, onSaved }) {
               {ins.canEdit && <div className="row" style={{ gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
                 <button className="btn xs" onClick={(e) => { e.stopPropagation(); setOpen(open === i ? null : i); }} data-testid="ins-hz-more">{open === i ? '상세 닫기' : '상세 수정'}</button>
                 <button className="btn xs" onClick={(e) => { e.stopPropagation(); setRot(0); setTool(i); }}>{h.box ? '위치 다시 지정' : '위치 지정'}</button>
-                {h.box && <select className="input sm" style={{ width: 80 }} value={h.shape || 'rect'} onChange={(e) => upd(i, { shape: e.target.value })} aria-label="표시 모양" data-testid="ins-hz-shape">{Object.entries(SHAPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>}
+                <button className="btn xs" onClick={(e) => { e.stopPropagation(); setRot(0); setTool(`f:${i}`); }} data-testid="ins-hz-free">손그림으로 지정</button>
+                {h.box && <select className="input sm" style={{ width: 80 }} value={h.shape || 'rect'} onChange={(e) => upd(i, { shape: e.target.value })} aria-label="표시 모양" data-testid="ins-hz-shape">{Object.entries(SHAPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}{h.pts && <option value="poly">{POLY_LABEL}</option>}</select>}
                 <button className="btn xs ghost" onClick={() => commit({ hz: hz.filter((_, k) => k !== i) })} data-testid="ins-hz-del">삭제</button>
                 {h.hid && h.priority !== 'good' && (ph.hazards || []).some((x) => x.hid === h.hid) && <button className="btn xs" title="개선 후 사진을 올려 개선 전과 비교·검토합니다(7.5)" onClick={async (e) => { e.stopPropagation(); if (dirty) { alert('위험요인 변경 내용을 먼저 저장하세요.'); return; } try { const r = await api.post('/api/improve', { photoId: ph.id, hid: h.hid }); navigate(`/inspect/improve/${r.item.id}`); } catch (er) { alert(er.message); } }} data-testid="ins-hz-improve">개선 전후 검토</button>}
               </div>}
