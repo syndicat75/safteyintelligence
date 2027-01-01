@@ -1,5 +1,12 @@
 # CHANGELOG — 변경 이력
 
+## 2027-01-01 9단계 1차 — 첫 화면 속도 개선(작업 브랜치, 운영 미반영)
+- `shared/schema.js` `kstDateOf`: 1989년 이후 UTC+9 바로 계산(형식기와 같은 결과 시험). `client/src/util.js` 날짜 함수·회원 화면·`shared/watch8.js`가 형식기를 한 번만 만든다.
+- `client/src/store.jsx`: 변경 없는 주기 동기화에서 상태를 바꾸지 않음. `server/store.js`: 그 사이 다른 기록이 없으면 저장 직후 캐시 변경 번호를 올림(자기 변경 다시 읽기·다시 받기 없음).
+- `client/src/pages/Today.jsx` 영역마다 50건씩·더 보기. `server/improve3.js`·`client/src/pages/Improve3.jsx` 반복 위험요인 후보 사진 24장·`keys`·`n`. `server/inspect.js` 사진 파일 없음 404.
+- 새 시험 `test/phase9-fast.test.js`(포트 3403), 화면 `test/ui-fast9.mjs`(포트 3405, 29항목), 측정 `test/perf9.mjs`. 문서 `docs/PHASE9_PLAN.md`·`PHASE9_PROGRESS.md`·`PHASE9_HANDOVER.md`.
+- 전체 369/369, 화면 14종 1,001항목 통과.
+
 ## 2027-01-01 8.5단계 운영 배포(main `2ea8b14`)
 - 2027-01-01 운영 배포 완료(main `2ea8b14`, 빨리 감기): 번들 일치(`index-DqaXauqB.js`·`index-6ipzhORk.css`)·`/api/health` 200·PPT/이미지 자체 시험 통과, 운영 검증 계정 조회만 — 메인 대시보드 서버 집계 = 같은 자료 브라우저 계산(7개 항목 모두 일치, 응답 5.9KB), 집계 점검 불일치 0, 법령 단계 상자·업무지시 목록·내 화면 설정 정상. 운영에 등록된 사업장이 없어 사업장 상세는 확인 대상 없음. 확인 뒤 계정 다시 잠금. 운영 자료 변경 없음.
 

@@ -9,6 +9,7 @@ import { useRecs, PBadge, LegalBadge } from './Recs.jsx';
 import { todayBoard, TODAY_SECTIONS } from '@shared/today.js';
 import { todayBrief } from '@shared/todayBrief.js';
 
+const PAGE = 50;
 const titleOf = (r) => r.data?.title || r.data?.name || r.code;
 const TONE = { alert: 'danger', warn: 'warn', info: '' };
 
@@ -74,6 +75,8 @@ export function TodayPage() {
   const store = useStore();
   const today = kstToday();
   const { recs } = useRecs();
+  // 9단계: 항목이 수천 건이면 한꺼번에 그리느라 화면이 멈춘다. 영역마다 PAGE건씩 보여 주고 '더 보기'로 늘린다(건수 배지는 전체 수).
+  const [more, setMore] = useState({}); const shown = (k) => more[k] || PAGE;
   const interest = store.settings?.aiInterest || [];
   const board = useMemo(() => todayBoard({ list: (t) => store.scoped(t), recs, today, interest }), [store.records, recs, today]); // eslint-disable-line react-hooks/exhaustive-deps
   const brief = useMemo(() => todayBrief({ list: (t) => store.scoped(t), get: store.get, today }), [store.records, today]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -96,11 +99,12 @@ export function TodayPage() {
           return (
             <section key={k} className="card card-b" data-testid={`today-${k}`}>
               <button className="today-head" aria-expanded={open.has(k)} onClick={() => toggle(k)}><b>{label}</b> <Badge cls={items.length && ['urgent', 'overdue', 'review'].includes(k) ? 'red' : ''}>{items.length}</Badge></button>
-              {open.has(k) && (items.length ? <ul className="plain mt-8">{items.map((x) => x.kind === 'rec'
+              {open.has(k) && (items.length ? <><ul className="plain mt-8">{items.slice(0, shown(k)).map((x) => x.kind === 'rec'
                 ? <RecRow key={`r${x.rec.key}`} r={x.rec} onAct={act} busy={busy} canEdit={store.canEdit} />
                 : x.kind === 'season' ? <SeasonRow key={`s${x.topic.key}`} topic={x.topic} hits={x.hits} />
                 : x.kind === 'repeat' ? <RepeatRow key={`p${x.rec.id}`} rec={x.rec} nextDue={x.nextDue} canEdit={store.canEdit} />
                 : <RecordRow key={`d${x.rec.id}-${x.extra || ''}`} rec={x.rec} extra={x.dday !== undefined ? `D-${x.dday}` : x.extra || ''} />)}</ul>
+                {items.length > shown(k) && <button className="btn sm mt-8" onClick={() => setMore((m) => ({ ...m, [k]: shown(k) + PAGE }))} data-testid={`today-more-${k}`}>더 보기({shown(k).toLocaleString()} / {items.length.toLocaleString()}건)</button>}</>
                 : <Empty>해당 항목이 없습니다.</Empty>)}
             </section>
           );

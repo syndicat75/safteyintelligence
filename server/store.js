@@ -229,6 +229,10 @@ export async function commit() {
         committedRev = rev; touched = writes.map((w) => w[2]).filter(Boolean);
       });
       for (const obj of touched) obj.rev = committedRev;
+      // 9단계: 그 사이 다른 기록이 없었으면(번호가 바로 다음) 캐시가 이미 최신이다. 변경 번호를 올려 다음 요청에서
+      // 자기 변경을 Firestore에서 다시 읽지 않게 하고, 브라우저 증분 동기화도 이미 받은 자료를 다시 받지 않게 한다.
+      // 다른 인스턴스가 끼어든 경우(번호가 건너뜀)는 그대로 두어 다음 요청의 sync가 차이를 읽는다.
+      if (C.loaded && committedRev === C.rev + 1) { C.rev = committedRev; C.sinceSnap += touched.length; if (C.sinceSnap > 300) C.needSnap = true; }
     }
   } catch (e) {
     invalidate(); // 캐시가 저장 실패분을 포함하므로 다음 요청에서 전체 재적재

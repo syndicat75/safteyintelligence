@@ -141,6 +141,7 @@ export function registerImprove3Routes(app, { wrap }) {
     if (!g || g.deletedAt || !canSeeSite(u, g.site)) throw err(404, '반복 위험요인 묶음을 찾을 수 없습니다.');
     return g;
   }
+  const CAND_SHOW = 24;
   function groupOut(g, occMap) {
     const vis = (g.members || []).map((k) => occMap.get(k)).filter(Boolean);
     const c = classifyGroup(vis);
@@ -156,7 +157,8 @@ export function registerImprove3Routes(app, { wrap }) {
     const groups = (await docs(RC)).filter((g) => canSeeSite(req.user, g.site) && (!site || Number(g.site) === site)).map((g) => groupOut(g, occMap))
       .filter((g) => g.members.some(inRange)).map((g) => ({ ...g, inPeriod: g.members.filter(inRange).length }));
     const confirmed = new Set(groups.flatMap((g) => g.members.map((m) => m.key)));
-    const cands = suggestGroups(all.filter(inRange), confirmed).map((c) => ({ ...c, siteName: siteName(c.site), items: c.items.map(occOut) }));
+    // 9단계: 후보 하나가 수백 건을 묶으면 응답이 수 MB가 되고 화면이 사진을 한꺼번에 그리느라 멈춘다. 사진 목록은 앞 CAND_SHOW건만, 연결할 전체 번호(keys)와 건수(n)는 따로 보낸다.
+    const cands = suggestGroups(all.filter(inRange), confirmed).map((c) => ({ ...c, siteName: siteName(c.site), n: c.items.length, keys: c.items.map((o) => o.key), items: c.items.slice(0, CAND_SHOW).map(occOut) }));
     res.json({ from, to: ymd(req.query.to) || '', groups, candidates: cands, totals: { groups: groups.length, recur: groups.reduce((n, g) => n + g.recur, 0), candidates: cands.length, occurrences: all.filter(inRange).length },
       note: '후보는 같은 사업장·위치·위험유형을 프로그램이 묶은 제안입니다. 같은 지적사항인지는 담당자가 확인한 뒤 연결하세요. 재발 수는 개선 확인(승인) 뒤 다시 발견된 건만 셉니다.' });
   }));

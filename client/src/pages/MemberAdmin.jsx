@@ -7,7 +7,8 @@ import { PageHead, Modal, Empty, Spinner } from '../components/ui.jsx';
 import MemberPage from './Member.jsx';
 import { uploadTo } from '../firebase.js';
 
-const fmt = (iso) => (iso ? new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'short', timeStyle: 'short' }).format(new Date(iso)) : '-');
+const FMT = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'short', timeStyle: 'short' });
+const fmt = (iso) => (iso ? FMT.format(new Date(iso)) : '-');
 const STATE = { active: '정상', suspended: '이용정지', withdrawn: '탈퇴' };
 function useLoad(fn, deps) {
   const [s, setS] = useState({ loading: true, data: null, error: '' });

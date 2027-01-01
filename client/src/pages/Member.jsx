@@ -20,8 +20,10 @@ const MENU = [
   { key: 'mypage', label: '마이페이지', icon: '👤' },
 ];
 const BOTTOM = [['home', '홈', '🏠'], ['feed', '안전정보', '📰'], ['search', '검색', '🔍'], ['mylib', '나의 자료', '🗂️'], ['menu', '전체 메뉴', '☰']];
-const kstToday = () => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
-const fmt = (iso) => (iso ? new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short' }).format(new Date(iso)) : '');
+const KST_DAY = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' });
+const FMT = new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short' });
+const kstToday = () => KST_DAY.format(new Date());
+const fmt = (iso) => (iso ? FMT.format(new Date(iso)) : '');
 
 // 해시 라우팅: #/feed?tab=법령 개정 — 뒤로 가기 지원, 서버 경로와 충돌 없음
 function parseHash() {

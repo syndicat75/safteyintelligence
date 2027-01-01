@@ -29,7 +29,7 @@ export function RecurPage() {
   useEffect(() => { setD(null); load(); }, [period, site]);
   const link = async (c) => {
     if (!window.confirm(`후보 ${c.items.length}건을 같은 지적사항의 반복 발생으로 연결할까요?\n프로그램 제안이므로 사진과 내용을 확인한 뒤 연결하세요.`)) return;
-    setBusy(c.key); try { const r = await api.post('/api/ims/recur', { members: c.items.map((o) => o.key), title: c.title }); navigate(`/inspect/recur/${r.item.id}`); } catch (e) { setErr(e.message); } setBusy('');
+    setBusy(c.key); try { const r = await api.post('/api/ims/recur', { members: c.keys || c.items.map((o) => o.key), title: c.title }); navigate(`/inspect/recur/${r.item.id}`); } catch (e) { setErr(e.message); } setBusy('');
   };
   return (
     <div>
@@ -53,9 +53,9 @@ export function RecurPage() {
         <h3>프로그램 후보(확정 전)</h3>
         {!d.candidates.length ? <Empty icon="🔎">후보가 없습니다(같은 위치·유형이 2개 이상의 점검에서 나온 경우만 후보로 보여 줍니다).</Empty> : d.candidates.map((c) => (
           <div className="card" key={c.key} data-testid="recur-cand">
-            <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><b>{c.title}</b><Badge v={c.siteName || '사업장 미지정'} cls="gray" /><Badge v={`${c.items.length}건`} cls="gray" /><span className="small muted">{c.reason}</span>
+            <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><b>{c.title}</b><Badge v={c.siteName || '사업장 미지정'} cls="gray" /><Badge v={`${c.n ?? c.items.length}건`} cls="gray" /><span className="small muted">{c.reason}</span>
               <button className="btn sm" style={{ marginLeft: 'auto' }} disabled={!!busy} onClick={() => link(c)} data-testid="recur-link">같은 지적사항으로 연결</button></div>
-            <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 6 }}>{c.items.map((o) => <div key={o.key} className="small" style={{ width: 150 }}><AuthImg url={o.thumb} alt={o.name} style={{ width: 150, height: 100, objectFit: 'cover', borderRadius: 6 }} /><div>{o.date} {o.name}</div><div className="muted">{o.state || '개선 검토 전'}</div></div>)}</div>
+            <div className="row" style={{ gap: 6, flexWrap: 'wrap', marginTop: 6 }}>{c.items.map((o) => <div key={o.key} className="small" style={{ width: 150 }}><AuthImg url={o.thumb} alt={o.name} style={{ width: 150, height: 100, objectFit: 'cover', borderRadius: 6 }} /><div>{o.date} {o.name}</div><div className="muted">{o.state || '개선 검토 전'}</div></div>)}{(c.n ?? c.items.length) > c.items.length && <div className="small muted" style={{ alignSelf: 'center' }} data-testid="recur-cand-more">외 {(c.n - c.items.length).toLocaleString()}건 — 연결하면 묶음 상세에서 모두 봅니다</div>}</div>
           </div>
         ))}
       </>}

@@ -1162,9 +1162,13 @@ const kstFormat = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' });
 export function kstToday() {
   return kstFormat.format(new Date());
 }
+// 9단계: 1989년 이후 한국 표준시는 일광절약시간이 없어 UTC+9로 바로 계산한다(형식기 호출보다 수십 배 빠름, 결과 같음).
+// 그 이전(1987·1988년 일광절약시간 등)과 해석할 수 없는 값은 형식기에 넘겨 이전과 같게 처리한다.
+const KST_FIXED_FROM = Date.UTC(1989, 0, 1);
 export function kstDateOf(iso) {
   if (!iso) return '';
-  return kstFormat.format(new Date(iso));
+  const t = typeof iso === 'number' ? iso : Date.parse(iso);
+  return Number.isFinite(t) && t >= KST_FIXED_FROM ? new Date(t + 9 * 3600000).toISOString().slice(0, 10) : kstFormat.format(new Date(iso));
 }
 export function daysBetween(a, b) {
   // a, b: YYYY-MM-DD → b - a (일)

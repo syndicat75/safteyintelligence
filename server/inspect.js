@@ -450,7 +450,10 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
       return res.send(out[fmt]);
     }
     const path = kind === 'thumb' && ph.thumbPath ? ph.thumbPath : ph.workPath;
-    const [buf] = await fbucket().file(path).download();
+    // 9단계: 사진 파일이 없는 기록(파일 저장 전·삭제됨)은 서버 오류(500)가 아니라 '없음'(404)
+    if (!path) return res.status(404).json({ error: '사진 파일이 없습니다.' });
+    const buf = await fbucket().file(path).download().then((x) => x[0]).catch((e) => { if (e?.code === 404) return null; throw e; });
+    if (!buf) return res.status(404).json({ error: '사진 파일이 없습니다.' });
     res.set({ 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=300' });
     if (req.query.download) res.set('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(`${ph.name}.jpg`)}`);
     res.send(buf);

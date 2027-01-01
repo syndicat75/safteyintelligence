@@ -48,6 +48,7 @@ export function setQuery(patch, { replace = true } = {}) {
 }
 
 // ───────── 전역 데이터 저장소 ─────────
+const sameJson = (a, b) => a === b || (Array.isArray(a) === Array.isArray(b) && JSON.stringify(a) === JSON.stringify(b));
 const Ctx = createContext(null);
 export const useStore = () => useContext(Ctx);
 
@@ -95,12 +96,13 @@ export function StoreProvider({ children, onUnauthorized }) {
     syncing.current = (async () => {
       const st = stampRef.current;
       const r = await api.get(`/api/records/sync${st ? `?since=${st.rev}&epoch=${encodeURIComponent(st.epoch)}` : ''}`);
-      setRecMap((prev) => {
+      // 9단계: 바뀐 것이 없으면 이전 값을 그대로 둔다. 새 객체를 만들면 30초마다 모든 화면 계산이 다시 돌아 화면이 잠깐 멈춘다.
+      if (r.full || r.records.length) setRecMap((prev) => {
         const m = r.full ? new Map() : new Map(prev);
         for (const rec of r.records) { if (rec.deletedAt) m.delete(rec.id); else m.set(rec.id, rec); }
         return m;
       });
-      setLinks(r.links); setFiles(r.files); setCollect(r.collect);
+      setLinks((p) => sameJson(p, r.links) ? p : r.links); setFiles((p) => sameJson(p, r.files) ? p : r.files); setCollect((p) => sameJson(p, r.collect) ? p : r.collect);
       if (r.unread !== null && r.unread !== undefined) setUnread(r.unread);
       const prev = stampRef.current; stampRef.current = r.stamp; lastSyncAt.current = Date.now();
       if (prev && (prev.settingsRev !== r.stamp.settingsRev || prev.usersRev !== r.stamp.usersRev)) load();
