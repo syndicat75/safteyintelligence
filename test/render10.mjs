@@ -14,7 +14,7 @@ for (const f of readdirSync(DIR).filter((x) => x.endsWith('.pptx'))) {
   try { execFileSync('soffice', ['--headless', '--convert-to', 'pdf', '--outdir', conv, `${DIR}/${f}`], { stdio: 'ignore', timeout: 180000 }); } catch (e) { ok(`${f} PDF 변환`, false, e.message); }
 }
 const pdfs = [...readdirSync(DIR).filter((x) => x.endsWith('.pdf')).map((x) => `${DIR}/${x}`), ...readdirSync(conv).filter((x) => x.endsWith('.pdf')).map((x) => `${conv}/${x}`)];
-ok('결과물 파일 8종 이상', pdfs.length >= 8, String(pdfs.length));
+ok('결과물 파일 7종(PDF 5·PPTX 변환 2)', pdfs.length >= 7, String(pdfs.length));
 const text = (f, a = []) => execFileSync('pdftotext', ['-layout', ...a, f, '-'], { encoding: 'utf8' });
 const pages = (f) => Number((execFileSync('pdfinfo', [f], { encoding: 'utf8' }).match(/Pages:\s+(\d+)/) || [])[1] || 0);
 const ORDER = ['순회3', '순회1', '순회2', '순회4', '순회5'];

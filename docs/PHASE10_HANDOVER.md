@@ -1,16 +1,18 @@
 # 10단계 인수인계 — 현장점검 편의 보완
 
-갱신 2027-01-01(KST, 2차 완료). 작업 브랜치 `feature/phase10-fieldwork`(기준점 main `61de12e`). **별도 승인 전 main 병합·운영 배포 금지.** 6·6.5단계 보류.
+갱신 2027-01-01(KST, 3차 완료 — 개발·통합 시험 끝, 운영 배포 대기). 작업 브랜치 `feature/phase10-fieldwork`(기준점 main `61de12e`). **별도 승인 전 main 병합·운영 배포 금지.** 6·6.5단계 보류.
 
 ## 먼저 읽을 것
-1. [계획](PHASE10_PLAN.md) — 차수
-2. [진행 기록](PHASE10_PROGRESS.md) — 차수별 변경 파일·시험
+1. [최종 보고](PHASE10_FINAL_REPORT.md) — 바뀐 것·남은 제약
+2. [시험 보고](PHASE10_TEST_REPORT.md)·[배포 안내](PHASE10_DEPLOYMENT_GUIDE.md)
+3. [계획](PHASE10_PLAN.md)·[진행 기록](PHASE10_PROGRESS.md) — 차수별 변경 파일·시험
 
 ## 현재 상태
 - 1차 완료: 위험지도 PDF 도면·핀/구역 끌어 옮기기·크기 조절·방향키·되돌리기·메모/이름·변경 기록, 핀·구역 변경 트랜잭션.
 - 2차 완료: 점검 사진 손그림(자유영역) 위험부위 표시·결과물 반영, 사진 순서 바꾸기(끌어 놓기·▲▼), 여러 사진 공통 설명(바꾸기·덧붙이기).
 - 환경변수·보안 규칙·컬렉션 변경 없음. 새 필드만: 위험요인 `shape: 'poly'`·`pts`, 점검 문서 기록 '사진 순서 변경', 사진 기록 '공통 설명 적용/덧붙임'. 새 API 2개(`PUT /api/inspect/:id/photo-order`, `POST /api/inspect/:id/photo-note`, 사업장 계정 허용 목록에 추가).
-- 다음: 3차 통합 시험·회귀·문서·최종 보고(사용자 지시 후).
+- 3차 완료: 통합 시나리오 6종(`phase10-t`)·결과물 렌더 점검(`render10`)·해상도 7종·회귀·문서. 사진 순서 저장을 한 묶음 쓰기로 보완.
+- 다음: 운영 배포(사용자 승인 후, [배포 안내](PHASE10_DEPLOYMENT_GUIDE.md)).
 
 ## 주의
 - 위험지도 핀·구역을 고치는 새 경로는 `server/improve3.js`의 `changePins`(트랜잭션) 안에서 현재 값을 기준으로 고친다. 요청 시작 때 읽은 지도(`loadMap`)로 배열을 통째로 저장하면 동시 변경을 덮어쓴다(이전 코드에서 20건 중 16건 사라짐).
@@ -24,5 +26,6 @@
 ## 시험
 - `test/phase10-map.test.js`(포트 3411)
 - 화면 `node test/ui-field10.mjs <폴더>`(빌드 후, 포트 3412) 45항목
-- `test/phase10-photo.test.js`(포트 3413), 화면 `node test/ui-photo10.mjs <폴더>`(빌드 후, 포트 3414) 52항목
-- 전체는 새 에뮬레이터에서 파일 하나씩(`--test-concurrency=1`). 새 10단계 시험 포트는 3415부터.
+- `test/phase10-photo.test.js`(포트 3413), 화면 `node test/ui-photo10.mjs <폴더>`(빌드 후, 포트 3414) 73항목
+- 통합 `test/phase10-t.test.js`(포트 3415, `P10T_SAMPLES=<폴더>`면 결과물 저장 → `node test/render10.mjs <폴더>` 23항목)
+- 전체는 새 에뮬레이터에서 파일 하나씩(`--test-concurrency=1`). 새 10단계 시험 포트는 3416부터.
