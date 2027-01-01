@@ -8,7 +8,7 @@
 3. [8단계 오류·제약](PHASE8_ISSUES.md) — G1·L1·P1 해결 표시, 남은 D2·I1·O1·63
 
 ## 현재 상태
-- 1~3차 완료·push([최종 보고](PHASE85_FINAL_REPORT.md)·[시험 보고](PHASE85_TEST_REPORT.md)·[배포 안내](PHASE85_DEPLOYMENT_GUIDE.md)). 남은 것은 운영 배포(별도 승인)뿐.
+- 1~3차 완료·push([최종 보고](PHASE85_FINAL_REPORT.md)·[시험 보고](PHASE85_TEST_REPORT.md)·[배포 안내](PHASE85_DEPLOYMENT_GUIDE.md)). 2027-01-01 운영 배포 완료(main `2ea8b14`) — 확인 결과는 PROJECT_STATUS.md. 다음 단계도 별도 승인 전 main 병합·운영 배포 금지.
 - 데이터 구조: 새 컬렉션·환경변수·보안 규칙 변경 없음. 법령 변경 자료에 `lawStageManual`·`lawStageNote`·`lawStageBy`·`lawStageAt`(선택 필드, 없으면 자동 분류), 내 화면 설정 `widgets.<구성>.extra`(없으면 이전과 같음).
 
 ## 주의

@@ -1,6 +1,6 @@
 # AGENTS.md — Codex(및 기타 AI 에이전트) 작업 지침
 
-> 2027-01-01 · 8.5단계 1~3차 개발·통합 시험 완료(운영 미반영): `feature/phase8.5-refine`에서 [최종 보고](docs/PHASE85_FINAL_REPORT.md)·[시험 보고](docs/PHASE85_TEST_REPORT.md)·[배포 안내](docs/PHASE85_DEPLOYMENT_GUIDE.md)·[인수인계](docs/PHASE85_HANDOVER.md)를 먼저 읽는다. 시나리오 시험 `test/phase85-t.test.js`(포트 3402), 화면 `ui-refine85` 44항목, 전체 367/367. 새 8.5 시험 포트는 3403부터. 별도 승인 전 main 병합·운영 배포 금지. 6·6.5단계 보류.
+> 2027-01-01 · 8.5단계 1~3차 개발·통합 시험 완료, 2027-01-01 운영 배포 완료(main `2ea8b14`, 번들·health·selftest·조회 확인): `feature/phase8.5-refine`에서 [최종 보고](docs/PHASE85_FINAL_REPORT.md)·[시험 보고](docs/PHASE85_TEST_REPORT.md)·[배포 안내](docs/PHASE85_DEPLOYMENT_GUIDE.md)·[인수인계](docs/PHASE85_HANDOVER.md)를 먼저 읽는다. 시나리오 시험 `test/phase85-t.test.js`(포트 3402), 화면 `ui-refine85` 44항목, 전체 367/367. 새 8.5 시험 포트는 3403부터. 별도 승인 전 main 병합·운영 배포 금지. 6·6.5단계 보류.
 
 > 2027-01-01 · 8.5단계 2차 완료(② 메인 대시보드 서버 집계 `GET /api/cc8/dash`·사업장 상세 점검 사업장별 색인): 시험 `test/phase85-cc2.test.js`(포트 3401), 화면 `ui-refine85` 31항목, 전체 366/366. 대시보드 상단 계산은 `shared/dashboard.js`(+`dashView`) 하나로 서버·브라우저가 같이 쓴다. 새 8.5 시험 포트는 3402부터. 별도 승인 전 main 병합·운영 배포 금지.
 
