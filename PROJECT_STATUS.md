@@ -1,5 +1,9 @@
 # PROJECT_STATUS — 현재 진행 상황
 
+## 2027-01-01 10단계 운영 배포
+- main `61de12e` → `e2d2e32`(빨리 감기). 번들 `index-CyO0FV_2.js` 일치, `/api/health` 200, PPT·홍보물 자체 점검 통과, PDF 작업 파일 `/assets/pdf.worker.min-CIqJB0yW.mjs` 200·`application/javascript`.
+- 운영 검증 계정 조회(기존 위험지도·점검 화면·보고서 내려받기)는 계정 재설정 후 진행 예정.
+
 ## 2027-01-01 10단계 2~3차 — 점검 사진 편의·통합 시험·최종 보고(작업 브랜치, 운영 미반영)
 - 2차: 점검 사진 손그림(자유영역) 위험부위(보고서·사진대지·개선요청서·표시본에 같은 모양), 사진 순서 바꾸기(끌어 놓기·▲▼, `PUT /api/inspect/:id/photo-order`), 여러 사진 공통 설명(바꾸기·덧붙이기, `POST /api/inspect/:id/photo-note`). 손그림 점은 `{x,y}` 객체(Firestore 배열 안 배열 불가), 바깥 사각형 `box`는 늘 저장(하위 호환).
 - 3차: 사진 순서 저장을 '바뀐 게 있으면 모든 번호를 한 묶음으로'로 보완(동시 요청 번호 섞임 방지). 통합 시나리오 `test/phase10-t.test.js`(포트 3415)·렌더 점검 `test/render10.mjs` 23항목·`ui-photo10` 해상도 7종(73항목).
