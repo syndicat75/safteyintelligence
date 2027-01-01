@@ -1,5 +1,8 @@
 # CHANGELOG — 변경 이력
 
+## 2027-01-01 9단계 3차 — 통합 시험·최종 보고(작업 브랜치, 운영 미반영)
+- 새 `test/phase9-t.test.js`(포트 3409·3410, 서버 두 개). 문서 `docs/PHASE9_FINAL_REPORT.md`·`PHASE9_TEST_REPORT.md`·`PHASE9_DEPLOYMENT_GUIDE.md`. 코드 변경 없음. 전체 371/371.
+
 ## 2027-01-01 9단계 2차 — 재접속 전송량 줄이기(작업 브랜치, 운영 미반영)
 - `server/app.js` `bootRecords`: `/api/bootstrap`에 보관본 번호(`cacheType`·`cacheSince`·`cacheEpoch`)가 맞으면 수집함은 바뀐 것·삭제·메모 있는 것만. 설정 `bootCache`(불리언, `server/store.js` 기본값 추가).
 - 새 `client/src/bootCache.js`(IndexedDB, 2천 건씩 나눠 저장, 메모 제외, 같은 사용자·14일), `client/src/store.jsx` 보관본 사용·저장, `client/src/App.jsx` 로그아웃 시 지움, `client/src/pages/Settings.jsx` 켜기·끄기.
