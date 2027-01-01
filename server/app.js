@@ -266,21 +266,40 @@ function sendLarge(req, res, obj) {
   res.set({ 'Content-Type': 'application/json; charset=utf-8', 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' });
   return res.end(zlib.gzipSync(json));
 }
+// 9단계 2차: 재접속 때 브라우저가 가진 공개 수집자료(수집함)는 바뀐 것만 보낸다.
+// 브라우저는 수집함 자료를 검토 메모(memo·trackNote)를 빼고 보관하므로, 메모가 있는 자료는 늘 보낸다.
+// 삭제는 변경 번호가 올라가 deletedAt과 함께 보낸다. epoch(영구 삭제·복원)가 바뀌었거나 번호가 맞지 않으면 전체를 보낸다.
+export const BOOT_CACHE_TYPES = ['inbox'];
+const hasNote = (r) => !!(r.data?.memo || r.data?.trackNote);
+export function bootRecords(user, query, stamp, settings) {
+  const since = Number(query.cacheSince);
+  const ok = settings.bootCache !== false && !isSiteUser(user) && query.cacheType === 'inbox' && query.cacheEpoch === stamp.epoch && Number.isInteger(since) && since >= 0 && since <= stamp.rev;
+  if (!ok) return { records: allRecords(), cached: null };
+  const records = [];
+  for (const r of allRecords({ includeDeleted: true })) {
+    if (!BOOT_CACHE_TYPES.includes(r.type)) { if (!r.deletedAt) records.push(r); continue; }
+    if (r.rev === undefined || r.rev > since || (!r.deletedAt && hasNote(r))) records.push(r);
+  }
+  return { records, cached: { types: BOOT_CACHE_TYPES, since } };
+}
 app.get('/api/bootstrap', wrap(async (req, res) => {
   runNotifier().catch((e) => console.error('notifier', e)); // 10분 간격 제한 내에서 알림 점검
   const s = getSettings();
   const [collect, saved, reports] = await Promise.all([collectStatusAll(), savedSearches(req.user.uid), reportList()]);
+  const stamp = stateStamp();
+  const br = bootRecords(req.user, req.query, stamp, s);
   sendLarge(req, res, {
     user: req.user,
     users: usersForClient(),
     settings: { ...s, taxonomy: s.taxonomy || DEFAULT_TAXONOMY },
-    ...filterForUser(req.user, { records: allRecords(), links: allLinks(), files: allFilesMeta() }),
+    ...filterForUser(req.user, { records: br.records, links: allLinks(), files: allFilesMeta() }),
+    cached: br.cached,
     collect: isSiteUser(req.user) ? {} : collect,
     savedSearches: saved,
     reports: isSiteUser(req.user) ? [] : reports,
     ai: aiStatus(),
     aiTasks: Object.fromEntries(Object.entries(AI_TASKS).map(([k, v]) => [k, v.label])),
-    stamp: stateStamp(),
+    stamp,
     serverTime: now(),
   });
 }));
@@ -807,6 +826,7 @@ app.put('/api/settings', requireAdmin, wrap(async (req, res) => {
     for (const k of ['morning', 'midday', 'afternoon', 'urgent']) o[k] = Math.max(0, Math.min(15, Math.floor(Number(src[k]) || 0)));
     patch.aiSlotPlan = Object.values(o).some(Boolean) ? o : null;
   }
+  if ('bootCache' in patch) patch.bootCache = patch.bootCache !== false; // 9단계 기기 임시 보관(불리언만)
   if ('raDefaults' in patch) patch.raDefaults = cleanRaDefaults(patch.raDefaults); // 5.5-H 사내 위험성평가 기본 기준(방법·척도·등급 기준)
   if ('aiInterest' in patch) patch.aiInterest = Array.isArray(patch.aiInterest) ? [...new Set(patch.aiInterest.map((x) => String(x).trim().slice(0, 20)).filter(Boolean))].slice(0, 10) : null;
   if ('limits3' in patch) { // 기능별 AI 한도: 알려진 키만

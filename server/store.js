@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS = {
   pptBlocks: null, execItems: null, imageGen: { enabled: false, provider: '', costPerImage: null, currency: 'KRW' }, // 교육 PPT 기본 구성(관리자 변경, 없으면 기본값)
   assistant: null, // 3-H AI 업무비서 설정(사내 자료 AI 전송 여부 — 기본 꺼짐)
   alertDays: [30, 14, 7, 1],
+  bootCache: true, // 9단계: 재접속 시 공개 수집자료(수집함)를 브라우저에 보관하고 바뀐 것만 받는다(관리자가 끌 수 있음)
   unreviewedDays: 3,
   reportDay: 5,
   statsScope: 'auto', // auto | real | all | demo

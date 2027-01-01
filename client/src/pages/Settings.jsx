@@ -80,9 +80,10 @@ function Alerts() {
   const [un, setUn] = useState(store.settings.unreviewedDays);
   const [rd, setRd] = useState(store.settings.reportDay);
   const [col, setCol] = useState(store.settings.collectorEnabled);
+  const [bc, setBc] = useState(store.settings.bootCache !== false);
   async function save() {
     const arr = days.split(/[,\s]+/).map(Number).filter((n) => Number.isFinite(n) && n >= 0 && n <= 365);
-    try { await api.put('/api/settings', { alertDays: [...new Set(arr)].sort((a, b) => b - a), unreviewedDays: Number(un) || 3, reportDay: Math.min(28, Math.max(1, Number(rd) || 5)), collectorEnabled: !!col }); await store.reload(); store.toast('알림 기준이 저장되었습니다.'); } catch (e) { store.toast(e.message, 'error'); }
+    try { await api.put('/api/settings', { alertDays: [...new Set(arr)].sort((a, b) => b - a), unreviewedDays: Number(un) || 3, reportDay: Math.min(28, Math.max(1, Number(rd) || 5)), collectorEnabled: !!col, bootCache: !!bc }); await store.reload(); store.toast('알림 기준이 저장되었습니다.'); } catch (e) { store.toast(e.message, 'error'); }
   }
   return (
     <div className="col gap-16" style={{ maxWidth: 720 }}>
@@ -90,6 +91,10 @@ function Alerts() {
       <div><label className="label">검토 미완료 알림 (등록 후 경과 일수)</label><input type="number" className="input" value={un} onChange={(e) => setUn(e.target.value)} disabled={!store.isAdmin} /></div>
       <div><label className="label">월간 보고서 작성 기준일 (매월)</label><input type="number" min="1" max="28" className="input" value={rd} onChange={(e) => setRd(e.target.value)} disabled={!store.isAdmin} /></div>
       <label className="check"><input type="checkbox" checked={!!col} onChange={(e) => setCol(e.target.checked)} disabled={!store.isAdmin} /> RSS/Atom 자동 수집 사용</label>
+      <div>
+        <label className="check"><input type="checkbox" data-testid="set-bootcache" checked={bc} onChange={(e) => setBc(e.target.checked)} disabled={!store.isAdmin} /> 재접속 속도: 공개 수집자료를 각 사용자 브라우저에 보관</label>
+        <div className="help">자동 정보 수집함 자료(공개 게시판·기관 누리집에서 모은 자료)만 보관하고, 다시 접속하면 바뀐 것만 받습니다. 검토 메모와 업무·사업장·점검·사진·회원 자료는 보관하지 않습니다. 로그아웃하면 지워지고 14일이 지나면 쓰지 않습니다. 끄면 다음 접속 때 각 브라우저의 보관본을 지웁니다.</div>
+      </div>
       <div className="notice info">알림은 시스템 내 알림센터에만 표시됩니다. 이메일·문자 등 외부 발송 기능은 사용하지 않습니다.</div>
       {store.isAdmin && <div><button className="btn primary" onClick={save}>저장</button> <button className="btn" onClick={async () => { const r = await api.post('/api/notifications/refresh'); store.loadNotifications(); store.toast(`알림 점검 완료 (신규 ${r.created}건)`); }}>지금 알림 점검</button></div>}
     </div>

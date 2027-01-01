@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { api } from './api.js';
 import { menuVisible } from '@shared/menuAccess.js';
 import { resolveStatsScope } from '@shared/command8.js';
+import { readBootCache, writeBootCache, clearBootCache, mergeBoot, CACHE_TYPES } from './bootCache.js';
 
 // ───────── 라우터 (History API) ─────────
 // 5.5-N 저장 안 한 변경이 있는 화면은 guard 로 이동을 확인하고, 뒤로 가기에서는 보던 위치를 되돌린다
@@ -53,7 +54,7 @@ const Ctx = createContext(null);
 export const useStore = () => useContext(Ctx);
 
 
-export function StoreProvider({ children, onUnauthorized }) {
+export function StoreProvider({ children, onUnauthorized, uid }) {
   const [boot, setBoot] = useState(null);
   const [recMap, setRecMap] = useState(new Map());
   const [links, setLinks] = useState([]);
@@ -74,16 +75,40 @@ export function StoreProvider({ children, onUnauthorized }) {
 
   const stampRef = useRef(null);
   const lastSyncAt = useRef(0); // 마지막으로 서버와 맞춘 시각(전체 로딩·증분 동기화)
+  // 9단계 2차: 공개 수집자료(수집함)는 이미 가진 것(메모리 → 없으면 이 기기 보관본)을 알려 바뀐 것만 받는다. bootCache.js 참고
+  const mapRef = useRef({ map: null, stamp: null });
+  const saveTimer = useRef(null); const lastSave = useRef(0); const cacheOn = useRef(false);
+  const scheduleSave = useCallback((delay = 8000) => {
+    if (!cacheOn.current || saveTimer.current) return;
+    const wait = Math.max(delay, 60000 - (Date.now() - lastSave.current));
+    saveTimer.current = setTimeout(() => {
+      saveTimer.current = null;
+      const { map, stamp } = mapRef.current;
+      if (!cacheOn.current || !map || !stamp) return;
+      lastSave.current = Date.now();
+      writeBootCache(uid, stamp, map);
+    }, wait);
+  }, [uid]);
   const load = useCallback(async () => {
     try {
-      const b = await api.get('/api/bootstrap');
+      let have = null;
+      const cur = mapRef.current;
+      if (cur.map && cur.stamp) have = { epoch: cur.stamp.epoch, rev: cur.stamp.rev, records: [...cur.map.values()].filter((r) => CACHE_TYPES.includes(r.type)) };
+      else if (uid) have = await readBootCache(uid);
+      const q = have ? `?cacheType=inbox&cacheSince=${have.rev}&cacheEpoch=${encodeURIComponent(have.epoch)}` : '';
+      const b = await api.get(`/api/bootstrap${q}`);
+      const m = b.cached && have ? mergeBoot(have, b.records) : new Map(b.records.filter((r) => !r.deletedAt).map((r) => [r.id, r]));
       setBoot(b);
-      setRecMap(new Map(b.records.map((r) => [r.id, r])));
+      setRecMap(m);
       setLinks(b.links); setFiles(b.files); setCollect(b.collect);
       stampRef.current = b.stamp; lastSyncAt.current = Date.now();
+      mapRef.current = { map: m, stamp: b.stamp };
+      cacheOn.current = !!uid && b.settings?.bootCache !== false && b.user?.role !== 'site';
+      if (!cacheOn.current) clearBootCache();
+      else if (!b.cached || b.records.some((r) => CACHE_TYPES.includes(r.type))) scheduleSave(3000);
       setLoadError('');
     } catch (e) { setLoadError(e.message); }
-  }, []);
+  }, [uid, scheduleSave]);
 
   const loadNotifications = useCallback(async () => {
     try { const n = await api.get('/api/notifications'); setUnread(n.unread); return n; } catch { return null; }
@@ -100,8 +125,10 @@ export function StoreProvider({ children, onUnauthorized }) {
       if (r.full || r.records.length) setRecMap((prev) => {
         const m = r.full ? new Map() : new Map(prev);
         for (const rec of r.records) { if (rec.deletedAt) m.delete(rec.id); else m.set(rec.id, rec); }
+        mapRef.current = { map: m, stamp: r.stamp };
         return m;
       });
+      if (r.full || r.records.some((x) => CACHE_TYPES.includes(x.type))) scheduleSave();
       setLinks((p) => sameJson(p, r.links) ? p : r.links); setFiles((p) => sameJson(p, r.files) ? p : r.files); setCollect((p) => sameJson(p, r.collect) ? p : r.collect);
       if (r.unread !== null && r.unread !== undefined) setUnread(r.unread);
       const prev = stampRef.current; stampRef.current = r.stamp; lastSyncAt.current = Date.now();
@@ -109,7 +136,7 @@ export function StoreProvider({ children, onUnauthorized }) {
       else if (prev && prev.reportsRev !== r.stamp.reportsRev) { try { const x = await api.get('/api/reports'); setBoot((b) => b && { ...b, reports: x.reports }); } catch { /* ignore */ } }
     })().finally(() => { syncing.current = null; });
     return syncing.current;
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [scheduleSave]); // eslint-disable-line react-hooks/exhaustive-deps
   // 5.5-B 상세 화면을 열 때: 다른 사용자가 방금 만들거나 바꾼 자료를 30초 주기 동기화까지 기다리지 않고 맞춘다.
   // 직전 동기화가 maxAgeMs 이내면 생략(조회 비용 절감). 첫 로딩 전에는 하지 않는다.
   const freshen = useCallback((maxAgeMs = 5000) => {
@@ -117,7 +144,8 @@ export function StoreProvider({ children, onUnauthorized }) {
     return sync();
   }, [sync]);
 
-  useEffect(() => { load(); loadNotifications(); }, [load, loadNotifications]);
+  useEffect(() => { load(); loadNotifications(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => { if (saveTimer.current) clearTimeout(saveTimer.current); }, []);
 
   // 주기적 동기화 (화면이 보일 때 30초 간격, 탭으로 돌아오면 즉시 — 단 직전 동기화 5초 이내면 생략)
   // 비활성 탭은 동기화하지 않는다(Firestore 읽기 비용 절감). 자기 변경은 저장 직후 바로 동기화된다.

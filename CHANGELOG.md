@@ -1,5 +1,10 @@
 # CHANGELOG — 변경 이력
 
+## 2027-01-01 9단계 2차 — 재접속 전송량 줄이기(작업 브랜치, 운영 미반영)
+- `server/app.js` `bootRecords`: `/api/bootstrap`에 보관본 번호(`cacheType`·`cacheSince`·`cacheEpoch`)가 맞으면 수집함은 바뀐 것·삭제·메모 있는 것만. 설정 `bootCache`(불리언, `server/store.js` 기본값 추가).
+- 새 `client/src/bootCache.js`(IndexedDB, 2천 건씩 나눠 저장, 메모 제외, 같은 사용자·14일), `client/src/store.jsx` 보관본 사용·저장, `client/src/App.jsx` 로그아웃 시 지움, `client/src/pages/Settings.jsx` 켜기·끄기.
+- 시험 `test/phase9-fast.test.js` 3번째(포트 3408), `test/ui-fast9.mjs` 39항목, `test/perf9.mjs` 다시 열기·느린 통신 측정. 전체 370/370.
+
 ## 2027-01-01 9단계 1차 — 첫 화면 속도 개선(작업 브랜치, 운영 미반영)
 - `shared/schema.js` `kstDateOf`: 1989년 이후 UTC+9 바로 계산(형식기와 같은 결과 시험). `client/src/util.js` 날짜 함수·회원 화면·`shared/watch8.js`가 형식기를 한 번만 만든다.
 - `client/src/store.jsx`: 변경 없는 주기 동기화에서 상태를 바꾸지 않음. `server/store.js`: 그 사이 다른 기록이 없으면 저장 직후 캐시 변경 번호를 올림(자기 변경 다시 읽기·다시 받기 없음).

@@ -99,7 +99,23 @@ async function screen(browser, { revisit = false } = {}) {
   const tl = await page.evaluate(() => { const r = performance.getEntriesByType('resource'); const f = (re) => r.filter((e) => re.test(e.name)).map((e) => [Math.round(e.startTime - window.__click), Math.round(e.responseEnd - window.__click)]); return { auth: f(/identitytoolkit|securetoken/), boot: f(/\/api\/bootstrap/), dash: f(/\/api\/cc8\/dash/), other: r.filter((e) => /\/api\//.test(e.name) && !/bootstrap|cc8\/dash/.test(e.name)).map((e) => [new URL(e.name).pathname, Math.round(e.startTime - window.__click), Math.round(e.responseEnd - window.__click)]), shell: Math.round((window.__shell || 0) - window.__click), kpi: Math.round(window.__kpi - window.__click), longTask: Math.round(window.__lt) }; });
   const out = { login: Math.round(login), res, sizes, tl };
   if (revisit) {
-    const t1 = performance.now(); await page.reload(); await page.locator('.kpis .kpi').first().waitFor({ timeout: 300000 }); out.reload = Math.round(performance.now() - t1);
+    // 9단계 2차: 브라우저 보관본(공개 수집자료)이 저장될 때까지 기다린 뒤 다시 연다
+    const idbHas = () => page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('si-boot-cache', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => { const g = r.result.transaction('kv').objectStore('kv').get('inbox'); g.onsuccess = () => { ok(g.result?.n || 0); r.result.close(); }; g.onerror = () => ok(0); }; r.onerror = () => ok(0); }));
+    for (let i = 0; i < 60 && !(await idbHas()); i++) await page.waitForTimeout(500);
+    out.cachedN = await idbHas();
+    const reloadOnce = async () => {
+      const t1 = performance.now(); await page.reload(); await page.locator('.kpis .kpi').first().waitFor({ timeout: 300000 }); const ms = Math.round(performance.now() - t1);
+      const e = await page.evaluate(() => { const x = performance.getEntriesByType('resource').filter((y) => /\/api\/bootstrap/.test(y.name)).pop(); return x ? { enc: x.encodedBodySize, cached: /cacheType=/.test(x.name) } : null; });
+      return { ms, ...e };
+    };
+    out.reloadC = await reloadOnce(); out.reload = out.reloadC.ms;
+    // 느린 휴대폰 통신 모의(내려받기 약 1.6Mbps·지연 150ms): 보관본 있음 / 없음
+    const cdp = await ctx.newCDPSession(page); await cdp.send('Network.enable');
+    await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 150, downloadThroughput: 1.6 * 1024 * 1024 / 8, uploadThroughput: 750 * 1024 / 8 });
+    out.slowC = await reloadOnce();
+    await page.evaluate(() => new Promise((ok) => { const r = indexedDB.deleteDatabase('si-boot-cache'); r.onsuccess = r.onerror = r.onblocked = () => ok(); }));
+    out.slowF = await reloadOnce();
+    await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
   }
   const mem = await page.evaluate(() => performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null); out.heapMB = mem;
   await ctx.close(); return out;
@@ -138,6 +154,7 @@ for (const r of results) {
   for (const x of ok) md += `  - 시간선(로그인 누른 뒤 ms): 인증 ${JSON.stringify(x.tl.auth)} · 시작 정보 ${JSON.stringify(x.tl.boot)} · 대시보드 집계 ${JSON.stringify(x.tl.dash)} · 지표 카드 ${x.tl.kpi} · 긴 작업 합 ${x.tl.longTask}ms\n`;
   md += `- 유형별: ${Object.entries(r.sv.byType).sort((a, b) => b[1].bytes - a[1].bytes).map(([k, v]) => `${k} ${v.n}건 ${kb(v.bytes)}`).join(' · ')}\n`;
   md += `- 로그인→지표 카드(3회): ${ok.map((x) => x.login).join(' / ')}ms${r.runs.some((x) => x.error) ? ` (실패 ${r.runs.filter((x) => x.error).map((x) => x.error).join(';')})` : ''}\n`;
+  for (const x of ok.filter((y) => y.reloadC)) md += `- 다시 열기(보관본 ${x.cachedN}건): 보통 통신 ${x.reloadC.ms}ms·전송 ${kb(x.reloadC.enc)}${x.reloadC.cached ? '' : '(보관본 안 씀)'} / 느린 통신(1.6Mbps) 보관본 있음 ${x.slowC.ms}ms·전송 ${kb(x.slowC.enc)}, 보관본 없음 ${x.slowF.ms}ms·전송 ${kb(x.slowF.enc)}\n`;
   for (const x of ok) { const b = bt(x); if (b) md += `  - 시작 정보 서버 대기 ${Math.round(b.wait)}ms·내려받기 ${Math.round(b.dl)}ms, 메모리 ${x.heapMB ?? '-'}MB${x.reload ? `, 다시 열기(새로고침→지표 카드) ${x.reload}ms` : ''}\n`; }
   md += '\n';
 }
