@@ -3,7 +3,7 @@
 import { initializeApp } from 'firebase/app';
 import {
   createUserWithEmailAndPassword, getAuth, connectAuthEmulator, onAuthStateChanged, signInWithEmailAndPassword, signOut,
-  EmailAuthProvider, reauthenticateWithCredential, updatePassword, browserLocalPersistence, setPersistence,
+  EmailAuthProvider, reauthenticateWithCredential, updatePassword,
   GoogleAuthProvider, signInWithPopup, linkWithPopup,
 } from 'firebase/auth';
 import { getStorage, connectStorageEmulator, ref, uploadBytesResumable, getDownloadURL } from 'firebase/storage';
@@ -23,7 +23,9 @@ export async function initFirebase() {
   storage.maxUploadRetryTime = 60000; // 5.5-R 연결이 끊기면 기본 10분 대신 1분 안에 실패를 알린다
   if (cfg.emulator?.auth) connectAuthEmulator(auth, `http://${cfg.emulator.auth}`, { disableWarnings: true });
   if (cfg.emulator?.storage) { const [h, p] = cfg.emulator.storage.split(':'); connectStorageEmulator(storage, h, Number(p)); }
-  await setPersistence(auth, browserLocalPersistence);
+  // 11단계: 로그인 유지는 getAuth 기본값(이 기기에 유지: IndexedDB → localStorage 순)을 그대로 쓴다.
+  // 이전에는 시작할 때마다 setPersistence(localStorage)로 옮겼는데, 새 탭이 열리며 기본 저장소로 다시 옮기는 순간
+  // 먼저 열린 탭의 로그인 정보가 지워져 첫 탭이 로그아웃되었다(두 번째 탭·QR로 연 화면에서 재현). 기존 localStorage 로그인은 getAuth가 읽어 옮긴다.
   fb = { app, auth, storage, emulator: !!cfg.emulator };
   return fb;
 }

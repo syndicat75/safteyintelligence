@@ -288,7 +288,7 @@ export function registerImproveRoutes(app, { wrap }) {
     const clean = stripJpegMeta(work); const cleanThumb = thumb ? stripJpegMeta(thumb) : null;
     let q; try { q = measureQuality(clean); } catch { throw err(415, '사진을 읽을 수 없습니다(손상되었거나 지원하지 않는 형식).'); }
     const hash = crypto.createHash('sha256').update(clean).digest('hex');
-    if (live.some((a) => a.hash === hash)) return res.status(409).json({ error: '같은 사진이 개선 후 사진에 이미 있습니다.' });
+    if (live.some((a) => a.hash === hash)) return res.status(409).json({ error: '같은 사진이 개선 후 사진에 이미 있습니다.', duplicate: true }); // 11단계: 대기열 재전송 시 '이미 등록됨'으로 처리
     let masks = []; try { masks = JSON.parse(req.body?.masks || '[]').filter((m) => [m.x, m.y, m.w, m.h].every((n) => Number.isFinite(n) && n >= 0 && n <= 1000)).slice(0, 50); } catch { masks = []; }
     const aid = newId(); const base = `improve/${d.id}/${aid}`;
     await fbucket().file(`${base}/work.jpg`).save(clean, { contentType: 'image/jpeg', resumable: false });

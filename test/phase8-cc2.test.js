@@ -102,8 +102,9 @@ test('8단계 2차: 브리핑 상태·사업장 현황·외부 동향·목표관
 
   // ── 8-E KPI·목표관리 ──
   r = await call('GET', '/api/cc8/goal-meta', null, admin); assert.equal(r.status, 200); assert.ok(r.body.metrics.length >= 10 && r.body.metrics.every((m) => m.formula && m.num && m.den && m.source));
-  // 목표 연도는 시험 자료(1~2일 전)가 속한 해 — 1월 1~2일 실행 때 자료가 지난해라 올해 누적 범위 밖이 되는 날짜 의존 결함 수정(2027-01-01)
-  const goalY = Number(addDays(today, -2).slice(0, 4));
+  // 목표 연도는 목표 지표가 세는 시험 자료 날짜(업무 완료기한·위험성평가일 = 1일 전)가 속한 해 — 1월 1~2일 실행 때 자료가 지난해라 올해 누적 범위 밖이 되는 날짜 의존 결함 수정(2027-01-01),
+  // 처음 고칠 때 2일 전으로 잡아 1월 2일에 다시 실패한 것을 1일 전으로 바로잡음(2027-01-02)
+  const goalY = Number(addDays(today, -1).slice(0, 4));
   const g = async (body, tok = user) => call('POST', '/api/cc8/goals', { year: goalY, cycle: 'ytd', ...body }, tok);
   const g1 = await g({ metric: 'taskDoneRate', target: 80, weight: 50, owner: '안전팀' }); assert.equal(g1.status, 200, JSON.stringify(g1.body));
   const g2 = (await g({ metric: 'overdueTasks', target: 0, weight: 50 })).body.goal;
@@ -127,7 +128,7 @@ test('8단계 2차: 브리핑 상태·사업장 현황·외부 동향·목표관
   assert.equal(row(g6.id).actual.value, 1); assert.equal(row(g6.id).eval.status, '달성'); assert.equal(row(g6.id).siteName, '[시험8] 가상 레미콘 사업장');
   assert.equal(r.body.overall.value, 0); assert.equal(r.body.overall.text, '0% (달성 가중치 0/100)');
   // 분기·월 평가 기간 바꿔 보기
-  const gm = addDays(today, -2).slice(5, 7);
+  const gm = addDays(today, -1).slice(5, 7);
   const q = await call('GET', `/api/cc8/goals?year=${goalY}&period=m${gm}`, null, admin); assert.equal(q.status, 200); assert.ok(q.body.goals.length > 0 && q.body.goals.every((x) => x.range.period === `m${gm}`));
   // 수정 → 변경 이력(이전 값·이유) 보존, 달라진 것 없으면 이력 추가 안 함
   let u = await call('PUT', `/api/cc8/goals/${g1.body.goal.id}`, { target: 40, reason: '[시험8] 1차 목표 조정' }, user); assert.equal(u.status, 200, JSON.stringify(u.body));

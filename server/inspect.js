@@ -433,7 +433,7 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
     const hash = dhash(clean);
     const dupQ = await PH().where('inspectionId', '==', ins.id).where('hash', '==', hash).get();
     const dup = dupQ.docs.find((d) => !d.data().deletedAt);
-    if (dup && !req.body?.allowDuplicate) return res.status(409).json({ error: '같은 사진이 이 점검에 이미 등록되어 있습니다.', duplicateOf: dup.id });
+    if (dup && !req.body?.allowDuplicate) return res.status(409).json({ error: '같은 사진이 이 점검에 이미 등록되어 있습니다.', duplicateOf: dup.id, duplicate: true });
     let masks = []; try { masks = JSON.parse(req.body?.masks || '[]').filter((m) => [m.x, m.y, m.w, m.h].every((n) => Number.isFinite(n) && n >= 0 && n <= 1000)).slice(0, 50).map((m) => ({ x: m.x, y: m.y, w: m.w, h: m.h, kind: m.kind === 'mosaic' ? 'mosaic' : 'solid' })); } catch { masks = []; }
     const id = newId(); const base = `inspect/${ins.owner}/${ins.id}/${id}`;
     await fbucket().file(`${base}/work.jpg`).save(clean, { contentType: 'image/jpeg', resumable: false });

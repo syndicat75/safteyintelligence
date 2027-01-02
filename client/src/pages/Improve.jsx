@@ -9,6 +9,7 @@ import { PageHead, Badge, Empty, Spinner } from '../components/ui.jsx';
 import { useAuthImage, PriorityBadge, decodeImage, drawPrepared, toBlob, uploadXhr, PrepItem } from './Inspect.jsx';
 import { COMPARE_STATUS, IMP_STATES, IMP_SITE_STATES, SAME_TARGET, IMPROVE_KINDS, FIELD_RESULTS, PHOTO_STAGES, ADEQ_QUESTIONS, ADEQ_ANSWERS, ADEQ_RESULTS, RISK_EFFECT_NOTICE } from '@shared/improve.js';
 import { RA_METHODS, GRADE3 } from '@shared/raSheet.js';
+import { outboxAdd, OUTBOX_EVENT } from '../outbox.js';
 import './Inspect.css';
 
 const CRUMB = '10. AI 현장점검';
@@ -100,6 +101,7 @@ function Viewer({ item, before, beforeSel, afterSel, setBeforeSel, setAfterSel }
 }
 
 function AfterUpload({ item, onDone }) {
+  const store = useStore();
   const [prep, setPrep] = useState([]); const [stage, setStage] = useState('개선 후'); const [takenAt, setTakenAt] = useState(''); const [busy, setBusy] = useState(false); const fileRef = useRef(null);
   const add = async (files) => {
     const items = [];
@@ -109,18 +111,32 @@ function AfterUpload({ item, onDone }) {
     }
     setPrep((p) => [...p, ...items]);
   };
+  const [qmsg, setQmsg] = useState('');
   const upAll = async () => {
-    setBusy(true);
+    setBusy(true); let queued = 0;
     for (const it of prep.filter((x) => x.status === 'ready' || (x.status === 'error' && x.img))) {
       const upd = (patch) => setPrep((p) => p.map((x) => (x.key === it.key ? { ...x, ...patch } : x)));
       upd({ status: 'uploading', progress: 0 });
+      let work = null; let thumb = null; const fields = { name: it.name, note: it.note, masks: JSON.stringify(it.masks), stage, ...(takenAt ? { takenAt } : {}) };
+      // 11단계: 통신이 끊겼으면 가림·축소가 끝난 사진을 이 기기 대기열에 넣고 연결되면 자동으로 보낸다
+      const queue = async () => {
+        try { await outboxAdd(store.user.id, [{ kind: 'improve', target: item.id, label: item.hazard?.name || item.title || '개선조치', fields, work, thumb }]); upd({ status: 'queued' }); queued++; }
+        catch (qe) { upd({ status: 'error', error: `통신이 끊겼고 이 기기 대기열에도 넣지 못했습니다(${qe.message}). 사진은 이 화면에 남아 있습니다.` }); }
+      };
       try {
-        const fd = new FormData(); fd.append('work', await toBlob(drawPrepared(it.img, it.masks, MAX_SIDE)), 'work.jpg'); fd.append('thumb', await toBlob(drawPrepared(it.img, it.masks, 320), 0.75), 'thumb.jpg');
-        fd.append('name', it.name); fd.append('note', it.note); fd.append('masks', JSON.stringify(it.masks)); fd.append('stage', stage); if (takenAt) fd.append('takenAt', takenAt);
+        work = await toBlob(drawPrepared(it.img, it.masks, MAX_SIDE)); thumb = await toBlob(drawPrepared(it.img, it.masks, 320), 0.75);
+        if (navigator.onLine === false) { await queue(); continue; }
+        const fd = new FormData(); fd.append('work', work, 'work.jpg'); fd.append('thumb', thumb, 'thumb.jpg');
+        for (const [k, v] of Object.entries(fields)) fd.append(k, v);
         await uploadXhr(`/api/improve/${item.id}/after`, fd, (n) => upd({ progress: n })); upd({ status: 'done' });
-      } catch (e) { upd({ status: 'error', error: navigator.onLine === false ? '네트워크 연결이 끊겼습니다. 연결 후 다시 올려 주세요(사진은 이 화면에 남아 있습니다).' : e.message }); }
+      } catch (e) {
+        if ((navigator.onLine === false || e?.status === 0 || [502, 503, 504].includes(e?.status)) && work) { await queue(); continue; }
+        upd({ status: 'error', error: navigator.onLine === false ? '네트워크 연결이 끊겼습니다. 연결 후 다시 올려 주세요(사진은 이 화면에 남아 있습니다).' : e.message });
+      }
     }
-    setBusy(false); setPrep((p) => p.filter((x) => x.status !== 'done')); onDone();
+    setBusy(false); setPrep((p) => p.filter((x) => x.status !== 'done' && x.status !== 'queued'));
+    const qm = queued ? `네트워크 연결이 끊겼습니다. ${queued}장을 이 기기 '보낼 사진' 대기열에 넣었습니다. 연결되면 자동으로 보냅니다.` : '';
+    setQmsg(qm); onDone(qm || undefined, navigator.onLine === false); // 연결이 끊긴 채면 화면을 다시 읽지 않는다(읽기 실패로 화면이 오류로 바뀌지 않게)
   };
   return (
     <div className="card" data-testid="imp-upload">
@@ -133,6 +149,7 @@ function AfterUpload({ item, onDone }) {
         {prep.some((x) => x.status === 'ready' || (x.status === 'error' && x.img)) && <button className="btn sm primary" disabled={busy} onClick={upAll} data-testid="imp-upload-go">{prep.filter((x) => x.img).length}장 등록</button>}
       </div>
       <div className="small muted">위치(GPS) 정보는 저장하지 않습니다. 얼굴·차량번호 등은 직접 가려 주세요(자동 감지 없음).</div>
+      {qmsg && <div className="notice info small" data-testid="imp-queued">{qmsg}</div>}
       {prep.map((it) => <PrepItem key={it.key} item={it} onChange={(x) => setPrep((p) => p.map((y) => (y.key === it.key ? x : y)))} onRemove={() => setPrep((p) => p.filter((y) => y.key !== it.key))} />)}
     </div>
   );
@@ -267,6 +284,8 @@ export function ImproveDetail({ id }) {
   const [pick, setPick] = useState(null); const [recheckAt, setRecheckAt] = useState('');
   const load = () => api.get(`/api/improve/${id}`).then((x) => { setD(x); setErr(''); }).catch((e) => setErr(e.message));
   useEffect(() => { load(); api.get('/api/inspect/meta').then(setMeta).catch(() => {}); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 11단계: 대기열에서 개선 후 사진이 올라가면 다시 읽는다
+  useEffect(() => { let t = null; const on = (e) => { if (e.detail?.type === 'sent' || e.detail?.type === 'dup') { clearTimeout(t); t = setTimeout(load, 800); } }; window.addEventListener(OUTBOX_EVENT, on); return () => { window.removeEventListener(OUTBOX_EVENT, on); clearTimeout(t); }; }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (err) return <div className="notice warn">{err}</div>;
   if (!d) return <Spinner />;
   const it = d.item; const staff = it.canApprove; const site = store.isSiteUser;
@@ -309,7 +328,7 @@ export function ImproveDetail({ id }) {
           {it.canEdit && it.state !== '승인 완료' && <button className="btn xs ghost" onClick={async () => { if (!window.confirm('이 사진을 비교에서 뺄까요? (기록은 남습니다)')) return; try { await api.del(`/api/improve/${id}/after/${a.id}`); done(); } catch (e) { alert(e.message); } }}>빼기</button>}
         </div>)}</div>
       </div>
-      {it.canEdit && it.state !== '승인 완료' && <AfterUpload item={it} onDone={() => done('사진을 등록했습니다.')} />}
+      {it.canEdit && it.state !== '승인 완료' && <AfterUpload item={it} onDone={(m, offline) => (offline ? setMsg(m || '') : done(m ?? '사진을 등록했습니다.'))} />}
       <CompareResult c={it.compare} aiOk={aiOk} onRun={run} running={running} id={it.id} />
       <ReviewForm key={it.updatedAt} item={it} staff={staff} onSaved={done} />
       <AdequacyForm key={`a-${it.updatedAt}`} item={it} staff={staff} onSaved={done} />

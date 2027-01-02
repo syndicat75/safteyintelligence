@@ -174,8 +174,9 @@ try {
   await step('성과 및 통계: 목표 등록·수정 이력', async () => {
     await go('/command?tab=perf'); await tid('cc8-perfview').waitFor(); await page.waitForTimeout(800);
     ok('목표 없음 안내', (await tid('cc8-perfview').innerText()).includes('등록된 목표가 없습니다'));
-    // 목표 연도는 시험 자료(1~2일 전)가 속한 해 — 1월 초 실행 때의 날짜 의존 결함 수정(2027-01-01)
-    const goalY = addDays(kstToday(), -2).slice(0, 4);
+    // 목표 연도는 목표 지표(업무 완료율)가 세는 시험 자료 날짜(완료기한 = 1일 전)가 속한 해 — 1월 초 실행 때의 날짜 의존 결함 수정(2027-01-01),
+    // 처음 고칠 때 2일 전으로 잡아 1월 2일에 다시 실패한 것을 1일 전으로 바로잡음(2027-01-02)
+    const goalY = addDays(kstToday(), -1).slice(0, 4);
     if (goalY !== kstToday().slice(0, 4)) { await tid('cc8-goal-year').selectOption(goalY); await page.waitForTimeout(1200); }
     await tid('cc8-goal-new').click(); await tid('cc8-goal-form').waitFor();
     ok('계산식·분자·분모 안내', (await tid('cc8-goal-form').innerText()).includes('분모'));

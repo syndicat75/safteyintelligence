@@ -56,6 +56,8 @@ import * as DI from './pages/DocImpact.jsx';
 import { ObligationsPage } from './pages/Obligations.jsx';
 import { IncidentTrendsPage } from './pages/IncidentTrends.jsx';
 import { AutomationsPage } from './pages/Automations.jsx';
+import { OutboxButton } from './Outbox.jsx';
+import { outboxList } from './outbox.js';
 
 // ───────── 테마 (라이트/다크/시스템) ─────────
 function applyTheme() {
@@ -364,6 +366,7 @@ function Topbar({ onMenu, onCollapse, onLogout, collapsed, setCollapsed }) {
   const [q, setQ] = useState(path === '/search' ? query.q || '' : '');
   useEffect(() => { if (path === '/search') setQ(query.q || ''); }, [path, query.q]);
   const [dark, toggleTheme] = useTheme();
+  const store = useStore();
   return (
     <header className="topbar">
       <button className="icon-btn mobile-only" onClick={onMenu} aria-label="메뉴 열기"><Icon name="menu" size={18} /></button>
@@ -372,6 +375,7 @@ function Topbar({ onMenu, onCollapse, onLogout, collapsed, setCollapsed }) {
         <Icon name="search" /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="통합 검색 — 제목, 내용, 법령, 관리번호, 태그, 첨부파일명…" aria-label="통합 검색" />
       </form>
       <div className="grow hide-sm" />
+      <OutboxButton uid={store.user.id} />
       <NewMenu />
       <InstallButton />
       <NotifBell />
@@ -431,7 +435,11 @@ export default function App() {
     }).catch((e) => setAuth({ error: e.message }));
     return () => unsub();
   }, [check]);
-  const logout = async () => { await clearBootCache(); await fbLogout().catch(() => {}); setAuth((a) => ({ ...a, user: null, member: null })); };
+  const logout = async () => {
+    // 11단계: 보내지 않은 사진이 이 기기에 있으면 알린다(지우지 않음 — 같은 계정으로 다시 로그인하면 보냄, 지우려면 '보낼 사진' 창에서)
+    const left = auth?.user?.id ? (await outboxList(auth.user.id).catch(() => [])).length : 0;
+    if (left && !confirm(`아직 서버로 보내지 않은 사진 ${left}장이 이 기기에 남아 있습니다.\n로그아웃해도 사진은 이 기기에 남고, 같은 계정으로 다시 로그인하면 보냅니다.\n(지우려면 취소 후 상단 '보낼 사진'에서 지우세요)\n\n로그아웃할까요?`)) return;
+    await clearBootCache(); await fbLogout().catch(() => {}); setAuth((a) => ({ ...a, user: null, member: null })); };
   if (!auth) return <div className="auth-wrap"><Spinner /></div>;
   if (auth.error) return <div className="auth-wrap"><div className="auth-card"><b>서버에 연결할 수 없습니다.</b><p className="small">{auth.error}</p><button className="btn primary" onClick={() => location.reload()}>다시 시도</button></div></div>;
   if (auth.member) return <MemberPage member={auth.member} onLogout={logout} />;

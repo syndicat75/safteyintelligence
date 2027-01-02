@@ -13,6 +13,8 @@ import { InspectUsePanel, PeriodOutputs } from './Inspect4.jsx';
 import { InspectEduPanel } from './Inspect5.jsx';
 import { EstimateBox, InspectCostPanel } from './Inspect6.jsx';
 import { saveDrafts, listDrafts, deleteDrafts } from './inspectDraft.js';
+import { outboxAdd, OUTBOX_EVENT } from '../outbox.js';
+import { useOutbox } from '../Outbox.jsx';
 import './Inspect.css';
 
 const CRUMB = '10. AI 현장점검';
@@ -422,19 +424,43 @@ export function InspectWork({ id }) {
     const abort = new AbortController();
     const upd = (patch) => setPrep((p) => p.map((x) => (x.key === it.key ? { ...x, ...patch } : x)));
     upd({ status: 'uploading', progress: 0, abort });
+    let work = null; let thumb = null; const fields = { name: it.name, note: it.note, masks: JSON.stringify(it.masks) };
+    if (it.source === 'video') Object.assign(fields, { source: 'video', videoName: it.videoName, timeSec: String(it.timeSec) });
+    // 11단계: 통신이 끊겼으면 가림·축소가 끝난 사진을 이 기기 대기열에 넣고, 연결되면 자동으로 보낸다
+    const queue = async () => {
+      try { await outboxAdd(store.user.id, [{ kind: 'inspect', target: id, label: data?.inspection?.title || '현장점검', fields, work, thumb }]); upd({ status: 'queued' }); deleteDrafts([it.key]); return true; }
+      catch (qe) { upd({ status: 'error', offline: true, error: `통신이 끊겼고 이 기기 대기열에도 넣지 못했습니다(${qe.message}). 사진은 이 화면에 남아 있습니다.` }); return false; }
+    };
     try {
-      const work = await toBlob(drawPrepared(it.img, it.masks, MAX_SIDE)); const thumb = await toBlob(drawPrepared(it.img, it.masks, 320), 0.75);
-      const fd = new FormData(); fd.append('work', work, 'work.jpg'); fd.append('thumb', thumb, 'thumb.jpg'); fd.append('name', it.name); fd.append('note', it.note); fd.append('masks', JSON.stringify(it.masks));
-      if (it.source === 'video') { fd.append('source', 'video'); fd.append('videoName', it.videoName); fd.append('timeSec', String(it.timeSec)); }
+      work = await toBlob(drawPrepared(it.img, it.masks, MAX_SIDE)); thumb = await toBlob(drawPrepared(it.img, it.masks, 320), 0.75);
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) { await queue(); return; }
+      const fd = new FormData(); fd.append('work', work, 'work.jpg'); fd.append('thumb', thumb, 'thumb.jpg');
+      for (const [k, v] of Object.entries(fields)) fd.append(k, v);
       fd.append('hash', await sha256(work));
       await uploadXhr(`/api/inspect/${id}/photos`, fd, (n) => upd({ progress: n }), abort.signal);
       upd({ status: 'done' }); deleteDrafts([it.key]);
     } catch (e) {
-      const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+      const offline = (typeof navigator !== 'undefined' && navigator.onLine === false) || e?.status === 0;
+      // 통신 끊김·게이트웨이 오류(502~504)는 서버 저장 여부를 알 수 없으므로 대기열로 — 다시 보낼 때 같은 사진이면 서버가 '이미 등록됨'으로 알려 준다
+      if ((offline || [502, 503, 504].includes(e?.status)) && work) { await queue(); return; }
       upd({ status: 'error', offline, error: offline ? '네트워크 연결이 끊겼습니다. 연결되면 자동으로 다시 올립니다(사진은 이 화면에 남아 있습니다).' : e.message });
     }
   };
-  const uploadAll = async () => { for (const it of prepRef.current.filter((x) => x.status === 'ready' || (x.status === 'error' && x.img))) await uploadOne(it); setPrep((p) => p.filter((x) => x.status !== 'done')); if (navigator.onLine !== false) load(); };
+  const uploadAll = async () => {
+    for (const it of prepRef.current.filter((x) => x.status === 'ready' || (x.status === 'error' && x.img))) await uploadOne(it);
+    const q = prepRef.current.filter((x) => x.status === 'queued').length;
+    setPrep((p) => p.filter((x) => x.status !== 'done' && x.status !== 'queued'));
+    if (q) setNote(`네트워크 연결이 끊겼습니다. ${q}장을 이 기기 '보낼 사진' 대기열에 넣었습니다. 연결되면 자동으로 보냅니다(상단 '보낼 사진'에서 확인).`);
+    if (navigator.onLine !== false) load();
+  };
+  // 11단계: 대기열에서 이 점검 사진이 올라가면 화면을 새로 읽는다
+  const [queued] = useOutbox(store.user.id);
+  const myQueued = queued.filter((r) => r.kind === 'inspect' && r.target === String(id));
+  const reloadT = useRef(null);
+  useEffect(() => {
+    const on = (e) => { if (e.detail?.type === 'sent' || e.detail?.type === 'dup') { clearTimeout(reloadT.current); reloadT.current = setTimeout(load, 800); } };
+    window.addEventListener(OUTBOX_EVENT, on); return () => { window.removeEventListener(OUTBOX_EVENT, on); clearTimeout(reloadT.current); };
+  }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   uploadAllRef.current = uploadAll;
 
   if (err) return <div className="notice warn">{err}</div>;
@@ -464,6 +490,7 @@ export function InspectWork({ id }) {
         </div>
         {drafts.length > 0 && <div className="notice info small" data-testid="ins-drafts">이 기기에 임시저장한 사진 {drafts.length}장이 있습니다(가림 전 사진, 서버로 보내지 않음).
           <button className="btn xs" style={{ marginLeft: 8 }} onClick={loadDrafts} data-testid="ins-draft-load">불러오기</button> <button className="btn xs ghost" onClick={clearDrafts} data-testid="ins-draft-clear">지우기</button></div>}
+        {myQueued.length > 0 && <div className="notice info small" data-testid="ins-queued">이 점검 사진 {myQueued.length}장이 이 기기 대기열에 있습니다{myQueued.some((r) => r.state === 'error') ? ` — 보내지 못한 사진 ${myQueued.filter((r) => r.state === 'error').length}장은 상단 '보낼 사진'에서 확인하세요` : '(연결되면 자동으로 보냄)'}.</div>}
         {note && <div className="small" data-testid="ins-note">{note}</div>}
         {prep.length > 0 && <div className="small muted">임시저장은 이 기기 브라우저에만 7일 보관됩니다. 여러 사람이 쓰는 PC에서는 쓰지 마세요.</div>}
         {prep.map((it) => <PrepItem key={it.key} item={it} onChange={(n) => setPrep((p) => p.map((x) => (x.key === it.key ? n : x)))} onRemove={() => { deleteDrafts([it.key]); setPrep((p) => p.filter((x) => x.key !== it.key)); }} />)}

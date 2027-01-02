@@ -537,3 +537,14 @@ details.card > summary { cursor: pointer; list-style: none; }
 @media (pointer: coarse) { .btn.sm { min-height: 34px; } .btn.xs { min-height: 30px; min-width: 30px; } .nav-star, .nav-caret { padding: 6px 8px; } input[type="checkbox"] { width: 18px; height: 18px; } }
 /* 5.5-N 좁은 휴대폰에서 상단바가 화면을 넘지 않게 */
 @media (max-width: 400px) { .topbar { gap: 4px; padding: 0 6px; } .topbar .icon-btn { width: 32px; min-width: 32px; } .topbar .search { min-width: 0; flex: 1 1 40px; } }
+
+/* 11단계 1차 — 보낼 사진 대기열 */
+.outbox { position: relative; }
+.outbox-btn { white-space: nowrap; }
+.outbox-btn.warn { border-color: var(--orange); }
+.outbox-bad { color: var(--orange); }
+.warn-text { color: var(--orange); }
+.outbox-pop { position: fixed; right: 8px; top: 56px; width: min(420px, calc(100vw - 16px)); max-height: 70vh; overflow: auto; z-index: 60; box-shadow: var(--shadow-lg); }
+.outbox-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
+.outbox-list li { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; display: grid; gap: 4px; }
+.outbox-list li.error { border-color: var(--orange); }

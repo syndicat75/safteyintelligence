@@ -389,13 +389,16 @@ try {
     ok('새로고침 후 임시저장 2장 안내', /2장/.test(await tid('ins-drafts').innerText()));
     await tid('ins-draft-load').click(); await page.locator('[data-testid="ins-prep"]').nth(1).waitFor({ timeout: 15000 });
     ok('임시저장 불러오기(서버 등록 전)', (await tid('ins-prep').count()) === 2 && (await nPhotos()) === before);
-    // 12 네트워크 끊김 → 실패 표시 → 다시 연결되면 자동 재전송
+    // 12 네트워크 끊김 → 끊김 안내 → 다시 연결되면 자동 재전송
+    // 11단계 1차부터 끊김 중 등록한 사진은 화면 목록 대신 이 기기 '보낼 사진' 대기열(브라우저 저장소)에 보관한다 — 화면을 떠나거나 새로고침해도 남도록.
+    // 확인 기준(안내·사진 보존·자동 재전송·서버 2장 추가·임시저장 정리)은 그대로다.
     await page.context().setOffline(true);
     await tid('ins-upload').click();
     await page.waitForFunction(() => /네트워크 연결이 끊겼습니다/.test(document.querySelector('.ins-add')?.innerText || ''), null, { timeout: 20000 });
-    ok('끊김 중 등록 실패 안내(사진은 화면에 남음)', (await tid('ins-prep').count()) === 2);
+    ok('끊김 중 등록 실패 안내(사진은 이 기기 대기열에 보관)', (await tid('ins-prep').count()) === 0 && (await tid('outbox-count').innerText()) === '2' && /2장/.test(await tid('ins-queued').innerText()));
+    ok('끊김 중에는 서버에 등록되지 않음', (await nPhotos()) === before);
     await page.context().setOffline(false);
-    await page.waitForFunction(() => !document.querySelector('[data-testid="ins-prep"]'), null, { timeout: 30000 });
+    await page.waitForFunction(() => !document.querySelector('[data-testid="outbox-btn"]'), null, { timeout: 30000 });
     ok('다시 연결되면 자동 재전송·등록 완료', (await nPhotos()) === before + 2, `${before} → ${await nPhotos()}`);
     await page.reload(); await tid('ins-gallery').waitFor({ timeout: 20000 }); await page.waitForTimeout(800);
     ok('등록 후 임시저장 지워짐', (await tid('ins-drafts').count()) === 0);
