@@ -25,6 +25,7 @@
     "fflate": "^0.8.4",
     "firebase-admin": "^14.7.0",
     "jpeg-js": "^0.4.4",
+    "jsqr": "^1.4.0",
     "multer": "^2.5.0",
     "pdf-lib": "^1.17.1",
     "pptxgenjs": "^4.0.1",

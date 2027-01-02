@@ -63,7 +63,7 @@ const SITE_ALLOW = [
   ['GET', /^\/api\/tasks\/\d+\/bundle$/], // 5.5-M 자료함(자료마다 canSee)
   ['POST', /^\/api\/tasks\/\d+\/bundle\/zip$/],
   ['GET', /^\/api\/tasks\/\d+\/followup$/], // 5.5-G 업무 후속정보·관련 문서 후보(볼 수 있는 자료만)
-  ['GET', /^\/api\/ra\/\d+\/export$/],
+  ['GET', /^\/api\/ra\/\d+\/export$/], // 5.5-H 자기 사업장 위험성평가표 Excel/PPTX 내려받기(canSee 확인)
   // 7단계 AI 현장점검: 작성자·공유 범위(자기 사업장 공유)는 server/inspect.js canSeeInspection 이 확인. 설정 변경은 제외
   ['GET', /^\/api\/inspect(\/(meta|summary|[\w]+|[\w]+\/report|photos\/[\w]+\/image))?$/],
   // 7단계 4차: 근거·결과물은 볼 수 있는 점검만, 개선조치는 자기 사업장 업무만(canSee). 위험성평가 초안·개선조치 등록은 본사 담당자만(목록에 없음)
@@ -84,7 +84,11 @@ const SITE_ALLOW = [
   ['DELETE', /^\/api\/ims\/(recur|maps|cl)\/[\w]+$/], ['DELETE', /^\/api\/ims\/maps\/[\w]+\/pins\/[\w]+$/], ['DELETE', /^\/api\/ims\/cl\/[\w]+\/items\/[\w]+\/photo\/[\w]+$/],
   ['POST', /^\/api\/inspect\/actions\/\d+\/(state|photo)$/], ['PUT', /^\/api\/inspect\/photos\/[\w]+\/refs$/],
   ['POST', /^\/api\/inspect(\/[\w]+\/photos|\/photos\/[\w]+\/(analyze|privacy-ok))?$/],
-  ['PATCH', /^\/api\/inspect\/(photos\/)?[\w]+$/], ['PUT', /^\/api\/inspect\/photos\/[\w]+\/hazards$/], ['PUT', /^\/api\/inspect\/[\w]+\/photo-order$/], ['POST', /^\/api\/inspect\/[\w]+\/photo-note$/], // 10단계 2차: 작성자만(server/inspect.js loadIns edit) ['DELETE', /^\/api\/inspect\/(photos\/)?[\w]+$/], // 5.5-H 자기 사업장 위험성평가표 Excel/PPTX 내려받기(canSee 확인)
+  ['PATCH', /^\/api\/inspect\/(photos\/)?[\w]+$/], ['PUT', /^\/api\/inspect\/photos\/[\w]+\/hazards$/], ['PUT', /^\/api\/inspect\/[\w]+\/photo-order$/], ['POST', /^\/api\/inspect\/[\w]+\/photo-note$/], // 10단계 2차: 작성자만(server/inspect.js loadIns edit)
+  ['DELETE', /^\/api\/inspect\/(photos\/)?[\w]+$/], // 11단계 2차: 10단계 2차에서 주석 뒤로 밀려 빠졌던 자기 점검·사진 삭제 허용을 되살림(작성자만, loadIns edit)
+  // 11단계 2차: 사진·점검표 항목 음성 메모 — 녹음·삭제는 작성자(점검표는 편집 가능한 사람), 듣기는 볼 수 있는 사람(server/inspect.js·improve3.js가 확인)
+  ['POST', /^\/api\/inspect\/photos\/[\w]+\/voice$/], ['GET', /^\/api\/inspect\/photos\/[\w]+\/voice\/[\w]+$/], ['DELETE', /^\/api\/inspect\/photos\/[\w]+\/voice\/[\w]+$/],
+  ['POST', /^\/api\/ims\/cl\/[\w]+\/items\/[0-9a-f]{10}\/voice$/], ['GET', /^\/api\/ims\/cl\/[\w]+\/voices\/[\w]+$/], ['DELETE', /^\/api\/ims\/cl\/[\w]+\/items\/[0-9a-f]{10}\/voice\/[\w]+$/],
   ['POST', /^\/api\/tasks\/\d+\/flow$/],
   ['GET', /^\/api\/cc8\/(overview|sites|site\/\d+|trends|inspect|brief|goals|goal-meta|dash)$/], ['PUT', /^\/api\/cc8\/brief\/\d+$/], ['GET', /^\/api\/cc8\/(plan|plan\/compare)$/], ['GET', /^\/api\/cc8\/(alerts|alert-rules|law|law\/\d+|incidents|ra|edu|edu\/candidates)$/], ['PUT', /^\/api\/cc8\/alerts\/[^/]+$/], ['POST', /^\/api\/cc8\/alerts\/manual$/], ['GET', /^\/api\/cc8\/(insights|ask\/catalog|ask\/xlsx|my|my\/prefs|monitor)$/], ['PUT', /^\/api\/cc8\/(insights\/[^/]+|my\/prefs)$/], ['POST', /^\/api\/cc8\/ask$/], ['DELETE', /^\/api\/cc8\/my\/prefs$/], // 8단계 5차: 자기 사업장 범위로 계산(server/insight8.js) // 8단계 종합상황실: 자기 사업장 자료만(server/command8.js resolveSites·canSee)
   ['GET', /^\/api\/sites\/\d+\/tasks$/],

@@ -11,6 +11,8 @@ import { useAuthImage, decodeImage, drawPrepared, toBlob, uploadXhr, PriorityBad
 import { PIN_COLORS, CL_RESULTS, CL_BAD, BASIS_KINDS, SCORE_METHODS, clScore, clProgress, clDiff } from '@shared/improve3.js';
 import { isPdf, openPdf, renderPage } from '../pdfPlan.js';
 import './Inspect.css';
+import { VoiceMemos } from '../VoiceMemo.jsx';
+import { QrScanButton } from '../QrScan.jsx';
 
 const CRUMB = '10. AI 현장점검';
 const useMeta = () => { const [m, setM] = useState(null); useEffect(() => { api.get('/api/ims/meta').then(setM).catch(() => setM({ sites: [], clTypes: [], periods: [], mapKinds: [], taskKinds: [], reviewPoints: [] })); }, []); return m; };
@@ -120,6 +122,7 @@ export function EquipPage() {
   return (
     <div>
       <PageHead title="설비 관리·QR" crumb={CRUMB} desc="설비별 점검·위험요인·개선조치 이력을 모아 봅니다. 점검과 설비의 연결은 담당자가 확인해 정합니다(사진이 비슷해도 자동 연결하지 않음).">
+        <QrScanButton className="btn sm" testid="eq-qr-scan" />
         {meta?.staff && <button className="btn sm primary" onClick={() => setForm({ name: '', site: site || '', process: '', location: '', kind: '', dept: '', cycleDays: '', manager: '' })} data-testid="eq-new">설비 등록</button>}
       </PageHead>
       <SiteSel meta={meta} value={site} onChange={setSite} testid="eq-site" />
@@ -486,6 +489,7 @@ export function ChecklistDetailRoute() { const id = lastSeg(); return <Checklist
 const draftKey = (uid, id) => `ims-run:${uid}:${id}`;
 const FIELD_LABEL = { result: '결과', finding: '지적사항', measure: '개선대책', note: '메모', assignee: '담당자', dueAt: '완료예정일' };
 export function RunPage({ id }) {
+  const [scanned, setScanned] = useState(null); // 11단계 2차: 점검 중 읽은 설비 QR(화면 이동 없이 표시 — 입력 중인 점검을 잃지 않게)
   const store = useStore(); const uid = store.user?.uid || store.user?.id || 'me';
   const [c, setC] = useState(null); const [items, setItems] = useState(null); const [err, setErr] = useState(''); const [msg, setMsg] = useState(''); const [idx, setIdx] = useState(0); const [view, setView] = useState('one'); const [flt, setFlt] = useState('');
   const [conflict, setConflict] = useState(null); const [saving, setSaving] = useState(false); const [failed, setFailed] = useState([]); const [restored, setRestored] = useState(false); const fileRef = useRef(null);
@@ -550,16 +554,23 @@ export function RunPage({ id }) {
         {(c.photos[it.id] || []).map((p) => <AuthImg key={p.id} url={`/api/ims/cl/${id}/photos/${p.id}`} alt="점검 사진" style={{ width: 72, height: 54, objectFit: 'cover', borderRadius: 4 }} />)}
         {!ro && <label className="btn sm">사진 촬영·선택<input type="file" accept="image/*" capture="environment" multiple hidden onChange={(e) => { upPhoto(it, e.target.files); e.target.value = ''; }} data-testid="run-photo" /></label>}
       </div>
+      {(!ro || ((c.voices || {})[it.id] || []).length > 0) && <div style={{ marginTop: 6 }}>
+        <VoiceMemos voices={(c.voices || {})[it.id] || []} max={3} canEdit={!ro} testid="run-voices"
+          upload={(fd) => api.post(`/api/ims/cl/${id}/items/${it.id}/voice`, fd)} del={(vid) => api.del(`/api/ims/cl/${id}/items/${it.id}/voice/${vid}`)}
+          fileUrl={(vid) => `/api/ims/cl/${id}/voices/${vid}`} onChange={(r) => { if (r?.item) setC((x) => ({ ...x, voices: r.item.voices })); else api.get(`/api/ims/cl/${id}`).then((g) => setC((x) => ({ ...x, voices: g.item.voices }))).catch(() => {}); }} />
+      </div>}
     </div>
   );
   return (
     <div className="ims-run">
       <PageHead title={c.title} crumb={`${CRUMB} › 현장 점검`} desc={`${c.ctype} · ${c.siteName || '-'} · ${c.status}${c.submittedAt ? ` · 제출 ${kstDate(c.submittedAt)} ${c.submittedBy}` : ''}`}>
         <button className="btn sm" onClick={() => navigate('/inspect/checklists')}>목록</button>
+        <QrScanButton className="btn sm" label="설비 QR" testid="run-qr" onFound={(e) => setScanned(e)} />
         <button className="btn sm" onClick={async () => download(await api.blob('GET', `/api/ims/cl/${id}/export?format=pdf`), `${c.title}.pdf`)}>PDF</button>
         <button className="btn sm" onClick={async () => download(await api.blob('GET', `/api/ims/cl/${id}/export`), `${c.title}.xlsx`)}>Excel</button>
       </PageHead>
       <Err e={err} />{msg && <div className="notice ok" role="status">{msg}</div>}
+      {scanned && <div className="notice small" data-testid="run-scanned">QR 설비: <b>{scanned.no ? `${scanned.no} · ` : ''}{scanned.name}</b>{c.equipId ? (c.equipId === scanned.id ? ' — 이 점검표의 설비와 같습니다.' : ' — 이 점검표에 지정된 설비와 다릅니다. 점검 대상을 확인하세요.') : ''} <Link to={`/inspect/equip/${scanned.id}`}>설비 이력 열기</Link> <button className="btn xs" onClick={() => setScanned(null)}>닫기</button></div>}
       {restored && <div className="notice small" data-testid="run-restored">이 기기에 임시저장된 입력을 불러왔습니다(아직 서버에 저장 전).</div>}
       {conflict && <div className="card notice warn" data-testid="run-conflict"><b>다른 기기·사용자가 먼저 저장했습니다.</b> ({conflict.current.updatedBy} {fmtDateTime(conflict.current.updatedAt)}) 조용히 덮어쓰지 않습니다. 차이를 확인하고 고르세요.
         <ul className="small">{clDiff(conflict.mine, conflict.current.items).slice(0, 20).map((x) => <li key={x.id}>{x.content}: {x.kind}{x.fields && ` — ${x.fields.map((f) => `${FIELD_LABEL[f] || f}: 내 기기 '${f === 'assignee' ? store.userName(x.mine[f]) : x.mine[f]}' / 서버 '${f === 'assignee' ? store.userName(x.theirs[f]) : x.theirs[f]}'`).join(', ')}`}</li>)}</ul>
@@ -578,7 +589,7 @@ export function RunPage({ id }) {
         <div className="row" style={{ gap: 6, justifyContent: 'space-between' }}><button className="btn" disabled={idx <= 0} onClick={() => setIdx(idx - 1)} data-testid="run-prev">◀ 이전</button><span className="small muted">{Math.min(idx, list.length - 1) + 1}/{list.length}</span><button className="btn" disabled={idx >= list.length - 1} onClick={() => setIdx(idx + 1)} data-testid="run-next">다음 ▶</button></div>
       </> : list.map(({ it, i }) => <React.Fragment key={it.id}>{itemForm(it, i)}</React.Fragment>)}
       {!ro && <div className="ims-run-actions"><button className="btn primary" disabled={saving} onClick={save} data-testid="run-save">서버에 저장</button><button className="btn" onClick={() => submit(false)} data-testid="run-submit">최종 제출</button></div>}
-      <div className="small muted">사진이나 입력만으로 점검이 자동 완료되지 않습니다. 고르지 않은 항목은 '미점검'으로 남습니다. 음성 메모·앱 안 QR 스캔은 아직 지원하지 않습니다(휴대폰 카메라로 QR을 찍으면 설비 화면이 열립니다).</div>
+      <div className="small muted">사진이나 입력만으로 점검이 자동 완료되지 않습니다. 고르지 않은 항목은 '미점검'으로 남습니다. 항목마다 음성 메모(글자 변환·외부 전송 없음)를 남길 수 있고, [설비 QR]로 점검 대상 설비를 확인할 수 있습니다.</div>
       {c.tasks.length > 0 && <div className="card"><h3>개선 요청 업무</h3><ul className="small">{c.tasks.map((t) => <li key={t.id}><Link to={`/tasks/${t.id}`}>{t.code}</Link></li>)}</ul></div>}
     </div>
   );

@@ -15,6 +15,7 @@ import { EstimateBox, InspectCostPanel } from './Inspect6.jsx';
 import { saveDrafts, listDrafts, deleteDrafts } from './inspectDraft.js';
 import { outboxAdd, OUTBOX_EVENT } from '../outbox.js';
 import { useOutbox } from '../Outbox.jsx';
+import { VoiceMemos } from '../VoiceMemo.jsx';
 import './Inspect.css';
 
 const CRUMB = '10. AI 현장점검';
@@ -774,6 +775,12 @@ function PhotoPanel({ ph, ins, meta, onSaved }) {
       <section className="ins-right">
         <div className="row" style={{ gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><b>{ph.name}</b><Badge v={ph.state} /><SourceBadge analysis={a} />{ph.review && <Badge v={`검토: ${ph.review}`} cls="gray" />}</div>
         {ph.note && <div className="small muted">설명: {ph.note}</div>}
+        {(ins.canEdit || (ph.voices || []).length > 0) && <details className="ins-voice" open={(ph.voices || []).length > 0} data-testid="ins-voice">
+          <summary className="small"><b>음성 메모</b> {(ph.voices || []).length ? `${ph.voices.length}개` : ''}</summary>
+          <VoiceMemos voices={ph.voices || []} max={5} canEdit={ins.canEdit} testid="ins-voices"
+            upload={(fd) => api.post(`/api/inspect/photos/${ph.id}/voice`, fd)} del={(vid) => api.del(`/api/inspect/photos/${ph.id}/voice/${vid}`)}
+            fileUrl={(vid) => `/api/inspect/photos/${ph.id}/voice/${vid}`} onChange={() => onSaved()} />
+        </details>}
         {ph.error && ph.state === '분석 실패' && <div className="notice warn small">분석 실패: {ph.error} — 결과를 만들지 않았습니다. 잠시 후 다시 시도하세요.</div>}
         {ins.canEdit && needPrivacy && <div className="notice warn small" data-testid="ins-privacy">개인정보(얼굴·차량번호·이름표 등)가 사진에 없는지 확인하세요. 가릴 부분이 있으면 사진을 빼고 가림 영역을 그려 다시 등록하세요.
           <div><button className="btn xs primary" onClick={privacyOk} data-testid="ins-privacy-ok">확인함(가릴 것 없음)</button></div></div>}

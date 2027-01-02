@@ -548,3 +548,17 @@ details.card > summary { cursor: pointer; list-style: none; }
 .outbox-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 6px; }
 .outbox-list li { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; display: grid; gap: 4px; }
 .outbox-list li.error { border-color: var(--orange); }
+
+/* 11단계 2차: 음성 메모·QR 스캔 */
+.voice-box { display: flex; flex-direction: column; gap: 6px; }
+.voice-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.voice-item, .voice-rec { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.voice-item audio, .voice-rec audio { height: 32px; max-width: min(260px, 100%); }
+.voice-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--red); animation: voice-blink 1s infinite; }
+@keyframes voice-blink { 50% { opacity: .25; } }
+.qr-body { display: flex; flex-direction: column; gap: 10px; }
+.qr-view { position: relative; width: 100%; background: #000; border-radius: 8px; overflow: hidden; }
+.qr-view video { display: block; width: 100%; max-height: 60vh; object-fit: cover; }
+.qr-aim { position: absolute; inset: 18% 22%; border: 3px solid rgba(255,255,255,.85); border-radius: 10px; box-shadow: 0 0 0 9999px rgba(0,0,0,.25); }
+.qr-text { word-break: break-all; background: var(--gray-soft); padding: 6px 8px; border-radius: 6px; }
+@media (pointer: coarse) { .voice-item .btn, .voice-rec .btn { min-height: 34px; } }

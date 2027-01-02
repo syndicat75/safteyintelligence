@@ -12,6 +12,7 @@ import { aiJson, aiGate } from './ai3.js';
 import { DEFAULT_QUOTA, usageLeft, reserveInspect, releaseInspect, noteInspect } from './inspectQuota.js';
 import { cleanPrices } from '../shared/inspect6.js';
 import { isSiteUser, scopeOf } from './access.js';
+import { voiceUpload, saveVoice, sendVoice, dropVoiceFile } from './voice.js';
 import { imageSize, PDF_FONT_OPTS, drawLine } from './ppt.js';
 import {
   INSPECT_TYPES, INSPECT_MODES, SCOPES, PRIORITY, PRIORITY_KEYS, HAZARD_ITEMS, REVIEW_STATES, INDUSTRIES, INDUSTRY_AREAS, ALWAYS_FIELD_CHECK,
@@ -31,7 +32,7 @@ const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 4 *
 const INS = () => fdb().collection('inspections');
 const PH = () => fdb().collection('inspect_photos');
 export const REPORT_PART = 20; // 보고서 한 부에 넣는 사진 수
-const err = (status, msg) => Object.assign(new Error(msg), { status, expose: true });
+const err = (status, msg, extra = {}) => Object.assign(new Error(msg), { status, expose: true, ...extra });
 const newId = () => `${Date.now().toString(36)}${crypto.randomBytes(5).toString('hex')}`;
 const testEnv = () => !!process.env.GEMINI_BASE_URL; // 모의 AI 서버 사용 중(시험 환경) — 결과에 '모의시험'으로 표시
 const str = (v, n = 200) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
@@ -111,7 +112,11 @@ const photoOut = (ph) => ({
   analysis: ph.analysis || null, hazards: ph.hazards || [], notes: ph.notes || [], aiOriginal: ph.aiOriginal || null, review: ph.review || '미검토', error: ph.error || '',
   source: ph.source || 'photo', videoName: ph.videoName || '', timeSec: Number.isFinite(ph.timeSec) ? ph.timeSec : null,
   history: (ph.history || []).slice(-30), createdAt: ph.createdAt, updatedAt: ph.updatedAt,
+  voices: (ph.voices || []).filter((v) => !v.deletedAt).map(voiceInfo), // 11단계 2차 음성 메모(경로·해시는 내보내지 않음)
 });
+const uname = (uid) => cachedUsers().find((u) => u.uid === uid)?.name || '';
+const voiceInfo = (v) => ({ id: v.id, type: v.type, bytes: v.bytes, sec: v.sec ?? null, at: v.at, by: uname(v.by) });
+export const VOICE_PER_PHOTO = 5;
 
 async function refreshCounts(insId) {
   const qs = await PH().where('inspectionId', '==', insId).get();
@@ -598,6 +603,41 @@ export function registerInspectRoutes(app, { wrap, requireAdmin }) {
     }
     if (out.length) await b.commit();
     res.json({ ok: true, changed: out.length, truncated: mode === 'append' && ids.some((pid) => [list.get(pid).note || '', note].filter(Boolean).join(' / ').length > 500) });
+  }));
+  // ───────── 11단계 2차: 사진 음성 메모(글자 변환·외부 전송 없음) ─────────
+  // 녹음·삭제는 점검 작성자만(사진 수정과 같은 규칙), 듣기는 점검을 볼 수 있는 사람. 동시 녹음이 서로 덮어쓰지 않게 사진 문서를 트랜잭션으로 고친다.
+  app.post('/api/inspect/photos/:pid/voice', writer, voiceUpload.single('audio'), wrap(async (req, res) => {
+    const { ph } = await loadPhoto(req.user, req.params.pid, { edit: true });
+    if (ph.deletedAt) throw err(404, '사진을 찾을 수 없습니다.');
+    const v = await saveVoice(req.file, { dir: `inspect/${ph.inspectionId}/${ph.id}`, list: ph.voices || [], max: VOICE_PER_PHOTO, by: req.user.uid, sec: req.body?.sec, at: now() });
+    const ref = PH().doc(ph.id);
+    try {
+      await fdb().runTransaction(async (tx) => {
+        const cur = (await tx.get(ref)).data() || {}; const live = (cur.voices || []).filter((x) => !x.deletedAt);
+        if (cur.deletedAt) throw err(404, '사진을 찾을 수 없습니다.');
+        const dup = live.find((x) => x.hash === v.hash); if (dup) throw err(409, '같은 녹음이 이미 있습니다.', { duplicate: true, duplicateOf: dup.id });
+        if (live.length >= VOICE_PER_PHOTO) throw err(409, `음성 메모는 ${VOICE_PER_PHOTO}개까지입니다.`);
+        tx.set(ref, { voices: [...(cur.voices || []), v], updatedAt: now(), history: [...(cur.history || []), { at: now(), by: req.user.uid, act: '음성 메모 추가' }] }, { merge: true });
+      });
+    } catch (e) { await dropVoiceFile(v).catch(() => {}); throw e; }
+    const fresh = { id: ph.id, ...(await ref.get()).data() };
+    res.json({ voice: voiceInfo(v), photo: photoOut(fresh) });
+  }));
+  app.get('/api/inspect/photos/:pid/voice/:vid', wrap(async (req, res) => {
+    const { ph } = await loadPhoto(req.user, req.params.pid);
+    const v = !ph.deletedAt && (ph.voices || []).find((x) => x.id === req.params.vid && !x.deletedAt); if (!v) throw err(404, '음성 메모가 없습니다.');
+    await sendVoice(res, v);
+  }));
+  app.delete('/api/inspect/photos/:pid/voice/:vid', writer, wrap(async (req, res) => {
+    const { ph } = await loadPhoto(req.user, req.params.pid, { edit: true }); const ref = PH().doc(ph.id); let gone = null;
+    await fdb().runTransaction(async (tx) => {
+      const cur = (await tx.get(ref)).data() || {}; gone = (cur.voices || []).find((x) => x.id === req.params.vid && !x.deletedAt);
+      if (!gone) throw err(404, '음성 메모가 없습니다.');
+      // 문서에는 지운 표시만(누가 언제), 파일은 지운다
+      tx.set(ref, { voices: (cur.voices || []).map((x) => (x.id === gone.id ? { id: x.id, at: x.at, by: x.by, deletedAt: now(), deletedBy: req.user.uid } : x)), updatedAt: now(), history: [...(cur.history || []), { at: now(), by: req.user.uid, act: '음성 메모 삭제' }] }, { merge: true });
+    });
+    await dropVoiceFile(gone);
+    res.json({ ok: true, photo: photoOut({ id: ph.id, ...(await ref.get()).data() }) });
   }));
   app.delete('/api/inspect/photos/:pid', writer, wrap(async (req, res) => {
     const { ph, ins } = await loadPhoto(req.user, req.params.pid, { edit: true });

@@ -1142,7 +1142,7 @@ app.use('/api', (_req, res) => res.status(404).json({ error: '요청한 기능�
 app.use((err, _req, res, _next) => {
   const status = err.status || (err.code === 'LIMIT_FILE_SIZE' ? 413 : 500);
   if (status >= 500 && status !== 503) console.error(err);
-  res.status(status).json({ error: status === 413 ? '파일 크기가 허용 범위를 초과했습니다.' : status >= 500 && status !== 503 && !err.expose ? `서버 오류가 발생했습니다: ${err.message}` : err.message, ...(err.needConfirmLarge ? { needConfirmLarge: true, chars: err.chars, max: err.max } : {}), ...(err.availableAt ? { availableAt: err.availableAt } : {}) });
+  res.status(status).json({ error: status === 413 ? '파일 크기가 허용 범위를 초과했습니다.' : status >= 500 && status !== 503 && !err.expose ? `서버 오류가 발생했습니다: ${err.message}` : err.message, ...(err.needConfirmLarge ? { needConfirmLarge: true, chars: err.chars, max: err.max } : {}), ...(err.availableAt ? { availableAt: err.availableAt } : {}), ...(err.duplicate ? { duplicate: true, duplicateOf: err.duplicateOf || null } : {}) });
 });
 
 export default app;

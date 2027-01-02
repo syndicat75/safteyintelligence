@@ -10,6 +10,7 @@ import crypto from 'node:crypto';
 import multer from 'multer';
 import { createRequire } from 'node:module';
 import { fdb, fbucket } from './firebase.js';
+import { voiceUpload, saveVoice, sendVoice, dropVoiceFile } from './voice.js';
 import { getRecord, allRecords, cachedUsers, createRecord, addHistory, commit, now } from './store.js';
 import { isSiteUser, scopeOf } from './access.js';
 import { aiJson } from './ai3.js';
@@ -534,9 +535,11 @@ export function registerImprove3Routes(app, { wrap }) {
   const canEditCl = (u, c) => u.role !== 'viewer' && c.status !== '제출' && (c.owner === u.uid || (c.scope !== 'private' && (c.kind === 'run' || isStaff(u))));
   const clOut = (u, c) => ({ id: c.id, kind: c.kind, title: c.title, ctype: c.ctype, site: c.site, siteName: siteName(c.site), industry: c.industry || '', process: c.process || '', equipId: c.equipId || null, work: c.work || '', season: c.season || '',
     scope: c.scope, status: c.status, version: c.version, rev: c.rev || 1, revisions: (c.revisions || []).map((r) => ({ rev: r.rev, at: r.at, by: userName(r.by), note: r.note, count: (r.items || []).length })),
-    scoring: c.scoring || { method: 'none' }, items: c.items || [], photos: c.photos || {}, score: clScore(c.items || [], c.scoring?.method || 'none'), sources: c.sources || [], fromId: c.fromId || null, fromRev: c.fromRev || null,
+    scoring: c.scoring || { method: 'none' }, items: c.items || [], photos: c.photos || {}, voices: clVoices(c), score: clScore(c.items || [], c.scoring?.method || 'none'), sources: c.sources || [], fromId: c.fromId || null, fromRev: c.fromRev || null,
     tasks: (c.tasks || []).map((t) => ({ ...t, code: getRecord(t.id)?.code || '' })), submittedAt: c.submittedAt || '', submittedBy: userName(c.submittedBy), owner: userName(c.owner), mine: c.owner === u.uid, canEdit: canEditCl(u, c),
     updatedAt: c.updatedAt, updatedBy: userName(c.updatedBy), history: (c.history || []).slice(-30), basisKinds: BASIS_KINDS });
+  // 11단계 2차: 항목 음성 메모 — 항목 번호별 목록(경로·해시는 내보내지 않음, 지운 것 제외)
+  const clVoices = (c) => Object.fromEntries(Object.entries(c.voices || {}).map(([k, arr]) => [k, (arr || []).filter((v) => !v.deletedAt).map((v) => ({ id: v.id, type: v.type, bytes: v.bytes, sec: v.sec ?? null, at: v.at, by: userName(v.by) }))]).filter(([, a]) => a.length));
   const newItemId = () => crypto.randomBytes(5).toString('hex');
   function cleanItems(arr, prev = [], { run = false } = {}) {
     if (!Array.isArray(arr)) throw err(400, '점검 항목 형식이 올바르지 않습니다.');
@@ -675,6 +678,40 @@ export function registerImprove3Routes(app, { wrap }) {
     const c = await loadCl(req.user, req.params.id); if (!canEditCl(req.user, c)) throw err(403, '권한이 없습니다.');
     const photos = { ...(c.photos || {}), [req.params.iid]: ((c.photos || {})[req.params.iid] || []).filter((p) => p.id !== req.params.pid) };
     await CL().doc(c.id).set({ photos, updatedAt: now() }, { merge: true }); res.json({ item: clOut(req.user, { ...c, photos }) });
+  }));
+  // 11단계 2차: 항목 음성 메모(글자 변환·외부 전송 없음) — 항목당 3개, 제출 후 잠금(사진과 같은 규칙). 점검표 문서를 트랜잭션으로 고친다
+  const VOICE_PER_ITEM = 3;
+  const clEditable = (u, c) => { if (!canEditCl(u, c)) throw err(c.status === '제출' ? 409 : 403, c.status === '제출' ? '제출된 점검표입니다.' : '권한이 없습니다.'); };
+  app.post('/api/ims/cl/:id/items/:iid/voice', writer, voiceUpload.single('audio'), wrap(async (req, res) => {
+    const c = await loadCl(req.user, req.params.id); clEditable(req.user, c); const iid = req.params.iid;
+    if (!(c.items || []).some((x) => x.id === iid)) throw err(404, '점검 항목이 없습니다.');
+    const v = await saveVoice(req.file, { dir: `cl/${c.id}/${iid}`, list: (c.voices || {})[iid] || [], max: VOICE_PER_ITEM, by: req.user.uid, sec: req.body?.sec, at: now() });
+    const ref = CL().doc(c.id); let out;
+    try {
+      await fdb().runTransaction(async (tx) => {
+        const cur = { id: c.id, ...(await tx.get(ref)).data() }; clEditable(req.user, cur);
+        if (!(cur.items || []).some((x) => x.id === iid)) throw err(404, '점검 항목이 없습니다.');
+        const list = (cur.voices || {})[iid] || []; const live = list.filter((x) => !x.deletedAt);
+        const dup = live.find((x) => x.hash === v.hash); if (dup) throw err(409, '같은 녹음이 이미 있습니다.', { duplicate: true, duplicateOf: dup.id });
+        if (live.length >= VOICE_PER_ITEM) throw err(409, `항목당 음성 메모는 ${VOICE_PER_ITEM}개까지입니다.`);
+        const voices = { ...(cur.voices || {}), [iid]: [...list, v] }; tx.set(ref, { voices, updatedAt: now() }, { merge: true }); out = { ...cur, voices };
+      });
+    } catch (e) { await dropVoiceFile(v).catch(() => {}); throw e; }
+    res.json({ item: clOut(req.user, out) });
+  }));
+  app.get('/api/ims/cl/:id/voices/:vid', wrap(async (req, res) => {
+    const c = await loadCl(req.user, req.params.id); const v = Object.values(c.voices || {}).flat().find((x) => x.id === req.params.vid && !x.deletedAt); if (!v) throw err(404, '음성 메모가 없습니다.');
+    await sendVoice(res, v);
+  }));
+  app.delete('/api/ims/cl/:id/items/:iid/voice/:vid', writer, wrap(async (req, res) => {
+    const c = await loadCl(req.user, req.params.id); clEditable(req.user, c); const ref = CL().doc(c.id); let gone = null; let out;
+    await fdb().runTransaction(async (tx) => {
+      const cur = { id: c.id, ...(await tx.get(ref)).data() }; clEditable(req.user, cur);
+      const list = (cur.voices || {})[req.params.iid] || []; gone = list.find((x) => x.id === req.params.vid && !x.deletedAt); if (!gone) throw err(404, '음성 메모가 없습니다.');
+      const voices = { ...(cur.voices || {}), [req.params.iid]: list.map((x) => (x.id === gone.id ? { id: x.id, at: x.at, by: x.by, deletedAt: now(), deletedBy: req.user.uid } : x)) };
+      tx.set(ref, { voices, updatedAt: now() }, { merge: true }); out = { ...cur, voices };
+    });
+    await dropVoiceFile(gone); res.json({ item: clOut(req.user, out) });
   }));
   // 최종 제출: 고르지 않은 항목은 '미점검' 그대로(적정 처리하지 않음) — 남아 있으면 확인을 받는다. 미흡·부적정 중 개선요청 항목은 업무로 등록
   app.post('/api/ims/cl/:id/submit', writer, wrap(async (req, res) => {
